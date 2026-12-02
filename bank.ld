@@ -9,7 +9,7 @@ SECTIONS {
   .text : { *(.text.head) *(.text) }
   . = ALIGN(2);
   __rodata_lma = .;
-  .rodata 0x2000 : AT(__rodata_lma) { *(.rodata) *(.data) }
+  .rodata 0x2000 : AT(__rodata_lma) { *(.rodata) *(.rodata.*) *(.data) }
   __rodata_end = .;
   .bss : { __bss_start = .; *(.bss) *(COMMON) __bss_end = .; }
   __rom_end = LOADADDR(.rodata) + SIZEOF(.rodata);

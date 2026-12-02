@@ -1,68 +1,229 @@
 #!/usr/bin/env python3
-"""Tokenize BASIC source text into the N88 tokenized image.
-Working-model encodings (see spec section 1): keywords -> MAIN tokens;
-+ - * / ^ = < > -> operator tokens; digits stay ASCII except line-number
-references (0x0E + LE16) after GOTO/GOSUB/THEN/ELSE/RESTORE/RUN;
-parens/colon/semicolon/comma stay ASCII; strings and REM/DATA tails raw."""
+"""Tokenize BASIC source text into the genuine N88 tokenized image.
+
+Encodings (spec section 9; established from genuine program specimens):
+keywords -> MAIN tokens; function names -> FFh + (value+80h); names ->
+first char + count byte + remaining chars [A-Z0-9.] + optional type
+suffix ($ % ! #); integers -> 10h+v (0..10), 0Fh+byte (11..255),
+1Ch+u16 (256..32767), 0Ch+u16 for &H literals; line references after
+GOTO/GOSUB/THEN/ELSE/RESTORE/RUN -> 0Eh+u16; decimal literals ->
+1Dh + MBF single (1Fh + MBF double when >7 significant digits or
+suffixed #); space runs -> count bytes 01h..08h; TAB -> 09h; strings
+raw (a quote byte inside an ESC K .. ESC H span is content, not the
+end); REM/DATA tails raw; apostrophe -> 00h + raw tail."""
 import os, struct, sys
+from fractions import Fraction
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from tokens import NAME2TOK
+from tokens import NAME2TOK, FUNC2TOK
+
 KEYS = sorted(NAME2TOK, key=len, reverse=True)
+FKEYS = sorted(FUNC2TOK, key=len, reverse=True)
 LINEREF_KW = {0xA3, 0xA4, 0xD6, 0x99, 0xC9, 0xC8}  # GOTO GOSUB THEN ELSE RESTORE RUN
+SUFFIX = set("$%!#")
+
+
+def emit_spaces(out, k):
+    while k > 0:
+        c = min(k, 8)
+        out.append(c)
+        k -= c
+
+
+def mbf_pack(frac, double):
+    """Pack a non-negative Fraction as Microsoft Binary Format bytes."""
+    if frac == 0:
+        return bytes(8 if double else 4)
+    e = 0
+    v = frac
+    while v >= 2:
+        v /= 2
+        e += 1
+    while v < 1:
+        v *= 2
+        e -= 1
+    bits = 55 if double else 23
+    m = (v - 1) * (1 << bits)
+    fl = m.numerator // m.denominator
+    rem = m - fl
+    if rem > Fraction(1, 2) or (rem == Fraction(1, 2) and fl % 2 == 1):
+        fl += 1
+    if fl >> bits:            # rounded up into the next binade
+        fl = 0
+        e += 1
+    exp = (e + 129) & 0xFF
+    if double:
+        return bytes([fl & 0xFF, (fl >> 8) & 0xFF, (fl >> 16) & 0xFF,
+                      (fl >> 24) & 0xFF, (fl >> 32) & 0xFF, (fl >> 40) & 0xFF,
+                      (fl >> 48) & 0x7F, exp])
+    return bytes([fl & 0xFF, (fl >> 8) & 0xFF, (fl >> 16) & 0x7F, exp])
+
+
+def _boundary(text, after):
+    """True when a keyword/function match may end at offset `after`."""
+    if after >= len(text):
+        return True
+    nxt = text[after]
+    return not (nxt.isalnum() or nxt in "$.")
+
 
 def tokenize_line(text):
-    out = bytearray(); i = 0; lineref = False; n = len(text)
+    out = bytearray()
+    i = 0
+    lineref = False
+    n = len(text)
     while i < n:
         ch = text[i]
         if ch == ' ':
-            i += 1; continue
+            j = i
+            while j < n and text[j] == ' ':
+                j += 1
+            emit_spaces(out, j - i)
+            i = j
+            continue
+        if ch == '\t':
+            out.append(0x09)
+            i += 1
+            continue
         if ch == '"':
-            j = text.find('"', i + 1); j = n if j < 0 else j + 1
-            out += text[i:j].encode(); i = j; continue
+            j = i + 1
+            while j < n:
+                if text[j] == '\x1b' and j + 1 < n and text[j + 1] == 'K':
+                    k = text.find('\x1bH', j + 2)
+                    j = n if k < 0 else k + 2
+                    continue
+                if text[j] == '"':
+                    break
+                j += 1
+            j = j + 1 if j < n else n
+            out += text[i:j].encode('latin-1')
+            i = j
+            continue
+        if ch == "'":
+            out.append(0x00)
+            out += text[i + 1:].encode('latin-1')
+            return bytes(out)
         if ch in '+-*/^=<>':
-            out.append(NAME2TOK[ch]); i += 1; continue
+            out.append(NAME2TOK[ch])
+            i += 1
+            continue
+        if ch == '&' and i + 1 < n and text[i + 1] in 'Hh':
+            j = i + 2
+            while j < n and text[j] in '0123456789ABCDEFabcdef':
+                j += 1
+            out.append(0x0C)
+            out += struct.pack("<H", int(text[i + 2:j] or '0', 16) & 0xFFFF)
+            i = j
+            continue
         if ch.isalpha() or ch == '?':
             hit = None
             for kw in KEYS:
-                if text.upper().startswith(kw, i):
-                    after = i + len(kw)
-                    nxt = text[after] if after < n else ''
-                    if kw[-1] == '$' or not (nxt.isalnum() or nxt == '$'):
-                        hit = kw; break
+                if text.upper().startswith(kw, i) and \
+                        (kw[-1] == '$' or _boundary(text, i + len(kw))):
+                    hit = kw
+                    break
             if hit:
-                tok = NAME2TOK[hit]; out.append(tok); i += len(hit)
+                tok = NAME2TOK[hit]
+                out.append(tok)
+                i += len(hit)
                 if tok in (0xFF, 0x91):      # REM / DATA: raw tail
-                    out += text[i:].encode(); return bytes(out)
-                if tok in LINEREF_KW: lineref = True
+                    out += text[i:].encode('latin-1')
+                    return bytes(out)
+                if tok in LINEREF_KW:
+                    lineref = True
+                continue
+            fhit = None
+            for kw in FKEYS:
+                if text.upper().startswith(kw, i) and \
+                        (kw[-1] == '$' or _boundary(text, i + len(kw))):
+                    fhit = kw
+                    break
+            if fhit:
+                out.append(0xFF)
+                out.append(0x80 + FUNC2TOK[fhit])
+                i += len(fhit)
                 continue
             j = i
-            while j < n and (text[j].isalnum()): j += 1
-            out += text[i:j].encode().upper(); i = j; continue
+            while j < n and (text[j].isalnum() or text[j] == '.'):
+                j += 1
+            name = text[i:j].upper()
+            out.append(ord(name[0]))
+            out.append(len(name) - 1)
+            out += name[1:].encode()
+            i = j
+            if i < n and text[i] in SUFFIX:
+                out.append(ord(text[i]))
+                i += 1
+            continue
         if ch.isdigit():
             j = i
-            while j < n and text[j].isdigit(): j += 1
-            num = int(text[i:j])
-            if lineref:
-                out.append(0x0E); out += struct.pack("<H", num)
-            else:
-                out += text[i:j].encode()
-            i = j; continue
+            while j < n and text[j].isdigit():
+                j += 1
+            isfloat = False
+            if j + 1 < n and text[j] == '.' and text[j + 1].isdigit():
+                isfloat = True
+                j += 1
+                while j < n and text[j].isdigit():
+                    j += 1
+            if j < n and text[j] in 'eE':
+                k = j + 1
+                if k < n and text[k] in '+-':
+                    k += 1
+                if k < n and text[k].isdigit():
+                    isfloat = True
+                    j = k
+                    while j < n and text[j].isdigit():
+                        j += 1
+            lit = text[i:j]
+            if lineref and not isfloat:
+                out.append(0x0E)
+                out += struct.pack("<H", int(lit))
+                i = j
+                continue
+            force_double = j < n and text[j] == '#'
+            if force_double:
+                j += 1
+            if isfloat or force_double:
+                mant = lit.lower().split('e')[0]
+                sig = len(mant.replace('.', '').lstrip('0'))
+                double = force_double or sig > 7
+                out.append(0x1F if double else 0x1D)
+                out += mbf_pack(Fraction(lit), double)
+                i = j
+                continue
+            v = int(lit)
+            if v <= 10:
+                out.append(0x10 + v)
+            elif v <= 255:
+                out.append(0x0F)
+                out.append(v)
+            elif v <= 32767:
+                out.append(0x1C)
+                out += struct.pack("<H", v)
+            else:                       # large integer literal: promoted
+                out.append(0x1D)
+                out += mbf_pack(Fraction(v), False)
+            i = j
+            continue
         if ch == ':':
             lineref = False
-        out += ch.encode(); i += 1
-        # single-char operators were claimed by keyword match above
+        out += ch.encode('latin-1')
+        i += 1
     return bytes(out)
+
 
 def tokenize(source):
     img = bytearray()
     for raw in source.strip().split("\n"):
         raw = raw.strip()
-        if not raw: continue
+        if not raw:
+            continue
         sp = raw.index(' ')
-        no = int(raw[:sp]); body = tokenize_line(raw[sp + 1:])
+        no = int(raw[:sp])
+        body = tokenize_line(raw[sp + 1:])
         img += struct.pack("<HH", len(body) + 5, no) + body + b"\x00"
     img += struct.pack("<H", 0)
     return bytes(img)
+
 
 if __name__ == "__main__":
     src = open(sys.argv[1]).read()

@@ -25,7 +25,7 @@ def symbols():
         if m: syms[m.group(2)] = int(m.group(1), 16)
     return syms
 
-def run_case(bank, syms, image, entry, break_at=None):
+def run_case(bank, syms, image, entry, break_at=None, count=4000000):
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x100000)
     uc.mem_write(0xE8000, bank)
@@ -45,10 +45,9 @@ def run_case(bank, syms, image, entry, break_at=None):
                     state[name] = uc.reg_read(reg)
                 uc.emu_stop()
         uc.hook_add(UC_HOOK_CODE, hook)
-    uc.emu_start(0xE8000 + entry, 0xE8000 + syms["mdl_halt"], count=4000000)
+    uc.emu_start(0xE8000 + entry, 0xE8000 + syms["mdl_halt"], count=count)
     n = struct.unpack("<H", uc.mem_read(OUT_LEN, 2))[0]
-    out = uc.mem_read(OUT_BUF, n).decode("ascii", "replace")
-    return out, state
+    return uc.mem_read(OUT_BUF, n), state
 
 def main():
     break_label = None
@@ -57,6 +56,14 @@ def main():
         i = args.index("--break"); break_label = args[i + 1]
     bank = open(BANK, "rb").read()
     syms = symbols()
+    if "--list-image" in args:
+        # local verification aid: LIST an existing tokenized image file
+        # (e.g. a genuine specimen) and write the raw output bytes.
+        path = args[args.index("--list-image") + 1]
+        image = open(path, "rb").read()
+        out, _ = run_case(bank, syms, image, syms["harness_list"], count=200000000)
+        sys.stdout.buffer.write(out)
+        return 0
     cases = json.load(open(os.path.join(ROOT, "tests", "cases.json")))
     total = passed = 0
     for case in cases:
@@ -67,6 +74,7 @@ def main():
             entry = syms["harness_list" if mode == "list" else "harness_run"]
             bk = 0xE8000 + syms[break_label] if break_label else None
             got, regs = run_case(bank, syms, image, entry, bk)
+            got = got.decode("ascii", "replace")
             ok = got == case[mode]
             passed += ok
             print("%s %s/%s" % ("PASS" if ok else "FAIL", case["name"], mode))
