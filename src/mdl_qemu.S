@@ -1,7 +1,11 @@
 /* MDL, QEMU/real path: text output straight to the PC-98 text VRAM.
    Character word (AH=0) at A000:cell*2, attribute byte at
    A000:2000+cell -- the measured compat-stub layout.  Cursor kept in
-   fixed work cells 0060:1F00 (row) / 0060:1F02 (col). */
+   fixed work cells 0060:1F00 (row) / 0060:1F02 (col).
+   Key input goes through BIOS INT 18h AH=00h; that is only safe
+   because the cold start runs from the RAM copy of this image with
+   the BIOS bank paged back in (the INT 18h handler lives inside
+   the F800 window and is hidden while this bank is paged in). */
 	.code16
 	.text
 	.globl mdl_init
@@ -55,6 +59,12 @@ mdl_putc:
 	pop %cx
 	pop %bx
 	pop %bp
+	ret
+	.globl mdl_getkey
+mdl_getkey:
+	movb $0x00, %ah
+	int $0x18		/* wait for a key; AL = ASCII code */
+	xorb %ah, %ah
 	ret
 	.globl mdl_halt
 mdl_halt:

@@ -24,16 +24,23 @@ on top of that; see the dedicated section below.
   GOTO / FOR / NEXT / IF / THEN (next section).  LIST (`core_list`)
   detokenizes the resident program through the same output path.
   Anything else prints `?SN` and halts — honest scope, no hangs.
-- Cold start (assembly, `src/entry.S`): segment-0 `[0500]` flag,
-  DS=SS=ES=0060, SP=F000, IVT[1Eh]=E800:000A, work-area zeroing,
-  program segment from `[0500]` bit 0x40 (1000/1600), rodata copy
-  ROM→RAM, then LIST + RUN of the resident tokenized program.
+- Cold start (assembly, `src/entry.S`): full parity with the
+  fork stub's measured cold start (see the handover section
+  below): entry-kind-dependent `[0500]` bit 0x40 handling,
+  RAM-copy bootstrap (the image runs from segment 9000h with the
+  BIOS bank paged back in, so BIOS INT 18h stays reachable),
+  segment-0060 work-area publication, the INT C6h resident-system
+  scan and handover, the files-prompt fallback, then LIST + RUN
+  of a resident tokenized program when there is one.
 - Harness (spec layer 0): `make test`
   - Unicorn 16-bit, stubbed MDL output capture, data-driven cases
     (`tests/cases.json`) authored as BASIC text and tokenized by
-    `tools/tokenize.py`.  **55/55 checks pass in well under a
-    second.**  `--break LABEL` stops at a symbol and dumps
-    registers (tools/harness.py).  `--list-image FILE` lists an
+    `tools/tokenize.py`.  **59/59 checks pass in well under a
+    second** (55 language cases plus 4 cold-start cases that run
+    the real bank-head entries, including a synthetic resident
+    system exercising the INT C6h handover).  `--break LABEL`
+    stops at a symbol and dumps registers (tools/harness.py).
+    `--list-image FILE` lists an
     existing tokenized image (used for specimen verification).
 - QEMU integration (spec layer 2): `./tools/qemu_check.sh`
   - Installs `basic.bin` as `pc98basic.bin` in a scratch ROM dir,
@@ -149,6 +156,83 @@ line and THEN statements, all six comparisons, `?UL` / `?NF`
 error cases, a multiplication-table fragment and a FizzBuzz-lite
 combining FOR + IF + GOTO + NEXT).  **55/55.**
 
+## Resident-system handover (INT C6h) — ported from the fork stub
+
+The fork's bundled BASIC bank had no interpreter, but its cold
+start implemented the measured boot contract for resident system
+images (DISK-BASIC-style loads).  That machinery is now ported
+into this ROM (the fork stub `roms/pc98bios/basic.S` is kaz's own
+measured implementation and the reference), so the interpreter
+ROM can replace the stub without losing system-image boot:
+
+- **RAM-copy bootstrap.** The head stubs do the entry-kind
+  `[0500]` bit 0x40 operation (boot-service entry clears it,
+  disk-IPL entry sets it), copy the image to RAM segment 9000h,
+  and continue there with the BIOS bank paged back in (port
+  043Dh = 02h).  This is required, not cosmetic: the BIOS INT 18h
+  handler lives inside the F800 window and is unreachable while
+  this bank is paged in, and the stub's keyboard read needs it.
+  Parked vectors and the `[140C]` cell therefore carry segment
+  9000h, exactly as with the stub.
+- **Work-area parity.** DIP-switch cell, `[0451] &= 7Fh`,
+  IVT[1Eh] = E800:000A, both zeroed work areas, program/system
+  area cells `[1400]`/`[1410]` (1000h/1600h by the 0500h bit),
+  the `[1429]` flag derived from the 0500h/0501h switch bits,
+  file-buffer cells `[1402]`/`[1404]`/`[140E]`, the top-of-memory
+  clamp `[06A2]`, `[06AC]`, the front-end block mirrored to
+  `0060:0AB4` (this ROM's own texts), the VRAM probe (`[157E]`),
+  the fixed cells (`[1406]`, `[1408]`, `[15AE]`, `[06A4]`,
+  `[14AC]`, `[1574]`, `[1576]`, `[153A..1540]`), and the stack
+  bookkeeping cells (`[06AA]`/`[06A8]`/`[1582]`/`[1580]`/`[06B2]`)
+  with SP taken from `[06AA]`.
+- **Registration scan.** IVT[C6h] and IVT[B4h] are parked on
+  local defaults (C6h answers AL=FFh, "no system"), SS is
+  recorded at `[05FE]`, and the load images at segments
+  1000h/1200h/1400h are scanned for vector-registration tables,
+  validated the way the stub validates them (count 1..16 with a
+  zero high byte, reserved word zero); registered vectors are
+  installed with the image's segment.
+- **Four-step handover.** "Disk version" is printed, and when a
+  resident INT C6h handler was registered: INT C6h DI=002Dh
+  (start; AL=FFh falls back to the prompt path), the returned
+  file count is stored at `[0504]`, INT B4h runs with BP carried
+  through `[06A4]` (skipped, banner-only, when no B4h was
+  registered), then INT C6h DI=002Eh (load) and DI=0000h
+  (execute).  Register state at each step matches the stub.
+- **No resident system.** The interpreter's own contract is
+  preserved: a resident tokenized program is run (LIST + RUN).
+  The published program area `[1410]` is probed first; the
+  IPL pattern of the earlier milestones leaves the program at
+  segment 1000h under a system-area layout, so segment 1000h is
+  probed as a fallback when the published area is empty.  The
+  published cells stay stub-exact either way.
+- **No program either.** The stub's flow: "How many files
+  (0-15)? " with a blocking key read (echo, values above 15
+  rejected; the count itself is discarded, as the stub discards
+  it), then this ROM's banner ("N-88 BASIC(86) compatible
+  interpreter version 1.0"), "65536 Bytes free", "Ok", halt.
+  One deliberate difference from the stub: no INT 18h display
+  initialisation — output is VRAM-direct through the MDL in
+  both builds, as before.
+- **Keyboard via the MDL.** `mdl_getkey()` joins `mdl_putc()`:
+  INT 18h AH=00h in the QEMU build (safe from the RAM copy),
+  a scripted byte buffer in the harness build.
+
+Harness: 4 new cold-start cases run the real entries end to
+end — `cold_handover` (a synthetic resident system: fake
+registration tables at 1000h/1200h and tiny handlers that log
+the call sequence; asserts the 002Dh → B4h → 002Eh → 0000h
+order, the `[0504]` store, and the published cells),
+`cold_noprogram` (files prompt with a scripted "3"),
+`cold_cells` (the 1429h/buffer/clamp derivation under a
+different switch setting), `cold_fallthrough` (disk-IPL entry
+with a resident tokenized program at 1000h: LIST + RUN still
+run it).  Unicorn does not dispatch real-mode software
+interrupts, so the harness emulates the IVT dispatch in a
+`UC_HOOK_INTR` hook (push FLAGS/CS/IP, jump through the
+vector); the handlers' `iret` runs natively.  **59/59**, and
+the QEMU smoke test still passes both boots.
+
 ## Deliberate limits of this milestone
 
 - No GOSUB / RETURN yet (next candidates).  Their tokens already
@@ -157,14 +241,12 @@ combining FOR + IF + GOTO + NEXT).  **55/55.**
   lists are not supported (single name or none).
 - Integers only; no floating point.  Numbers print without the
   genuine format's surrounding spaces (documented v1 choice).
-- The INT C6h resident-system protocol (registration tables, the
-  four-step handover, runtime services) is NOT implemented: the
-  cold start detects a resident tokenized program in the program
-  area and runs it directly, which is this milestone's contract.
-  Genuine-title compatibility needs that protocol (spec §9).
-- INT 1Eh services: none (bare `iret`); the bank stays paged in
-  the F800 window afterwards — same caveat class as the fork's
-  own stub, to be revisited with the INT C6h work.
+- The INT C6h *boot* protocol is implemented (previous
+  section).  What remains open is the *runtime* side: a resident
+  system that stays in control issues further INT C6h services
+  while it runs, and this interpreter neither issues nor serves
+  those — after the DI=0000h execute step the system's behaviour
+  is its own.  INT 1Eh services are still none (bare `iret`).
 - Floating-point literals are decoded by LIST but not
   evaluated by RUN (the evaluator is integers only).
 
