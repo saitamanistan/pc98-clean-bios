@@ -5,7 +5,7 @@ import os, struct, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tokenize import tokenize
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = '10 PRINT "HELLO, WORLD"\n20 END'
+SRC = os.environ.get("MKFD_SRC", '10 PRINT "HELLO, WORLD"\n20 END')
 
 def main(out_path):
     work = os.path.join(ROOT, "build-ipl")

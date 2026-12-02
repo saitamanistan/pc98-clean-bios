@@ -34,12 +34,14 @@
  {
   "name": "list_for",
   "source": "10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END",
-  "list": "10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END\n"
+  "list": "10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END\n",
+  "run": "1\n2\n3\n4\n5\n"
  },
  {
   "name": "list_if_goto",
   "source": "10 IF A=0 THEN 40\n20 PRINT \"NO\"\n30 END\n40 PRINT \"YES\"\n50 END",
-  "list": "10 IF A=0 THEN 40\n20 PRINT \"NO\"\n30 END\n40 PRINT \"YES\"\n50 END\n"
+  "list": "10 IF A=0 THEN 40\n20 PRINT \"NO\"\n30 END\n40 PRINT \"YES\"\n50 END\n",
+  "run": "YES\n"
  },
  {
   "name": "int_division",
@@ -133,5 +135,95 @@
   "name": "enc_label",
   "source": "10 GOSUB *SUB.1\n20 END\n30 *SUB.1: RETURN",
   "list": "10 GOSUB *SUB.1\n20 END\n30 *SUB.1: RETURN\n"
+ },
+ {
+  "name": "goto_forward",
+  "source": "10 GOTO 40\n20 PRINT \"NO\"\n30 END\n40 PRINT \"YES\"\n50 END",
+  "run": "YES\n"
+ },
+ {
+  "name": "goto_backward_if",
+  "source": "10 A=0\n20 A=A+1\n30 PRINT A\n40 IF A<3 THEN 20\n50 END",
+  "run": "1\n2\n3\n"
+ },
+ {
+  "name": "for_step",
+  "source": "10 FOR I=0 TO 10 STEP 3\n20 PRINT I\n30 NEXT I\n40 END",
+  "run": "0\n3\n6\n9\n"
+ },
+ {
+  "name": "for_negative_step",
+  "source": "10 FOR I=5 TO 1 STEP -2\n20 PRINT I\n30 NEXT I\n40 END",
+  "run": "5\n3\n1\n"
+ },
+ {
+  "name": "for_nested",
+  "source": "10 FOR I=1 TO 2\n20 FOR J=1 TO 3\n30 PRINT I*10+J\n40 NEXT J\n50 NEXT I\n60 END",
+  "run": "11\n12\n13\n21\n22\n23\n"
+ },
+ {
+  "name": "next_no_name",
+  "source": "10 FOR I=1 TO 3\n20 PRINT I\n30 NEXT\n40 END",
+  "run": "1\n2\n3\n"
+ },
+ {
+  "name": "for_step0_breakout",
+  "source": "10 FOR I=1 TO 100 STEP 0\n20 PRINT I\n30 I=I+1\n40 IF I>3 THEN 60\n50 NEXT I\n60 PRINT \"DONE\"\n70 END",
+  "run": "1\n2\n3\nDONE\n"
+ },
+ {
+  "name": "if_then_stmt_true",
+  "source": "10 A=5\n20 IF A=5 THEN B=1\n30 PRINT B\n40 END",
+  "run": "1\n"
+ },
+ {
+  "name": "if_then_stmt_false",
+  "source": "10 A=4\n20 IF A=5 THEN B=1\n30 PRINT B\n40 END",
+  "run": "0\n"
+ },
+ {
+  "name": "if_then_stmts_colon",
+  "source": "10 A=5\n20 IF A=5 THEN PRINT \"FIVE\": B=1\n30 PRINT B\n40 END",
+  "run": "FIVE\n1\n"
+ },
+ {
+  "name": "if_false_then_line",
+  "source": "10 A=1\n20 IF A=0 THEN 50\n30 PRINT \"NO\"\n40 END\n50 PRINT \"YES\"\n60 END",
+  "run": "NO\n"
+ },
+ {
+  "name": "if_comparisons",
+  "source": "10 A=3\n20 IF A>=3 THEN PRINT \"GE\"\n30 IF A<=2 THEN PRINT \"LE\"\n40 IF A<>3 THEN PRINT \"NE\"\n50 IF A>2 THEN PRINT \"GT\"\n60 END",
+  "run": "GE\nGT\n"
+ },
+ {
+  "name": "goto_undefined",
+  "source": "10 GOTO 99\n20 END",
+  "run": "?UL\n"
+ },
+ {
+  "name": "next_without_for",
+  "source": "10 NEXT I\n20 END",
+  "run": "?NF\n"
+ },
+ {
+  "name": "next_wrong_name",
+  "source": "10 FOR I=1 TO 3\n20 NEXT J\n30 END",
+  "run": "?NF\n"
+ },
+ {
+  "name": "mult_table",
+  "source": "10 FOR I=1 TO 3\n20 FOR J=1 TO 3\n30 PRINT I*J;\n40 NEXT J\n50 PRINT\n60 NEXT I\n70 END",
+  "run": "123\n246\n369\n"
+ },
+ {
+  "name": "fizzbuzz_lite",
+  "source": "10 FOR I=1 TO 5\n20 IF I=3 THEN PRINT \"FIZZ\": GOTO 50\n30 IF I=5 THEN PRINT \"BUZZ\": GOTO 50\n40 PRINT I\n50 NEXT I\n60 END",
+  "run": "1\n2\nFIZZ\n4\nBUZZ\n"
+ },
+ {
+  "name": "for_final_value",
+  "source": "10 FOR I=1 TO 3\n20 NEXT I\n30 PRINT I\n40 END",
+  "run": "4\n"
  }
 ]

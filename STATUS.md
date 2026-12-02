@@ -1,9 +1,11 @@
-# Status — Phase 2 milestone: boot from ROM, LIST + PRINT work
+# Status — boot from ROM; PRINT/LIST plus GOTO/FOR/IF control flow
 
 Verified on VM1 (2026-12-02).  The demo flow runs end to end on the
 qemu-pc98 fork: FD boot → IPL far-jumps to E800:0002 → the BIOS
 trampoline pages this bank in → cold start → **LIST** shows the
 resident program → **RUN** prints `HELLO, WORLD` on the text screen.
+The control-flow milestone (GOTO / FOR / NEXT / IF) is implemented
+on top of that; see the dedicated section below.
 
 ## What works
 
@@ -18,8 +20,9 @@ resident program → **RUN** prints `HELLO, WORLD` on the text screen.
 - Interpreter core (C, `src/core.c`): PRINT (string literals,
   integer expressions with + - * / and parentheses, variables,
   `;` and `,` zone-14 separators), LET / bare assignment, END,
-  REM, `:` multi-statement lines.  LIST (`core_list`) detokenizes
-  the resident program through the same output path.
+  REM, `:` multi-statement lines, and the control-flow statements
+  GOTO / FOR / NEXT / IF / THEN (next section).  LIST (`core_list`)
+  detokenizes the resident program through the same output path.
   Anything else prints `?SN` and halts — honest scope, no hangs.
 - Cold start (assembly, `src/entry.S`): segment-0 `[0500]` flag,
   DS=SS=ES=0060, SP=F000, IVT[1Eh]=E800:000A, work-area zeroing,
@@ -28,16 +31,20 @@ resident program → **RUN** prints `HELLO, WORLD` on the text screen.
 - Harness (spec layer 0): `make test`
   - Unicorn 16-bit, stubbed MDL output capture, data-driven cases
     (`tests/cases.json`) authored as BASIC text and tokenized by
-    `tools/tokenize.py`.  **35/35 checks pass in well under a
+    `tools/tokenize.py`.  **55/55 checks pass in well under a
     second.**  `--break LABEL` stops at a symbol and dumps
     registers (tools/harness.py).  `--list-image FILE` lists an
     existing tokenized image (used for specimen verification).
 - QEMU integration (spec layer 2): `./tools/qemu_check.sh`
   - Installs `basic.bin` as `pc98basic.bin` in a scratch ROM dir,
-    builds a synthetic D88 test FD whose IPL embeds the tokenized
-    hello program, boots headless (QMP), and checks the text
-    screen.  **PASS**: screen shows the LIST output lines and
-    `HELLO, WORLD`.
+    builds synthetic D88 test FDs whose IPL embeds a tokenized
+    program, boots headless (QMP), and checks the text screen.
+    **PASS** for both boots: the hello program (LIST output lines
+    and `HELLO, WORLD`) and a control-flow program (FOR loop
+    printing `LOOP1..3`, a GOTO skipping a PRINT, then `DONE`;
+    whole-line matching keeps the LIST text from false-matching).
+    `tools/mkfd.py` takes the program source from `MKFD_SRC` when
+    set, defaulting to the hello program.
 
 ## Encoding layer — genuine token format (2026-12-02)
 
@@ -87,7 +94,9 @@ outside it and read back as zeros.
 
 ## Size accounting (32 KiB bank)
 
-- Whole image: **5,013 bytes** of code+data (rest is padding).
+- Whole image: **6,434 bytes** of code+data (rest is padding).
+  The control-flow milestone added ~1.4 KiB over the encoding
+  milestone's 5,013.
 - Reverse tables for LIST (`src/kwtab.c`, generated): keyword
   table **765 bytes** (127 main-token entries) plus function
   table **433 bytes** (70 entries), in packed
@@ -95,11 +104,57 @@ outside it and read back as zeros.
   1,223 bytes for 200 entries; this is the price of LIST, as
   anticipated in the spec.)
 
+## Control-flow milestone: GOTO / FOR / NEXT / IF (2026-12-02)
+
+Semantics pinned down where the spec left them open:
+
+- GOTO resolves its target by walking the line-link chain from
+  the program start.  An undefined target prints `?UL` and halts
+  (the `?SN` two-letter style, extended).
+- FOR/NEXT: the limit test lives in NEXT, so the body always runs
+  at least once.  STEP defaults to 1; negative STEP works.  STEP 0
+  takes the step >= 0 branch, i.e. the loop repeats until the body
+  itself moves the variable past the limit or control leaves via
+  GOTO/IF — the genuine family's behaviour, pinned by a harness
+  case that breaks out by modifying the loop variable.  Loop
+  state is a fixed stack of 10 frames in the work area; overflow
+  prints `?OM` and halts.  Re-entering FOR for a variable that
+  already has a frame cancels that frame and any nested inside
+  it.  NEXT with a name searches the stack from the top for that
+  variable (popping frames nested inside the match); NEXT without
+  a name uses the top frame; no match prints `?NF` and halts.
+  After a loop finishes, the variable holds the first value past
+  the limit.
+- IF: the condition is `expr [relop expr]` with relops =, <, >,
+  <=, >=, <> (paired operator tokens, either order); a bare
+  expression is true when nonzero.  THEN is followed by a line
+  number (jump) or by statements executed in place; a false
+  condition skips to the end of the line.  Comparisons exist only
+  in IF conditions in this milestone (not in general expressions).
+- ELSE is not executed: an ELSE token reached after a THEN branch
+  skips the rest of the line (correct for the true path), and a
+  false IF skips the whole rest of the line including any ELSE
+  part.  ELSE-branch execution is deferred (spec §9.2-5).
+- Tokenizer fix in passing: line-reference mode after GOTO /
+  THEN / etc. now ends at the next non-number token (a keyword,
+  function, name or operator clears it), so `THEN B=1` tokenizes
+  the 1 as an integer literal instead of a line reference.
+  `ON ... GOTO 100,200` lists are unaffected.
+
+Harness: 20 new checks (the two existing LIST-only FOR/IF cases
+gained RUN expectations, plus 18 new cases: forward/backward
+GOTO, counted / stepped / negative-step / nested FOR, NEXT with
+and without a name, STEP 0 breakout, IF true/false with THEN
+line and THEN statements, all six comparisons, `?UL` / `?NF`
+error cases, a multiplication-table fragment and a FizzBuzz-lite
+combining FOR + IF + GOTO + NEXT).  **55/55.**
+
 ## Deliberate limits of this milestone
 
-- No GOTO / FOR / IF yet (next milestone).  Their tokens already
-  round-trip through the tokenizer and LIST (see the `list_for` /
-  `list_if_goto` harness cases, which are LIST-only).
+- No GOSUB / RETURN yet (next candidates).  Their tokens already
+  round-trip through the tokenizer and LIST.
+- ELSE-branch execution deferred (see above); `NEXT I,J` var
+  lists are not supported (single name or none).
 - Integers only; no floating point.  Numbers print without the
   genuine format's surrounding spaces (documented v1 choice).
 - The INT C6h resident-system protocol (registration tables, the
@@ -113,11 +168,9 @@ outside it and read back as zeros.
 - Floating-point literals are decoded by LIST but not
   evaluated by RUN (the evaluator is integers only).
 
-## Next milestone: GOTO / FOR / IF
+## Next candidates (not started)
 
-Needs, in the core: statement dispatch for GOTO (0xA3) / GOSUB /
-RETURN, FOR (0x9E) / NEXT (0xB7) with a loop stack in the work
-area, IF (0xA8) / THEN (0xD6) with comparison operators in the
-expression evaluator, and line lookup by walking the link chain.
-Test cases are already named in the spec (§6.6); the harness
-fixtures for FOR/IF listings exist and pass as LIST cases.
+GOSUB / RETURN on the same control-flow machinery (a return
+stack alongside the FOR stack), ELSE-branch execution, and
+DATA / READ.  Order and pace are kaz's call; this is a long-term
+project worked in small milestones.

@@ -1,5 +1,6 @@
-/* Minimal N88-BASIC(86) interpreter core -- Phase 2 milestone.
-   Statements: PRINT, LIST (via core_list), LET/assignment, END, REM.
+/* Minimal N88-BASIC(86) interpreter core -- Phase 2 + control flow.
+   Statements: PRINT, LIST (via core_list), LET/assignment, END, REM,
+   GOTO, FOR/NEXT, IF/THEN (comparisons in the condition).
    Expressions: integer + - * / with parentheses, variables.
    Token streams use the genuine encoding layer (spec section 9):
    space runs 01h-08h, TAB 09h, counted names, integer forms
@@ -157,6 +158,189 @@ static const unsigned char __far *prog_base(void) {
     return (const unsigned char __far *)(((unsigned long)g_prog_seg) << 16);
 }
 
+/* ---- control flow: GOTO / FOR / NEXT / IF ----
+   Error markers follow the existing ?SN style: ?UL for a jump to an
+   undefined line, ?NF for NEXT without a matching FOR, ?OM when the
+   fixed FOR stack overflows.  All halt the program. */
+
+static const unsigned char __far *cur_rec;   /* record being executed */
+static const unsigned char __far *jump_rec;  /* transfer target record */
+static unsigned char __far *jump_txt;        /* resume point in jump_rec
+                                                (0 = its body start) */
+static unsigned char __far *pend_txt;        /* consumed by core_run */
+
+/* FOR loop stack: fixed depth, work-area (BSS) resident. */
+#define MAXFOR 10
+static struct {
+    int __far *vp;                    /* loop variable cell */
+    int limit, step;
+    const unsigned char __far *rec;   /* record holding the FOR */
+    unsigned char __far *txt;         /* resume point just after FOR */
+} forstk[MAXFOR];
+static int for_sp;
+
+static const unsigned char __far *find_line(unsigned int no) {
+    const unsigned char __far *p = prog_base();
+    for (;;) {
+        unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+        unsigned int ln = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+        if (link == 0) return 0;
+        if ((link & 0xFF) == 0x1A && ln == 0) return 0;   /* file EOF */
+        if (ln == no) return p;
+        p += link;
+    }
+}
+
+/* line-reference operand (0Eh + u16); returns 1 when present */
+static int read_lineref(unsigned int *out) {
+    skip_ws();
+    if (rd() != 0x0E) return 0;
+    adv();
+    *out = (unsigned int)adv() | ((unsigned int)adv() << 8);
+    return 1;
+}
+
+static int do_goto(unsigned int no) {   /* 0 = transfer set, 1 = halt */
+    const unsigned char __far *r = find_line(no);
+    if (!r) { out_str("?UL\n"); return 1; }
+    jump_rec = r; jump_txt = 0;
+    return 0;
+}
+
+/* IF condition: expr [ relop expr ]; relop tokens are F0 '>', F1 '=',
+   F2 '<', alone or paired in either order (<=, >=, <>).  A bare
+   expression is true when nonzero. */
+static int cond(void) {
+    int l = expr(), r, op = 0;   /* op: 1 =  2 <  3 >  4 <=  5 >=  6 <> */
+    unsigned char c;
+    if (err) return 0;
+    skip_ws();
+    c = rd();
+    if (c != 0xF0 && c != 0xF1 && c != 0xF2) return l != 0;
+    adv();
+    op = (c == 0xF1) ? 1 : (c == 0xF2) ? 2 : 3;
+    skip_ws();
+    c = rd();
+    if (c == 0xF0 || c == 0xF1 || c == 0xF2) {
+        adv();
+        if (op == 2 && c == 0xF1) op = 4;        /* <= */
+        else if (op == 2 && c == 0xF0) op = 6;   /* <> */
+        else if (op == 3 && c == 0xF1) op = 5;   /* >= */
+        else if (op == 1 && c == 0xF2) op = 4;   /* =< */
+        else if (op == 1 && c == 0xF0) op = 5;   /* => */
+        else { err = 1; return 0; }
+    }
+    r = expr();
+    if (err) return 0;
+    switch (op) {
+        case 1: return l == r;
+        case 2: return l < r;
+        case 3: return l > r;
+        case 4: return l <= r;
+        case 5: return l >= r;
+        default: return l != r;
+    }
+}
+
+/* Statement handlers: 0 = next statement, 1 = halt,
+   2 = stop this line (transfer set, or rest of line skipped). */
+
+static int st_goto(void) {              /* GOTO token already consumed */
+    unsigned int no;
+    if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
+    if (do_goto(no)) return 1;
+    return 2;
+}
+
+static int st_for(void) {               /* FOR token already consumed */
+    char a, b;
+    int __far *vp;
+    int init, limit, step = 1, i;
+    skip_ws();
+    read_name(&a, &b);
+    vp = find_var(a, b);
+    if (err) return 1;
+    skip_ws();
+    if (rd() == 0xF1 || rd() == '=') adv();
+    else { out_str("?SN\n"); return 1; }
+    init = expr(); if (err) return 1;
+    skip_ws();
+    if (rd() == 0xDA) adv();            /* TO */
+    else { out_str("?SN\n"); return 1; }
+    limit = expr(); if (err) return 1;
+    skip_ws();
+    if (rd() == 0xD5) { adv(); step = expr(); if (err) return 1; }  /* STEP */
+    *vp = init;
+    /* Re-entering FOR for the same variable cancels its old frame
+       (and any frames nested inside it).  The body always runs at
+       least once: the limit test lives in NEXT, as in the genuine
+       interpreter family. */
+    for (i = 0; i < for_sp; i++)
+        if (forstk[i].vp == vp) { for_sp = i; break; }
+    if (for_sp >= MAXFOR) { out_str("?OM\n"); return 1; }
+    forstk[for_sp].vp = vp;
+    forstk[for_sp].limit = limit;
+    forstk[for_sp].step = step;
+    forstk[for_sp].rec = cur_rec;
+    forstk[for_sp].txt = txt;
+    for_sp++;
+    return 0;
+}
+
+static int st_next(void) {              /* NEXT token already consumed */
+    int idx = -1, i;
+    skip_ws();
+    if (rd() >= 'A' && rd() <= 'Z') {
+        char a, b;
+        int __far *vp;
+        read_name(&a, &b);
+        vp = find_var(a, b);
+        if (err) return 1;
+        for (i = for_sp - 1; i >= 0; i--)
+            if (forstk[i].vp == vp) { idx = i; break; }
+    } else if (for_sp > 0) {
+        idx = for_sp - 1;
+    }
+    if (idx < 0) { out_str("?NF\n"); return 1; }
+    *forstk[idx].vp += forstk[idx].step;
+    /* STEP 0 takes the step >= 0 branch, so the loop repeats until
+       the body itself moves the variable past the limit (or control
+       leaves by GOTO/IF): the genuine family's behaviour. */
+    if ((forstk[idx].step >= 0 && *forstk[idx].vp > forstk[idx].limit) ||
+        (forstk[idx].step < 0 && *forstk[idx].vp < forstk[idx].limit)) {
+        for_sp = idx;                   /* finished: pop this frame and
+                                           any frames nested inside it */
+        return 0;
+    }
+    for_sp = idx + 1;
+    jump_rec = forstk[idx].rec;
+    jump_txt = forstk[idx].txt;
+    return 2;
+}
+
+static int st_if(void) {                /* IF token already consumed */
+    int c = cond();
+    unsigned int no;
+    if (err) return 1;
+    skip_ws();
+    if (rd() == 0xD6) adv();            /* THEN */
+    else { out_str("?SN\n"); return 1; }
+    skip_ws();
+    if (!c) {                           /* false: skip the rest of the
+                                           line; an ELSE part, if any,
+                                           is skipped with it (ELSE
+                                           execution is deferred) */
+        while (rd()) adv();
+        return 2;
+    }
+    if (rd() == 0x0E) {                 /* THEN <line> */
+        if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
+        if (do_goto(no)) return 1;
+        return 2;
+    }
+    return 0;                           /* THEN <statements>: fall in */
+}
+
 /* Execute statements of one line body; returns 0 = next line, 1 = halt. */
 static int exec_line(void) {
     for (;;) {
@@ -175,6 +359,12 @@ static int exec_line(void) {
         if (c == 0xC0) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
         if (c == 0xAF) { adv(); st_let(); if (err) return 1; continue; }    /* LET */
         if (c == 0x9A) { return 1; }                                       /* END */
+        if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
+        if (c == 0x9E) { int r; adv(); r = st_for(); if (r) return 1; continue; }        /* FOR */
+        if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
+        if (c == 0xA8) { int r; adv(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
+        if (c == 0x99) { while (rd()) adv(); return 0; }  /* ELSE reached
+                        after a THEN branch: skip the rest of the line */
         if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
         out_str("?SN\n"); return 1;   /* unsupported statement in v1 */
     }
@@ -182,16 +372,21 @@ static int exec_line(void) {
 
 void core_run(void) {
     const unsigned char __far *p = prog_base();
-    err = 0; col = 0;
+    err = 0; col = 0; for_sp = 0; pend_txt = 0;
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
         unsigned int no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
         if (link == 0) return;
         if ((link & 0xFF) == 0x1A && no == 0) return;  /* file-form EOF */
+        cur_rec = p;
         txt = (unsigned char __far *)(p + 4);
+        if (pend_txt) { txt = pend_txt; pend_txt = 0; }
+        jump_rec = 0; jump_txt = 0;
         if (exec_line()) return;
-        p += link;   /* the link field is the record length: use it,
-                        never scan for 00 (a line-ref high byte is 00) */
+        if (jump_rec) { p = jump_rec; pend_txt = jump_txt; }
+        else p += link;   /* the link field is the record length: use
+                             it, never scan for 00 (a line-ref high
+                             byte is 00) */
     }
 }
 

@@ -105,6 +105,7 @@ def tokenize_line(text):
         if ch in '+-*/^=<>':
             out.append(NAME2TOK[ch])
             i += 1
+            lineref = False
             continue
         if ch == '&' and i + 1 < n and text[i + 1] in 'Hh':
             j = i + 2
@@ -128,8 +129,7 @@ def tokenize_line(text):
                 if tok in (0xFF, 0x91):      # REM / DATA: raw tail
                     out += text[i:].encode('latin-1')
                     return bytes(out)
-                if tok in LINEREF_KW:
-                    lineref = True
+                lineref = tok in LINEREF_KW
                 continue
             fhit = None
             for kw in FKEYS:
@@ -141,11 +141,13 @@ def tokenize_line(text):
                 out.append(0xFF)
                 out.append(0x80 + FUNC2TOK[fhit])
                 i += len(fhit)
+                lineref = False
                 continue
             j = i
             while j < n and (text[j].isalnum() or text[j] == '.'):
                 j += 1
             name = text[i:j].upper()
+            lineref = False
             out.append(ord(name[0]))
             out.append(len(name) - 1)
             out += name[1:].encode()
