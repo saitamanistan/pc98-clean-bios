@@ -29,3 +29,8 @@ Specification phase: the token format, the in-memory program
 layout, and the v1 language subset are being pinned down from
 specimens. No interpreter code yet. This is a long-term,
 step-by-step project.
+
+## Build and test
+
+See STATUS.md for the toolchain setup, the exact build/test
+commands, and the current milestone state.

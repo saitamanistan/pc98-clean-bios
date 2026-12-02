@@ -1,0 +1,22 @@
+[
+ {"name":"hello", "source":"10 PRINT \"HELLO, WORLD\"\n20 END",
+  "run":"HELLO, WORLD\n",
+  "list":"10 PRINT \"HELLO, WORLD\"\n20 END\n"},
+ {"name":"arith_precedence", "source":"10 PRINT 2+3*4\n20 PRINT (2+3)*4\n30 END",
+  "run":"14\n20\n"},
+ {"name":"var_assign", "source":"10 A=5\n20 B=A+2\n30 PRINT B\n40 END",
+  "run":"7\n"},
+ {"name":"print_separators", "source":"10 PRINT \"A\";\"B\"\n20 PRINT \"X\";\n30 PRINT \"Y\"\n40 END",
+  "run":"AB\nXY\n"},
+ {"name":"print_zone", "source":"10 PRINT 1,2\n20 END",
+  "run":"1             2\n"},
+ {"name":"rem_and_colon", "source":"10 REM IGNORE THIS: PRINT \"NO\"\n20 PRINT \"YES\": END",
+  "run":"YES\n",
+  "list":"10 REM IGNORE THIS: PRINT \"NO\"\n20 PRINT \"YES\": END\n"},
+ {"name":"list_for", "source":"10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END",
+  "list":"10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END\n"},
+ {"name":"list_if_goto", "source":"10 IF A=0 THEN 40\n20 PRINT \"NO\"\n30 END\n40 PRINT \"YES\"\n50 END",
+  "list":"10 IF A=0 THEN 40\n20 PRINT \"NO\"\n30 END\n40 PRINT \"YES\"\n50 END\n"},
+ {"name":"int_division", "source":"10 PRINT 7/2\n20 END",
+  "run":"3\n"}
+]
