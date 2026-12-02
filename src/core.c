@@ -172,7 +172,7 @@ static int exec_line(void) {
             while (rd()) adv(); return 0;                       /* REM */
         }
         if (c == 0x91) { while (rd()) adv(); return 0; }        /* DATA: inert */
-        if (c == 0xAD) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
+        if (c == 0xC0) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
         if (c == 0xAF) { adv(); st_let(); if (err) return 1; continue; }    /* LET */
         if (c == 0x9A) { return 1; }                                       /* END */
         if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
