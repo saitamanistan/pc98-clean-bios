@@ -17,6 +17,8 @@ what the minimal BIOS touches:
     43Fh with (v & F0h) == E0h -> bank (v >> 1) & 7).
   - Port stubs: text GDC status read at 60h (FIFO empty;
     the 62h read is FIFO data and returns 00h when empty),
+    graphics GDC status read at A0h (FIFO empty; the A2h
+    read is FIFO data and returns 00h when empty),
     the 8251
     keyboard (a receive queue the case feeds), the 1 MB
     floppy interface as a small command state machine
@@ -37,6 +39,7 @@ Debug: --verbose prints the port-access log of each case.
 """
 import argparse
 import json
+import math
 import os
 import struct
 import subprocess
@@ -186,6 +189,10 @@ class Machine:
             return 0x04  # text GDC status: FIFO empty
         if port == 0x62:
             return 0x00  # text GDC FIFO data: empty
+        if port == 0xA0:
+            return 0x04  # graphics GDC status: FIFO empty
+        if port == 0xA2:
+            return 0x00  # graphics GDC FIFO data: empty
         if port == 0x43:
             val = 0x85   # TXRDY | TXEMPTY | DSR
             if self.kbd_rx:
@@ -621,6 +628,661 @@ def case_ipl_handoff(banks):
     return "pass", "IPL hand-off matches the measured contract: " + desc
 
 
+
+# ---------------------------------------------------------------- graphics
+# INT 18h AH=40h-4Ah (spec/bios/spec-18-40.md .. spec-18-4a.md;
+# contracts settled 2026-12-04).  The UCW sits at DS:BX in caller
+# RAM, the pattern/read buffers in ES; the planes are plain RAM in
+# the 1 MiB map (spec/memory-map.md).
+
+GFX_UCW_SEG = 0x2000
+GFX_UCW_OFF = 0x0100
+GFX_BUF_SEG = 0x3000
+GFX_PLANES = (0xA8000, 0xB0000, 0xB8000)
+_GFX_REGS = [(UC_X86_REG_AX, "AX"), (UC_X86_REG_BX, "BX"),
+             (UC_X86_REG_CX, "CX"), (UC_X86_REG_DX, "DX"),
+             (UC_X86_REG_SI, "SI"), (UC_X86_REG_DI, "DI"),
+             (UC_X86_REG_BP, "BP"), (UC_X86_REG_DS, "DS"),
+             (UC_X86_REG_ES, "ES")]
+
+
+def _gfx_machine(banks):
+    err = need_banks(banks)
+    if err:
+        return None, err
+    m = Machine(banks, media=None)
+    run_post(m)
+    del m.port_log[:]
+    return m, None
+
+
+def _gfx_w8(m, off, val):
+    m.uc.mem_write(GFX_UCW_SEG * 16 + GFX_UCW_OFF + off,
+                   bytes([val & 0xFF]))
+
+
+def _gfx_w16(m, off, val):
+    m.uc.mem_write(GFX_UCW_SEG * 16 + GFX_UCW_OFF + off,
+                   struct.pack("<H", val & 0xFFFF))
+
+
+def _gfx_call(m, ah, ch=None):
+    """Invoke INT 18h AH=ah with DS:BX at the UCW and sentinel
+    values elsewhere; returns the entry register set."""
+    seg, off = ivt(m, 0x18)
+    regs = {UC_X86_REG_AX: (ah << 8) | 0xA5,
+            UC_X86_REG_BX: GFX_UCW_OFF,
+            UC_X86_REG_CX: 0xC3C3,
+            UC_X86_REG_DX: 0xD4D4,
+            UC_X86_REG_SI: 0x5151,
+            UC_X86_REG_DI: 0xD1D1,
+            UC_X86_REG_BP: 0xB9B9,
+            UC_X86_REG_DS: GFX_UCW_SEG,
+            UC_X86_REG_ES: GFX_BUF_SEG}
+    if ch is not None:
+        regs[UC_X86_REG_CX] = (ch << 8) | 0xC3
+    m.invoke(seg, off, regs=regs)
+    return regs
+
+
+def _gfx_preserved(m, before):
+    for reg, name in _GFX_REGS:
+        got = m.uc.reg_read(reg)
+        if got != before[reg]:
+            return "%s = %04x, want preserved %04x" % (name, got,
+                                                       before[reg])
+    return None
+
+
+def _gfx_outs(m, ports):
+    return [(e[1], e[2]) for e in m.port_log
+            if e[0] == "out" and e[1] in ports]
+
+
+def _gfx_fill_planes(m, vals):
+    for phys, val in zip(GFX_PLANES, vals):
+        m.uc.mem_write(phys, bytes([val]) * 0x8000)
+
+
+def _gfx_dot(m, plane, x, y):
+    b = m.byte(GFX_PLANES[plane] + y * 80 + (x >> 3))
+    return (b >> (7 - (x & 7))) & 1
+
+
+def _gfx_count(m, plane, x0, y0, x1, y1):
+    n = 0
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            n += _gfx_dot(m, plane, x, y)
+    return n
+
+
+def case_gfx_start(banks):
+    """AH=40h: START (0Dh) to the graphics GDC command port
+    A2h, PRXCRT [054Ch] bit 7 set, registers preserved
+    (spec-18-40.md)."""
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    before = _gfx_call(m, 0x40)
+    if ("out", 0xA2, 0x0D) not in m.port_log:
+        return "fail", "AH=40h did not issue GDC START (0Dh) to A2h"
+    if not (m.byte(0x054C) & 0x80):
+        return "fail", "PRXCRT bit 7 clear after AH=40h"
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    return "pass", "START issued; PRXCRT bit 7 set; registers preserved"
+
+
+def case_gfx_stop(banks):
+    """AH=41h: STOP (0Ch) to A2h, PRXCRT bit 7 cleared, the
+    other PRXCRT bits untouched (spec-18-41.md)."""
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(0x054C, b"\xff")
+    before = _gfx_call(m, 0x41)
+    if ("out", 0xA2, 0x0C) not in m.port_log:
+        return "fail", "AH=41h did not issue GDC STOP (0Ch) to A2h"
+    if m.byte(0x054C) != 0x7F:
+        return "fail", "PRXCRT = %02x after AH=41h, want 7f" % m.byte(0x054C)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    return "pass", "STOP issued; PRXCRT bit 7 cleared only"
+
+
+def case_gfx_area(banks):
+    """AH=42h: the reference port sequence per area class, the
+    [0597h] bits 1:0 publication and the PRXDUPD ALL-transition
+    rule (spec-18-42.md)."""
+    ports = {0xA4, 0xA2, 0xA0, 0x68, 0x6A}
+    sync400 = [0x02, 0x4E, 0x07, 0x25, 0x87, 0x07, 0x90, 0x65]
+    # (a) ALL, colour, bank 0, with the PRXDUPD toggle armed
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(0x054D, b"\x20")
+    before = _gfx_call(m, 0x42, ch=0xC0)
+    exp = ([(0xA4, 0x00), (0x68, 0x02), (0x6A, 0x04),
+            (0xA2, 0x05), (0xA2, 0x0E)]
+           + [(0xA0, v) for v in sync400]
+           + [(0x6A, 0x83), (0x6A, 0x85), (0xA2, 0x6E), (0xA2, 0x0E)]
+           + [(0xA0, v) for v in sync400]
+           + [(0xA2, 0x47), (0xA0, 0x50), (0xA2, 0x46), (0xA0, 0x00),
+              (0x68, 0x08), (0xA2, 0x4B), (0xA0, 0x00),
+              (0xA2, 0x70), (0xA0, 0x00), (0xA0, 0x00), (0xA0, 0x00),
+              (0xA0, 0x59), (0xA2, 0x20), (0xA2, 0x78), (0xA0, 0x00),
+              (0xA0, 0x00), (0xA2, 0x0D), (0xA2, 0x05), (0xA2, 0x0F),
+              (0xA0, 0x02), (0x6A, 0x01)])
+    got = _gfx_outs(m, ports)
+    if got != exp:
+        return "fail", "AH=42h ALL sequence mismatch: %s" % (got,)
+    if (m.byte(0x0597) & 3) != 2:
+        return "fail", "[0597h] bits 1:0 = %d after ALL, want 2" \
+            % (m.byte(0x0597) & 3)
+    if m.byte(0x054D) != 0x2C:
+        return "fail", "PRXDUPD = %02x after ALL, want 2c (toggle + bit 3)" \
+            % m.byte(0x054D)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    # second ALL call: the toggle condition no longer holds
+    del m.port_log[:]
+    _gfx_call(m, 0x42, ch=0xC0)
+    if m.byte(0x054D) != 0x2C:
+        return "fail", "PRXDUPD = %02x after repeated ALL, want 2c" \
+            % m.byte(0x054D)
+    # (b) UPPER, colour, bank 0
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_call(m, 0x42, ch=0x40)
+    exp = [(0xA4, 0x00), (0x68, 0x02), (0x6A, 0x04),
+           (0xA2, 0x70), (0xA0, 0x40), (0xA0, 0x1F), (0xA0, 0x80),
+           (0xA0, 0x0C), (0xA2, 0x4B), (0xA0, 0x00), (0xA0, 0x00),
+           (0xA0, 0x00)]
+    if _gfx_outs(m, ports) != exp:
+        return "fail", "AH=42h UPPER sequence mismatch: %s" \
+            % (_gfx_outs(m, ports),)
+    if (m.byte(0x0597) & 3) != 1:
+        return "fail", "[0597h] bits 1:0 = %d after UPPER, want 1" \
+            % (m.byte(0x0597) & 3)
+    # (c) LOWER, monochrome, bank 1
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_call(m, 0x42, ch=0xB0)
+    exp = [(0xA4, 0x01), (0x68, 0x03), (0x6A, 0x05),
+           (0xA2, 0x70), (0xA0, 0x00), (0xA0, 0x00), (0xA0, 0x80),
+           (0xA0, 0x0C), (0xA2, 0x4B), (0xA0, 0x00), (0xA0, 0x00),
+           (0xA0, 0x00)]
+    if _gfx_outs(m, ports) != exp:
+        return "fail", "AH=42h LOWER sequence mismatch: %s" \
+            % (_gfx_outs(m, ports),)
+    if (m.byte(0x0597) & 3) != 0:
+        return "fail", "[0597h] bits 1:0 = %d after LOWER, want 0" \
+            % (m.byte(0x0597) & 3)
+    # (d) the reserved 00b encoding takes the LOWER class
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_call(m, 0x42, ch=0x00)
+    exp = [(0xA4, 0x00), (0x68, 0x02), (0x6A, 0x04),
+           (0xA2, 0x70), (0xA0, 0x00), (0xA0, 0x00), (0xA0, 0x80),
+           (0xA0, 0x0C), (0xA2, 0x4B), (0xA0, 0x00), (0xA0, 0x00),
+           (0xA0, 0x00)]
+    if _gfx_outs(m, ports) != exp:
+        return "fail", "AH=42h 00b sequence mismatch: %s" \
+            % (_gfx_outs(m, ports),)
+    return "pass", "ALL/UPPER/LOWER/00b sequences, [0597h] and PRXDUPD rules conform"
+
+
+def case_gfx_palette(banks):
+    """AH=43h: GBCPC {12 34 56 78} repacks to palette port
+    bytes A8=62 AA=84 AC=51 AE=73, in that order
+    (spec-18-43.md)."""
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(GFX_UCW_SEG * 16 + GFX_UCW_OFF + 4,
+                   bytes([0x12, 0x34, 0x56, 0x78]))
+    before = _gfx_call(m, 0x43)
+    exp = [(0xA8, 0x62), (0xAA, 0x84), (0xAC, 0x51), (0xAE, 0x73)]
+    got = _gfx_outs(m, {0xA8, 0xAA, 0xAC, 0xAE})
+    if got != exp:
+        return "fail", "palette writes %s, want %s" % (got, exp)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    return "pass", "palette port bytes and order conform"
+
+
+def case_gfx_border(banks):
+    """AH=44h: the GBBCC byte goes to the border colour port
+    6Ch unchanged (spec-18-44.md)."""
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    for val in (0x70, 0x20):
+        _gfx_w8(m, 1, val)
+        del m.port_log[:]
+        before = _gfx_call(m, 0x44)
+        if ("out", 0x6C, val) not in m.port_log:
+            return "fail", "AH=44h did not write %02x to port 6Ch" % val
+        bad = _gfx_preserved(m, before)
+        if bad:
+            return "fail", bad
+    return "pass", "border colour byte reaches port 6Ch"
+
+
+def _gfx_dotw_setup(m, ch, on_ptn, dotm, x, y, lng, pattern):
+    _gfx_w8(m, 0x00, on_ptn)
+    _gfx_w8(m, 0x02, dotm)
+    _gfx_w16(m, 0x08, x)
+    _gfx_w16(m, 0x0A, y)
+    _gfx_w16(m, 0x0C, lng)
+    _gfx_w16(m, 0x0E, 0x0200)
+    m.uc.mem_write(GFX_BUF_SEG * 16 + 0x0200, bytes(pattern))
+    return _gfx_call(m, 0x45, ch=ch)
+
+
+def case_gfx_dotw(banks):
+    """AH=45h dot write: three-plane GBON_PTN operations, the
+    +200 UPPER Y offset, the four single-plane raster
+    operations, and unaligned runs with a masked tail chunk
+    (spec-18-45.md)."""
+    # (a) three planes: SET / CLEAR / SET from GBON_PTN 0b101
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0xFF, 0x00))
+    before = _gfx_dotw_setup(m, 0xB0, 0x05, 0, 0, 0, 8, [0xFF])
+    for plane, want in ((0, 0xFF), (1, 0x00), (2, 0xFF)):
+        got = m.byte(GFX_PLANES[plane])
+        if got != want:
+            return "fail", "three-plane: plane %d byte = %02x, want %02x" \
+                % (plane + 1, got, want)
+    if (m.byte(0x054D) & 3) != 3:
+        return "fail", "PRXDUPD bits 1:0 = %d, want last op 3 (SET)" \
+            % (m.byte(0x054D) & 3)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    # (b) UPPER offset: CH bits 7:6 == 01b moves Y by +200
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_dotw_setup(m, 0x70, 0x07, 0, 0, 0, 8, [0xFF])
+    if m.byte(GFX_PLANES[0] + 200 * 80) != 0xFF:
+        return "fail", "UPPER offset: row 200 not written"
+    if m.byte(GFX_PLANES[0]) != 0x00:
+        return "fail", "UPPER offset: row 0 written"
+    # (c) single-plane raster operations on plane 1
+    for op, want in ((0, 0xF0), (1, 0xCC), (2, 0x0C), (3, 0xFC)):
+        m, err = _gfx_machine(banks)
+        if err:
+            return "fail", err
+        _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+        m.uc.mem_write(GFX_PLANES[0], b"\x3c")
+        _gfx_dotw_setup(m, 0x00, 0, op, 0, 0, 8, [0xF0])
+        got = m.byte(GFX_PLANES[0])
+        if got != want:
+            return "fail", "op %d: byte = %02x, want %02x" % (op, got, want)
+        if (m.byte(0x054D) & 3) != op:
+            return "fail", "op %d: PRXDUPD bits 1:0 = %d" \
+                % (op, m.byte(0x054D) & 3)
+    # (d) unaligned start, masked tail: X=4, 10 dots of 1s
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_dotw_setup(m, 0x00, 0, 0, 4, 0, 10, [0xFF, 0xFF])
+    if m.byte(GFX_PLANES[0]) != 0x0F or m.byte(GFX_PLANES[0] + 1) != 0xFC:
+        return "fail", "unaligned run: bytes %02x %02x, want 0f fc" \
+            % (m.byte(GFX_PLANES[0]), m.byte(GFX_PLANES[0] + 1))
+    return "pass", "plane ops, UPPER offset, raster ops and tail masking conform"
+
+
+def case_gfx_dotr(banks):
+    """AH=46h dot read: the round-trip property - AH=46h
+    inverts AH=45h, three-plane and single-plane
+    (spec-18-46.md)."""
+    # (a) three planes
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_dotw_setup(m, 0xB0, 0x07, 0, 0, 0, 13, [0xAB, 0xC0])
+    for i, off in enumerate((0x0400, 0x0500, 0x0600)):
+        _gfx_w16(m, 0x10 + 2 * i, off)
+        m.uc.mem_write(GFX_BUF_SEG * 16 + off, b"\x00\x00")
+    _gfx_w16(m, 0x08, 0)
+    _gfx_w16(m, 0x0A, 0)
+    _gfx_w16(m, 0x0C, 13)
+    before = _gfx_call(m, 0x46, ch=0xB0)
+    for i, off in enumerate((0x0400, 0x0500, 0x0600)):
+        b0 = m.byte(GFX_BUF_SEG * 16 + off)
+        b1 = m.byte(GFX_BUF_SEG * 16 + off + 1)
+        if b0 != 0xAB or (b1 & 0xF8) != 0xC0:
+            return "fail", "three-plane readback buffer %d: %02x %02x" \
+                % (i + 1, b0, b1)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    # (b) single plane (plane 2): only GBRBUF1 is filled
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_dotw_setup(m, 0x10, 0, 0, 8, 0, 8, [0x3C])
+    _gfx_w16(m, 0x10, 0x0400)
+    _gfx_w16(m, 0x12, 0x0500)
+    _gfx_w16(m, 0x14, 0x0600)
+    for off in (0x0400, 0x0500, 0x0600):
+        m.uc.mem_write(GFX_BUF_SEG * 16 + off, b"\xee")
+    _gfx_w16(m, 0x08, 8)
+    _gfx_w16(m, 0x0A, 0)
+    _gfx_w16(m, 0x0C, 8)
+    _gfx_call(m, 0x46, ch=0x10)
+    if m.byte(GFX_BUF_SEG * 16 + 0x0400) != 0x3C:
+        return "fail", "single-plane readback = %02x, want 3c" \
+            % m.byte(GFX_BUF_SEG * 16 + 0x0400)
+    for off in (0x0500, 0x0600):
+        if m.byte(GFX_BUF_SEG * 16 + off) != 0xEE:
+            return "fail", "single-plane read touched buffer at %04x" % off
+    return "pass", "round trip holds for three-plane and single-plane reads"
+
+
+def _gfx_vect_setup(m, ah, ch, dotm, dsp, typ, x1, y1, x2, y2,
+                    ptn0, ptn1):
+    _gfx_w8(m, 0x00, 0x07)
+    _gfx_w8(m, 0x02, dotm)
+    _gfx_w8(m, 0x03, dsp)
+    _gfx_w16(m, 0x08, x1)
+    _gfx_w16(m, 0x0A, y1)
+    _gfx_w16(m, 0x16, x2)
+    _gfx_w16(m, 0x18, y2)
+    _gfx_w8(m, 0x20, ptn0)
+    _gfx_w8(m, 0x21, ptn1)
+    _gfx_w8(m, 0x28, typ)
+    return _gfx_call(m, ah, ch=ch)
+
+
+def case_gfx_line(banks):
+    """AH=47h line (GBDTYP=01h): the pattern consumption order
+    (GBDOTI[1] first), the slope interpolation, the diagonal
+    and the vertical (spec-18-47.md)."""
+    # (a) horizontal, COMPLEMENT: GBDOTI[1]=00 leaves dots
+    # 0-7, GBDOTI[0]=FF flips dots 8-15
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    before = _gfx_vect_setup(m, 0x47, 0x00, 1, 0, 1, 0, 0, 15, 0,
+                             0xFF, 0x00)
+    if m.byte(GFX_PLANES[0]) != 0x00 or m.byte(GFX_PLANES[0] + 1) != 0xFF:
+        return "fail", "pattern order: bytes %02x %02x, want 00 ff" \
+            % (m.byte(GFX_PLANES[0]), m.byte(GFX_PLANES[0] + 1))
+    if m.word(0x054E) != 0x00FF:
+        return "fail", "PRXGLS = %04x, want 00ff" % m.word(0x054E)
+    if (m.byte(0x054D) & 3) != 1:
+        return "fail", "PRXDUPD bits 1:0 = %d, want 1" % (m.byte(0x054D) & 3)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    # (b) slope (0,0)->(10,5): minor offsets (i+1)>>1
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_vect_setup(m, 0x47, 0x00, 0, 0, 1, 0, 0, 10, 5, 0xFF, 0xFF)
+    want = {(i, (i + 1) >> 1) for i in range(11)}
+    for (x, y) in want:
+        if not _gfx_dot(m, 0, x, y):
+            return "fail", "slope: dot (%d,%d) missing" % (x, y)
+    if _gfx_count(m, 0, 0, 0, 15, 6) != len(want):
+        return "fail", "slope: %d dots set, want %d" \
+            % (_gfx_count(m, 0, 0, 0, 15, 6), len(want))
+    # (c) 45-degree diagonal (0,0)->(5,5)
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_vect_setup(m, 0x47, 0x00, 0, 0, 1, 0, 0, 5, 5, 0xFF, 0xFF)
+    for i in range(6):
+        if not _gfx_dot(m, 0, i, i):
+            return "fail", "diagonal: dot (%d,%d) missing" % (i, i)
+    if _gfx_count(m, 0, 0, 0, 7, 6) != 6:
+        return "fail", "diagonal: stray dots"
+    # (d) vertical (3,2)->(3,7)
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_vect_setup(m, 0x47, 0x00, 0, 0, 1, 3, 2, 3, 7, 0xFF, 0xFF)
+    for y in range(2, 8):
+        if not _gfx_dot(m, 0, 3, y):
+            return "fail", "vertical: dot (3,%d) missing" % y
+    if _gfx_count(m, 0, 0, 0, 7, 9) != 6:
+        return "fail", "vertical: stray dots"
+    return "pass", "pattern order, slope, diagonal and vertical conform"
+
+
+def case_gfx_rect(banks):
+    """AH=47h rectangle (GBDTYP=02h, GBDSP=0): the outline of
+    (10,10)->(30,25), 2*(15+20) dots, interior empty
+    (spec-18-47.md)."""
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    before = _gfx_vect_setup(m, 0x47, 0x00, 0, 0, 2, 10, 10, 30, 25,
+                             0xFF, 0xFF)
+    for (x, y) in ((10, 10), (30, 10), (10, 25), (30, 25),
+                   (20, 10), (20, 25), (10, 17), (30, 17)):
+        if not _gfx_dot(m, 0, x, y):
+            return "fail", "rectangle: edge dot (%d,%d) missing" % (x, y)
+    if _gfx_dot(m, 0, 20, 17):
+        return "fail", "rectangle: interior dot (20,17) set"
+    n = _gfx_count(m, 0, 0, 0, 40, 30)
+    if n != 70:
+        return "fail", "rectangle: %d dots, want 70" % n
+    if m.word(0x054E) != 0xFFFF:
+        return "fail", "PRXGLS = %04x, want ffff" % m.word(0x054E)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    return "pass", "rectangle outline conforms"
+
+
+def _gfx_arc_s(r, i, m_):
+    k = (i << 12) // m_
+    rt = int(32768.0 * (1.0 - math.sqrt(
+        1.0 - (0.70710678118654 * k / 4096.0) ** 2)))
+    return (rt * r + (1 << 14)) >> 15
+
+
+def _gfx_arc_setup(m, typ, mdot, dsp, lng1, cir, x, y):
+    _gfx_w8(m, 0x00, 0x07)
+    _gfx_w8(m, 0x02, 0)
+    _gfx_w8(m, 0x03, dsp)
+    _gfx_w16(m, 0x08, x)
+    _gfx_w16(m, 0x0A, y)
+    _gfx_w16(m, 0x0C, lng1)
+    _gfx_w16(m, 0x1A, mdot)
+    _gfx_w16(m, 0x1C, cir)
+    _gfx_w8(m, 0x20, 0xFF)
+    _gfx_w8(m, 0x21, 0xFF)
+    _gfx_w8(m, 0x28, typ)
+    return _gfx_call(m, 0x48, ch=0x00)
+
+
+def case_gfx_arc(banks):
+    """AH=48h circle/arc: the octant pixel set for r=10, the
+    GBDTYP=04h GBMDOT mask, and GBDTYP=03h ignoring the mask
+    (spec-18-48.md)."""
+    r = 10
+    m_ = (10000 * r + 14141) // 14142
+    pts = {(100 + i, 100 + _gfx_arc_s(r, i, m_)) for i in range(m_ + 1)}
+    # (a) GBDSP=1, GBDTYP=4, no mask
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    before = _gfx_arc_setup(m, 4, 0, 1, 100, r + 1, 100, 100)
+    for (x, y) in pts:
+        if not _gfx_dot(m, 0, x, y):
+            return "fail", "arc: dot (%d,%d) missing" % (x, y)
+    if _gfx_count(m, 0, 90, 90, 120, 110) != len(pts):
+        return "fail", "arc: %d dots, want %d" \
+            % (_gfx_count(m, 0, 90, 90, 120, 110), len(pts))
+    if m.word(0x054E) != 0xFFFF:
+        return "fail", "PRXGLS = %04x, want ffff" % m.word(0x054E)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    # (b) GBDTYP=4 with GBMDOT=3: the first three dots masked
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_arc_setup(m, 4, 3, 1, 100, r + 1, 100, 100)
+    if _gfx_dot(m, 0, 100, 100):
+        return "fail", "arc mask: masked dot (100,100) drawn"
+    if _gfx_count(m, 0, 90, 90, 120, 110) != len(pts) - 3:
+        return "fail", "arc mask: %d dots, want %d" \
+            % (_gfx_count(m, 0, 90, 90, 120, 110), len(pts) - 3)
+    # (c) GBDTYP=3 ignores GBMDOT
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_arc_setup(m, 3, 3, 1, 100, r + 1, 100, 100)
+    if not _gfx_dot(m, 0, 100, 100):
+        return "fail", "arc GBDTYP=3: dot (100,100) missing (mask applied?)"
+    if _gfx_count(m, 0, 90, 90, 120, 110) != len(pts):
+        return "fail", "arc GBDTYP=3: %d dots, want %d" \
+            % (_gfx_count(m, 0, 90, 90, 120, 110), len(pts))
+    # (d) GBDSP=0: (x + s(i), y + i)
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_arc_setup(m, 4, 0, 0, 100, r + 1, 100, 100)
+    for i in range(m_ + 1):
+        if not _gfx_dot(m, 0, 100 + _gfx_arc_s(r, i, m_), 100 + i):
+            return "fail", "arc GBDSP=0: dot %d missing" % i
+    return "pass", "arc pixel set, mask rule and directions conform"
+
+
+def _gfx_text_setup(m, dotm, dsp, lng1, lng2, pattern, x, y):
+    _gfx_w8(m, 0x00, 0x07)
+    _gfx_w8(m, 0x02, dotm)
+    _gfx_w8(m, 0x03, dsp)
+    _gfx_w16(m, 0x08, x)
+    _gfx_w16(m, 0x0A, y)
+    _gfx_w16(m, 0x0C, lng1)
+    _gfx_w16(m, 0x1E, lng2)
+    for i, b in enumerate(pattern):
+        _gfx_w8(m, 0x20 + i, b)
+    return _gfx_call(m, 0x49, ch=0x00)
+
+
+def case_gfx_text(banks):
+    """AH=49h graphic character: pattern bytes consumed
+    GBDOTI[7] first, MSB first, rows stepping in the GBDSP
+    second direction; the plain 8x8 form; the pattern store
+    at [054Eh..0555h] (spec-18-49.md)."""
+    pattern = [0x81, 0x42, 0x24, 0x18, 0xFF, 0x01, 0x80, 0x7E]
+    # (a) GBDSP=2 (dots +x, rows -y), 8x8 from (10,20)
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    before = _gfx_text_setup(m, 0, 2, 8, 8, pattern, 10, 20)
+    for row in range(8):
+        pat = pattern[7 - row]
+        for j in range(8):
+            want = (pat >> (7 - j)) & 1
+            got = _gfx_dot(m, 0, 10 + j, 20 - row)
+            if got != want:
+                return "fail", "text: dot (%d,%d) = %d, want %d" \
+                    % (10 + j, 20 - row, got, want)
+    stored = bytes(m.uc.mem_read(0x054E, 8))
+    if stored != bytes(pattern):
+        return "fail", "pattern store at 054eh = %s" % stored.hex()
+    if (m.byte(0x054D) & 3) != 0:
+        return "fail", "PRXDUPD bits 1:0 = %d, want 0" % (m.byte(0x054D) & 3)
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    # (b) plain form: GBLNG1 = GBLNG2 = 0 gives the same 8x8
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0x00, 0x00, 0x00))
+    _gfx_text_setup(m, 0, 2, 0, 0, pattern, 10, 20)
+    for row in range(8):
+        pat = pattern[7 - row]
+        for j in range(8):
+            want = (pat >> (7 - j)) & 1
+            if _gfx_dot(m, 0, 10 + j, 20 - row) != want:
+                return "fail", "text plain form: dot (%d,%d) wrong" \
+                    % (10 + j, 20 - row)
+    # (c) text REPLACE leaves 0-bits untouched: COMPLEMENT on a
+    # filled plane flips only the 1-bits of one row
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    _gfx_fill_planes(m, (0xFF, 0x00, 0x00))
+    _gfx_text_setup(m, 1, 2, 8, 1,
+                    [0, 0, 0, 0, 0, 0, 0, 0x7E], 10, 20)
+    if m.byte(GFX_PLANES[0] + 20 * 80 + 1) != 0xE0:
+        return "fail", "text op: byte1 = %02x, want e0" \
+            % m.byte(GFX_PLANES[0] + 20 * 80 + 1)
+    if m.byte(GFX_PLANES[0] + 20 * 80 + 2) != 0xBF:
+        return "fail", "text op: byte2 = %02x, want bf" \
+            % m.byte(GFX_PLANES[0] + 20 * 80 + 2)
+    return "pass", "byte order, plain form, pattern store and op semantics conform"
+
+
+def case_gfx_mode(banks):
+    """AH=4Ah drawing mode set: CH bit 4 drives PRXDUPD bit 3,
+    gated on PRXCRT bit 0 (spec-18-4a.md)."""
+    # (a) flash: CH=06h sets bit 3
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    before = _gfx_call(m, 0x4A, ch=0x06)
+    if not (m.byte(0x054D) & 0x08):
+        return "fail", "AH=4Ah CH=06h: PRXDUPD bit 3 clear"
+    bad = _gfx_preserved(m, before)
+    if bad:
+        return "fail", bad
+    # (b) flashless: CH=16h clears bit 3, other bits kept
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(0x054D, b"\xff")
+    _gfx_call(m, 0x4A, ch=0x16)
+    if m.byte(0x054D) != 0xF7:
+        return "fail", "AH=4Ah CH=16h: PRXDUPD = %02x, want f7" \
+            % m.byte(0x054D)
+    # (c) gate: PRXCRT bit 0 set - no change
+    m, err = _gfx_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(0x054C, b"\x01")
+    _gfx_call(m, 0x4A, ch=0x06)
+    if m.byte(0x054D) & 0x08:
+        return "fail", "AH=4Ah acted despite the PRXCRT bit-0 gate"
+    return "pass", "PRXDUPD bit 3 follows CH bit 4; the gate holds"
+
+
+
 CASE_FUNCS = {
     "CORE-SELFTEST": lambda banks: case_selftest(),
     "CORE-POST-WA": case_post_wa,
@@ -632,6 +1294,18 @@ CASE_FUNCS = {
     "CORE-KBD-BLOCK": case_kbd_block,
     "CORE-KBD-DEQUEUE": case_kbd_dequeue,
     "CORE-IPL-HANDOFF": case_ipl_handoff,
+    "CORE-GFX-START": case_gfx_start,
+    "CORE-GFX-STOP": case_gfx_stop,
+    "CORE-GFX-AREA": case_gfx_area,
+    "CORE-GFX-PALETTE": case_gfx_palette,
+    "CORE-GFX-BORDER": case_gfx_border,
+    "CORE-GFX-DOTW": case_gfx_dotw,
+    "CORE-GFX-DOTR": case_gfx_dotr,
+    "CORE-GFX-LINE": case_gfx_line,
+    "CORE-GFX-RECT": case_gfx_rect,
+    "CORE-GFX-ARC": case_gfx_arc,
+    "CORE-GFX-TEXT": case_gfx_text,
+    "CORE-GFX-MODE": case_gfx_mode,
 }
 
 
