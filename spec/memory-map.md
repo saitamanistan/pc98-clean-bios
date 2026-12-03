@@ -58,14 +58,14 @@ naming via the census). A field whose role is given as
 | 0529h | 1 | KB_RETRY | Keyboard retry count (name only). |
 | 052Ah | block | KB_KY_STS | Key-group state table: INT 18h AH = 04h reads the state byte for a group from this table. |
 | 053Ah | 1 | SHIFT_STS | Shift-key state (the source of INT 18h AH = 02h). |
-| 053Bh | 1 | CRT_RASTER | CRT raster count (name only). |
+| 053Bh | 1 | CRT_RASTER | CRT raster count: the cell the text module keeps its lines-per-cell value in, in this implementation (spec/bios/minimal-boot.md section 11). |
 | 053Ch | 1 | CRT_STS_FLAG | CRT_MODE: bit 3 is the KCG access mode, set/cleared by INT 18h AH = 1Bh together with the KCG mode port. |
 | 053Dh | 1 | CRT_CNT | CRT counter (name only). |
 | 0548h | 2 | CRT_W_VRAMADR | CRT work: text VRAM address (name only). |
 | 054Ah | 2 | CRT_W_RASTER | CRT work: raster (name only). |
-| 054Ch | 1 | PRXCRT | CRT extension state (name only). |
-| 054Dh | 1 | PRXDUPD | (Name only.) |
-| 054Eh | 2 | PRXGLS / PRXGCPTN | (Name only.) |
+| 054Ch | 1 | PRXCRT | CRT extension state (NP21W-measured, 2026-12-04): bit 7 = graphics display started (INT 18h AH=40h/41h); bit 6 = 24 kHz CRT timing class; bit 0 gates INT 18h AH=4Ah. |
+| 054Dh | 1 | PRXDUPD | Extension state (NP21W-measured, 2026-12-04): bits 1:0 = the last drawing operation (INT 18h AH=45h-49h); bit 2 = 400-line GDC clock timing, toggled by the AH=42h ALL transition rule; bit 3 = flash drawing mode (AH=4Ah); bit 7 = 256-colour mode engaged (AH=4Dh). |
+| 054Eh | 2 | PRXGLS / PRXGCPTN | Graphics pattern work: INT 18h AH=47h/48h store the 2 pattern bytes here, AH=49h stores its 8 pattern bytes at 054Eh-0555h (NP21W-measured, 2026-12-04). |
 | 0556h | 4 | RS_CH0_OFST / RS_CH0_SEG | RS-232C channel-0 far pointer. Non-null records the open channel and gates INT 19h AH = 02h–06h. |
 | 055Bh | 1 | RS_S_FLAG | RS-232C flag (name only). |
 | 055Ch | 2 | DISK_EQUIP | Disk equipment word (name only). |

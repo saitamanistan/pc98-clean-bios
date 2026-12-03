@@ -5,6 +5,11 @@ phase 3). This function is a PC-9821-generation addition: it
 does not appear in the 1992 TDB's normal-mode function list.
 No test pair yet.
 
+Project status (2026-12-04): NOT implemented in this
+project. AH=4Dh is a PC-9821-generation function and the
+current target is the original model; implementation is
+deferred to the PC-9821 generation delta.
+
 ## Identity
 
 Engages or releases the analogue 256-colour (PEGC

@@ -382,15 +382,19 @@ passed.
 Everything not listed in §§2–6: all other INT vectors'
 services (INT 19h RS-232C, INT 1Ah, INT 1Ch, INT 1Dh,
 INT 1Fh — their genuine provision is recorded in the census
-material, but none is in the minimal set), graphics (GDC
-graphics screen and LIO), kanji, sound beyond the buzzer
-functions already excluded, fixed-disk and option-ROM boot,
-the post-IPL continuation service, memory switches and the
-setup screen, and every later generation's delta. The FD
-boot attempt (§6 items 1–2) is deferred to the FDD
-generation delta, not out of scope permanently. The
-paired test spec (`tests/minimal-boot.md`) states the same
-boundary from the verification side.
+material, but none is in the minimal set), kanji, sound
+beyond the buzzer functions already excluded, fixed-disk
+and option-ROM boot, the post-IPL continuation service,
+memory switches and the setup screen, and every later
+generation's delta. The FD boot attempt (§6 items 1–2) is
+deferred to the FDD generation delta, not out of scope
+permanently. The paired test spec (`tests/minimal-boot.md`)
+states the same boundary from the verification side.
+(Graphics note, 2026-12-04: the LIO set AH=40h–4Ah was
+implemented after M0 as a growth step — see §11 — so
+"graphics" above now refers to the remaining graphics
+surface, including AH=4Dh, which is deferred to the
+PC-9821 generation delta.)
 
 ## 10. UNVERIFIED items (summary)
 
@@ -425,8 +429,25 @@ them. (Added 2026-12-04, with the M0 implementation.)
   M0. Keys with no ASCII mapping (function keys and
   friends) are not queued.
 - Display module state lives in the CRT work block:
-  cursor address [054Ah], cursor-on [054Ch], blink
-  [054Dh], display-on [054Eh], cell lines [054Fh].
+  cursor address [054Ah]; the lines-per-cell value in
+  CRT_RASTER [053Bh]; the cursor-on, blink and display-on
+  flags in the unnamed CRT work cells [053Eh], [053Fh]
+  and [0540h]. (Revised 2026-12-04: the M0 placement used
+  [054Ch]-[054Fh], which are the graphics extension cells
+  PRXCRT / PRXDUPD / PRXGLS with established meanings —
+  see ../memory-map.md — so the module state moved out
+  before the graphics functions landed.)
+- Graphics (LIO AH=40h-4Ah, added 2026-12-04 after M0):
+  the drawing functions compute their pixel sets CPU-side
+  into the plane windows (A8000h/B0000h/B8000h), the same
+  guest-visible model NP21W's HLE handler implements; the
+  genuine handler's GDC command stream (VECTW/VECTE/TEXTE)
+  is not reproduced. AH=4Ah records its state change
+  (PRXDUPD bit 3) and does not re-issue the slave SYNC
+  programming; the genuine port sequence for that update
+  is UNVERIFIED (spec-18-4a.md). AH=4Dh is not
+  implemented: it is a PC-9821-generation function,
+  deferred to that generation's delta (spec-18-4d.md).
 - INT 1Bh: an unregistered class returns with CF set in
   the caller's stacked FLAGS. The far-call path to a
   registered class lands with the first stage that
