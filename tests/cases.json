@@ -355,8 +355,7 @@
    "id": "CORE-CMT-OPEN",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ah cassette group not yet implemented: POST still serves the vector with the IRET stub; the project assignment is recorded in spec-1a-cmt.md and the implementation is the next stage"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-cmt.md (project assignment)",
@@ -366,8 +365,7 @@
    "id": "CORE-CMT-RECV",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ah cassette group not yet implemented: POST still serves the vector with the IRET stub; the project assignment is recorded in spec-1a-cmt.md and the implementation is the next stage"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-cmt.md (project assignment)",
@@ -377,8 +375,7 @@
    "id": "CORE-CMT-XMIT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ah cassette group not yet implemented: POST still serves the vector with the IRET stub; the project assignment is recorded in spec-1a-cmt.md and the implementation is the next stage"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-cmt.md (project assignment)",

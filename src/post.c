@@ -41,7 +41,7 @@ __asm__(
 );
 
 /* A bare IRET, installed for the vectors the minimal set
- * deliberately does not serve (INT 19h/1Ah/1Ch/1Dh/1Fh are
+ * deliberately does not serve (INT 19h/1Ch/1Dh/1Fh are
  * outside the minimal set, spec/bios/minimal-boot.md
  * section 9): a caller meets a defined return, not a wild
  * jump. */
@@ -148,14 +148,17 @@ void post_main(uint16_t seg)
     size_memory();
 
     /* The vectors the minimal set serves.  The unserved
-     * vectors (19h/1Ah/1Ch/1Dh/1Fh, outside the minimal
-     * set) point at the IRET stub: a defined return, not a
-     * wild jump. */
+     * vectors (19h/1Ch/1Dh/1Fh, outside the minimal set)
+     * point at the IRET stub: a defined return, not a
+     * wild jump.  INT 1Ah is served for its cassette group
+     * (spec/bios/spec-1a-cmt.md); the vector's other
+     * families keep the stub's register-preserving return
+     * inside the dispatcher. */
     ivt_set(0x09, 0xE800, (uint16_t)&kbd_isr_entry);
     ivt_set(0x18, 0xE800, (uint16_t)&int18_entry);
     ivt_set(0x1B, 0xE800, (uint16_t)&int1b_entry);
     ivt_set(0x19, 0xE800, (uint16_t)&iret_stub);
-    ivt_set(0x1A, 0xE800, (uint16_t)&iret_stub);
+    ivt_set(0x1A, 0xE800, (uint16_t)&int1a_entry);
     ivt_set(0x1C, 0xE800, (uint16_t)&iret_stub);
     ivt_set(0x1D, 0xE800, (uint16_t)&iret_stub);
     ivt_set(0x1F, 0xE800, (uint16_t)&iret_stub);

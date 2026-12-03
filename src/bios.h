@@ -90,6 +90,7 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 extern void bios_entry(void);    /* E800:0000, the POST entry */
 extern void int18_entry(void);   /* INT 18h */
 extern void int1b_entry(void);   /* INT 1Bh */
+extern void int1a_entry(void);   /* INT 1Ah */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
 extern void iret_stub(void);     /* bare IRET for unserved vectors */
 
@@ -111,6 +112,9 @@ int  graphics_dispatch(struct saved_regs __far *r, uint16_t seg);
 int  kbd_dispatch(struct saved_regs __far *r, uint16_t seg);
 void kbd_init(void);
 void kbd_isr_c(struct saved_regs __far *r, uint16_t seg);
+
+/* ---- INT 1Ah cassette group (int1a.c) ---- */
+void int1a_dispatch(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- INT 1Bh router (int1b.c) ---- */
 void int1b_dispatch(struct saved_regs __far *r, uint16_t seg);
