@@ -64,11 +64,18 @@ build produces one image set under both naming conventions.
 
 ## Working conventions
 
-- Build/test environment: the owner's Linux VM (gcc-ia16 under
-  ~/tools/ia16). Emulator-side verification uses the qemu-pc98
-  fork; BIOS probes and tests run under TCG, not the qtest
-  accelerator (under the virtual clock the BIOS boot's floppy
-  timing waits do not complete).
+- **No environment-specific dependencies.** Nothing in this
+  repository — code, build scripts, specs, or documents — may
+  depend on a particular work environment: no absolute paths,
+  hostnames, addresses, or setup quirks of any specific machine.
+  State requirements abstractly (a gcc-ia16 toolchain, the
+  qemu-pc98 fork for verification) so a clean checkout builds
+  and tests anywhere; machine-specific notes live outside the
+  repository.
+- Build/test requirements: a gcc-ia16 toolchain. Emulator-side
+  verification uses the qemu-pc98 fork; BIOS probes and tests
+  run under TCG, not the qtest accelerator (under the virtual
+  clock the BIOS boot's floppy timing waits do not complete).
 - Commits go to `main` with technical messages only, by the
   identity the owner configures. A stage commits when its tests
   are green.
