@@ -35,10 +35,26 @@ generation appended.
 
 - Released October 1982 (announced 13 October). CPU: μPD8086 at
   5 MHz. RAM 128 KB standard, expandable to 640 KB.
-- Display: two μPD7220 GDCs plus a μPD52611 scroll chip; 640×400,
-  digital 8 colours; graphics VRAM 96 KB (3 planes), one graphics
-  screen; text VRAM 8 KB at A0000h. Kanji: JIS level 1 only via an
-  optional kanji ROM board; level 2 not supported.
+- Display: two μPD7220 GDCs plus a μPD52611 scroll chip; digital
+  8 colours; text VRAM 8 KB at A0000h. The 96 KB of graphics
+  VRAM (3 planes of 32 KB) is organised in four display modes
+  that trade resolution, colour depth and screen count over the
+  same memory:
+
+  | Mode | Per screen | Screens |
+  |---|---|---|
+  | 640x200, monochrome | 16 KB (1 plane) | 6 |
+  | 640x200, 8 colours | 48 KB (3 planes) | 2 |
+  | 640x400, monochrome | 32 KB (1 plane) | 3 |
+  | 640x400, 8 colours | 96 KB (3 planes) | 1 |
+
+  The mode set rests on the published model overview (the
+  Wikipedia PC-9801 article line this file already cites). How
+  this generation's firmware selects among the modes, and how
+  the screens are banked, is **UNVERIFIED** — no firmware
+  contract for it is established by the sources used. Kanji:
+  JIS level 1 only via an optional kanji ROM board; level 2
+  not supported.
 - Firmware: N88-BASIC(86) in ROM is the standard software
   environment — with no bootable disk the machine enters ROM BASIC.
   A distinct BIOS ROM unit in the later sense is not established by
@@ -59,25 +75,28 @@ generation appended.
 ## 2. E / F / M generation (1983–1984)
 
 - **PC-9801E** (Nov 1983): μPD8086-2 at 8 MHz. Graphics VRAM
-  doubled, giving two graphics screens. 5-inch 2D FDD interface;
-  no kanji ROM.
+  doubled (192 KB), giving two screens in the 640x400 8-colour
+  mode. 5-inch 2D FDD interface; no kanji ROM.
 - **PC-9801F** (Oct 1983): μPD8086-2 (5/8 MHz selectable). First
   built-in FDD: 5-inch 2DD (640 KB) — the 2DD format starts here.
-  JIS level-1 kanji ROM fitted as standard. Two graphics screens.
+  JIS level-1 kanji ROM fitted as standard. Two graphics
+  screens in the 640x400 8-colour mode.
 - **PC-9801M** (Nov 1984): μPD8086-2 at 8 MHz. Built-in 5-inch
   2HD (1 MB) FDD, which cannot read 2DD media. Mouse interface,
   kanji ROM, RAM 256 KB.
 - Fixed disks arrive as built-in SASI units in this generation:
   F3 (SASI HDD 10 MB, 1984) and M3 (SASI HDD 20 MB, 1985). SASI
   is the fixed-disk interface of the era.
-- BIOS-visible deltas from the original: the second graphics
-  screen (VRAM paging becomes visible to software), the 2DD and
+- BIOS-visible deltas from the original: the second 640x400
+  8-colour graphics screen (VRAM paging becomes visible to
+  software), the 2DD and
   2HD floppy formats, kanji ROM presence standardised (F/M).
 
 ## 3. VM / VF generation (1985–1986) — the architecture settles
 
 - **PC-9801U** (May 1985): first V30 machine (8 MHz), 3.5-inch
-  2DD FDD, graphics VRAM one screen only. Beeper pitch becomes
+  2DD FDD, graphics VRAM one 640x400 8-colour screen only.
+  Beeper pitch becomes
   changeable from this model onward.
 - **PC-9801VF** (Jul 1985): V30 at 8 MHz, 5-inch 2DD FDD,
   RAM 256 KB.

@@ -108,7 +108,12 @@ layout the fork's renderer and project measurements use). The
 E0000h window is shared: it is one planar window in 16-colour
 mode and the packed-pixel (EGC / PEGC) framebuffer window in the
 256-colour modes. PEGC is a PC-9821-generation facility, entered
-through INT 18h AH = 4Dh; it has no I/O ports of its own.
+through INT 18h AH = 4Dh; it has no I/O ports of its own. The
+window layout in this paragraph is the settled (VM-generation
+onward) organisation; the original PC-9801's graphics VRAM is
+96 KB in three planes, organised by display mode (see
+models.md §1), and its CPU-side window layout is not
+established by the sources used here — **UNVERIFIED**.
 
 ## 4. ROM windows and bank layout per generation
 
