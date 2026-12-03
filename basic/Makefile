@@ -1,0 +1,38 @@
+# pc98-basic-rom -- build with gcc-ia16 (see README/STATUS for setup).
+IA16BIN  := $(HOME)/tools/ia16/root/usr/bin
+IA16LIB  := $(HOME)/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
+export LD_LIBRARY_PATH := $(IA16LIB)
+CC       := $(IA16BIN)/ia16-elf-gcc
+OBJCOPY  := $(IA16BIN)/ia16-elf-objcopy
+CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc
+LDFLAGS  := -T bank.ld
+
+OBJS     := src/entry.o src/core.o src/kwtab.o
+
+all: basic.bin basic_harness.bin
+
+src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
+	python3 tools/gen_kwtab.py $@
+
+%.o: %.S
+	$(CC) $(CFLAGS) -c $< -o $@
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+basic.elf: $(OBJS) src/mdl_qemu.o bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(OBJS) src/mdl_qemu.o -lgcc -o $@
+basic_harness.elf: $(OBJS) src/mdl_harness.o bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(OBJS) src/mdl_harness.o -lgcc -o $@
+
+%.bin: %.elf tools/fixbank.py
+	$(OBJCOPY) -O binary $< $@.raw
+	python3 tools/fixbank.py $@.raw $@
+
+PYTHON   ?= $(HOME)/tools/venv-basic/bin/python
+
+test: basic_harness.bin
+	$(PYTHON) tools/harness.py
+
+clean:
+	rm -f src/*.o src/kwtab.c *.elf *.map *.bin *.raw
+.PHONY: all test clean

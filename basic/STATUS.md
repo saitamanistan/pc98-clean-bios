@@ -1,0 +1,364 @@
+# Status — boot from ROM; PRINT/LIST plus GOTO/FOR/IF/GOSUB
+# control flow and an interactive REPL
+
+Verified on VM1 (2026-12-02; REPL 2026-12-03).  The demo flow runs
+end to end on the qemu-pc98 fork: FD boot → IPL far-jumps to
+E800:0002 → the BIOS trampoline pages this bank in → cold start →
+**LIST** shows the resident program → **RUN** prints `HELLO, WORLD`
+on the text screen.  The control-flow milestone (GOTO / FOR / NEXT /
+IF) is implemented on top of that; see the dedicated section below.
+With no resident program, the cold start now lands in an interactive
+Ok prompt (line editor, tokenizer, program storage, direct mode)
+instead of the historical idle halt; see the REPL section below.
+
+## What works
+
+- Build pipeline (single command): `make`
+  - Produces `basic.bin` (QEMU/real MDL) and `basic_harness.bin`
+    (stub MDL), each exactly 32 KiB with byte sum ≡ 0 (mod 256),
+    plus linker maps (`basic.map`, `basic_harness.map`) as the
+    symbol maps for debugging.
+  - Bank head follows the fork's trampoline contract: entries at
+    offsets 0 (boot service) / 3 (disk IPL) / 6 (INT 1Eh, a bare
+    `iret` in this milestone), `PC98BAS1` signature at 0x40.
+- Interpreter core (C, `src/core.c`): PRINT (string literals,
+  integer expressions with + - * / and parentheses, variables,
+  `;` and `,` zone-14 separators), LET / bare assignment, END,
+  REM, `:` multi-statement lines, and the control-flow statements
+  GOTO / FOR / NEXT / IF / THEN (next section) and GOSUB / RETURN
+  (see the GOSUB section below).  LIST (`core_list`)
+  detokenizes the resident program through the same output path.
+  Anything else prints `?SN` and halts — honest scope, no hangs.
+- Cold start (assembly, `src/entry.S`): full parity with the
+  fork stub's measured cold start (see the handover section
+  below): entry-kind-dependent `[0500]` bit 0x40 handling,
+  RAM-copy bootstrap (the image runs from segment 9000h with the
+  BIOS bank paged back in, so BIOS INT 18h stays reachable),
+  segment-0060 work-area publication, the INT C6h resident-system
+  scan and handover, the files-prompt fallback, then LIST + RUN
+  of a resident tokenized program when there is one.
+- Harness (spec layer 0): `make test`
+  - Unicorn 16-bit, stubbed MDL output capture, data-driven cases
+    (`tests/cases.json`) authored as BASIC text and tokenized by
+    `tools/tokenize.py`.  **75/75 checks pass in well under a
+    second** (64 language checks, 4 cold-start cases that run
+    the real bank-head entries, including a synthetic resident
+    system exercising the INT C6h handover, and 7 REPL cases that
+    drive the real cold start with scripted keystrokes).  Cold
+    cases stop as soon as their expected output is complete,
+    since the no-program path now ends in the REPL, not a halt.
+    `--break LABEL`
+    stops at a symbol and dumps registers (tools/harness.py).
+    `--list-image FILE` lists an
+    existing tokenized image (used for specimen verification).
+- QEMU integration (spec layer 2): `./tools/qemu_check.sh`
+  - Installs `basic.bin` as `pc98basic.bin` in a scratch ROM dir,
+    builds synthetic D88 test FDs whose IPL embeds a tokenized
+    program, boots headless (QMP), and checks the text screen.
+    **PASS** for both boots: the hello program (LIST output lines
+    and `HELLO, WORLD`) and a control-flow program (FOR loop
+    printing `LOOP1..3`, a GOTO skipping a PRINT, then `DONE`;
+    whole-line matching keeps the LIST text from false-matching).
+    `tools/mkfd.py` takes the program source from `MKFD_SRC` when
+    set, defaulting to the hello program.
+
+## Encoding layer — genuine token format (2026-12-02)
+
+The tokenizer, LIST and the expression evaluator now use the
+token-stream encodings measured from genuine tokenized specimens
+(spec §9), replacing the Phase 1/2 working model:
+
+- Space runs stored as count bytes 01h–08h; TAB as 09h.
+- Names as first char + count byte + remaining chars [A-Z0-9.]
+  + optional type suffix; labels share the form after `*`.
+- Integers as 10h+v (0–10), 0Fh+byte, 1Ch+u16, 0Ch+u16 (&H);
+  line references as 0Eh+u16 (also inside ON GOTO/GOSUB lists).
+- Functions as FFh + (value+80h); FFh followed by a byte outside
+  80h–CFh is REM with a raw tail.  DATA tails are raw but end
+  where an apostrophe comment (00h + stored `'`) begins.
+- Float literals as 1Dh + MBF single / 1Fh + MBF double; LIST
+  prints them with an integer-only formatter (7/15 significant
+  digits), byte-identical to the reference detokenizer.
+- Strings are raw to the closing quote, except that quote and
+  00h bytes inside an ESC K … ESC H span are graphic content.
+- DISK-BASIC file form: a lone 1Ah byte ends the program
+  (recognised when the would-be line number is 0).
+
+Verification: the reference detokenizer walks a 69-program
+corpus plus two ROM-boot specimens — 12,010 lines with exactly
+one unexplained byte, inside a zero-padded damaged tail line.
+The ROM's LIST agrees with the detokenizer line for line on
+71 of the 72 files (the damaged line is the exception).  The
+harness gained 16 encoding cases (35/35 checks in total).
+Build fix in passing: `bank.ld` now includes `.rodata.*` in
+the copied data region — string literals previously landed
+outside it and read back as zeros.
+
+## Toolchain (kaz's decision: hybrid, GNU throughout)
+
+- C core: **gcc-ia16** — `ia16-elf-gcc` 6.3.0 from TK Chia's
+  Launchpad PPA (build-ia16) resolute .debs, extracted user-level
+  at `~/tools/ia16/` (no sudo).  Needs
+  `LD_LIBRARY_PATH=~/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib`
+  (the Makefile sets it; `~/tools/ia16/env.sh` for interactive use).
+  Verified first with a freestanding hello-world flat binary at a
+  controlled address (0x7C00) before any project code depended on it.
+- Assembly + linking: GNU as/ld (binutils-ia16-elf 2.39) for the
+  machine layer; linker script `bank.ld`.
+- Harness: Python + Unicorn 2.1.4 in `~/tools/venv-basic`
+  (`uv pip install unicorn`).  `make test` uses that interpreter.
+
+## Size accounting (32 KiB bank)
+
+- Whole image: **10,583 bytes** of code+data (rest is padding).
+  The control-flow milestone added ~1.4 KiB over the encoding
+  milestone's 5,013 (→ 6,434); the REPL milestone added ~3.9 KiB
+  (line editor, in-ROM tokenizer, program storage); the
+  GOSUB/RETURN milestone added 257 bytes (→ 10,583).
+- The REPL growth pushed `.text` past the linker script's fixed
+  `.rodata` VMA of 0x2000 (a DS-space offset that only worked
+  while the code stayed under 8 KiB).  `.rodata` now follows
+  `.text` in the flat image and the cold start / harness
+  trampolines copy it via the `__rodata_vma` symbol.
+- Reverse tables for LIST (`src/kwtab.c`, generated): keyword
+  table **765 bytes** (127 main-token entries) plus function
+  table **433 bytes** (70 entries), in packed
+  `[token][len][name]` form.  (The genuine ROM's own table is
+  1,223 bytes for 200 entries; this is the price of LIST, as
+  anticipated in the spec.)
+
+## Control-flow milestone: GOTO / FOR / NEXT / IF (2026-12-02)
+
+Semantics pinned down where the spec left them open:
+
+- GOTO resolves its target by walking the line-link chain from
+  the program start.  An undefined target prints `?UL` and halts
+  (the `?SN` two-letter style, extended).
+- FOR/NEXT: the limit test lives in NEXT, so the body always runs
+  at least once.  STEP defaults to 1; negative STEP works.  STEP 0
+  takes the step >= 0 branch, i.e. the loop repeats until the body
+  itself moves the variable past the limit or control leaves via
+  GOTO/IF — the genuine family's behaviour, pinned by a harness
+  case that breaks out by modifying the loop variable.  Loop
+  state is a fixed stack of 10 frames in the work area; overflow
+  prints `?OM` and halts.  Re-entering FOR for a variable that
+  already has a frame cancels that frame and any nested inside
+  it.  NEXT with a name searches the stack from the top for that
+  variable (popping frames nested inside the match); NEXT without
+  a name uses the top frame; no match prints `?NF` and halts.
+  After a loop finishes, the variable holds the first value past
+  the limit.
+- IF: the condition is `expr [relop expr]` with relops =, <, >,
+  <=, >=, <> (paired operator tokens, either order); a bare
+  expression is true when nonzero.  THEN is followed by a line
+  number (jump) or by statements executed in place; a false
+  condition skips to the end of the line.  Comparisons exist only
+  in IF conditions in this milestone (not in general expressions).
+- ELSE is not executed: an ELSE token reached after a THEN branch
+  skips the rest of the line (correct for the true path), and a
+  false IF skips the whole rest of the line including any ELSE
+  part.  ELSE-branch execution is deferred (spec §9.2-5).
+- Tokenizer fix in passing: line-reference mode after GOTO /
+  THEN / etc. now ends at the next non-number token (a keyword,
+  function, name or operator clears it), so `THEN B=1` tokenizes
+  the 1 as an integer literal instead of a line reference.
+  `ON ... GOTO 100,200` lists are unaffected.
+
+Harness: 20 new checks (the two existing LIST-only FOR/IF cases
+gained RUN expectations, plus 18 new cases: forward/backward
+GOTO, counted / stepped / negative-step / nested FOR, NEXT with
+and without a name, STEP 0 breakout, IF true/false with THEN
+line and THEN statements, all six comparisons, `?UL` / `?NF`
+error cases, a multiplication-table fragment and a FizzBuzz-lite
+combining FOR + IF + GOTO + NEXT).  **55/55.**
+
+## Resident-system handover (INT C6h) — ported from the fork stub
+
+The fork's bundled BASIC bank had no interpreter, but its cold
+start implemented the measured boot contract for resident system
+images (DISK-BASIC-style loads).  That machinery is now ported
+into this ROM (the fork stub `roms/pc98bios/basic.S` is kaz's own
+measured implementation and the reference), so the interpreter
+ROM can replace the stub without losing system-image boot:
+
+- **RAM-copy bootstrap.** The head stubs do the entry-kind
+  `[0500]` bit 0x40 operation (boot-service entry clears it,
+  disk-IPL entry sets it), copy the image to RAM segment 9000h,
+  and continue there with the BIOS bank paged back in (port
+  043Dh = 02h).  This is required, not cosmetic: the BIOS INT 18h
+  handler lives inside the F800 window and is unreachable while
+  this bank is paged in, and the stub's keyboard read needs it.
+  Parked vectors and the `[140C]` cell therefore carry segment
+  9000h, exactly as with the stub.
+- **Work-area parity.** DIP-switch cell, `[0451] &= 7Fh`,
+  IVT[1Eh] = E800:000A, both zeroed work areas, program/system
+  area cells `[1400]`/`[1410]` (1000h/1600h by the 0500h bit),
+  the `[1429]` flag derived from the 0500h/0501h switch bits,
+  file-buffer cells `[1402]`/`[1404]`/`[140E]`, the top-of-memory
+  clamp `[06A2]`, `[06AC]`, the front-end block mirrored to
+  `0060:0AB4` (this ROM's own texts), the VRAM probe (`[157E]`),
+  the fixed cells (`[1406]`, `[1408]`, `[15AE]`, `[06A4]`,
+  `[14AC]`, `[1574]`, `[1576]`, `[153A..1540]`), and the stack
+  bookkeeping cells (`[06AA]`/`[06A8]`/`[1582]`/`[1580]`/`[06B2]`)
+  with SP taken from `[06AA]`.
+- **Registration scan.** IVT[C6h] and IVT[B4h] are parked on
+  local defaults (C6h answers AL=FFh, "no system"), SS is
+  recorded at `[05FE]`, and the load images at segments
+  1000h/1200h/1400h are scanned for vector-registration tables,
+  validated the way the stub validates them (count 1..16 with a
+  zero high byte, reserved word zero); registered vectors are
+  installed with the image's segment.
+- **Four-step handover.** "Disk version" is printed, and when a
+  resident INT C6h handler was registered: INT C6h DI=002Dh
+  (start; AL=FFh falls back to the prompt path), the returned
+  file count is stored at `[0504]`, INT B4h runs with BP carried
+  through `[06A4]` (skipped, banner-only, when no B4h was
+  registered), then INT C6h DI=002Eh (load) and DI=0000h
+  (execute).  Register state at each step matches the stub.
+- **No resident system.** The interpreter's own contract is
+  preserved: a resident tokenized program is run (LIST + RUN).
+  The published program area `[1410]` is probed first; the
+  IPL pattern of the earlier milestones leaves the program at
+  segment 1000h under a system-area layout, so segment 1000h is
+  probed as a fallback when the published area is empty.  The
+  published cells stay stub-exact either way.
+- **No program either.** The stub's flow: "How many files
+  (0-15)? " with a blocking key read (echo, values above 15
+  rejected; the count itself is discarded, as the stub discards
+  it), then this ROM's banner ("N-88 BASIC(86) compatible
+  interpreter version 1.0"), "65536 Bytes free", and — since the
+  REPL milestone — the interactive Ok prompt loop instead of
+  the stub's halt (see the REPL section).
+  One deliberate difference from the stub: no INT 18h display
+  initialisation — output is VRAM-direct through the MDL in
+  both builds, as before.
+- **Keyboard via the MDL.** `mdl_getkey()` joins `mdl_putc()`:
+  INT 18h AH=00h in the QEMU build (safe from the RAM copy),
+  a scripted byte buffer in the harness build.
+
+Harness: 4 new cold-start cases run the real entries end to
+end — `cold_handover` (a synthetic resident system: fake
+registration tables at 1000h/1200h and tiny handlers that log
+the call sequence; asserts the 002Dh → B4h → 002Eh → 0000h
+order, the `[0504]` store, and the published cells),
+`cold_noprogram` (files prompt with a scripted "3"),
+`cold_cells` (the 1429h/buffer/clamp derivation under a
+different switch setting), `cold_fallthrough` (disk-IPL entry
+with a resident tokenized program at 1000h: LIST + RUN still
+run it).  Unicorn does not dispatch real-mode software
+interrupts, so the harness emulates the IVT dispatch in a
+`UC_HOOK_INTR` hook (push FLAGS/CS/IP, jump through the
+vector); the handlers' `iret` runs natively.  **59/59**, and
+the QEMU smoke test still passes both boots.
+
+## Interactive REPL (2026-12-03)
+
+The no-program cold path (files prompt → banner) now enters
+`core_repl` instead of halting; the auto-load paths (resident
+program, INT C6h handover, handover-returns-to-banner) are
+unchanged, and a program that was auto-run still ends in the
+idle halt, as before.
+
+- **Line editor.** Blocking `mdl_getkey` read with echo through
+  `mdl_putc`; Backspace (08h, and 7Fh) erases one character with
+  the BS-space-BS sequence (the QEMU MDL's `mdl_putc` now treats
+  08h as cursor-left so the sequence erases on screen too);
+  Enter (0Dh) submits; other control keys are ignored.  Line
+  buffer 128 chars.
+- **In-ROM tokenizer.** A C mirror of `tools/tokenize.py`'s
+  `tokenize_line`: space runs, counted names with type suffixes,
+  integer literals in all four genuine forms, `&H` literals,
+  line references after GOTO/GOSUB/THEN/ELSE/RESTORE/RUN,
+  string literals copied raw (ESC K…H spans honoured), REM/DATA
+  raw tails, apostrophe comments.  Keyword/function lookup
+  searches the packed LIST tables (`kwtab.c`) in reverse —
+  longest match, reference boundary rule, duplicates resolve to
+  the lowest token except LOAD (0xB1) / SAVE (0xD3), exactly as
+  `tools/tokens.py` resolves them.  `?` is PRINT.
+- **Program storage.** A numbered line is tokenized and inserted
+  or replaced in the program area (`g_prog_seg`, capacity from
+  the cold start's published `[1580]` span cell) in ascending
+  line order; a bare number deletes the line; overflow prints
+  `?OM` and stores nothing.
+- **Direct mode.** LIST and RUN act on the stored program; any
+  other unnumbered line executes through the same record runner
+  as `core_run`, on a scratch record, so variables persist
+  between direct lines and the program, and GOTO can jump from
+  a direct line into the stored program.  Errors return to the
+  prompt: handler-printed `?XX` forms as in program mode, and an
+  err-flag exit (silent expression errors, division by zero)
+  is reported as `?SN`.  The machine never halts from the
+  prompt.
+
+Harness: 7 new cold-path cases (`repl_basic`, `repl_edit`,
+`repl_bs`, `repl_err`, `repl_vars`, `repl_str`, `repl_prog`)
+script the files answer plus typed lines — entry, replacement,
+deletion, LIST, RUN, direct PRINT, backspace editing, lowercase
+keywords, string/REM fidelity, a typed FOR loop, and the error
+paths.  **66/66.**  Also verified on QEMU (QMP-injected
+keystrokes, text-VRAM readout): files prompt → `10 print 7-2` →
+LIST shows `10 PRINT 7-2` → RUN prints `5` → direct
+`print 8/2` prints `4`, returning to Ok after each.
+
+## Deliberate limits of this milestone
+
+- The REPL is reachable only on the no-program cold path.  After
+  an auto-loaded program runs (or a resident system hands back),
+  the machine still halts as before.
+- Typed float literals (a `.` / exponent form, a `#` suffix, or
+  an integer above 32767) are rejected with `?SN` at tokenize
+  time: the reference tokenizer promotes them to MBF floats,
+  which the integer-only evaluator cannot run anyway.  Floats in
+  loaded programs still LIST correctly.
+- No GOSUB / RETURN yet (next candidates).  Their tokens already
+  round-trip through the tokenizer and LIST.
+- ELSE-branch execution deferred (see above); `NEXT I,J` var
+  lists are not supported (single name or none).
+- Integers only; no floating point.  Numbers print without the
+  genuine format's surrounding spaces (documented v1 choice).
+- The INT C6h *boot* protocol is implemented (previous
+  section).  What remains open is the *runtime* side: a resident
+  system that stays in control issues further INT C6h services
+  while it runs, and this interpreter neither issues nor serves
+  those — after the DI=0000h execute step the system's behaviour
+  is its own.  INT 1Eh services are still none (bare `iret`).
+- Floating-point literals are decoded by LIST but not
+  evaluated by RUN (the evaluator is integers only).
+
+## Next candidates (not started)
+
+GOSUB / RETURN on the same control-flow machinery (a return
+stack alongside the FOR stack), ELSE-branch execution, and
+DATA / READ.  Order and pace are kaz's call; this is a long-term
+project worked in small milestones.
+
+## GOSUB / RETURN (2026-12-03)
+
+The next single statement unit after the REPL milestone, in the
+order fixed when the daily pace was set.  Semantics pinned down
+where the spec left them open:
+
+- GOSUB takes a numeric line reference only, resolved exactly
+  like GOTO (an undefined target prints `?UL` and halts).  The
+  label form (`GOSUB *label`) remains LIST-only, as with GOTO:
+  executing one prints `?SN` and halts.
+- The return address is the resume point just after the GOSUB
+  statement — the record plus the token position past its line
+  reference — so RETURN resumes mid-line, at the statement after
+  the next `:` when the call was mid-line.  Return state is a
+  fixed stack of 10 frames in the work area, independent of the
+  FOR stack; overflow prints `?OM` and halts, and a RETURN with
+  an empty stack prints `?RG` and halts (the `?NF` style,
+  extended).  Nesting and recursion work: a subroutine may call
+  itself, bounded by the stack depth.
+- The stack is cleared at every RUN / direct-mode start, like
+  the FOR stack, so a subroutine entered from a direct line
+  behaves the same as one entered from the stored program.
+
+Harness: 8 new cases (9 checks: basic call/return with a LIST
+expectation, mid-line resume after `:`, nested calls, a
+recursive countdown that returns through three frames, a call
+inside a FOR loop, `?UL` for an undefined target, `?RG` for a
+bare RETURN, and `?OM` from an unbounded self-call).
+**75/75.**  The QEMU smoke test still passes both boots.
+Next in the fixed order: ELSE execution.
