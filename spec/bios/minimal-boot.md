@@ -8,13 +8,13 @@ with no bootable disk the machine falls back to the in-tree
 BASIC (`basic/`, complete with its REPL), so M0 boots to a
 usable BASIC.
 
-Target generation: the original PC-9801 (see `models.md` §1).
+Target generation: the original PC-9801 (see `../models.md` §1).
 Later generations are deltas on top of this set, not part of
 it. The full boot order and POST sequence are specified in
 `boot-sequence.md`; this sheet fixes only the minimal subset
 and references that document for everything else. The
-work-area field table is `memory-map.md`'s; the port table is
-`io-map.md`'s; the per-function contracts are the census
+work-area field table is `../memory-map.md`'s; the port table is
+`../io-map.md`'s; the per-function contracts are the census
 material (`bios-call-census-phase3.md` §2.1 in the project
 notes, summarised in `bios-functions.md`) and the existing
 per-function sheets in this directory.
@@ -59,7 +59,7 @@ ordering and the full sequence belong to `boot-sequence.md`):
 | POST step | Why the minimal set needs it |
 |---|---|
 | Reset entry reaches the BIOS with a usable stack and segments | Everything below runs as C (plan §2); the entry itself is inline-asm territory |
-| Conventional-memory sizing, published into the system common area | The BASIC and any IPL size themselves from it. The publishing cell is the one named in the TDB ch. 10 table (see `memory-map.md`); this sheet does not assert its address |
+| Conventional-memory sizing, published into the system common area | The BASIC and any IPL size themselves from it. The publishing cell is the one named in the TDB ch. 10 table (see `../memory-map.md`); this sheet does not assert its address |
 | IVT installation for the vectors the minimal set serves | INT 18h (display+keyboard), INT 1Bh (the class router of §4), the keyboard interrupt handler (§4), and IVT[1Eh] = E800:000A for the BASIC handover |
 | Work-area initialisation of the fields in §3 | The display/keyboard state and the boot flags below |
 | Text display initialisation | The §3 display MUST calls, executed by POST directly: mode set, text VRAM clear, display start, cursor on |
@@ -69,7 +69,7 @@ ordering and the full sequence belong to `boot-sequence.md`):
 Explicitly out of the minimal POST:
 
 - Memory-switch publication and the HELP-key setup branch
-  (9821-generation concerns; `models.md` §5).
+  (9821-generation concerns; `../models.md` §5).
 - Option-ROM scan and the post-IPL continuation service
   (E800:0002 on the later generations) — deferred with
   `boot-sequence.md`; the minimal IPL path does not rely on
@@ -78,17 +78,17 @@ Explicitly out of the minimal POST:
   printer, cassette, calendar/timer services, fixed disks,
   additional floppy units beyond the boot unit.
 - Kanji/KCG setup. On the original generation, level-1 kanji
-  is an optional ROM board (`models.md` §1); the minimal set
+  is an optional ROM board (`../models.md` §1); the minimal set
   is ANK-only.
 - DIP-switch reading beyond what the boot attempt needs.
   The original generation's switch port contract is
-  UNVERIFIED (`models.md` §1); the minimal POST must not
+  UNVERIFIED (`../models.md` §1); the minimal POST must not
   depend on it.
 
 ## 3. Work-area fields the minimal set depends on
 
 Only fields with a cited source are listed; the full table is
-`memory-map.md`'s.
+`../memory-map.md`'s.
 
 | Cell | Role in the minimal set | Source |
 |---|---|---|
@@ -159,7 +159,7 @@ MUST:
 |---|---|
 | AH=00h keyboard read (wait) | Blocks until a key is available; returns the key code (the BASIC reads AL as the ASCII code). The one call `basic/` makes |
 | AH=03h keyboard initialize | The port sequence that initialises the keyboard controller and clears the buffer head/count cells ([0522h]/[0524h] region). POST executes it; it is also callable |
-| The keyboard interrupt handler + key buffer | Keys arriving between POST and any read are buffered FIFO and delivered to AH=00h/AH=05h in order. Buffer cells per §3. The handler's vector number and the controller port sequence are `io-map.md`/`boot-sequence.md` material; this sheet fixes the observable behaviour only |
+| The keyboard interrupt handler + key buffer | Keys arriving between POST and any read are buffered FIFO and delivered to AH=00h/AH=05h in order. Buffer cells per §3. The handler's vector number and the controller port sequence are `../io-map.md`/`boot-sequence.md` material; this sheet fixes the observable behaviour only |
 
 SHOULD:
 
@@ -182,7 +182,7 @@ Reset → minimal POST (§2) → boot attempt → fallback:
 
 1. **FD attempt (the only boot device in the minimal set).**
    On the original generation there is no internal hard-disk
-   interface (`models.md` §1) and hard-disk boot support
+   interface (`../models.md` §1) and hard-disk boot support
    there is UNVERIFIED, so the minimal set attempts the
    floppy only. POST loads the FD's IPL sector through its
    own driver path. The genuine mechanism routes INT 1Bh
@@ -194,15 +194,22 @@ Reset → minimal POST (§2) → boot attempt → fallback:
    requires (command set: census §2.4). **There is no spec
    sheet yet for the FD READ register contract** — that gap
    is M1 work; this sheet fixes the command set and the
-   hand-off state only.
-2. **IPL hand-off.** If the loaded sector is a bootable IPL,
-   control passes to it with the entry state, and [0584h]
-   records the boot device. The measured entry state (later
-   generation, from the project notes' IPL investigation):
-   CS = 1FE0h (FD) with DS = ES = 0000, SP = 00FAh, DX =
-   0672h, AX = 0000, BX = 04E0h, CX = SI = DI = BP = 0000,
-   IF = 1. **For the original generation this entry state is
-   UNVERIFIED** (inherited from `models.md` §1: the
+   hand-off state only. The POST-internal load itself is
+   measured (`boot-sequence.md` I-3): 512 bytes to physical
+   1FE00h from cylinder 0, head 0, sector 1, in whole
+   sectors; a class succeeds iff its sectors read (there
+   is no bootability signature check).
+2. **IPL hand-off.** If the IPL sector(s) read, control
+   passes to the loaded code with the entry state, and
+   [0584h] records the boot device. The measured entry
+   state is medium-class dependent (`boot-sequence.md`
+   I-3 / II-A): the contract shared by the measured FD
+   classes is CS = 1FE0h, DS = 0000, BP = 0000, IF = 1,
+   [0584h] = the class byte (90h for the 2HD class), with
+   512 bytes loaded; ES and the remaining general
+   registers are class-dependent leftovers, not contract.
+   **For the original generation this entry state is
+   UNVERIFIED** (inherited from `../models.md` §1: the
    generation's ROM arrangement itself is UNVERIFIED;
    `boot-sequence.md` owns resolving it). The paired tests
    assert the measured values only in the later-generation
@@ -220,7 +227,7 @@ Reset → minimal POST (§2) → boot attempt → fallback:
 ## 7. Image layout for the minimal set
 
 The container is the fork's banked firmware set
-(pc98bank0–7.bin, loaded with `-L`), per `models.md` §6:
+(pc98bank0–7.bin, loaded with `-L`), per `../models.md` §6:
 
 | Bank | Minimal-set content |
 |---|---|
@@ -232,11 +239,11 @@ Constraints and inherited uncertainty:
 
 - The 96 KiB window is the binding size constraint, and on
   the later generations it is shared with the ITF region
-  (F8000h–FFFFFh, `models.md` §3). How the minimal image
+  (F8000h–FFFFFh, `../models.md` §3). How the minimal image
   splits the window is an implementation decision the size
   spike (§8) informs.
 - **The original generation's own ROM geometry is
-  UNVERIFIED** (`models.md` §1 and §6: "the
+  UNVERIFIED** (`../models.md` §1 and §6: "the
   original-generation firmware is future work"). The
   minimal milestone therefore ships in the fork's banked
   container and targets the original generation's
@@ -374,7 +381,7 @@ boundary from the verification side.
 ## 10. UNVERIFIED items (summary)
 
 - Original-generation IPL entry state and BASIC handover
-  geometry (inherited from `models.md` §1; owned by
+  geometry (inherited from `../models.md` §1; owned by
   `boot-sequence.md`).
 - Original-generation ROM arrangement — the minimal image
   uses the fork's banked container instead (§7).
@@ -383,5 +390,5 @@ boundary from the verification side.
   the genuine ROM does (§3).
 - The FD READ register contract (no sheet yet; M1 work).
 - The original generation's DIP-switch port contract
-  (inherited from `models.md` §1) — the minimal POST is
+  (inherited from `../models.md` §1) — the minimal POST is
   specified to not depend on it.

@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Matrix test runner for pc98-clean-bios (see tests/README.md).
+
+Cases are declared once, as data, in tests/cases.json.  Each case
+names its spec sheet and, per layer, an expectation:
+
+  pass    the case must pass
+  red     the case is expected to fail; the entry carries the
+          reason (the test-first flow: a case stays expected-red
+          until the stage that implements it lands)
+  record  the case only records values (spec: record-only)
+
+Layers:
+
+  basic   the in-tree BASIC harness suite (basic/tools/harness.py,
+          Unicorn CPU core; run through basic/'s own make target)
+  core    the BIOS bare CPU-core harness (tests/harness/,
+          Unicorn Engine, stubbed port I/O)
+  fork-free   the qemu-pc98 fork with its bundled free BIOS (E3)
+  fork-new    the qemu-pc98 fork with this repo's bank set (E4)
+  oracle  reference environments (E1/E2); milestone runs only,
+          never part of the default run (--oracle)
+
+A layer whose environment is missing (no fork binary, no genuine
+ROM set, no Unicorn binding) is SKIPPED, never failed.  A result
+that differs from the declared expectation - an unexpected red,
+or a case declared red that starts passing - fails the run: the
+registry is the record, and it is updated deliberately, in the
+same commit that changes the behaviour.
+
+Exit status is 0 iff every executed case matched its expectation.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+CASES_FILE = os.path.join(ROOT, "tests", "cases.json")
+LAYERS = ["basic", "core", "fork-free", "fork-new", "oracle"]
+
+
+def find_unicorn_python():
+    candidates = []
+    if os.environ.get("MB_PYTHON"):
+        candidates.append(os.environ["MB_PYTHON"])
+    candidates += [sys.executable, "python3"]
+    for cand in candidates:
+        try:
+            out = subprocess.run([cand, "-c", "import unicorn"],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            if out.returncode == 0:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def run_basic_layer():
+    """Return (status, detail): status in pass/fail/skip."""
+    proc = subprocess.run(["make", "-C", os.path.join(ROOT, "basic"),
+                           "test"], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True)
+    tail = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    detail = tail[-1] if tail else "(no output)"
+    if proc.returncode == 0:
+        return "pass", detail
+    if "No such file or directory" in proc.stdout and "python" in proc.stdout:
+        return "skip", "BASIC harness interpreter not installed"
+    return "fail", detail
+
+
+def run_core_layer(case_ids, python):
+    harness = os.path.join(ROOT, "tests", "harness", "bios_harness.py")
+    proc = subprocess.run([python, harness, "--cases", ",".join(case_ids)],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True)
+    results = {}
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            rec = json.loads(line)
+            results[rec["case"]] = (rec["status"], rec["detail"])
+    for cid in case_ids:
+        if cid not in results:
+            results[cid] = ("fail", "harness produced no result "
+                            "(exit %d)" % proc.returncode)
+    return results
+
+
+def run_fork_layer(env, case_ids):
+    script = os.path.join(ROOT, "tests", "mb", "run_mb.py")
+    proc = subprocess.run([sys.executable, script, "--env", env,
+                           "--cases", ",".join(case_ids), "--json"],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True)
+    results = {}
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            rec = json.loads(line)
+            results[rec["case"]] = (rec["status"], rec["detail"])
+    for cid in case_ids:
+        if cid not in results:
+            results[cid] = ("fail", "fork runner produced no result "
+                            "(exit %d)" % proc.returncode)
+    return results
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--oracle", action="store_true",
+                    help="also run the oracle layer (milestone runs)")
+    ap.add_argument("--layers", default=None,
+                    help="comma-separated subset of layers")
+    args = ap.parse_args()
+
+    with open(CASES_FILE) as fh:
+        registry = json.load(fh)
+    cases = registry["cases"]
+
+    active = [l for l in LAYERS if args.layers is None
+              or l in args.layers.split(",")]
+    if not args.oracle and "oracle" in active:
+        active.remove("oracle")
+
+    # ---- environment availability -------------------------------------
+    unicorn_python = find_unicorn_python()
+    fork_ok = bool(os.environ.get("PC98_QEMU"))
+    bundle_ok = bool(os.environ.get("PC98_FORK_BUNDLE"))
+    genuine_ok = bool(os.environ.get("PC98_GENUINE_DIR"))
+    banks_dir = os.path.join(ROOT, "build", "banks")
+    banks_present = all(os.path.exists(os.path.join(
+        banks_dir, "pc98bank%d.bin" % b)) for b in range(8))
+
+    layer_skip = {}
+    if "core" in active and unicorn_python is None:
+        layer_skip["core"] = "no Python with the Unicorn binding found"
+    if "fork-free" in active and not (fork_ok and bundle_ok):
+        layer_skip["fork-free"] = "PC98_QEMU / PC98_FORK_BUNDLE not set"
+    if "fork-new" in active and not fork_ok:
+        layer_skip["fork-new"] = "PC98_QEMU not set"
+    if "oracle" in active and not (fork_ok and genuine_ok):
+        layer_skip["oracle"] = "PC98_QEMU / PC98_GENUINE_DIR not set"
+
+    # ---- execute per layer --------------------------------------------
+    actual = {}  # (case_id, layer) -> (status, detail)
+
+    def wanted(layer):
+        return [c["id"] for c in cases
+                if layer in c.get("layers", {})]
+
+    if "basic" in active:
+        ids = wanted("basic")
+        if ids:
+            status, detail = run_basic_layer()
+            for cid in ids:
+                actual[(cid, "basic")] = (status, detail)
+    if "core" in active and "core" not in layer_skip:
+        ids = wanted("core")
+        if ids:
+            actual.update({(cid, "core"): res for cid, res in
+                           run_core_layer(ids, unicorn_python).items()})
+    if "fork-free" in active and "fork-free" not in layer_skip:
+        ids = wanted("fork-free")
+        if ids:
+            actual.update({(cid, "fork-free"): res for cid, res in
+                           run_fork_layer("e3", ids).items()})
+    if "fork-new" in active and "fork-new" not in layer_skip:
+        ids = wanted("fork-new")
+        if ids:
+            if banks_present:
+                res = run_fork_layer("e4", ids)
+            else:
+                res = {cid: ("fail", "bank image not built "
+                             "(build/banks missing)") for cid in ids}
+            actual.update({(cid, "fork-new"): res[cid] for cid in ids})
+    if "oracle" in active and "oracle" not in layer_skip:
+        ids = wanted("oracle")
+        mb_ids = [cid for cid in ids if cid.startswith("MB-")]
+        if mb_ids:
+            res = run_fork_layer("e2", mb_ids)
+            actual.update({(cid, "oracle"): res[cid] for cid in mb_ids})
+
+    # ---- matrix ---------------------------------------------------------
+    print("case x layer matrix (expectation vs actual)")
+    header = "%-18s" % "case" + "".join("%-12s" % l for l in active)
+    print(header)
+    failures = 0
+    for case in cases:
+        row = "%-18s" % case["id"]
+        for layer in active:
+            exp = case.get("layers", {}).get(layer)
+            if exp is None:
+                row += "%-12s" % "-"
+                continue
+            if layer in layer_skip:
+                row += "%-12s" % "SKIP"
+                continue
+            status, detail = actual.get((case["id"], layer),
+                                        ("fail", "not executed"))
+            want = exp["expect"]
+            if want == "pass":
+                ok = status == "pass"
+            elif want == "red":
+                ok = status == "fail"
+            elif want == "record":
+                ok = status in ("record", "pass")
+            else:
+                ok = False
+            if layer == "basic" and status == "skip":
+                row += "%-12s" % "SKIP"
+                continue
+            if ok:
+                label = {"pass": "pass", "red": "red*", "record": "record"}[want] \
+                    if status != "skip" else "SKIP"
+                if want == "red":
+                    label = "red*"
+                elif want == "record":
+                    label = "record"
+                else:
+                    label = "pass"
+            else:
+                label = "FAIL"
+                failures += 1
+                print("  !! %s on %s: expected %s, got %s - %s"
+                      % (case["id"], layer, want, status, detail))
+            row += "%-12s" % label
+        print(row)
+    print("red* = expected-red (reason in tests/cases.json); "
+          "SKIP = environment not available")
+    if failures:
+        print("RESULT: %d unexpected result(s)" % failures)
+        return 1
+    print("RESULT: all executed cases matched their expectations")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

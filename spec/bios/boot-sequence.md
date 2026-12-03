@@ -102,24 +102,37 @@ is **UNVERIFIED** in detail (no dump).
   is no firmware setup screen and no battery-backed switch
   store in the base model (both are later-generation features,
   II-A/II-B). [family evolution; dump-UNVERIFIED]
-- IPL load: the first sector of the floppy is read. Per
-  NP21W's built-in-BIOS model of the family's FD boot read
-  (`bios1b.c`, the boot read routine), the load address
-  depends on the medium's format class:
-  - default class: load to physical **1FC00h**, up to 1 KiB;
-  - the 128-byte-sector / FM class: load to physical
-    **1FE00h**, 512 bytes.
-  Which class the original's own diskettes take, and whether
-  the original's BIOS applies the same rule, is **UNVERIFIED**
-  (the rule is confirmed for the later generation: a
-  128-byte-sector IPL was measured entering at 1FE0h, II-A).
-- IPL entry state (family contract, measured on the later
-  generation, II-A): **DS = ES = 0000** — work-area reads at
-  DS-relative offsets must hit segment 0 — with the general
-  registers zeroed; the boot-device byte is published at
-  **0000:0584** before the jump. BX/DX may carry BIOS-internal
-  leftovers and are not a contract. The original's entry state
-  beyond the DS = ES = 0000 contract is **UNVERIFIED**.
+- IPL load: the first sector(s) of the floppy are read.
+  Measured on the genuine set in two medium classes — a
+  128-byte-sector class (NP2kai, II-A) and a raw 2HD image
+  in the fork (E2; the fork FDC presents it as N=3,
+  1024-byte sectors; measured 2026-12-03, II-A): the load
+  is **512 bytes to physical 1FE00h** in both classes,
+  read as whole sectors starting at cylinder 0, head 0,
+  sector 1. There is no signature or bootability check on
+  the loaded bytes: a class succeeds iff its sectors read.
+  NP21W's built-in-BIOS model of the family FD boot read
+  (`bios1b.c`, the boot read routine) states a different
+  rule — a default class loading to 1FC00h up to 1 KiB,
+  and the 128-byte-sector / FM class loading to 1FE00h,
+  512 bytes. No genuine FD measurement supports a 1FC00h
+  load; the measured 1FC00h entry is the fixed-disk class
+  (II-A). Per the project's source hierarchy the genuine
+  ROM governs where the two disagree, so the measured
+  rule above is the contract and the model's 1 KiB form
+  is recorded as a model-only discrepancy. Whether the
+  original generation's BIOS applies the same rule is
+  **UNVERIFIED**.
+- IPL entry state: the contract shared by both measured
+  FD classes (II-A) is **DS = 0000** — work-area reads at
+  DS-relative offsets must hit segment 0 — **BP = 0000**,
+  **IF = 1**, and the boot-device byte published at
+  **0000:0584** before the jump. ES and the remaining
+  general registers carry class-dependent BIOS-internal
+  leftovers (the two measured classes differ in ES, SS:SP,
+  AX, BX, CX, DX, SI and DI) and are not a contract. The
+  original's entry state beyond the DS = 0000 contract is
+  **UNVERIFIED**.
 - If the IPL sector cannot be read (no disk, drive not ready,
   read error), the boot falls through to ROM BASIC (I-4).
   There is no retry-forever behaviour and no error halt in
@@ -220,9 +233,22 @@ the VX and 9821 model settings gave identical results.
 | IF | 1 | 1 |
 
 - The FD row is the measured case of a 128-byte-sector IPL,
-  matching the NP21W model rule of I-3 (that class loads at
-  1FE0h). The fixed-disk row differs only in the load
-  segment.
+  loading at 1FE0h. The fixed-disk row differs only in the
+  load segment.
+- A second FD class was measured on 2026-12-03 (E2: the
+  genuine set in the fork; raw 2HD image, presented by the
+  fork FDC as N=3 / 1024-byte sectors; identical across
+  repeated runs): CS:IP = **1FE0:0000**, DS = 0000,
+  **512 bytes loaded** (the sentinel planted at image
+  offset 510 is present at load+1FEh; the one at offset
+  1022 is absent at load+3FEh), [0584] = 90h,
+  [0500] = 03h, IF = 1, BP = 0000. Class leftovers,
+  recorded and not contracted: ES = SI = 1FE0h,
+  SS:SP = 0030:00DE, AX = 0090h, BX = 0200h, CX = 0300h,
+  DX = 0001h, DI = 055Ch. This measurement is what fixes
+  the I-3 FD load rule at 512 bytes / 1FE00h for both
+  measured classes, against the NP21W model's 1FC00h
+  default-class rule.
 - BX/DX are consistent across runs but are BIOS-internal
   leftovers, **not a contract**. SS was DF00 — the genuine
   BIOS's internal stack segment; it is not portable and not

@@ -1,14 +1,14 @@
 # Minimal boot — test specification
 
-The paired test spec for `spec/minimal-boot.md`. This
+The paired test spec for `spec/bios/minimal-boot.md`. This
 document specifies the verification cases for the minimal
 milestone (M0): for each case — setup, stimulus, observable
 assertion, pass criterion. It is a specification of tests,
 not test code; the harness form (probe/qtest style, per
-`tests/README.md` and `spec/INDEX.md`) is chosen when the
+`tests/README.md` and `spec/bios/INDEX.md`) is chosen when the
 cases are implemented.
 
-Conventions, inherited from `spec/INDEX.md`:
+Conventions, inherited from `spec/bios/INDEX.md`:
 
 - Assertions encode the SPEC only. A value the spec marks
   UNVERIFIED is recorded by the test, never asserted.
@@ -48,24 +48,37 @@ configuration it belongs to.
 - Configuration: original-generation behaviour, target E4
   (bank 2 = the in-tree BASIC build). Baseline comparison:
   E3 with bank 2 replaced by the same in-tree BASIC build
-  via the fork's `basic-rom` property — the BASIC build is
-  identical, so the screens must match.
+  (via the fork's `basic-rom` property or the equivalent
+  split-file replacement) — the BASIC build is identical,
+  so the screens must match.
 - Setup: firmware set = the minimal image; no floppy
   inserted; no fixed disk.
-- Stimulus: power-on.
+- Stimulus: power-on; when the files prompt
+  (`How many files(0-15)?`) appears, answer it with Enter.
+  (Revision, 2026-12-03: as first written this case asked
+  for the banner after power-on alone, but the in-tree
+  BASIC's no-program cold path prints the files prompt
+  and blocks on a key read before the banner — measured
+  behaviour of the consumer, `basic/src/entry.S` and its
+  harness cold cases; the genuine resting state is
+  likewise the files prompt, `boot-sequence.md` II-A.
+  The prompt is therefore an asserted intermediate state
+  and the Enter is part of the stimulus.)
 - Assertions: within a bounded time after power-on, text
-  VRAM page 0 contains the BASIC's banner (the
-  "N-88 BASIC(86) compatible" banner the in-tree build
-  prints, per `basic/STATUS.md`) followed by the `Ok`
-  prompt; the machine has taken the BASIC fallback of
-  `spec/minimal-boot.md` §6 (not an IPL path).
+  VRAM page 0 shows the files prompt; after the Enter,
+  the BASIC's banner (the "N-88 BASIC(86) compatible"
+  banner the in-tree build prints, per `basic/STATUS.md`)
+  followed by the `Ok` prompt; the machine has taken the
+  BASIC fallback of `spec/bios/minimal-boot.md` §6 (not an IPL
+  path).
 - Pass: banner and `Ok` present, and the E4 screen matches
   the E3-with-same-BASIC screen cell for cell.
 
 ### MB-2 — Typed input echoes; a one-line program runs
 
 - Configuration: as MB-1, continuing from its end state.
-- Setup: MB-1 completed (BASIC at the `Ok` prompt).
+- Setup: MB-1 completed (BASIC at the `Ok` prompt, i.e.
+  after the files prompt was answered with Enter).
 - Stimulus: inject the keystrokes `print 8/2` + Enter
   through the machine's keyboard path (device-level key
   injection; the mechanism is the harness's choice, the
@@ -87,15 +100,30 @@ configuration it belongs to.
     as oracle): assert the measured entry state.
   - MB-3b (original-generation configuration; E4):
     record-only — the entry state is UNVERIFIED for this
-    generation (`spec/minimal-boot.md` §6).
-- Setup: a bootable floppy whose IPL is a probe in the
-  pair-probe style of `spec/INDEX.md`: it records its
-  entry registers and the boot-device cell [0584h] to a
-  fixed physical address, writes a done magic, and halts.
+    generation (`spec/bios/minimal-boot.md` §6).
+- Setup: a bootable floppy — a raw 2HD image
+  (77 cylinders x 2 heads x 8 sectors x 1024 bytes; the
+  fork FDC presents it as N=3) — whose IPL is a probe in
+  the pair-probe style of `spec/bios/INDEX.md`: it records its
+  entry registers, the boot-device cell [0584h] and two
+  load-size sentinels planted in the image to a fixed
+  physical address, writes a done magic, and halts.
 - Stimulus: power-on with the floppy inserted.
-- Assertions (MB-3a): entry CS = 1FE0h, DS = ES = 0000,
-  SP = 00FAh, DX = 0672h, AX = 0000, BX = 04E0h, CX = SI
-  = DI = BP = 0000, IF = 1; [0584h] names the floppy.
+- Assertions (MB-3a): the measured contract of this
+  medium class (`spec/bios/boot-sequence.md` I-3 / II-A):
+  entry CS = 1FE0h, DS = 0000, BP = 0000, IF = 1;
+  [0584h] = 90h; the load is 512 bytes (the sentinel at
+  image offset 510 is present at load+1FEh, the sentinel
+  at image offset 1022 is absent at load+3FEh). Recorded,
+  never asserted: ES, SS:SP, AX, BX, CX, DX, SI, DI —
+  class-dependent leftovers (the genuine 2HD-class values
+  are recorded in `boot-sequence.md` II-A). (Revision,
+  2026-12-03: the first-written assertion set was the
+  128-byte-sector class measurement from NP2kai, whose
+  leftovers — ES = 0000, SP = 00FAh, BX = 04E0h,
+  DX = 0672h — do not hold for this case's 2HD medium;
+  the two classes share only the asserted core, so the
+  assertions are now stated for this case's class.)
   (MB-3b): the same fields are recorded to the case log
   and compared against nothing.
 - Pass (MB-3a): every asserted field matches. (MB-3b):
@@ -104,14 +132,26 @@ configuration it belongs to.
 
 ### MB-4 — Fallback behaviour
 
-- MB-4a (non-bootable FD): setup as MB-3 but the floppy's
-  first sector is not a bootable IPL. Stimulus: power-on.
+- MB-4a (unreadable FD): setup as MB-3 but the floppy is
+  one from which no IPL sector can be read in any medium
+  class (the harness form: a D88 whose track 0 is
+  unformatted — no readable sector ID at cylinder 0).
+  (Revision, 2026-12-03: as first written this case said
+  "the first sector is not a bootable IPL", implying a
+  readable data disk falls through. The measured boot
+  model has no bootability signature check —
+  `spec/bios/boot-sequence.md` I-3: a class succeeds iff its
+  sectors read, so a readable data-disk sector is
+  entered, not rejected; its own code then reports
+  itself, as real data disks do. The fall-through
+  contract is about read failure.) Stimulus: power-on.
   Assertion: the machine reaches the BASIC banner + `Ok`
-  (as MB-1) within the same bounded time as MB-1 — the
-  IPL attempt must fail through, not hang. The exact
-  genuine-side timeout is UNVERIFIED; the bounded-time
-  assertion is the testable contract. Pass: MB-1's end
-  state reached inside the bound.
+  (as MB-1, through the files prompt) within the same
+  bounded time as MB-1 — the IPL attempt must fail
+  through, not hang. The exact genuine-side timeout is
+  UNVERIFIED; the bounded-time assertion is the testable
+  contract. Pass: MB-1's end state reached inside the
+  bound.
 - MB-4b (bootable FD wins): setup as MB-3a. Assertion:
   the probe's done magic appears and the BASIC banner
   never does — a bootable IPL suppresses the fallback.
@@ -131,9 +171,11 @@ configuration it belongs to.
 - Assertions: the progress marker shows the first AH=00h
   still blocked before the first injection (a read with
   an empty buffer does not return); the first read
-  returns `A`, the second returns `B` — FIFO order
-  through the buffer, including a key that arrives while
-  a read is pending.
+  returns 61h, the second 62h — the unshifted letter
+  keys `a` and `b` return their lowercase ASCII codes
+  (measured on E2, 2026-12-03) — FIFO order through the
+  buffer, including a key that arrives while a read is
+  pending.
 - Pass: block-then-return behaviour and both codes, in
   order.
 
@@ -169,7 +211,7 @@ configuration it belongs to.
 ## 3. Explicitly NOT covered
 
 Everything outside the minimal set of
-`spec/minimal-boot.md` §9, from the verification side:
+`spec/bios/minimal-boot.md` §9, from the verification side:
 
 - DOS boot (any version) and the full INT 1Bh surface —
   only the IPL-load path of MB-3/MB-4 is exercised.
@@ -191,5 +233,5 @@ Everything outside the minimal set of
   MB-4a's bounded-time assertion; performance is not a
   conformance axis for M0.
 - The C size spike: it is a measurement with a recorded
-  result (`spec/minimal-boot.md` §8), not a test case, and
+  result (`spec/bios/minimal-boot.md` §8), not a test case, and
   has no pass/fail in this spec.
