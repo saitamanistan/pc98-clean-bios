@@ -43,7 +43,7 @@ mdl_putc:
 	pop %ax			/* the character */
 	xor %ah, %ah
 	mov %ax, %es:(%si)
-	movb $0x07, %es:0x2000(%bx)
+	movb $0xE1, %es:0x2000(%si)
 	incw 0x1F02
 	cmpw $80, 0x1F02
 	jb .Ldone
