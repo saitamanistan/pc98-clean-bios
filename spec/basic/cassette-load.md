@@ -65,6 +65,32 @@ From the N88-BASIC(86) reference manual:
   error, not a truncation (this project's contract; genuine
   behaviour UNVERIFIED).
 
+### Loader mechanics (this project's contract)
+
+- **Staging.** The received image is staged outside the
+  program area, in the free RAM segment at 4000h (no
+  component of the minimal set uses it; its 64 KiB cover
+  the published span, whose clamp bound is 0E000h bytes).
+  The stored program is replaced, wholesale and in stored
+  record layout, only after the complete image — through
+  its 0000h end link — has been received and measured
+  against the published span. On any failure (end of
+  stream mid-file, receive error, oversize) the stored
+  program is byte-identical to before the load.
+- **Error report.** A failed load prints `?IO` (project
+  choice; the genuine (86) wording is UNVERIFIED, above).
+- **Empty name.** `LOAD "CAS1:"` with no name matches the
+  first file on the stream (project choice; genuine
+  behaviour UNVERIFIED, above).
+- **Variables.** A successful LOAD discards variable
+  values (the manual's rule); `,R` then runs the loaded
+  program.
+- **LOAD?** receives the same way but stages nothing: the
+  incoming image is compared against the stored program
+  byte for byte, length included. A mismatch prints `Bad`
+  (the manual's documented report); a match prints
+  nothing (the match-side output is UNVERIFIED).
+
 ## Consumption and error behaviour
 
 - **Name search.** The loader scans the stream file by file;

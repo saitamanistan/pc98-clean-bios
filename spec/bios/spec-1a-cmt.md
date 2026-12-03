@@ -107,6 +107,68 @@ register detail beyond this is UNVERIFIED.
   work, and the genuine BASIC depends on them.
 - Work-area side effects: none established. UNVERIFIED.
 
+## Project assignment (this project's internal contract)
+
+The genuine record fixes the group's shape (byte-stream
+primitives; status in AH with 00h the no-error value; the
+genuine BASIC calling AH=01h/02h/04h) but leaves the
+per-function assignments and the register map UNVERIFIED
+(consolidated list below). The assignments in this section
+are therefore **this project's own**, chosen so every
+established fact holds — the three called values are working
+members, the return convention is the established one — and
+are not claimed as genuine behaviour. If genuine evidence
+for the original generation appears, this section is revised
+through the gap loop before the code changes.
+
+- **AH=00h — open / prepare.** AL selects the rate,
+  mirroring the device numbering: 01h = CAS1: (1200 bit/s),
+  02h = CAS2: (600 bit/s). Programs the USART (below) and
+  the rate latch. Returns AH=00h.
+- **AH=01h — receive one byte.** Blocks until a byte
+  arrives or an error is seen. Success: AL = the byte,
+  AH=00h. A parity / overrun / framing error — including
+  the bench's end-of-stream presentation, below — returns
+  AH=01h (AL undefined); the error flags are reset before
+  returning.
+- **AH=02h — transmit one byte.** AL = the byte; AH=00h
+  once it has been taken, 01h on an error seen while
+  waiting.
+- **AH=04h — close.** Transmitter and receiver disabled;
+  returns AH=00h.
+- **AH=03h / AH=05h — not provided.** The call returns
+  AH=00h with no action: the only behaviour measured
+  anywhere for these two values is the collapsed set's
+  no-error return. Their original-generation semantics
+  stay UNVERIFIED.
+
+Port map (project assignment, consistent with the published
+decode window 1001 0xx1 and the C/D-select-on-an-address-
+line fact):
+
+- 91h — USART data register.
+- 93h — USART command (write) / status (read).
+- 95h — control latch, low byte; 97h — high byte.
+- Latch bit 4 of the low byte is the clock-divider select:
+  set = 600 bit/s, clear = 1200 bit/s (project assignment;
+  the genuine polarity is UNVERIFIED). Every other latch
+  bit is written 0: no motor control is driven, the motor
+  bit's position being among the UNVERIFIED facts.
+
+USART programming (project choice): asynchronous, baud
+factor x16 (the board clocks are the established x16
+clocks), 8-bit character, no parity, 1 stop bit; the run
+command enables transmit and receive and resets the error
+flags, at open and again after a reported error.
+
+End of stream: real hardware has no end-of-stream signal —
+a receive on a stopped tape waits. The bench presents
+exhaustion of its byte supply as a framing error at the
+status register, which AH=01h reports as AH=01h; that is
+what makes a truncated stream a load error on the bench.
+The presentation is a bench model, recorded here so the
+bench and the driver agree; it is not a hardware fact.
+
 ## Tape format — BASIC program files
 
 Established from the surviving specimen (project note
