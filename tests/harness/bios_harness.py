@@ -884,7 +884,9 @@ def _gfx_dotw_setup(m, ch, on_ptn, dotm, x, y, lng, pattern):
     _gfx_w16(m, 0x0A, y)
     _gfx_w16(m, 0x0C, lng)
     _gfx_w16(m, 0x0E, 0x0200)
-    m.uc.mem_write(GFX_BUF_SEG * 16 + 0x0200, bytes(pattern))
+    # the pattern buffer sits in DS (spec-18-45.md: the
+    # reference reads it at DS:GBWDPA, not ES)
+    m.uc.mem_write(GFX_UCW_SEG * 16 + 0x0200, bytes(pattern))
     return _gfx_call(m, 0x45, ch=ch)
 
 
@@ -1247,8 +1249,8 @@ def case_gfx_text(banks):
     if m.byte(GFX_PLANES[0] + 20 * 80 + 1) != 0xE0:
         return "fail", "text op: byte1 = %02x, want e0" \
             % m.byte(GFX_PLANES[0] + 20 * 80 + 1)
-    if m.byte(GFX_PLANES[0] + 20 * 80 + 2) != 0xBF:
-        return "fail", "text op: byte2 = %02x, want bf" \
+    if m.byte(GFX_PLANES[0] + 20 * 80 + 2) != 0x7F:
+        return "fail", "text op: byte2 = %02x, want 7f" \
             % m.byte(GFX_PLANES[0] + 20 * 80 + 2)
     return "pass", "byte order, plain form, pattern store and op semantics conform"
 

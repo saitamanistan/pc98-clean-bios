@@ -448,6 +448,12 @@ them. (Added 2026-12-04, with the M0 implementation.)
   is UNVERIFIED (spec-18-4a.md). AH=4Dh is not
   implemented: it is a PC-9821-generation function,
   deferred to that generation's delta (spec-18-4d.md).
+  Smaller choices inside the settled contracts: a
+  zero-length AH=45h run draws nothing (the reference
+  chunk loop degenerates there); AH=46h stores each read
+  byte fresh rather than OR-ing into the caller's buffer
+  (the TDB leaves the buffer bits outside the run
+  undefined).
 - INT 1Bh: an unregistered class returns with CF set in
   the caller's stacked FLAGS. The far-call path to a
   registered class lands with the first stage that

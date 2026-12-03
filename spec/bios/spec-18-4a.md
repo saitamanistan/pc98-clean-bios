@@ -1,8 +1,8 @@
 # Spec: INT 18h AH=4Ah — LIO graphics function
 
 Census class (a) confirmed defect, phase-3 rank 13 (3 programs,
-3 sites). No test pair yet: the parameter contract is not
-settled enough to assert more than provision (see UNVERIFIED).
+3 sites). Test pair: CORE-GFX-MODE (tests/cases.json, core
+layer), written against the settled state contract.
 
 ## Identity
 

@@ -15,7 +15,7 @@ export LD_LIBRARY_PATH := $(IA16_LIB)
 endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
-OBJS     := post.o int18.o display.o keyboard.o int1b.o
+OBJS     := post.o int18.o display.o keyboard.o int1b.o graphics.o
 
 all: banks
 

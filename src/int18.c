@@ -24,6 +24,8 @@ void int18_dispatch(struct saved_regs __far *r, uint16_t img_seg)
 {
     if (display_dispatch(r, img_seg))
         return;
+    if (graphics_dispatch(r, img_seg))
+        return;
     (void)kbd_dispatch(r, img_seg);
 }
 

@@ -235,8 +235,7 @@
    "id": "CORE-GFX-START",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-40.md",
@@ -246,8 +245,7 @@
    "id": "CORE-GFX-STOP",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-41.md",
@@ -257,8 +255,7 @@
    "id": "CORE-GFX-AREA",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-42.md",
@@ -268,8 +265,7 @@
    "id": "CORE-GFX-PALETTE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-43.md",
@@ -279,8 +275,7 @@
    "id": "CORE-GFX-BORDER",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-44.md",
@@ -290,8 +285,7 @@
    "id": "CORE-GFX-DOTW",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-45.md",
@@ -301,8 +295,7 @@
    "id": "CORE-GFX-DOTR",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-46.md",
@@ -312,8 +305,7 @@
    "id": "CORE-GFX-LINE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-47.md",
@@ -323,8 +315,7 @@
    "id": "CORE-GFX-RECT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-47.md",
@@ -334,8 +325,7 @@
    "id": "CORE-GFX-ARC",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-48.md",
@@ -345,8 +335,7 @@
    "id": "CORE-GFX-TEXT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-49.md",
@@ -356,8 +345,7 @@
    "id": "CORE-GFX-MODE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-4a.md",
