@@ -22,7 +22,8 @@ and the working loop is spec, then tests, then implementation.
 - `itf/` — the ITF. Not yet specified.
 - `option-rom/` — the IDE, SASI, SCSI and PCI option ROMs.
   Not yet specified.
-- `font/` — the character font. Not yet specified.
+- `font/` — the character font: image layout, glyph
+  sources and generation rules (`font/font.md`).
 - `sound-bios/` — the sound-board Sound BIOS. Not yet
   specified.
 - `basic/` — pointer only: the BASIC specification lives
