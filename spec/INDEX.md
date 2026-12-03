@@ -1,0 +1,158 @@
+# BIOS spec/test pairs — index
+
+Hand-off material for the confirmed BIOS defects from the call
+census (phase 3, `../bios-call-census-phase3.md` §5.1/§6).
+Kaz's design (2026-12-03): every defect unit gets a **pair** — a
+specification sheet and a test that encodes the contract — so
+any implementer (human, Codex, another agent) can verify an
+implementation against the spec by running the test. Test-first:
+the tests are written from the spec, never from the current
+implementation's behaviour, and the implementation comes later.
+
+Nothing here is committed anywhere yet; this directory is the
+hand-off copy.
+
+## Pair format
+
+**Unit.** One (INT, AH) value, or a tight group that shares one
+dispatch entry or one mechanism (the INT 19h vector set; the
+buzzer start/stop pair; the INT 1Bh VERIFY flag forms). Units
+are listed below in the phase-3 priority order.
+
+**Spec sheet** — `spec-<int>-<ah>.md` (e.g. `spec-18-1b.md`),
+technical content only:
+
+- Identity: what the function is.
+- Genuine provision — evidence: why the genuine BIOS is known
+  to provide it (census phase-3 classification; register-level
+  facts measured from the genuine handler's observable
+  contract where the pair work needed them).
+- Inputs: the register contract.
+- Outputs / return convention: result registers and CF.
+- Work-area side effects: BIOS work-area cells written.
+- Caller expectations: census frequency and what callers rely
+  on.
+- Free BIOS status at the baseline commit (1ef291a74a).
+- UNVERIFIED: parts of the contract the census could not
+  settle, marked explicitly rather than guessed. A test never
+  asserts an UNVERIFIED fact; probes may record such values
+  for later analysis.
+
+Clean-room rule: spec sheets state spec-level facts only
+(function existence, register in/out contract, return
+conventions, work-area effects). No implementation code is
+transcribed or paraphrased from the genuine ROM or NP21W, in
+either direction.
+
+**Test** — `test-<int>-<ah>.c`, in the fork's qtest style,
+meant to be compiled into `tests/qtest/pc98-machine-test.c`:
+
+- The test boots a raw 2HD floppy image whose first sector is
+  a small hand-assembled probe IPL (assembly source in
+  `probes/probe-*.S`, byte array embedded in the test). The
+  probe sets up its own segments, issues the unit's BIOS
+  calls, stores the observed results at physical 0x70000,
+  writes the done magic 0xD00D there last, and halts.
+- The shared helper `test-probe-common.h` (`pc98_probe_run`)
+  builds the image, boots it, polls for the magic, and hands
+  the result block to the test.
+- Assertions encode the SPEC contract only (return registers,
+  CF, work-area effects, hardware-observable state).
+- Wiring: paste `test-probe-common.h` and the test file into
+  `pc98-machine-test.c` before `main()`, and add the
+  `qtest_add_func()` line given at the end of each test file.
+
+**Red/green convention.** A defect's test is EXPECTED RED on
+the current build (baseline 1ef291a74a): red confirms the pair
+detects the defect. Green on the baseline would mean the pair
+disagrees with the census classification — that is a finding
+to investigate and record here, never a reason to adjust the
+test to match the implementation. After an implementation
+lands, the same test must turn green without modification.
+
+## Unit list (phase-3 priority order)
+
+Status key: spec ✓ = sheet written; test ✓ = test written and
+run against the baseline; result = red (expected) / green.
+
+| # | Unit | Spec | Test | Result vs 1ef291a74a |
+|---|------|------|------|----------------------|
+| 1 | INT 18h AH=18h buzzer stop | spec-18-18.md ✓ | test-18-17-18.c ✓ (pair unit) | **red** (expected) |
+| 2 | INT 18h AH=17h buzzer start | spec-18-17.md ✓ | test-18-17-18.c ✓ (pair unit) | **red** (expected) |
+| 3 | INT 18h AH=0Fh display area multiple | spec-18-0f.md ✓ | test-18-0f.c ✓ | **red** (expected) |
+| 4 | INT 19h AH=00h RS-232C | spec-19-00.md ✓ | test-19-set.c ✓ (vector unit) | **red** (expected) |
+| 5 | INT 19h AH=04h RS-232C receive | spec-19-04.md ✓ | test-19-set.c ✓ | **red** (expected) |
+| 6 | INT 18h AH=1Bh KCG access mode — **first fix candidate** (only boot-window defect) | spec-18-1b.md ✓ | test-18-1b.c ✓ | **red** (expected) |
+| 7 | INT 19h AH=03h RS-232C | spec-19-03.md ✓ | test-19-set.c ✓ | **red** (expected) |
+| 8 | INT 19h AH=02h RS-232C | spec-19-02.md ✓ | test-19-set.c ✓ | **red** (expected) |
+| 9 | INT 19h AH=01h RS-232C | spec-19-01.md ✓ | test-19-set.c ✓ | **red** (expected) |
+| 10 | INT 1Bh AH=01h/21h/31h floppy VERIFY | spec-1b-01.md, spec-1b-21.md, spec-1b-31.md ✓ | test-1b-verify.c ✓ | **red** (expected) |
+| 11 | INT 1Ah AH=19h / AH=1Ah banked device fn | spec-1a-19.md, spec-1a-1a.md ✓ | — (device semantics UNVERIFIED) | — |
+| 12 | INT 19h AH=06h RS-232C | spec-19-06.md ✓ | test-19-set.c ✓ | **red** (expected) |
+| 13 | INT 18h AH=4Ah LIO graphics | spec-18-4a.md ✓ | — (parameter contract UNVERIFIED) | — |
+| 14 | INT 1Ah AH=17h (+97h) banked device fn nibble 7 | spec-1a-17.md, spec-1a-97.md ✓ | — (device semantics UNVERIFIED) | — |
+| 15 | INT 1Ah AH=F0h / AH=F1h bank aliases | spec-1a-f0.md, spec-1a-f1.md ✓ | — | — |
+| 16 | INT 19h AH=05h RS-232C | spec-19-05.md ✓ | test-19-set.c ✓ | **red** (expected) |
+| 17 | INT 1Bh AH=52h diagnostic READ (+02h form) | spec-1b-52.md ✓ | test-1b-verify.c ✓ | **red** (expected) |
+| CF | INT 1Fh AH=CDh CF=0 contract | spec-1f-cd.md ✓ | — | — |
+
+Spec sheets: 23 (22 defects + the CF-contract item; the
+VERIFY flag forms and the 97h alias get their own sheets as
+listed). Test units written in this batch: 5 files covering
+units #1–#10, #12, #16, #17 (the INT 19h set is one file; the
+buzzer pair is one file).
+
+Units without tests yet are blocked on UNVERIFIED contract
+parts, not on effort: their sheets say exactly what must be
+measured on the genuine ROM before assertions can be written.
+
+## Baseline run (2026-12-03)
+
+Baseline: fork commit 1ef291a74a, built in a separate worktree
+on VM1 (`~/spec-wt`, detached at 1ef291a74a; the main tree was
+not modified — its working copy was left exactly as found).
+The five pair tests were pasted into the worktree's
+`tests/qtest/pc98-machine-test.c` per the wiring above and run
+with `QTEST_QEMU_BINARY` pointing at the worktree build.
+
+All five test units are **red, as expected**, and each one
+fails on the exact value the census predicts for the current
+implementation — the probes run to completion and the contract
+assertions are what fail:
+
+- `/i386/pc98/bios/int18-kcg-mode` — after AL=0, CRT_MODE bit 3
+  is still set (0x08): the missing AH=1Bh never cleared it.
+- `/i386/pc98/bios/int18-buzzer` — after AH=17h, system-PPI
+  port C bit 3 is still set: the buzzer gate never opened.
+  (The probe's own forced-state self-check passed, so the PPI
+  port model is not the cause.)
+- `/i386/pc98/bios/int18-display-area-multiple` — work-area
+  cell 0053Eh still holds the probe's sentinel 0x1111: the
+  missing AH=0Fh never published the table pointer.
+- `/i386/pc98/bios/int19-rs232c-set` — AH=07h returns AH=07h
+  (registers unchanged through the bare-IRET vector) instead
+  of the genuine immediate AH=00h.
+- `/i386/pc98/bios/int1b-verify-diagread` — the first VERIFY
+  (AH=01h) returns AH=40h (bad command) with CF=1 instead of
+  AH=00h/CF=0.
+
+No test came out green: no pair disagrees with the census
+classification.
+
+Sanity: with the five new tests and the two known pre-existing
+failures (opna/pcm-fifo-irq, vvfat98/boot-layout) skipped, the
+rest of the suite in the same binary passes 46 ok / 0 not-ok —
+the harness patch regresses nothing.
+
+Harness note for implementers: the probe helper runs the
+guest under TCG, not the qtest accelerator. Under the qtest
+virtual clock the BIOS boot path's real device-timing waits
+(floppy spin-up/seek timeouts) did not complete within 3000
+1 ms clock steps; with TCG the same probes complete in a few
+seconds of wall time. The qtest protocol is used only to read
+guest memory.
+
+The worktree and its build are left in place on VM1
+(`~/spec-wt`, build dir 358 MB) so an implementer can re-run
+the red tests immediately; the probe assembly sources are
+also in `~/specprobes/` there.

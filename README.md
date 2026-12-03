@@ -1,0 +1,49 @@
+# pc98-clean-bios
+
+A clean-room implementation of the PC-98 BIOS, written in C
+(gcc-ia16), with assembly used only as inline asm where the
+hardware ABI fixes the code shape (entry points, bank switching,
+interrupt prologues).
+
+Copyright (C) 2026 Kazuhiko Hotta
+SPDX-License-Identifier: GPL-2.0-or-later
+
+## Principle
+
+The specification sheets and their paired tests are the asset;
+the implementation is a replaceable part whose job is to pass
+the tests. Anyone can verify conformance by running the tests.
+
+Clean-room discipline: reference behaviour (a production BIOS
+and established emulators) is consulted only to establish the
+specification — which functions exist, their register contracts,
+return conventions, and work-area side effects. No reference
+implementation is transcribed or paraphrased into this tree.
+
+## Layout
+
+- `spec/` — specification sheets, one per BIOS function or
+  tight function group, in the priority order of `spec/INDEX.md`.
+  Each sheet states the contract and marks the parts that are
+  not yet verified against reference behaviour.
+- `tests/` — the paired tests. Each test boots a small probe
+  (sources in `tests/probes/`) that issues the function calls
+  and records the results; the assertions encode the spec only.
+- `src/` — the implementation, organised by bank/module.
+- `tools/` — build scripts, image assembly, and the size and
+  checksum gates.
+
+## Output
+
+The build produces a coherent firmware bank set
+(pc98bank0–7.bin) that can be loaded by the qemu-pc98 fork
+with `-L <dir>`, so the BIOS is developed and verified in a
+separate tree from the emulator.
+
+## Status
+
+M0: repository scaffolding. The specification/test pairs for
+the confirmed defect set are imported under `spec/` and
+`tests/`; the remaining coverage (functions already conforming,
+functions the reference does not provide, and the boot
+sequence) is being specified.
