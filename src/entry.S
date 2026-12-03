@@ -26,7 +26,8 @@
      (the interpreter contract of the earlier milestones); with no
      program either it falls back to the historical stub flow:
      the "How many files(0-15)?" prompt with a blocking key read,
-     the banner, "Ok", and an idle halt. */
+     the banner, and the interpreter's interactive Ok prompt loop
+     (core_repl) over an initially empty program area. */
 	.code16
 	.section .text.head, "ax"
 	/* Bank entries per the fork's trampoline contract: the BIOS
@@ -289,9 +290,9 @@ cold:
 	push %cs
 	pop %ds
 	mov $__rodata_lma, %si
-	mov $0x2000, %di
+	mov $__rodata_vma, %di
 	mov $__rodata_end, %cx
-	sub $0x2000, %cx
+	sub $__rodata_vma, %cx
 	rep movsb
 	pop %ds
 	mov $__bss_start, %di
@@ -397,7 +398,10 @@ have_program:
 	jmp mdl_halt
 
 	/* No resident program: the historical stub behaviour -- the
-	   files prompt with a blocking key read, then the banner. */
+	   files prompt with a blocking key read, then the banner,
+	   then the interactive prompt loop over the published
+	   program area (which starts empty by construction: this
+	   path is only reached when no program was found). */
 no_program:
 	mov $0x0060, %ax
 	mov %ax, %ss
@@ -405,7 +409,14 @@ no_program:
 	mov $prompt_text, %si
 	call puts
 	call read_file_count
-	/* fall through to the banner */
+	mov $banner_text, %si
+	call puts
+	mov $bytes_text, %si
+	call puts
+	mov 0x1410, %ax
+	mov %ax, g_prog_seg
+	call core_repl
+	jmp mdl_halt
 
 finish_stub:
 	mov $banner_text, %si

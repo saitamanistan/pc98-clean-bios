@@ -15,7 +15,8 @@ entries from 40010h)."""
 import json, os, re, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tokenize import tokenize
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INTR
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INTR, \
+    UC_HOOK_MEM_WRITE
 from unicorn.x86_const import (UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_SS,
     UC_X86_REG_SP, UC_X86_REG_IP, UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX,
     UC_X86_REG_DX, UC_X86_REG_SI, UC_X86_REG_DI, UC_X86_REG_BP,
@@ -138,6 +139,16 @@ def run_cold(bank, syms, cfg):
         uc.mem_write(0x10000, tokenize(cfg["source"]))
     uc.mem_write(KEY_PTR, struct.pack("<H", 0))
     uc.mem_write(KEY_BUF, cfg.get("keys", "").encode("ascii") + b"\x00")
+    if "out" in cfg:
+        # Stop as soon as the expected output is complete: the
+        # no-program cold path now ends in the interactive REPL,
+        # which never reaches mdl_halt.
+        target = len(cfg["out"].encode("ascii"))
+        def _out_hook(uc, access, address, size, value, _):
+            if value >= target:
+                uc.emu_stop()
+        uc.hook_add(UC_HOOK_MEM_WRITE, _out_hook,
+                    begin=OUT_LEN, end=OUT_LEN + 1)
     uc.reg_write(UC_X86_REG_CS, 0xE800)
     uc.reg_write(UC_X86_REG_DS, 0x0000)
     uc.reg_write(UC_X86_REG_SS, 0x0000)

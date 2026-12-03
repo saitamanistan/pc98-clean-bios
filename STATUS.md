@@ -1,11 +1,15 @@
 # Status — boot from ROM; PRINT/LIST plus GOTO/FOR/IF control flow
+# and an interactive REPL
 
-Verified on VM1 (2026-12-02).  The demo flow runs end to end on the
-qemu-pc98 fork: FD boot → IPL far-jumps to E800:0002 → the BIOS
-trampoline pages this bank in → cold start → **LIST** shows the
-resident program → **RUN** prints `HELLO, WORLD` on the text screen.
-The control-flow milestone (GOTO / FOR / NEXT / IF) is implemented
-on top of that; see the dedicated section below.
+Verified on VM1 (2026-12-02; REPL 2026-12-03).  The demo flow runs
+end to end on the qemu-pc98 fork: FD boot → IPL far-jumps to
+E800:0002 → the BIOS trampoline pages this bank in → cold start →
+**LIST** shows the resident program → **RUN** prints `HELLO, WORLD`
+on the text screen.  The control-flow milestone (GOTO / FOR / NEXT /
+IF) is implemented on top of that; see the dedicated section below.
+With no resident program, the cold start now lands in an interactive
+Ok prompt (line editor, tokenizer, program storage, direct mode)
+instead of the historical idle halt; see the REPL section below.
 
 ## What works
 
@@ -35,10 +39,14 @@ on top of that; see the dedicated section below.
 - Harness (spec layer 0): `make test`
   - Unicorn 16-bit, stubbed MDL output capture, data-driven cases
     (`tests/cases.json`) authored as BASIC text and tokenized by
-    `tools/tokenize.py`.  **59/59 checks pass in well under a
-    second** (55 language cases plus 4 cold-start cases that run
+    `tools/tokenize.py`.  **66/66 checks pass in well under a
+    second** (55 language checks, 4 cold-start cases that run
     the real bank-head entries, including a synthetic resident
-    system exercising the INT C6h handover).  `--break LABEL`
+    system exercising the INT C6h handover, and 7 REPL cases that
+    drive the real cold start with scripted keystrokes).  Cold
+    cases stop as soon as their expected output is complete,
+    since the no-program path now ends in the REPL, not a halt.
+    `--break LABEL`
     stops at a symbol and dumps registers (tools/harness.py).
     `--list-image FILE` lists an
     existing tokenized image (used for specimen verification).
@@ -101,9 +109,15 @@ outside it and read back as zeros.
 
 ## Size accounting (32 KiB bank)
 
-- Whole image: **6,434 bytes** of code+data (rest is padding).
+- Whole image: **10,326 bytes** of code+data (rest is padding).
   The control-flow milestone added ~1.4 KiB over the encoding
-  milestone's 5,013.
+  milestone's 5,013 (→ 6,434); the REPL milestone added ~3.9 KiB
+  (line editor, in-ROM tokenizer, program storage).
+- The REPL growth pushed `.text` past the linker script's fixed
+  `.rodata` VMA of 0x2000 (a DS-space offset that only worked
+  while the code stayed under 8 KiB).  `.rodata` now follows
+  `.text` in the flat image and the cold start / harness
+  trampolines copy it via the `__rodata_vma` symbol.
 - Reverse tables for LIST (`src/kwtab.c`, generated): keyword
   table **765 bytes** (127 main-token entries) plus function
   table **433 bytes** (70 entries), in packed
@@ -210,7 +224,9 @@ ROM can replace the stub without losing system-image boot:
   (0-15)? " with a blocking key read (echo, values above 15
   rejected; the count itself is discarded, as the stub discards
   it), then this ROM's banner ("N-88 BASIC(86) compatible
-  interpreter version 1.0"), "65536 Bytes free", "Ok", halt.
+  interpreter version 1.0"), "65536 Bytes free", and — since the
+  REPL milestone — the interactive Ok prompt loop instead of
+  the stub's halt (see the REPL section).
   One deliberate difference from the stub: no INT 18h display
   initialisation — output is VRAM-direct through the MDL in
   both builds, as before.
@@ -233,8 +249,65 @@ interrupts, so the harness emulates the IVT dispatch in a
 vector); the handlers' `iret` runs natively.  **59/59**, and
 the QEMU smoke test still passes both boots.
 
+## Interactive REPL (2026-12-03)
+
+The no-program cold path (files prompt → banner) now enters
+`core_repl` instead of halting; the auto-load paths (resident
+program, INT C6h handover, handover-returns-to-banner) are
+unchanged, and a program that was auto-run still ends in the
+idle halt, as before.
+
+- **Line editor.** Blocking `mdl_getkey` read with echo through
+  `mdl_putc`; Backspace (08h, and 7Fh) erases one character with
+  the BS-space-BS sequence (the QEMU MDL's `mdl_putc` now treats
+  08h as cursor-left so the sequence erases on screen too);
+  Enter (0Dh) submits; other control keys are ignored.  Line
+  buffer 128 chars.
+- **In-ROM tokenizer.** A C mirror of `tools/tokenize.py`'s
+  `tokenize_line`: space runs, counted names with type suffixes,
+  integer literals in all four genuine forms, `&H` literals,
+  line references after GOTO/GOSUB/THEN/ELSE/RESTORE/RUN,
+  string literals copied raw (ESC K…H spans honoured), REM/DATA
+  raw tails, apostrophe comments.  Keyword/function lookup
+  searches the packed LIST tables (`kwtab.c`) in reverse —
+  longest match, reference boundary rule, duplicates resolve to
+  the lowest token except LOAD (0xB1) / SAVE (0xD3), exactly as
+  `tools/tokens.py` resolves them.  `?` is PRINT.
+- **Program storage.** A numbered line is tokenized and inserted
+  or replaced in the program area (`g_prog_seg`, capacity from
+  the cold start's published `[1580]` span cell) in ascending
+  line order; a bare number deletes the line; overflow prints
+  `?OM` and stores nothing.
+- **Direct mode.** LIST and RUN act on the stored program; any
+  other unnumbered line executes through the same record runner
+  as `core_run`, on a scratch record, so variables persist
+  between direct lines and the program, and GOTO can jump from
+  a direct line into the stored program.  Errors return to the
+  prompt: handler-printed `?XX` forms as in program mode, and an
+  err-flag exit (silent expression errors, division by zero)
+  is reported as `?SN`.  The machine never halts from the
+  prompt.
+
+Harness: 7 new cold-path cases (`repl_basic`, `repl_edit`,
+`repl_bs`, `repl_err`, `repl_vars`, `repl_str`, `repl_prog`)
+script the files answer plus typed lines — entry, replacement,
+deletion, LIST, RUN, direct PRINT, backspace editing, lowercase
+keywords, string/REM fidelity, a typed FOR loop, and the error
+paths.  **66/66.**  Also verified on QEMU (QMP-injected
+keystrokes, text-VRAM readout): files prompt → `10 print 7-2` →
+LIST shows `10 PRINT 7-2` → RUN prints `5` → direct
+`print 8/2` prints `4`, returning to Ok after each.
+
 ## Deliberate limits of this milestone
 
+- The REPL is reachable only on the no-program cold path.  After
+  an auto-loaded program runs (or a resident system hands back),
+  the machine still halts as before.
+- Typed float literals (a `.` / exponent form, a `#` suffix, or
+  an integer above 32767) are rejected with `?SN` at tokenize
+  time: the reference tokenizer promotes them to MBF floats,
+  which the integer-only evaluator cannot run anyway.  Floats in
+  loaded programs still LIST correctly.
 - No GOSUB / RETURN yet (next candidates).  Their tokens already
   round-trip through the tokenizer and LIST.
 - ELSE-branch execution deferred (see above); `NEXT I,J` var

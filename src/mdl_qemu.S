@@ -26,6 +26,8 @@ mdl_putc:
 	je .Lnl
 	cmp $0x0D, %al
 	je .Lcr
+	cmp $0x08, %al
+	je .Lbs
 	push %ax		/* save the character across the cell math */
 	/* cell = row*80 + col = row*64 + row*16 + col (8086 shifts) */
 	mov 0x1F00, %ax
@@ -54,6 +56,10 @@ mdl_putc:
 	movw $24, 0x1F00
 	jmp .Ldone
 .Lcr:	movw $0, 0x1F02
+	jmp .Ldone
+.Lbs:	cmpw $0, 0x1F02		/* backspace: cursor left, no write; the */
+	je .Ldone		/* editor's BS-space-BS sequence erases */
+	decw 0x1F02
 .Ldone:	pop %es
 	pop %si
 	pop %cx

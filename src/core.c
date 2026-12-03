@@ -1,6 +1,8 @@
 /* Minimal N88-BASIC(86) interpreter core -- Phase 2 + control flow.
    Statements: PRINT, LIST (via core_list), LET/assignment, END, REM,
    GOTO, FOR/NEXT, IF/THEN (comparisons in the condition).
+   Plus the interactive REPL (core_repl, below): line editing, an
+   in-ROM tokenizer, program storage and direct-mode execution.
    Expressions: integer + - * / with parentheses, variables.
    Token streams use the genuine encoding layer (spec section 9):
    space runs 01h-08h, TAB 09h, counted names, integer forms
@@ -370,8 +372,10 @@ static int exec_line(void) {
     }
 }
 
-void core_run(void) {
-    const unsigned char __far *p = prog_base();
+/* Execute the record chain starting at the far record pointer p.
+   Shared by core_run (the stored program) and the REPL's direct
+   mode (a scratch record holding one typed line). */
+static void run_records(const unsigned char __far *p) {
     err = 0; col = 0; for_sp = 0; pend_txt = 0;
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
@@ -389,6 +393,8 @@ void core_run(void) {
                              byte is 00) */
     }
 }
+
+void core_run(void) { run_records(prog_base()); }
 
 /* LIST: detokenize the resident program through the same output path.
    Decoding is faithful: stored whitespace is printed as stored and no
@@ -593,6 +599,333 @@ void core_list(void) {
         out_unum(no); mdl_putc(' ');
         list_body(p + 4, link - 4);
         p += link;
+    }
+}
+
+/* ---- interactive REPL (direct mode) ----
+   The Ok prompt loop of the no-program cold path.  Typed lines are
+   tokenized by an in-ROM mirror of tools/tokenize.py (integer
+   literals only: a float-form literal, or an integer above 32767 --
+   both promoted to an MBF float by the reference tokenizer -- is
+   rejected with ?SN, matching the evaluator's integer-only scope).
+   Keyword lookup reuses the packed LIST tables in kwtab.c, searched
+   in reverse; duplicate names resolve to the lowest token, as in
+   tools/tokens.py, except LOAD/SAVE, whose canonical assignments
+   are the later duplicates.  A numbered line is stored in the
+   program area in line order (a bare number deletes it); an
+   unnumbered line runs through run_records on a scratch record, so
+   direct mode shares the stored program's variables and can GOTO
+   into it.  Errors return to the prompt: the ?XX forms print
+   themselves inside the handlers, and an err-flag exit (a silent
+   expression error, division by zero included) is reported as
+   ?SN here -- the two never overlap. */
+
+#define LINE_MAX 128
+static char linebuf[LINE_MAX + 1];
+static unsigned char tokbuf[2 * LINE_MAX + 16];
+static unsigned char drec[2 * LINE_MAX + 24];   /* direct-mode record */
+
+static int upcase(int c) { return (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c; }
+
+static unsigned char __far *near_far(void *p) {
+    /* C data lives in segment 0060 (the cold start's DS); build the
+       matching far pointer arithmetically, like prog_base does. */
+    return (unsigned char __far *)(((unsigned long)0x0060 << 16) |
+                                   (unsigned int)p);
+}
+
+/* Longest keyword/function name in a packed [tok][len][name] table
+   matching s case-insensitively under the reference boundary rule
+   (the following char must not be alnum, '$' or '.'; a name ending
+   in '$' needs no boundary).  Returns the token/value, or -1. */
+static int tab_lookup(const unsigned char *tab, const char *s, int *len_out) {
+    int best = -1, bestlen = 0;
+    const unsigned char *k = tab;
+    while (k[1]) {
+        int n = k[1], i, ok = 1;
+        if (n > bestlen) {
+            for (i = 0; i < n; i++)
+                if (upcase((unsigned char)s[i]) != k[2 + i]) { ok = 0; break; }
+            if (ok) {
+                char after = s[n];
+                if (k[2 + n - 1] == '$' ||
+                    !((after >= 'A' && after <= 'Z') ||
+                      (after >= 'a' && after <= 'z') ||
+                      (after >= '0' && after <= '9') ||
+                      after == '$' || after == '.')) {
+                    best = k[0]; bestlen = n;
+                }
+            }
+        }
+        k += 2 + n;
+    }
+    if (best < 0) return -1;
+    *len_out = bestlen;
+    return best;
+}
+
+static int name_is(const char *s, const char *w) {
+    while (*w) { if (upcase((unsigned char)*s++) != *w++) return 0; }
+    return 1;
+}
+
+/* Tokenize one line body (no line number) into out, 00-terminated;
+   returns the byte count including the terminator, or -1 on a
+   literal this milestone cannot represent.  Mirrors tokenize_line()
+   in tools/tokenize.py. */
+static int tok_line(const char *s, unsigned char *out, int cap) {
+    int n = 0, i = 0, lineref = 0;
+#define TOKPUT(b) do { if (n >= cap - 1) return -1; \
+                       out[n++] = (unsigned char)(b); } while (0)
+    while (s[i]) {
+        char ch = s[i];
+        if (ch == ' ') {
+            int k = 0;
+            while (s[i] == ' ') { i++; k++; }
+            while (k > 0) { int c = k > 8 ? 8 : k; TOKPUT(c); k -= c; }
+            continue;
+        }
+        if (ch == '\t') { TOKPUT(0x09); i++; continue; }
+        if (ch == '"') {
+            int span = 0;   /* ESC K .. ESC H graphic span, as in PRINT */
+            TOKPUT('"'); i++;
+            while (s[i]) {
+                unsigned char c = (unsigned char)s[i];
+                if (!span && c == '"') { TOKPUT('"'); i++; break; }
+                TOKPUT(c);
+                if (c == 0x1B && s[i + 1] == 'K') span = 1;
+                else if (c == 0x1B && s[i + 1] == 'H') span = 0;
+                i++;
+            }
+            continue;
+        }
+        if (ch == '\'') {           /* apostrophe: 00 + raw tail */
+            TOKPUT(0); i++;
+            while (s[i]) { TOKPUT((unsigned char)s[i]); i++; }
+            break;
+        }
+        if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '^' ||
+            ch == '=' || ch == '<' || ch == '>') {
+            TOKPUT(ch == '+' ? 0xF3 : ch == '-' ? 0xF4 : ch == '*' ? 0xF5 :
+                   ch == '/' ? 0xF6 : ch == '^' ? 0xF7 : ch == '=' ? 0xF1 :
+                   ch == '<' ? 0xF2 : 0xF0);
+            i++; lineref = 0; continue;
+        }
+        if (ch == '&' && (s[i + 1] == 'H' || s[i + 1] == 'h')) {
+            unsigned int v = 0;
+            i += 2;
+            while ((s[i] >= '0' && s[i] <= '9') ||
+                   (s[i] >= 'A' && s[i] <= 'F') ||
+                   (s[i] >= 'a' && s[i] <= 'f')) {
+                char c = s[i];
+                v = (v << 4) | (unsigned int)(c <= '9' ? c - '0' :
+                                              upcase(c) - 'A' + 10);
+                i++;
+            }
+            TOKPUT(0x0C); TOKPUT(v & 0xFF); TOKPUT(v >> 8);
+            continue;
+        }
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '?') {
+            int len = 0, tok;
+            if (ch == '?') { TOKPUT(0xC0); i++; lineref = 0; continue; }
+            tok = tab_lookup(kwtab, s + i, &len);
+            if (tok >= 0) {
+                if (len == 4 && name_is(s + i, "LOAD")) tok = 0xB1;
+                if (len == 4 && name_is(s + i, "SAVE")) tok = 0xD3;
+                TOKPUT(tok); i += len;
+                if (tok == 0xFF || tok == 0x91) {   /* REM / DATA: raw tail */
+                    while (s[i]) { TOKPUT((unsigned char)s[i]); i++; }
+                    break;
+                }
+                lineref = (tok == 0xA3 || tok == 0xA4 || tok == 0xD6 ||
+                           tok == 0x99 || tok == 0xC9 || tok == 0xC8);
+                continue;
+            }
+            tok = tab_lookup(functab, s + i, &len);
+            if (tok >= 0) {
+                TOKPUT(0xFF); TOKPUT(0x80 + tok); i += len; lineref = 0;
+                continue;
+            }
+            {   /* counted name: first char, count, rest, type suffix */
+                int j = i;
+                while ((s[j] >= 'A' && s[j] <= 'Z') ||
+                       (s[j] >= 'a' && s[j] <= 'z') ||
+                       (s[j] >= '0' && s[j] <= '9') || s[j] == '.') j++;
+                TOKPUT(upcase((unsigned char)s[i]));
+                TOKPUT(j - i - 1);
+                { int m; for (m = i + 1; m < j; m++)
+                      TOKPUT(upcase((unsigned char)s[m])); }
+                i = j;
+                if (s[i] == '$' || s[i] == '%' || s[i] == '!' || s[i] == '#') {
+                    TOKPUT(s[i]); i++;
+                }
+                lineref = 0; continue;
+            }
+        }
+        if (ch >= '0' && ch <= '9') {
+            unsigned long v = 0;
+            int j = i, isfloat = 0, big = 0;
+            while (s[j] >= '0' && s[j] <= '9') {
+                v = v * 10 + (unsigned long)(s[j] - '0');
+                if (v > 32767UL) big = 1;
+                j++;
+            }
+            if (s[j] == '.' && s[j + 1] >= '0' && s[j + 1] <= '9') isfloat = 1;
+            if (s[j] == 'e' || s[j] == 'E') {
+                int k = j + 1;
+                if (s[k] == '+' || s[k] == '-') k++;
+                if (s[k] >= '0' && s[k] <= '9') isfloat = 1;
+            }
+            if (s[j] == '#') isfloat = 1;
+            if (isfloat || big) return -1;   /* MBF float territory */
+            if (lineref) { TOKPUT(0x0E); TOKPUT(v & 0xFF); TOKPUT(v >> 8); }
+            else if (v <= 10) TOKPUT(0x10 + v);
+            else if (v <= 255) { TOKPUT(0x0F); TOKPUT(v); }
+            else { TOKPUT(0x1C); TOKPUT(v & 0xFF); TOKPUT(v >> 8); }
+            i = j; continue;
+        }
+        if (ch == ':') lineref = 0;
+        TOKPUT((unsigned char)ch); i++;
+    }
+    TOKPUT(0);
+    return n;
+#undef TOKPUT
+}
+
+static unsigned int rec_link(const unsigned char __far *p) {
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+}
+static unsigned int rec_no(const unsigned char __far *p) {
+    return (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+}
+
+/* Byte capacity of the program area: the cold start publishes the
+   usable span, net of its reserve, in the 0060:1580 cell. */
+static unsigned int prog_cap(void) {
+    unsigned int cap = *(unsigned int __far *)
+        (((unsigned long)0x0060 << 16) | 0x1580);
+    if (cap < 512 || cap > 0xE000) cap = 0x2000;
+    return cap;
+}
+
+static unsigned int prog_used(void) {   /* bytes incl. the 0000h link word */
+    const unsigned char __far *p = prog_base();
+    unsigned int used = 2;
+    while (rec_link(p)) { used += rec_link(p); p += rec_link(p); }
+    return used;
+}
+
+static void far_copy(unsigned char __far *d, const unsigned char __far *s,
+                     unsigned int n) {
+    unsigned int i;
+    for (i = 0; i < n; i++) d[i] = s[i];
+}
+
+/* Insert or replace line `no` with the tokenized body (blen bytes
+   including the 00 terminator), keeping ascending line order;
+   blen == 0 deletes the line. */
+static void prog_store(unsigned int no, const unsigned char *body, int blen) {
+    unsigned char __far *base = (unsigned char __far *)prog_base();
+    unsigned char __far *p = base;
+    unsigned int old = 0, used, tail, newlen;
+    while (rec_link(p)) {
+        if (rec_no(p) >= no) { if (rec_no(p) == no) old = rec_link(p); break; }
+        p += rec_link(p);
+    }
+    used = prog_used();
+    tail = used - (unsigned int)(p - base) - old;   /* bytes past the old
+                                                       record, terminator
+                                                       word included */
+    if (blen == 0) {                                /* delete */
+        if (old) far_copy(p, p + old, tail);
+        return;
+    }
+    newlen = (unsigned int)blen + 4;
+    if (used - old + newlen > prog_cap()) { out_str("?OM\n"); return; }
+    if (newlen > old) {         /* open a gap: move the tail up, backwards */
+        unsigned char __far *d = p + newlen;
+        unsigned char __far *s = p + old;
+        unsigned int i = tail;
+        while (i) { i--; d[i] = s[i]; }
+    } else if (newlen < old) {
+        far_copy(p + newlen, p + old, tail);
+    }
+    p[0] = (unsigned char)(newlen & 0xFF); p[1] = (unsigned char)(newlen >> 8);
+    p[2] = (unsigned char)(no & 0xFF);     p[3] = (unsigned char)(no >> 8);
+    far_copy(p + 4, (const unsigned char __far *)near_far((void *)body),
+             (unsigned int)blen);
+}
+
+static void repl_line(void) {
+    const char *s = linebuf;
+    unsigned int no = 0;
+    int has_no = 0, blen, k;
+    while (*s == ' ') s++;
+    if (*s >= '0' && *s <= '9') {
+        unsigned long v = 0;
+        while (*s >= '0' && *s <= '9') {
+            v = v * 10 + (unsigned long)(*s - '0'); s++;
+        }
+        if (v > 65535UL) { out_str("?SN\n"); return; }
+        no = (unsigned int)v; has_no = 1;
+        if (*s == ' ') s++;   /* the reference tokenizer splits at the
+                                 first space after the number; any
+                                 further spaces belong to the body */
+    }
+    if (has_no) {
+        const char *t = s;
+        while (*t == ' ' || *t == '\t') t++;
+        if (*t == 0) { prog_store(no, tokbuf, 0); return; }  /* bare
+                                                                number */
+    }
+    blen = tok_line(s, tokbuf, (int)sizeof(tokbuf));
+    if (blen < 0) { out_str("?SN\n"); return; }
+    if (has_no) { prog_store(no, tokbuf, blen); return; }
+    k = 0;
+    while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
+    if (tokbuf[k] == 0) return;                           /* empty line */
+    if (tokbuf[k] == 0xE3) { core_list(); return; }       /* LIST */
+    if (tokbuf[k] == 0xC8) {                              /* RUN */
+        core_run();
+        if (err) out_str("?SN\n");
+        return;
+    }
+    drec[0] = (unsigned char)((blen + 4) & 0xFF);
+    drec[1] = (unsigned char)((blen + 4) >> 8);
+    drec[2] = 0; drec[3] = 0;
+    for (k = 0; k < blen; k++) drec[4 + k] = tokbuf[k];
+    drec[4 + blen] = 0; drec[5 + blen] = 0;   /* end-of-program link */
+    run_records((const unsigned char __far *)near_far(drec));
+    if (err) out_str("?SN\n");
+}
+
+/* The Ok prompt loop; never returns.  The program area starts
+   empty: the caller reached the prompt because no resident
+   program was found there. */
+void core_repl(void) {
+    unsigned char __far *b = (unsigned char __far *)prog_base();
+    b[0] = 0; b[1] = 0;
+    for (;;) {
+        int n = 0;
+        out_str("Ok\n");
+        for (;;) {
+            int c = mdl_getkey();
+            if (c == 0x0D) { mdl_putc('\n'); break; }
+            if (c == 0x08 || c == 0x7F) {
+                if (n > 0) {
+                    n--;
+                    mdl_putc(0x08); mdl_putc(' '); mdl_putc(0x08);
+                }
+                continue;
+            }
+            if ((c >= 0x20 && c < 0x7F) || c == 0x09) {
+                if (n < LINE_MAX) { linebuf[n++] = (char)c; mdl_putc(c); }
+                continue;
+            }
+            /* other control keys are ignored */
+        }
+        linebuf[n] = 0;
+        repl_line();
     }
 }
 

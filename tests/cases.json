@@ -633,5 +633,66 @@
   ],
   "out": "Disk version\n10 PRINT \"HELLO, WORLD\"\n20 END\nHELLO, WORLD\n"
  }
+},
+{
+ "name": "repl_basic",
+ "cold": {
+  "entry": 0,
+  "keys": "\r10 PRINT 1+2\rLIST\rRUN\rPRINT 3*4\r",
+  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n10 PRINT 1+2\nOk\nLIST\n10 PRINT 1+2\nOk\nRUN\n3\nOk\nPRINT 3*4\n12\nOk\n"
+ }
+}
+,
+{
+ "name": "repl_edit",
+ "cold": {
+  "entry": 0,
+  "keys": "\r20 PRINT 7\r10 PRINT 9\r10 PRINT 5\rLIST\r10\rLIST\rRUN\r",
+  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n20 PRINT 7\nOk\n10 PRINT 9\nOk\n10 PRINT 5\nOk\nLIST\n10 PRINT 5\n20 PRINT 7\nOk\n10\nOk\nLIST\n20 PRINT 7\nOk\nRUN\n7\nOk\n"
+ }
+}
+,
+{
+ "name": "repl_bs",
+ "cold": {
+  "entry": 0,
+  "keys": "\rPRINZ\bT 8\rprint 6\r",
+  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\nPRINZ\b \bT 8\n8\nOk\nprint 6\n6\nOk\n"
+ }
+}
+,
+{
+ "name": "repl_err",
+ "cold": {
+  "entry": 0,
+  "keys": "\rPRINT 1/0\r10 GOTO 99\rRUN\r",
+  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\nPRINT 1/0\n?SN\nOk\n10 GOTO 99\nOk\nRUN\n?UL\nOk\n"
+ }
+}
+,
+{
+ "name": "repl_vars",
+ "cold": {
+  "entry": 0,
+  "keys": "\rA=41\r10 PRINT A+1\rRUN\r",
+  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\nA=41\nOk\n10 PRINT A+1\nOk\nRUN\n42\nOk\n"
+ }
+},
+{
+ "name": "repl_str",
+ "cold": {
+  "entry": 0,
+  "keys": "\r10 PRINT \"GOTO 100\"\rLIST\rRUN\r",
+  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n10 PRINT \"GOTO 100\"\nOk\nLIST\n10 PRINT \"GOTO 100\"\nOk\nRUN\nGOTO 100\nOk\n"
+ }
+}
+,
+{
+ "name": "repl_prog",
+ "cold": {
+  "entry": 0,
+  "keys": "\r10 FOR I=1 TO 3\r20 PRINT I*I\r30 NEXT I\r40 REM GOTO 99\rRUN\r",
+  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n10 FOR I=1 TO 3\nOk\n20 PRINT I*I\nOk\n30 NEXT I\nOk\n40 REM GOTO 99\nOk\nRUN\n1\n4\n9\nOk\n"
+ }
 }
 ]

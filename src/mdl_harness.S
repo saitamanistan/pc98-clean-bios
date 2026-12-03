@@ -72,9 +72,9 @@ harness_list:
 	push %cs
 	pop %ds
 	mov $__rodata_lma, %si
-	mov $0x2000, %di
+	mov $__rodata_vma, %di
 	mov $__rodata_end, %cx
-	sub $0x2000, %cx
+	sub $__rodata_vma, %cx
 	rep movsb
 	pop %ds
 	mov $__bss_start, %di
@@ -98,9 +98,9 @@ harness_run:
 	push %cs
 	pop %ds
 	mov $__rodata_lma, %si
-	mov $0x2000, %di
+	mov $__rodata_vma, %di
 	mov $__rodata_end, %cx
-	sub $0x2000, %cx
+	sub $__rodata_vma, %cx
 	rep movsb
 	pop %ds
 	mov $__bss_start, %di
