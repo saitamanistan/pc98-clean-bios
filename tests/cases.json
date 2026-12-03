@@ -68,8 +68,7 @@
      "expect": "pass"
     },
     "fork-new": {
-     "expect": "red",
-     "reason": "minimal BIOS not implemented yet (M0)"
+     "expect": "pass"
     }
    },
    "spec": "tests/minimal-boot.md MB-1",
@@ -82,8 +81,7 @@
      "expect": "pass"
     },
     "fork-new": {
-     "expect": "red",
-     "reason": "minimal BIOS not implemented yet (M0)"
+     "expect": "pass"
     }
    },
    "spec": "tests/minimal-boot.md MB-2",
@@ -177,8 +175,7 @@
      "expect": "pass"
     },
     "fork-new": {
-     "expect": "red",
-     "reason": "minimal BIOS not implemented yet (M0)"
+     "expect": "pass"
     }
    },
    "spec": "tests/minimal-boot.md MB-6",

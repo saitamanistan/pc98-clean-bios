@@ -154,8 +154,12 @@ def main():
     actual = {}  # (case_id, layer) -> (status, detail)
 
     def wanted(layer):
+        # Deferred cases are out of the milestone's scope:
+        # they are never executed (the matrix labels them
+        # "deferred" without consulting a result).
         return [c["id"] for c in cases
-                if layer in c.get("layers", {})]
+                if c.get("layers", {}).get(layer, {}).get("expect")
+                in ("pass", "red", "record")]
 
     if "basic" in active:
         ids = wanted("basic")

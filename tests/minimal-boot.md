@@ -73,7 +73,23 @@ configuration it belongs to.
   BASIC fallback of `spec/bios/minimal-boot.md` §6 (not an IPL
   path).
 - Pass: banner and `Ok` present, and the E4 screen matches
-  the E3-with-same-BASIC screen cell for cell.
+  the E3-with-same-BASIC screen cell for cell outside the
+  reference POST's own screen furniture (next note).
+  (Revision, 2026-12-04: as first written the comparison
+  was unqualified cell-for-cell. Measured on E3, its POST
+  (the later generation's ITF) prints two furniture lines
+  before the handover - `MEMORY 640KB + 15360KB OK` and
+  `BIOS DIAGNOSTICS OK   TAB: SETUP` - and the BASIC's own
+  printing overwrites only the head of each line, leaving
+  the tails ` + 15360KB OK` and `TAB: SETUP` standing next
+  to `Disk version` and the files prompt. That furniture is
+  the reference POST's, not the consumer's and not the
+  minimal set's (the setup branch is out of scope,
+  `spec/bios/minimal-boot.md` section 2), so the comparison
+  blanks the two tails - everything past the BASIC's own
+  text on lines 1-2 - in both screens and compares the
+  rest strictly. The furniture text itself is recorded
+  here, not asserted.)
 
 ### MB-2 — Typed input echoes; a one-line program runs
 

@@ -156,9 +156,19 @@ def qemu_local():
 
 
 class VM:
+    _seq = 0
+
     def __init__(self, env, floppy=None):
         self.env = env
-        self.dir = os.path.join(SCRATCH, "%s-%d" % (env, os.getpid()))
+        # Unique per instance, not just per process: the
+        # shared MB-1 session VM and a probe VM of the same
+        # env coexist in one run, and a shared directory
+        # means a shared QMP socket - the second VM's
+        # monitor traffic would land on the first VM and
+        # its polls would never see the probe.
+        VM._seq += 1
+        self.dir = os.path.join(SCRATCH, "%s-%d-%d"
+                                % (env, os.getpid(), VM._seq))
         os.makedirs(self.dir, exist_ok=True)
         ldir = os.path.join(self.dir, "L")
         os.makedirs(ldir, exist_ok=True)
@@ -319,13 +329,27 @@ class Ctx:
             self.vm = None
 
 
+def strip_post_furniture(lines):
+    """Blank the reference POST's screen furniture tails
+    (tests/minimal-boot.md MB-1, revision 2026-12-04): on
+    lines 1-2 everything past the BASIC's own text
+    ("Disk version", the files prompt) is the E3 POST's
+    memory/diagnostics display, not consumer state."""
+    out = list(lines)
+    for row, keep in ((0, len("Disk version")),
+                      (1, len("How many files(0-15)? "))):
+        out[row] = out[row][:keep] + " " * (80 - keep)
+    return out
+
+
 def case_mb1(ctx, ref):
     ok, detail = ctx.ensure_mb1()
     if not ok:
         return False, detail
     if ref is None:
         return True, detail + " (no reference comparison)"
-    mine, ref = ctx.mb1_screen, ref
+    mine = strip_post_furniture(ctx.mb1_screen)
+    ref = strip_post_furniture(ref)
     diffs = []
     for row in range(25):
         if mine[row] != ref[row]:
