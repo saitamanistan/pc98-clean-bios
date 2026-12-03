@@ -1,6 +1,7 @@
 /* Minimal N88-BASIC(86) interpreter core -- Phase 2 + control flow.
    Statements: PRINT, LIST (via core_list), LET/assignment, END, REM,
-   GOTO, FOR/NEXT, IF/THEN (comparisons in the condition).
+   GOTO, FOR/NEXT, IF/THEN (comparisons in the condition),
+   GOSUB/RETURN.
    Plus the interactive REPL (core_repl, below): line editing, an
    in-ROM tokenizer, program storage and direct-mode execution.
    Expressions: integer + - * / with parentheses, variables.
@@ -181,6 +182,18 @@ static struct {
 } forstk[MAXFOR];
 static int for_sp;
 
+/* GOSUB return stack: fixed depth, work-area (BSS) resident.
+   Each frame is the resume point (record + token position) just
+   after the GOSUB statement, so a RETURN resumes mid-line when
+   the call was mid-line.  Overflow prints ?OM, a RETURN with an
+   empty stack prints ?RG; both halt, in the ?NF style. */
+#define MAXGOSUB 10
+static struct {
+    const unsigned char __far *rec;   /* record holding the GOSUB */
+    unsigned char __far *txt;         /* resume point just after it */
+} gosubstk[MAXGOSUB];
+static int gosub_sp;
+
 static const unsigned char __far *find_line(unsigned int no) {
     const unsigned char __far *p = prog_base();
     for (;;) {
@@ -251,6 +264,28 @@ static int st_goto(void) {              /* GOTO token already consumed */
     unsigned int no;
     if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
     if (do_goto(no)) return 1;
+    return 2;
+}
+
+static int st_gosub(void) {             /* GOSUB token already consumed */
+    unsigned int no;
+    const unsigned char __far *r;
+    if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
+    r = find_line(no);
+    if (!r) { out_str("?UL\n"); return 1; }
+    if (gosub_sp >= MAXGOSUB) { out_str("?OM\n"); return 1; }
+    gosubstk[gosub_sp].rec = cur_rec;
+    gosubstk[gosub_sp].txt = txt;       /* just past the line reference */
+    gosub_sp++;
+    jump_rec = r; jump_txt = 0;
+    return 2;
+}
+
+static int st_return(void) {            /* RETURN token already consumed */
+    if (gosub_sp <= 0) { out_str("?RG\n"); return 1; }
+    gosub_sp--;
+    jump_rec = gosubstk[gosub_sp].rec;
+    jump_txt = gosubstk[gosub_sp].txt;
     return 2;
 }
 
@@ -362,6 +397,8 @@ static int exec_line(void) {
         if (c == 0xAF) { adv(); st_let(); if (err) return 1; continue; }    /* LET */
         if (c == 0x9A) { return 1; }                                       /* END */
         if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
+        if (c == 0xA4) { int r; adv(); r = st_gosub(); if (r == 1) return 1; return 0; }  /* GOSUB */
+        if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         if (c == 0x9E) { int r; adv(); r = st_for(); if (r) return 1; continue; }        /* FOR */
         if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
         if (c == 0xA8) { int r; adv(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
@@ -376,7 +413,7 @@ static int exec_line(void) {
    Shared by core_run (the stored program) and the REPL's direct
    mode (a scratch record holding one typed line). */
 static void run_records(const unsigned char __far *p) {
-    err = 0; col = 0; for_sp = 0; pend_txt = 0;
+    err = 0; col = 0; for_sp = 0; gosub_sp = 0; pend_txt = 0;
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
         unsigned int no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);

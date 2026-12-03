@@ -1,5 +1,5 @@
-# Status — boot from ROM; PRINT/LIST plus GOTO/FOR/IF control flow
-# and an interactive REPL
+# Status — boot from ROM; PRINT/LIST plus GOTO/FOR/IF/GOSUB
+# control flow and an interactive REPL
 
 Verified on VM1 (2026-12-02; REPL 2026-12-03).  The demo flow runs
 end to end on the qemu-pc98 fork: FD boot → IPL far-jumps to
@@ -25,7 +25,8 @@ instead of the historical idle halt; see the REPL section below.
   integer expressions with + - * / and parentheses, variables,
   `;` and `,` zone-14 separators), LET / bare assignment, END,
   REM, `:` multi-statement lines, and the control-flow statements
-  GOTO / FOR / NEXT / IF / THEN (next section).  LIST (`core_list`)
+  GOTO / FOR / NEXT / IF / THEN (next section) and GOSUB / RETURN
+  (see the GOSUB section below).  LIST (`core_list`)
   detokenizes the resident program through the same output path.
   Anything else prints `?SN` and halts — honest scope, no hangs.
 - Cold start (assembly, `src/entry.S`): full parity with the
@@ -39,8 +40,8 @@ instead of the historical idle halt; see the REPL section below.
 - Harness (spec layer 0): `make test`
   - Unicorn 16-bit, stubbed MDL output capture, data-driven cases
     (`tests/cases.json`) authored as BASIC text and tokenized by
-    `tools/tokenize.py`.  **66/66 checks pass in well under a
-    second** (55 language checks, 4 cold-start cases that run
+    `tools/tokenize.py`.  **75/75 checks pass in well under a
+    second** (64 language checks, 4 cold-start cases that run
     the real bank-head entries, including a synthetic resident
     system exercising the INT C6h handover, and 7 REPL cases that
     drive the real cold start with scripted keystrokes).  Cold
@@ -109,10 +110,11 @@ outside it and read back as zeros.
 
 ## Size accounting (32 KiB bank)
 
-- Whole image: **10,326 bytes** of code+data (rest is padding).
+- Whole image: **10,583 bytes** of code+data (rest is padding).
   The control-flow milestone added ~1.4 KiB over the encoding
   milestone's 5,013 (→ 6,434); the REPL milestone added ~3.9 KiB
-  (line editor, in-ROM tokenizer, program storage).
+  (line editor, in-ROM tokenizer, program storage); the
+  GOSUB/RETURN milestone added 257 bytes (→ 10,583).
 - The REPL growth pushed `.text` past the linker script's fixed
   `.rodata` VMA of 0x2000 (a DS-space offset that only worked
   while the code stayed under 8 KiB).  `.rodata` now follows
@@ -329,3 +331,34 @@ GOSUB / RETURN on the same control-flow machinery (a return
 stack alongside the FOR stack), ELSE-branch execution, and
 DATA / READ.  Order and pace are kaz's call; this is a long-term
 project worked in small milestones.
+
+## GOSUB / RETURN (2026-12-03)
+
+The next single statement unit after the REPL milestone, in the
+order fixed when the daily pace was set.  Semantics pinned down
+where the spec left them open:
+
+- GOSUB takes a numeric line reference only, resolved exactly
+  like GOTO (an undefined target prints `?UL` and halts).  The
+  label form (`GOSUB *label`) remains LIST-only, as with GOTO:
+  executing one prints `?SN` and halts.
+- The return address is the resume point just after the GOSUB
+  statement — the record plus the token position past its line
+  reference — so RETURN resumes mid-line, at the statement after
+  the next `:` when the call was mid-line.  Return state is a
+  fixed stack of 10 frames in the work area, independent of the
+  FOR stack; overflow prints `?OM` and halts, and a RETURN with
+  an empty stack prints `?RG` and halts (the `?NF` style,
+  extended).  Nesting and recursion work: a subroutine may call
+  itself, bounded by the stack depth.
+- The stack is cleared at every RUN / direct-mode start, like
+  the FOR stack, so a subroutine entered from a direct line
+  behaves the same as one entered from the stored program.
+
+Harness: 8 new cases (9 checks: basic call/return with a LIST
+expectation, mid-line resume after `:`, nested calls, a
+recursive countdown that returns through three frames, a call
+inside a FOR loop, `?UL` for an undefined target, `?RG` for a
+bare RETURN, and `?OM` from an unbounded self-call).
+**75/75.**  The QEMU smoke test still passes both boots.
+Next in the fixed order: ELSE execution.
