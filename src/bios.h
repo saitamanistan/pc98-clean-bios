@@ -1,0 +1,107 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * bios.h -- shared declarations for the minimal BIOS (M0,
+ * spec/bios/minimal-boot.md).
+ *
+ * The image is linked flat at offset 0 and always executes
+ * from segment E800h (the always-mapped window, banks 5-7).
+ * All mutable state lives in the system work area (segment
+ * 0), never in the image: the ROM is not writable.  Constant
+ * tables in the image are reached through far pointers
+ * formed from the executing code segment, so no handler
+ * depends on the caller's DS (the pattern established by
+ * src/spike-display/).
+ */
+#ifndef BIOS_H
+#define BIOS_H
+
+#include <stdint.h>
+
+/* Saved-register frame built by the interrupt entry stubs:
+ * ES lowest, AX highest (push order AX..ES).  Handlers return
+ * documented outputs by writing through the frame. */
+struct saved_regs {
+    uint16_t es, ds, bp, di, si, dx, cx, bx, ax;
+};
+
+/* ---- port I/O ---- */
+static inline void outb(uint16_t port, uint8_t v)
+{
+    __asm__ volatile ("outb %0, %1" :: "a" (v), "Nd" (port));
+}
+
+static inline uint8_t inb(uint16_t port)
+{
+    uint8_t v;
+    __asm__ volatile ("inb %1, %0" : "=a" (v) : "Nd" (port));
+    return v;
+}
+
+/* ---- work-area access (segment 0) ---- */
+static inline uint8_t wa_rd8(uint16_t off)
+{
+    return ((volatile uint8_t __far *)0)[off];
+}
+
+static inline void wa_wr8(uint16_t off, uint8_t v)
+{
+    ((volatile uint8_t __far *)0)[off] = v;
+}
+
+static inline uint16_t wa_rd16(uint16_t off)
+{
+    return ((volatile uint16_t __far *)0)[off >> 1];
+}
+
+static inline void wa_wr16(uint16_t off, uint16_t v)
+{
+    ((volatile uint16_t __far *)0)[off >> 1] = v;
+}
+
+/* Far pointer into this image (tables) from its segment. */
+#define IMG_PTR(seg, sym, type) \
+    ((type __far *)(((uint32_t)(seg) << 16) | (uint16_t)(sym)))
+
+/* ---- work-area cells (spec/memory-map.md) ---- */
+#define WA_KB_HEAD    0x0524  /* key buffer head offset word */
+#define WA_KB_TAIL    0x0526  /* key buffer tail offset word */
+#define WA_KB_COUNT   0x0528  /* queued key count, byte */
+#define WA_KB_GROUP   0x052A  /* AH=04h group state table */
+#define WA_SHIFT_STS  0x053A  /* shift state byte (AH=02h) */
+#define WA_CRT_MODE   0x053C  /* CRT_MODE */
+#define WA_CRT_AREA   0x0548  /* CRT_W_VRAMADR: area start word */
+#define WA_CRT_CURAD  0x054A  /* cursor byte address (module state) */
+#define WA_CRT_CURON  0x054C  /* cursor visible flag (module state) */
+#define WA_CRT_BLINK  0x054D  /* cursor blink flag (module state) */
+#define WA_CRT_DISPON 0x054E  /* display started flag (module state) */
+#define WA_CRT_LINES  0x054F  /* raster lines per cell (module state) */
+#define WA_DISK_BOOT  0x0584  /* DISK_BOOT: 00h when no disk boot */
+
+/* ---- entry points (inline-asm stubs) ---- */
+extern void bios_entry(void);    /* E800:0000, the POST entry */
+extern void int18_entry(void);   /* INT 18h */
+extern void int1b_entry(void);   /* INT 1Bh */
+extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
+extern void iret_stub(void);     /* bare IRET for unserved vectors */
+
+/* ---- POST (post.c) ---- */
+void post_main(uint16_t seg);
+
+/* ---- display module (display.c) ---- */
+int  display_dispatch(struct saved_regs __far *r, uint16_t seg);
+void disp_mode_set(uint8_t al, uint16_t seg);
+void disp_vram_clear(uint8_t ch, uint8_t at);
+void disp_start(void);
+void disp_cursor_start(void);
+void disp_cursor_pos(uint16_t addr);
+
+/* ---- keyboard module (keyboard.c) ---- */
+int  kbd_dispatch(struct saved_regs __far *r, uint16_t seg);
+void kbd_init(void);
+void kbd_isr_c(struct saved_regs __far *r, uint16_t seg);
+
+/* ---- INT 1Bh router (int1b.c) ---- */
+void int1b_dispatch(struct saved_regs __far *r, uint16_t seg);
+
+#endif
