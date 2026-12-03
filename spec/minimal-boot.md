@@ -276,6 +276,88 @@ to the full implementation, on a representative module.
   BIOS's fixed-entry ABI makes its numbers non-transferable
   except as an order of magnitude.
 
+### Spike result (measured 2026-12-03)
+
+The spike (`src/spike-display/`, a throwaway measurement
+artifact) implements the §8 module — the ten display handlers
+AH=0Ah, 0Bh, 0Ch, 0Dh, 0Eh, 10h–13h, 16h — in C with
+gcc-ia16 under the project flags (`-march=i8086 -Os
+-ffreestanding -nostdlib -fno-jump-tables`), against the
+data-book contracts, with the INT 18h entry stub in inline
+asm. Linked flat at offset 0 of the ROM window:
+
+**Measured module size: 1,020 bytes** (993 code + 26
+constants/state + 1 alignment byte).
+
+| Part | Bytes |
+|---|---|
+| AH=0Ah mode set | 224 |
+| AH=0Eh area set (single) | 87 |
+| AH=16h text VRAM init | 70 |
+| AH=11h cursor start | 33 |
+| AH=10h cursor type set | 31 |
+| AH=13h cursor position set | 27 |
+| AH=0Ch display start / AH=0Dh display stop | 23 / 23 |
+| AH=12h cursor stop | 21 |
+| AH=0Bh mode sense | 20 |
+| Handlers subtotal (MUST five: 377; SHOULD five: 182) | 559 |
+| Shared helpers (CSRFORM 73, CURS 48, PRAM load 48, GDC command 24) | 193 |
+| Entry stub (30) + dispatchers (183 + 28) | 241 |
+| SYNC tables (16) + cell table (4) + module state (6) | 26 |
+
+Density observations: register/state handlers run 20–90
+bytes; the mode set is the outlier at 224 because it
+orchestrates reset, SYNC load, the mode-register write and
+re-application of area/cursor state. Per-module fixed
+overhead (entry stub + top dispatch) is ~60 bytes, plus
+~18 bytes per case in the `-fno-jump-tables` switch chain.
+
+**Extrapolation (a) — the whole minimal set of this sheet.**
+Each unmeasured part is estimated from the spike's
+per-function density for port/state logic of the same shape,
+with the basis stated:
+
+| Part | Estimate (bytes) | Basis |
+|---|---|---|
+| Display module (§8 module, above) | 1,020 (measured) | — |
+| Keyboard subset (§5: AH=00h/01h/02h/03h/04h/05h, IRQ handler + ring buffer) | 700–1,000 | AH=00h ≈ a mode-set-class orchestrator over the dequeue core; IRQ core ≈ entry stub + port read + enqueue + EOI |
+| Minimal POST (§2: entry, sizing, IVT install, work-area init, init sequencing) | 400–600 | Table-driven IVT install (data + loop); the rest is field stores and calls into the two modules above |
+| INT 1Bh router (registration-table walk + far call) | 150–250 | Dispatcher-class code, cf. the spike's dispatchers |
+| FD IPL entry (§6: µPD765 phase engine, DMA setup, INITIALIZE/RECALIBRATE/SEEK/READ, load + hand-off) | 800–1,200 | The densest remaining piece: one shared phase engine (≈ 2–3× the GDC helper set) + per-command issue + DMA + the measured entry-state hand-off |
+| BASIC handover surface (§§1, 6: trampoline, [0500h] bit, IVT[1Eh], bank-in + far jump) | 80–150 | A handful of stores and one far jump |
+| **Minimal set total** | **≈ 3,200–4,300 (≈ 3.6 KiB mid)** | **≈ 4% of the 96 KiB window** |
+
+The BASIC itself is not charged here: it is bank 2, already
+proven at 10,583 bytes in its own 32 KiB bank.
+
+**Extrapolation (b) — full INT 18h + INT 1Bh router vs the
+96 KiB window.** Remaining main-table display functions
+(0Fh ≈ 130–170; 14h ≈ 180–260; 15h ≈ 40–70; 1Ah ≈ 150–220;
+1Bh ≈ 25–40; 17h/18h ≈ 20–35 each) add ≈ 600–850 over the
+measured module; the keyboard set is (a)'s ≈ 700–1,000; the
+extension regime (30h ≈ a second mode set, 200–280; 31h ≈
+60–100) adds ≈ 260–380; dispatch growth for the regime test
+and LIO routing ≈ 60–100. **Full INT 18h without the LIO
+graphics module: ≈ 3.0 KiB (≈ 3% of the window).** The LIO
+module (AH=40h–4Dh, eleven substantive drawing functions)
+is the one genuinely large block — geometric drawing code,
+estimated at 8–16 KiB by analogy with `basic/`'s 10,583-byte
+interpreter; on the genuine ROM it is a separate banked
+module for the same reason. **With LIO: ≈ 11–19 KiB
+(≈ 12–20% of the window).** The INT 1Bh router adds
+≈ 0.2 KiB; the class drivers (FD full command set, IDE /
+SASI / SCSI) are separate option-ROM banks in the §7
+packaging, not charges against this window. The LIO figure
+is the softest number here (analogy, not measurement); at
+twice its top end the window still fits.
+
+**Verdict: C fits.** The minimal set lands at ≈ 4% of the
+96 KiB window and the full INT 18h — even with the LIO
+module — at ≈ 12–20%. No inline-asm allowance is needed on
+size grounds; assembly stays where the ABI fixes the shape
+(entry stubs, the IPL/BASIC hand-offs). M0's size gate is
+passed.
+
 ## 9. Explicitly out of scope
 
 Everything not listed in §§2–6: all other INT vectors'
