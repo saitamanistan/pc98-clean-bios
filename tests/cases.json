@@ -1,368 +1,368 @@
 {
-  "cases": [
-    {
-      "id": "BASIC",
-      "layers": {
-        "basic": {
-          "expect": "pass"
-        }
-      },
-      "spec": "basic/tests/cases.json",
-      "title": "In-tree BASIC harness suite"
-    },
-    {
-      "id": "CORE-SELFTEST",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "tests/README.md",
-      "title": "Core harness self-check (synthetic ROM: loader, port hooks, bank window)"
-    },
-    {
-      "id": "CORE-POST-WA",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "spec/bios/minimal-boot.md (POST minimum)",
-      "title": "POST publishes the work-area contract (IVT entries, key buffer state, boot byte)"
-    },
-    {
-      "id": "CORE-DISP-CLEAR",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "spec/bios/minimal-boot.md (display MUST set)",
-      "title": "INT 18h AH=16h fills both text planes (char code, attribute E1h)"
-    },
-    {
-      "id": "CORE-KBD-READ",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "spec/bios/minimal-boot.md (keyboard MUST set)",
-      "title": "Keyboard make code queued at the device is returned as ASCII by INT 18h AH=00h"
-    },
-    {
-      "id": "CORE-IPL-HANDOFF",
-      "layers": {
-        "core": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
-        }
-      },
-      "spec": "spec/bios/boot-sequence.md I-3; spec/bios/minimal-boot.md (boot entry contract)",
-      "title": "FD IPL hand-off on the bare core (measured entry contract, 512-byte load)"
-    },
-    {
-      "id": "MB-1",
-      "layers": {
-        "fork-free": {
-          "expect": "pass"
-        },
-        "fork-new": {
-          "expect": "pass"
-        }
-      },
-      "spec": "tests/minimal-boot.md MB-1",
-      "title": "Boot to BASIC with no disk (files prompt, Enter, banner, Ok; screen vs the baseline environment)"
-    },
-    {
-      "id": "MB-2",
-      "layers": {
-        "fork-free": {
-          "expect": "pass"
-        },
-        "fork-new": {
-          "expect": "pass"
-        }
-      },
-      "spec": "tests/minimal-boot.md MB-2",
-      "title": "Typed input echoes; print 8/2 runs and prints 4"
-    },
-    {
-      "id": "MB-3a",
-      "layers": {
-        "fork-free": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage; it supersedes the baseline-divergence red recorded earlier for the FD stage"
-        },
-        "fork-new": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
-        },
-        "oracle": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
-        }
-      },
-      "spec": "tests/minimal-boot.md MB-3a; spec/bios/boot-sequence.md II-A",
-      "title": "FD IPL hand-off state, later-generation configuration (asserted)"
-    },
-    {
-      "id": "MB-3b",
-      "layers": {
-        "fork-free": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
-        },
-        "fork-new": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
-        }
-      },
-      "spec": "tests/minimal-boot.md MB-3b",
-      "title": "FD IPL hand-off state, original-generation configuration (record-only)"
-    },
-    {
-      "id": "MB-4a",
-      "layers": {
-        "fork-free": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage. Open question recorded for the FD stage, not forced: in the earlier baseline run the reference environment also did not fall through within the case budget on the unformatted image; VM load vs media behaviour was not determined"
-        },
-        "fork-new": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
-        }
-      },
-      "spec": "tests/minimal-boot.md MB-4a",
-      "title": "Unreadable FD falls through to BASIC within the bounded time"
-    },
-    {
-      "id": "MB-4b",
-      "layers": {
-        "fork-free": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
-        },
-        "fork-new": {
-          "expect": "deferred",
-          "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
-        }
-      },
-      "spec": "tests/minimal-boot.md MB-4b",
-      "title": "A bootable FD suppresses the BASIC fallback"
-    },
-    {
-      "id": "MB-5",
-      "layers": {
-        "fork-free": {
-          "expect": "pass"
-        },
-        "fork-new": {
-          "expect": "red",
-          "reason": "FD IPL stage deferred (kaz, 2026-12-03): the fork-leg probe is delivered through the FD boot path; the keyboard contract itself is in M0 scope and is exercised on the core layer (CORE-KBD-READ, CORE-KBD-BLOCK)"
-        },
-        "oracle": {
-          "expect": "record"
-        }
-      },
-      "spec": "tests/minimal-boot.md MB-5",
-      "title": "INT 18h AH=00h blocks on an empty buffer, then returns keys in FIFO order"
-    },
-    {
-      "id": "MB-6",
-      "layers": {
-        "fork-free": {
-          "expect": "pass"
-        },
-        "fork-new": {
-          "expect": "pass"
-        }
-      },
-      "spec": "tests/minimal-boot.md MB-6",
-      "title": "Text VRAM layout read-back (char at A0000+2n, attribute E1h at A2000+2n)"
-    },
-    {
-      "id": "CORE-DISP-MODE",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
-      "title": "INT 18h AH=0Ah stores the mode byte at [053Ch]; AH=0Bh returns it"
-    },
-    {
-      "id": "CORE-DISP-CURSOR",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "spec/bios/minimal-boot.md (display MUST set)",
-      "title": "INT 18h AH=13h programs the GDC CURS command; AH=11h re-issues it"
-    },
-    {
-      "id": "CORE-DISP-START",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
-      "title": "INT 18h AH=0Dh issues GDC STOP; AH=0Ch issues GDC START"
-    },
-    {
-      "id": "CORE-KBD-BLOCK",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "spec/bios/minimal-boot.md (keyboard MUST set); tests/minimal-boot.md MB-5 (E5 leg)",
-      "title": "INT 18h AH=00h blocks on an empty buffer, returns the key after ISR delivery"
-    },
-    {
-      "id": "CORE-KBD-DEQUEUE",
-      "layers": {
-        "core": {
-          "expect": "pass"
-        }
-      },
-      "spec": "spec/bios/minimal-boot.md (keyboard SHOULD set)",
-      "title": "INT 18h AH=05h reports BH=0 on empty, dequeues in FIFO order with BH=1"
-    },
-    {
-      "id": "CORE-GFX-START",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-40.md",
-      "title": "INT 18h AH=40h graphics display start: START to A2h, PRXCRT bit 7"
-    },
-    {
-      "id": "CORE-GFX-STOP",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-41.md",
-      "title": "INT 18h AH=41h graphics display stop: STOP to A2h, PRXCRT bit 7 cleared"
-    },
-    {
-      "id": "CORE-GFX-AREA",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-42.md",
-      "title": "INT 18h AH=42h display mode/area: reference port sequences, [0597h], PRXDUPD rule"
-    },
-    {
-      "id": "CORE-GFX-PALETTE",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-43.md",
-      "title": "INT 18h AH=43h palette set: GBCPC repack to ports A8h- AEh"
-    },
-    {
-      "id": "CORE-GFX-BORDER",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-44.md",
-      "title": "INT 18h AH=44h border colour: GBBCC to port 6Ch"
-    },
-    {
-      "id": "CORE-GFX-DOTW",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-45.md",
-      "title": "INT 18h AH=45h dot write: plane ops, UPPER offset, raster ops, tail masking"
-    },
-    {
-      "id": "CORE-GFX-DOTR",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-46.md",
-      "title": "INT 18h AH=46h dot read: round-trip inverse of AH=45h"
-    },
-    {
-      "id": "CORE-GFX-LINE",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-47.md",
-      "title": "INT 18h AH=47h line: pattern order, slope interpolation, diagonal, vertical"
-    },
-    {
-      "id": "CORE-GFX-RECT",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-47.md",
-      "title": "INT 18h AH=47h rectangle: outline walk, dot count, interior empty"
-    },
-    {
-      "id": "CORE-GFX-ARC",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-48.md",
-      "title": "INT 18h AH=48h arc: octant pixel set, GBMDOT mask rule (GBDTYP 03h/04h)"
-    },
-    {
-      "id": "CORE-GFX-TEXT",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-49.md",
-      "title": "INT 18h AH=49h graphic character: byte order, plain form, pattern store"
-    },
-    {
-      "id": "CORE-GFX-MODE",
-      "layers": {
-        "core": {
-          "expect": "red",
-          "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
-        }
-      },
-      "spec": "spec/bios/spec-18-4a.md",
-      "title": "INT 18h AH=4Ah drawing mode set: PRXDUPD bit 3 from CH bit 4, PRXCRT gate"
+ "cases": [
+  {
+   "id": "BASIC",
+   "layers": {
+    "basic": {
+     "expect": "pass"
     }
-  ],
-  "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), record (values recorded, never asserted), or deferred (out of the current milestone's scope; never executed, never a failure). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."
+   },
+   "spec": "basic/tests/cases.json",
+   "title": "In-tree BASIC harness suite"
+  },
+  {
+   "id": "CORE-SELFTEST",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/README.md",
+   "title": "Core harness self-check (synthetic ROM: loader, port hooks, bank window)"
+  },
+  {
+   "id": "CORE-POST-WA",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (POST minimum)",
+   "title": "POST publishes the work-area contract (IVT entries, key buffer state, boot byte)"
+  },
+  {
+   "id": "CORE-DISP-CLEAR",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST set)",
+   "title": "INT 18h AH=16h fills both text planes (char code, attribute E1h)"
+  },
+  {
+   "id": "CORE-KBD-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard MUST set)",
+   "title": "Keyboard make code queued at the device is returned as ASCII by INT 18h AH=00h"
+  },
+  {
+   "id": "CORE-IPL-HANDOFF",
+   "layers": {
+    "core": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md I-3; spec/bios/minimal-boot.md (boot entry contract)",
+   "title": "FD IPL hand-off on the bare core (measured entry contract, 512-byte load)"
+  },
+  {
+   "id": "MB-1",
+   "layers": {
+    "fork-free": {
+     "expect": "pass"
+    },
+    "fork-new": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-1",
+   "title": "Boot to BASIC with no disk (files prompt, Enter, banner, Ok; screen vs the baseline environment)"
+  },
+  {
+   "id": "MB-2",
+   "layers": {
+    "fork-free": {
+     "expect": "pass"
+    },
+    "fork-new": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-2",
+   "title": "Typed input echoes; print 8/2 runs and prints 4"
+  },
+  {
+   "id": "MB-3a",
+   "layers": {
+    "fork-free": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage; it supersedes the baseline-divergence red recorded earlier for the FD stage"
+    },
+    "fork-new": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    },
+    "oracle": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-3a; spec/bios/boot-sequence.md II-A",
+   "title": "FD IPL hand-off state, later-generation configuration (asserted)"
+  },
+  {
+   "id": "MB-3b",
+   "layers": {
+    "fork-free": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    },
+    "fork-new": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-3b",
+   "title": "FD IPL hand-off state, original-generation configuration (record-only)"
+  },
+  {
+   "id": "MB-4a",
+   "layers": {
+    "fork-free": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage. Open question recorded for the FD stage, not forced: in the earlier baseline run the reference environment also did not fall through within the case budget on the unformatted image; VM load vs media behaviour was not determined"
+    },
+    "fork-new": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-4a",
+   "title": "Unreadable FD falls through to BASIC within the bounded time"
+  },
+  {
+   "id": "MB-4b",
+   "layers": {
+    "fork-free": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    },
+    "fork-new": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-4b",
+   "title": "A bootable FD suppresses the BASIC fallback"
+  },
+  {
+   "id": "MB-5",
+   "layers": {
+    "fork-free": {
+     "expect": "pass"
+    },
+    "fork-new": {
+     "expect": "red",
+     "reason": "FD IPL stage deferred (kaz, 2026-12-03): the fork-leg probe is delivered through the FD boot path; the keyboard contract itself is in M0 scope and is exercised on the core layer (CORE-KBD-READ, CORE-KBD-BLOCK)"
+    },
+    "oracle": {
+     "expect": "record"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-5",
+   "title": "INT 18h AH=00h blocks on an empty buffer, then returns keys in FIFO order"
+  },
+  {
+   "id": "MB-6",
+   "layers": {
+    "fork-free": {
+     "expect": "pass"
+    },
+    "fork-new": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-6",
+   "title": "Text VRAM layout read-back (char at A0000+2n, attribute E1h at A2000+2n)"
+  },
+  {
+   "id": "CORE-DISP-MODE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
+   "title": "INT 18h AH=0Ah stores the mode byte at [053Ch]; AH=0Bh returns it"
+  },
+  {
+   "id": "CORE-DISP-CURSOR",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST set)",
+   "title": "INT 18h AH=13h programs the GDC CURS command; AH=11h re-issues it"
+  },
+  {
+   "id": "CORE-DISP-START",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
+   "title": "INT 18h AH=0Dh issues GDC STOP; AH=0Ch issues GDC START"
+  },
+  {
+   "id": "CORE-KBD-BLOCK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard MUST set); tests/minimal-boot.md MB-5 (E5 leg)",
+   "title": "INT 18h AH=00h blocks on an empty buffer, returns the key after ISR delivery"
+  },
+  {
+   "id": "CORE-KBD-DEQUEUE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard SHOULD set)",
+   "title": "INT 18h AH=05h reports BH=0 on empty, dequeues in FIFO order with BH=1"
+  },
+  {
+   "id": "CORE-GFX-START",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-40.md",
+   "title": "INT 18h AH=40h graphics display start: START to A2h, PRXCRT bit 7"
+  },
+  {
+   "id": "CORE-GFX-STOP",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-41.md",
+   "title": "INT 18h AH=41h graphics display stop: STOP to A2h, PRXCRT bit 7 cleared"
+  },
+  {
+   "id": "CORE-GFX-AREA",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-42.md",
+   "title": "INT 18h AH=42h display mode/area: reference port sequences, [0597h], PRXDUPD rule"
+  },
+  {
+   "id": "CORE-GFX-PALETTE",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-43.md",
+   "title": "INT 18h AH=43h palette set: GBCPC repack to ports A8h-AEh"
+  },
+  {
+   "id": "CORE-GFX-BORDER",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-44.md",
+   "title": "INT 18h AH=44h border colour: GBBCC to port 6Ch"
+  },
+  {
+   "id": "CORE-GFX-DOTW",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-45.md",
+   "title": "INT 18h AH=45h dot write: plane ops, UPPER offset, raster ops, tail masking"
+  },
+  {
+   "id": "CORE-GFX-DOTR",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-46.md",
+   "title": "INT 18h AH=46h dot read: round-trip inverse of AH=45h"
+  },
+  {
+   "id": "CORE-GFX-LINE",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-47.md",
+   "title": "INT 18h AH=47h line: pattern order, slope interpolation, diagonal, vertical"
+  },
+  {
+   "id": "CORE-GFX-RECT",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-47.md",
+   "title": "INT 18h AH=47h rectangle: outline walk, dot count, interior empty"
+  },
+  {
+   "id": "CORE-GFX-ARC",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-48.md",
+   "title": "INT 18h AH=48h arc: octant pixel set, GBMDOT mask rule (GBDTYP 03h/04h)"
+  },
+  {
+   "id": "CORE-GFX-TEXT",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-49.md",
+   "title": "INT 18h AH=49h graphic character: byte order, plain form, pattern store"
+  },
+  {
+   "id": "CORE-GFX-MODE",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Implementation pending (test-first): INT 18h AH=40h-4Ah not yet implemented in src/graphics.c; contracts settled in the spec sheets (commit 721cbe0)."
+    }
+   },
+   "spec": "spec/bios/spec-18-4a.md",
+   "title": "INT 18h AH=4Ah drawing mode set: PRXDUPD bit 3 from CH bit 4, PRXCRT gate"
+  }
+ ],
+ "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), record (values recorded, never asserted), or deferred (out of the current milestone's scope; never executed, never a failure). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."
 }
