@@ -6,4 +6,11 @@ void mdl_init(void);
 void mdl_putc(int c);
 int  mdl_getkey(void); /* blocking key read: ASCII code of the key */
 void mdl_halt(void);   /* never returns */
+/* Cassette byte stream (spec/bios/spec-1a-cmt.md): on the
+   QEMU path these are the INT 1Ah group; on the harness
+   path, a supplied buffer.  rate: 1 = CAS1: (1200 bit/s),
+   2 = CAS2: (600 bit/s). */
+int  mdl_cmt_open(int rate);  /* 0 = ready, nonzero = error */
+int  mdl_cmt_getc(void);      /* byte 0..255, or -1 on error/end */
+void mdl_cmt_close(void);
 #endif

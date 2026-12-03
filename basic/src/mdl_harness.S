@@ -53,6 +53,36 @@ mdl_getkey:
 	pop %es
 	pop %bx
 	ret
+	.globl mdl_cmt_open
+mdl_cmt_open:
+	push %es
+	mov $0x3a00, %ax
+	mov %ax, %es
+	movw $0, %es:0		/* rewind the stream pointer */
+	pop %es
+	xor %ax, %ax
+	ret
+	.globl mdl_cmt_getc
+mdl_cmt_getc:
+	push %bx
+	push %es
+	mov $0x3a00, %ax
+	mov %ax, %es
+	mov %es:0, %bx		/* stream pointer */
+	cmp %es:2, %bx		/* against the supplied length */
+	jae 1f
+	movb %es:0x10(%bx), %al
+	inc %bx
+	mov %bx, %es:0
+	xorb %ah, %ah
+	jmp 2f
+1:	mov $-1, %ax		/* the supplied stream is spent */
+2:	pop %es
+	pop %bx
+	ret
+	.globl mdl_cmt_close
+mdl_cmt_close:
+	ret
 	.globl mdl_halt
 mdl_halt:
 1:	jmp 1b

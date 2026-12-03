@@ -27,6 +27,24 @@ BANK = os.path.join(ROOT, "basic_harness.bin")
 MAPF = os.path.join(ROOT, "basic_harness.map")
 OUT_LEN, OUT_BUF = 0x30000, 0x30010
 KEY_PTR, KEY_BUF = 0x38000, 0x38010
+CMT_PTR = 0x3A000
+CMT_LEN = 0x3A002
+CMT_BUF = 0x3A010
+
+
+def frame_cmt(files):
+    """The bench byte supply (spec/basic/cassette-load.md):
+    per file, leader (10 x 0xD3), the 6-byte name block
+    (00h-padded), the tokenized image, the 1Ah terminator
+    and zero padding."""
+    out = bytearray()
+    for f in files:
+        out += b"\xd3" * 10
+        name = f["name"].encode("ascii")
+        out += name + b"\x00" * (6 - len(name))
+        out += tokenize(f["source"])
+        out += b"\x1a\x00\x00\x00\x00"
+    return bytes(out)
 LOG_CNT, LOG_BUF = 0x40000, 0x40010
 
 # Fake resident-system handlers for cold-start cases.  The C6h handler
@@ -139,6 +157,13 @@ def run_cold(bank, syms, cfg):
         uc.mem_write(0x10000, tokenize(cfg["source"]))
     uc.mem_write(KEY_PTR, struct.pack("<H", 0))
     uc.mem_write(KEY_BUF, cfg.get("keys", "").encode("ascii") + b"\x00")
+    if "cmt_files" in cfg or "cmt_raw" in cfg:
+        if "cmt_raw" in cfg:
+            stream = bytes.fromhex(cfg["cmt_raw"])
+        else:
+            stream = frame_cmt(cfg["cmt_files"])
+        uc.mem_write(CMT_PTR, struct.pack("<HH", 0, len(stream)))
+        uc.mem_write(CMT_BUF, stream)
     if "out" in cfg:
         # Stop as soon as the expected output is complete: the
         # no-program cold path now ends in the interactive REPL,
@@ -167,6 +192,9 @@ def check_cold(case, bank, syms):
     problems = []
     if "out" in cfg and out != cfg["out"]:
         problems.append("output: expected %r got %r" % (cfg["out"], out))
+    if "out_contains" in cfg and cfg["out_contains"] not in out:
+        problems.append("output contains: expected %r got %r"
+                        % (cfg["out_contains"], out))
     for addr, size, want in cfg.get("mem", []):
         if isinstance(want, str) and want.startswith("sym:"):
             if want[4:] not in syms:

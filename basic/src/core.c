@@ -893,6 +893,218 @@ static void prog_store(unsigned int no, const unsigned char *body, int blen) {
              (unsigned int)blen);
 }
 
+/* ---- cassette LOAD / LOAD? (spec/basic/cassette-load.md)
+   ----
+   Direct-mode statements, dispatched in repl_line like
+   LIST and RUN.  The framed stream (leader, name block,
+   tokenized image) is consumed through the MDL cassette
+   primitives.  The image is staged in the free RAM segment
+   at 4000h and replaces the stored program only once it
+   has arrived complete, so a failed load installs nothing
+   (the spec's staging contract). */
+
+#define CMT_STAGE_SEG 0x4000
+
+static unsigned char __far *cmt_stage(unsigned int off)
+{
+    return (unsigned char __far *)
+        (((unsigned long)CMT_STAGE_SEG << 16) | off);
+}
+
+static void clear_vars(void)
+{
+    int i;
+    for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
+}
+
+/* Scan the stream to the next leader (10 x 0xD3). */
+static int cmt_leader(void)
+{
+    int run = 0, b;
+    while (run < 10) {
+        b = mdl_cmt_getc();
+        if (b < 0) return -1;
+        run = (b == 0xD3) ? run + 1 : 0;
+    }
+    return 0;
+}
+
+/* Consume one file's payload without keeping it (the
+   name-search skip).  0 = the image's end link was read. */
+static int cmt_skip_image(void)
+{
+    for (;;) {
+        int lo = mdl_cmt_getc();
+        int hi;
+        unsigned int link, i;
+        if (lo < 0) return -1;
+        hi = mdl_cmt_getc();
+        if (hi < 0) return -1;
+        link = (unsigned int)lo | ((unsigned int)hi << 8);
+        if (link == 0) return 0;
+        if (link < 5) return -1;
+        for (i = 2; i < link; i++)
+            if (mdl_cmt_getc() < 0) return -1;
+    }
+}
+
+/* Receive one file's payload into the staging segment.
+   0 = a complete image staged, *out_n its byte count.
+   An image larger than cap is an error, not a
+   truncation. */
+static int cmt_recv_image(unsigned int cap, unsigned int *out_n)
+{
+    unsigned int n = 0;
+    for (;;) {
+        int lo = mdl_cmt_getc();
+        int hi, b;
+        unsigned int link, i;
+        if (lo < 0) return -1;
+        hi = mdl_cmt_getc();
+        if (hi < 0) return -1;
+        link = (unsigned int)lo | ((unsigned int)hi << 8);
+        if (n + 2 > cap) return -1;
+        *cmt_stage(n++) = (unsigned char)lo;
+        *cmt_stage(n++) = (unsigned char)hi;
+        if (link == 0) { *out_n = n; return 0; }
+        if (link < 5) return -1;
+        for (i = 2; i < link; i++) {
+            b = mdl_cmt_getc();
+            if (b < 0) return -1;
+            if (n + 1 > cap) return -1;
+            *cmt_stage(n++) = (unsigned char)b;
+        }
+    }
+}
+
+/* Receive one file's payload comparing it byte for byte
+   against the stored program (length included).
+   0 = identical; 1 = differs or not received whole. */
+static int cmt_verify_image(void)
+{
+    const unsigned char __far *base = prog_base();
+    unsigned int used = prog_used();
+    unsigned int idx = 0;
+    int bad = 0;
+    for (;;) {
+        int lo = mdl_cmt_getc();
+        int hi, b;
+        unsigned int link, i;
+        if (lo < 0) return 1;
+        hi = mdl_cmt_getc();
+        if (hi < 0) return 1;
+        link = (unsigned int)lo | ((unsigned int)hi << 8);
+        if (idx >= used || base[idx] != (unsigned char)lo) bad = 1;
+        idx++;
+        if (idx >= used || base[idx] != (unsigned char)hi) bad = 1;
+        idx++;
+        if (link == 0) break;
+        if (link < 5) return 1;
+        for (i = 2; i < link; i++) {
+            b = mdl_cmt_getc();
+            if (b < 0) return 1;
+            if (idx >= used || base[idx] != (unsigned char)b) bad = 1;
+            idx++;
+        }
+    }
+    if (idx != used) bad = 1;
+    return bad;
+}
+
+/* The 6-byte name block against the requested name
+   (00h-padded).  An empty request matches the first
+   file.  A request longer than 6 never matches. */
+static int cmt_name_match(const unsigned char block[6],
+                          const char *name)
+{
+    int i, j;
+    if (!name[0]) return 1;
+    for (i = 0; i < 6; i++) {
+        unsigned char want = (unsigned char)name[i];
+        if (block[i] != want) return 0;
+        if (!want) {
+            for (j = i + 1; j < 6; j++)
+                if (block[j]) return 0;
+            return 1;
+        }
+    }
+    return name[6] == 0;
+}
+
+/* LOAD / LOAD? in direct mode; t points at the 0xB1
+   token.  Any failure prints ?IO and installs nothing;
+   a verify mismatch prints Bad. */
+static void st_load(const unsigned char *t)
+{
+    const unsigned char *p = t + 1;
+    char name[40];
+    int ni = 0, verify = 0, run_after = 0, rate, i;
+    unsigned char block[6];
+
+    if (*p == 0xC0) { verify = 1; p++; }       /* LOAD? */
+    while (*p >= 0x01 && *p <= 0x0A) p++;
+    if (*p != '"') { out_str("?SN\n"); return; }
+    p++;
+    while (*p && *p != '"') {
+        if (ni < (int)sizeof(name) - 1) name[ni++] = (char)*p;
+        p++;
+    }
+    if (*p != '"') { out_str("?SN\n"); return; }
+    p++;
+    name[ni] = 0;
+    while (*p >= 0x01 && *p <= 0x0A) p++;
+    if (*p == ',') {
+        p++;
+        while (*p >= 0x01 && *p <= 0x0A) p++;
+        if (*p == 'R' && p[1] == 0) run_after = 1;
+    }
+    /* The device part: CAS1: (1200 bit/s), CAS2: (600). */
+    if (!((name[0] == 'C' || name[0] == 'c') &&
+          (name[1] == 'A' || name[1] == 'a') &&
+          (name[2] == 'S' || name[2] == 's') &&
+          (name[3] == '1' || name[3] == '2') && name[4] == ':')) {
+        out_str("?SN\n");
+        return;
+    }
+    rate = name[3] - '0';
+    if (mdl_cmt_open(rate)) { out_str("?IO\n"); return; }
+    for (;;) {
+        if (cmt_leader()) break;
+        for (i = 0; i < 6; i++) {
+            int b = mdl_cmt_getc();
+            if (b < 0) break;
+            block[i] = (unsigned char)b;
+        }
+        if (i < 6) break;
+        if (!cmt_name_match(block, name + 5)) {
+            if (cmt_skip_image()) break;
+            continue;
+        }
+        if (verify) {
+            if (cmt_verify_image()) out_str("Bad\n");
+            mdl_cmt_close();
+            return;
+        }
+        {
+            unsigned int n = 0;
+            unsigned char __far *base;
+            unsigned int j;
+            if (cmt_recv_image(prog_cap(), &n)) break;
+            base = (unsigned char __far *)prog_base();
+            for (j = 0; j < n; j++) base[j] = *cmt_stage(j);
+            mdl_cmt_close();
+            clear_vars();
+            if (run_after) {
+                core_run();
+                if (err) out_str("?SN\n");
+            }
+            return;
+        }
+    }
+    mdl_cmt_close();
+    out_str("?IO\n");
+}
+
 static void repl_line(void) {
     const char *s = linebuf;
     unsigned int no = 0;
@@ -921,7 +1133,8 @@ static void repl_line(void) {
     k = 0;
     while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
     if (tokbuf[k] == 0) return;                           /* empty line */
-    if (tokbuf[k] == 0xE3) { core_list(); return; }       /* LIST */
+    if (tokbuf[k] == 0xE3) { core_list(); return; }
+    if (tokbuf[k] == 0xB1) { st_load(tokbuf + k); return; }  /* LOAD */       /* LIST */
     if (tokbuf[k] == 0xC8) {                              /* RUN */
         core_run();
         if (err) out_str("?SN\n");

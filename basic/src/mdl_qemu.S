@@ -72,6 +72,32 @@ mdl_getkey:
 	int $0x18		/* wait for a key; AL = ASCII code */
 	xorb %ah, %ah
 	ret
+	.globl mdl_cmt_open
+mdl_cmt_open:
+	push %bp
+	mov %sp, %bp
+	mov 4(%bp), %ax		/* rate in AL */
+	movb $0x00, %ah
+	int $0x1a		/* AH returns the status */
+	movb %ah, %al
+	xorb %ah, %ah
+	pop %bp
+	ret
+	.globl mdl_cmt_getc
+mdl_cmt_getc:
+	movb $0x01, %ah
+	int $0x1a		/* AL = byte, AH = status */
+	testb %ah, %ah
+	jnz 1f
+	xorb %ah, %ah
+	ret
+1:	mov $-1, %ax
+	ret
+	.globl mdl_cmt_close
+mdl_cmt_close:
+	movb $0x04, %ah
+	int $0x1a
+	ret
 	.globl mdl_halt
 mdl_halt:
 	cli

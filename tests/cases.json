@@ -385,8 +385,7 @@
    "id": "CORE-CMT-LOAD",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "BASIC-side LOAD not yet implemented: the statement is not in the interpreter yet (the REPL answers ?SN); the BIOS group and the bench stub are in place"
+     "expect": "pass"
     }
    },
    "spec": "spec/basic/cassette-load.md; spec/bios/spec-1a-cmt.md",
@@ -396,8 +395,7 @@
    "id": "CORE-CMT-LOAD-TRUNC",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "BASIC-side LOAD not yet implemented: the statement is not in the interpreter yet (the REPL answers ?SN); the BIOS group and the bench stub are in place"
+     "expect": "pass"
     }
    },
    "spec": "spec/basic/cassette-load.md (consumption and error behaviour)",
@@ -407,8 +405,7 @@
    "id": "CORE-CMT-LOAD-BIG",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "BASIC-side LOAD not yet implemented: the statement is not in the interpreter yet (the REPL answers ?SN); the BIOS group and the bench stub are in place"
+     "expect": "pass"
     }
    },
    "spec": "spec/basic/cassette-load.md (capacity: oversize is an error)",
