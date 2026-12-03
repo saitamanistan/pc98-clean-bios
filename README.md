@@ -47,11 +47,14 @@ character font, and, as they are implemented, the ITF and
 option ROMs — so that no production ROM has to be sourced to
 run it.
 
-The build emits both packagings: the firmware bank set
-(pc98bank0–7.bin) loaded by the qemu-pc98 fork with `-L <dir>`,
-and the ROM file layout NP21W expects (bios.rom, itf.rom,
-font.rom), so the same implementation is verified on both
-emulators.
+Both emulators load the same ROM images as split files: the
+qemu-pc98 fork takes pc98bios.bin / pc98itf.bin / pc98basic.bin
+/ pc98ide.bin / pc98font.bin via `-L <dir>` (its pc98bank*.bin
+bank set is only an alternative packaging of the same bytes),
+and NP21W takes the same images as bios.rom / itf.rom /
+font.rom. The build therefore produces one image set, shipped
+under both naming conventions, and the implementation is
+verified on both emulators.
 
 ## Status
 

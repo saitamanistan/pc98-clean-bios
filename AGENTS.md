@@ -12,9 +12,9 @@ into a complete, licence-clean firmware set for distribution as
 ROMs: the BIOS banks, the BASIC bank (developed in-tree under
 `basic/`), the character font, and the ITF/option ROMs as they
 are implemented — everything needed, so no production ROM has
-to be sourced. The build emits both the qemu-pc98 fork's bank
-set (pc98bank0–7.bin, loaded with `-L <dir>`) and the ROM file
-layout NP21W expects.
+to be sourced. Both emulators load the same images as split
+files (the fork: pc98*.bin via `-L`; NP21W: *.rom), so the
+build produces one image set under both naming conventions.
 
 ## The rules that matter
 
@@ -57,6 +57,10 @@ layout NP21W expects.
 - No credentials or tokens in any content, ever.
 - Reference ROM dumps and real disk images are local verification
   material only; they never enter this repository.
+- Nothing with unresolved copyright status is included, in the
+  repository or in the shipped ROM images: every shipped byte is
+  built from this repository's clean-room sources or from
+  public-domain material (the font base).
 
 ## Working conventions
 
