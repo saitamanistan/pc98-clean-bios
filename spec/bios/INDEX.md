@@ -117,6 +117,35 @@ listed). Test units written in this batch: 5 files covering
 units #1–#10, #12, #16, #17 (the INT 19h set is one file; the
 buzzer pair is one file).
 
+## Graphics (LIO) sheets — spec only, no test pairs yet
+
+Added 2026-12-04 at kaz's instruction: one sheet per function
+of the INT 18h graphics set (AH=40h–4Dh), written from the
+census provision inventory, the TDB BIOS 1992 ch. 4 contracts
+(auxiliary source; OCR-level, cross-checked against the free
+implementation where one exists) and the free BIOS's status.
+The genuine ROM governs any disagreement; parts the sources
+could not settle are marked UNVERIFIED in each sheet, so no
+test pairs are written for this group yet.
+
+| Unit | Sheet |
+|---|---|
+| INT 18h AH=40h graphics display start | spec-18-40.md |
+| INT 18h AH=41h graphics display stop | spec-18-41.md |
+| INT 18h AH=42h display mode / area set | spec-18-42.md |
+| INT 18h AH=43h palette register set | spec-18-43.md |
+| INT 18h AH=44h border colour set | spec-18-44.md |
+| INT 18h AH=45h dot write | spec-18-45.md |
+| INT 18h AH=46h dot read | spec-18-46.md |
+| INT 18h AH=47h line / rectangle draw | spec-18-47.md |
+| INT 18h AH=48h circle / arc draw | spec-18-48.md |
+| INT 18h AH=49h graphic character draw | spec-18-49.md |
+| INT 18h AH=4Ah drawing mode set | spec-18-4a.md (defect unit #13 above; TDB identity added 2026-12-04) |
+| INT 18h AH=4Dh 256-colour (PEGC) mode control | spec-18-4d.md |
+
+AH=4Bh/4Ch/4Eh/4Fh are not provided (bare returns) and have
+no sheets; they are recorded in bios-functions.md.
+
 Units without tests yet are blocked on UNVERIFIED contract
 parts, not on effort: their sheets say exactly what must be
 measured on the genuine ROM before assertions can be written.

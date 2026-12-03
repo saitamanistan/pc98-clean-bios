@@ -73,22 +73,63 @@ Extension regime (AH = 20h–3Fh):
 | 32h–3Fh | — (returns immediately) | S |
 
 Graphics library interface (LIO), AH = 40h–4Fh — the drawing
-library reached through a table in the graphics module. Provision
-is measured; per-function semantics beyond provision are
-**UNVERIFIED** except where a sheet exists.
+library reached through a table in the graphics module (the
+TDB BIOS 1992, ch. 4 "graphic BIOS, normal mode"). Provision
+is measured (phase 3); per-function contracts are documented
+by the TDB and cross-checked against the free implementation
+where one exists, with the genuine ROM governing any
+disagreement. Every function in the set returns with all
+registers preserved (TDB); CF is not part of the documented
+contract.
 
-| AH | Class | AH | Class |
-|---|---|---|---|
-| 40h | P | 48h | P |
-| 41h | P | 49h | P |
-| 42h | P | 4Ah | P — [spec-18-4a.md](spec-18-4a.md) |
-| 43h | P | 4Bh | S |
-| 44h | P | 4Ch | S |
-| 45h | P | 4Dh | P (the free BIOS implements this entry as the PEGC mode function) |
-| 46h | P | 4Eh | S |
-| 47h | P (shares one parameterised routine with 48h) | 4Fh | S |
+| AH | Function | Class |
+|---|---|---|
+| 40h | Graphics display start — [spec-18-40.md](spec-18-40.md) | P |
+| 41h | Graphics display stop — [spec-18-41.md](spec-18-41.md) | P |
+| 42h | Graphics display mode / area set — [spec-18-42.md](spec-18-42.md) | P |
+| 43h | Palette register set — [spec-18-43.md](spec-18-43.md) | P |
+| 44h | Border colour set — [spec-18-44.md](spec-18-44.md) | P |
+| 45h | Dot write — [spec-18-45.md](spec-18-45.md) | P |
+| 46h | Dot read — [spec-18-46.md](spec-18-46.md) | P |
+| 47h | Line / rectangle draw — [spec-18-47.md](spec-18-47.md) | P (shares one parameterised routine with 48h) |
+| 48h | Circle / arc draw — [spec-18-48.md](spec-18-48.md) | P |
+| 49h | Graphic character draw — [spec-18-49.md](spec-18-49.md) | P |
+| 4Ah | Drawing mode set (flash / flashless timing) — [spec-18-4a.md](spec-18-4a.md) | P |
+| 4Bh | — (bare return) | S |
+| 4Ch | — (bare return) | S |
+| 4Dh | 256-colour (PEGC) mode control, 9821 generation — [spec-18-4d.md](spec-18-4d.md) | P |
+| 4Eh | — (bare return) | S |
+| 4Fh | — (bare return) | S |
 
 AH = FFh indexes outside the table — out of contract, not a function.
+
+Most of the set passes its parameters through a caller-owned
+control block, the UCW (user control work area, ~80 bytes at
+DS:BX; the BIOS's own work fields occupy its tail from offset
+2Ah). Field layout (TDB ch. 4; per-function sheets cite the
+fields they use):
+
+| Offset | Field | Size | Offset | Field | Size |
+|---|---|---|---|---|---|
+| 00h | GBON_PTN | 1 | 16h | GBSX2 | 2 |
+| 01h | GBBCC | 1 | 18h | GBSY2 | 2 |
+| 02h | GBDOTM | 1 | 1Ah | GBMDOT | 2 |
+| 03h | GBDSP | 1 | 1Ch | GBCIR | 2 |
+| 04h | GBCPC | 4 | 1Eh | GBLNG2 | 2 |
+| 08h | GBSX1 | 2 | 20h | GBLPTN / GBDOTI | 2 / 8 |
+| 0Ah | GBSY1 | 2 | 28h | GBDTYP | 1 |
+| 0Ch | GBLNG1 | 2 | 29h | GBFILL | 1 |
+| 0Eh | GBWDPA | 2 | 2Ah– | BIOS work fields | — |
+| 10h | GBRBUF1–3 | 6 | | | |
+
+Not to be confused with this set: the graph LIO library of
+TDB ch. 6 is a separate far-call interface — 17 drawing
+commands (GINIT, GSCREEN, GVIEW, GCOLOR1/2, GCLS, GPSET,
+GLINE, GCIRCLE, GPAINT1/2, GGET, GPUT1/2, GROLL, GPOINT2,
+GCOPY) whose entry points sit in a table in ROM at F9900h
+and are invoked through interrupt vectors A0h–AFh and CEh
+once the caller has installed them. It is not covered by the
+sheets above.
 
 ## INT 19h — RS-232C
 
@@ -246,7 +287,7 @@ AH = 17h/18h, AH = 0Fh, INT 1Bh VERIFY/diagnostic READ, and the
 INT 1Ah bank rows above), 1 CF-contract-only divergence
 (INT 1Fh AH = CDh), and 95 pairs neither BIOS provides
 (caller-private use). Latent gaps — genuine provides, free BIOS
-lacks, never called: INT 18h LIO AH = 44h, 45h, 48h, 49h;
+lacks, never called: INT 18h LIO AH = 44h, 45h, 46h, 47h, 48h, 49h;
 INT 1Ah AH = 18h, 1Bh, 1Dh; INT 1Fh AH = 91h, 93h, CEh.
 
 Free-BIOS-only functions (the fork provides what the genuine BIOS

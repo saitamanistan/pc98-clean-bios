@@ -10,6 +10,17 @@ A function of the LIO graphics group (INT 18h AH=40h–4Dh), the
 BIOS graphics library reached through the extension side of the
 INT 18h dispatch.
 
+Documented identity (TDB BIOS 1992, ch. 4 — auxiliary source):
+描画モードの設定, the drawing mode set. It selects the GDC
+drawing timing mode: flash drawing (VRAM writes allowed during
+the display period, about 5x faster, at the cost of visible
+flash on the CRT) versus flashless drawing (writes only
+outside the display and refresh periods). The TDB figure gives
+the input value as 06h for flash and 16h for flashless — bit 4
+is the timing-mode bit — and states that all registers are
+preserved. The register carrying the value did not survive the
+book's OCR; see UNVERIFIED.
+
 ## Genuine provision — evidence
 
 - Phase-3 (§2.1, §3 item 7): in the genuine LIO dispatch table,
@@ -45,8 +56,12 @@ the range; AH=4Ah falls through.
 
 ## UNVERIFIED
 
-- The function's name, parameter registers, outputs and side
-  effects (phase-3 §4 lists AH=4Ah/4Dh semantics beyond
+- The parameter register, outputs and side effects on the
+  genuine ROM (phase-3 §4 lists AH=4Ah/4Dh semantics beyond
   provision as unsettled; 4Dh is implemented in the free BIOS
-  in any case). Settling this needs a caller-driven measurement
-  on the genuine ROM before a test pair can be written.
+  in any case). The name and purpose are now documented by
+  the TDB (above), but the document is auxiliary: whether the
+  genuine handler on this ROM generation is the documented
+  drawing-mode set, and in which register it takes the
+  06h/16h value, needs a caller-driven measurement on the
+  genuine ROM before a test pair can be written.
