@@ -41,6 +41,9 @@ implementation is transcribed or paraphrased into this tree.
   `basic/README.md` and `basic/STATUS.md`.
 - `tools/` — build scripts, image assembly, and the size and
   checksum gates.
+- `examples/` — sample projects for users to copy and modify;
+  `examples/hello-rom/` is a minimal expansion ROM in C whose
+  initialisation writes HELLO WORLD to the text RAM.
 
 ## Goal and output
 
