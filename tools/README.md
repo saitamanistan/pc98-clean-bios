@@ -7,3 +7,13 @@ The unicorn-demo directory is a standalone interactive viewer: it boots
 the bank set on the Unicorn Engine and shows the text and
 graphics screens in an SDL window. It is a debugging aid,
 not part of the build or the test suite; see its own README.
+
+## cmt_wav.py
+
+Bench-side cassette WAV codec (not part of the ROM): it
+turns a framed cassette byte stream into FSK audio and
+back, standing in for a tape drive while debugging the
+CMT load path.  The mark/space frequencies are required
+parameters with no defaults - they are unverified bench
+calibration, and the spec (spec/basic/cassette-load.md)
+records them as such.
