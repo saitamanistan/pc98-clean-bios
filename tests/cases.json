@@ -25,7 +25,7 @@
    "layers": {
     "core": {
      "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: boot sequence core)"
+     "reason": "POST core (sizing, IVT, PIC) is in; the key buffer cells are published by the keyboard initialisation, which lands with the keyboard subset (M0 stage: keyboard subset)"
     }
    },
    "spec": "spec/bios/minimal-boot.md (POST minimum)",

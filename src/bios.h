@@ -25,16 +25,21 @@ struct saved_regs {
     uint16_t es, ds, bp, di, si, dx, cx, bx, ax;
 };
 
-/* ---- port I/O ---- */
+/* ---- port I/O ----
+ * The value is moved through AL explicitly: with "a" alone,
+ * gcc-ia16 can allocate a byte constant to AH when packing
+ * constants into AX, and OUT/IN only accept AL. */
 static inline void outb(uint16_t port, uint8_t v)
 {
-    __asm__ volatile ("outb %0, %1" :: "a" (v), "Nd" (port));
+    __asm__ volatile ("mov %1, %%al\n\toutb %%al, %0"
+                      :: "Nd" (port), "q" (v) : "ax");
 }
 
 static inline uint8_t inb(uint16_t port)
 {
     uint8_t v;
-    __asm__ volatile ("inb %1, %0" : "=a" (v) : "Nd" (port));
+    __asm__ volatile ("inb %1, %%al\n\tmov %%al, %0"
+                      : "=q" (v) : "Nd" (port) : "ax");
     return v;
 }
 

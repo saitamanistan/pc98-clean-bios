@@ -10,10 +10,12 @@
  * state at reset fixes its shape: it establishes the stack
  * and segments the C code runs on, then calls post_main.
  *
- * Stage 1 (this file): the entry, the IVT/work-area clear,
- * and the trampoline.  Memory sizing, the IVT installation
- * and the PIC/display/keyboard initialisation land in the
- * following stages.
+ * Stage 2 (this file): memory sizing and publication, the
+ * IVT installation and the PIC initialisation join the
+ * entry, the clear and the trampoline.  The display and
+ * keyboard initialisation (and the real INT 18h / INT 09h
+ * entries) land with their modules in stage 3; until then
+ * those two vectors point at the IRET stub.
  */
 
 #include <stdint.h>
@@ -47,6 +49,60 @@ __asm__(
     "iret_stub:\n"
     "  iret\n"
 );
+
+static void ivt_set(uint8_t vec, uint16_t seg, uint16_t off)
+{
+    wa_wr16((uint16_t)(vec * 4), off);
+    wa_wr16((uint16_t)(vec * 4 + 2), seg);
+}
+
+/* Conventional-memory sizing: probe 16 KiB blocks below
+ * A0000h with a two-pattern write/read-back at each block
+ * start (the original word is restored).  The size is
+ * published as a word at [0401h] in 128 KiB units - the
+ * publishing cell the minimal spec adopts without asserting
+ * the original generation's own cell (minimal-boot.md
+ * section 2). */
+static void size_memory(void)
+{
+    uint16_t seg;
+    uint16_t blocks = 0;
+    for (seg = 0x1000; seg < 0xA000; seg += 0x0400) {
+        volatile uint16_t __far *p =
+            (volatile uint16_t __far *)((uint32_t)seg << 16);
+        uint16_t save = *p;
+        *p = 0x55AA;
+        if (*p != 0x55AA) {
+            *p = save;
+            break;
+        }
+        *p = 0xAA55;
+        if (*p != 0xAA55) {
+            *p = save;
+            break;
+        }
+        *p = save;
+        blocks++;
+    }
+    wa_wr16(0x0401, (uint16_t)(blocks / 8));
+}
+
+/* The two 8259s: master vectors at 08h, IRQ1 (keyboard)
+ * unmasked, everything else masked; the slave is initialised
+ * and fully masked (no minimal-set device hangs off it). */
+static void pic_init(void)
+{
+    outb(0x00, 0x11);   /* master ICW1: edge, cascade, ICW4 */
+    outb(0x02, 0x08);   /* ICW2: vector base 08h */
+    outb(0x02, 0x04);   /* ICW3: slave on IRQ2 */
+    outb(0x02, 0x01);   /* ICW4: 8086 mode, manual EOI */
+    outb(0x02, 0xFD);   /* OCW1: unmask IRQ1 only */
+    outb(0x08, 0x11);   /* slave ICW1 */
+    outb(0x0A, 0x70);   /* ICW2: vector base 70h (inert: masked) */
+    outb(0x0A, 0x02);   /* ICW3: slave id 2 */
+    outb(0x0A, 0x01);   /* ICW4 */
+    outb(0x0A, 0xFF);   /* OCW1: mask all slave lines */
+}
 
 /* The BASIC bank signature the trampoline verifies before
  * entering the bank (the consumer's documented head layout,
@@ -86,6 +142,28 @@ void post_main(uint16_t seg)
      * is in the boot-service state, [0584h] records no boot. */
     for (i = 0; i < 0x0700; i++)
         wa_wr8(i, 0);
+
+    size_memory();
+
+    /* The vectors the minimal set serves.  INT 18h and the
+     * keyboard IRQ get their real entries in stage 3; the
+     * IRET stub holds their slots so the published segments
+     * are already the contract's.  The unserved vectors
+     * (19h/1Ah/1Ch/1Dh/1Fh, outside the minimal set) keep
+     * the stub permanently. */
+    ivt_set(0x09, 0xE800, (uint16_t)&iret_stub);
+    ivt_set(0x18, 0xE800, (uint16_t)&iret_stub);
+    ivt_set(0x1B, 0xE800, (uint16_t)&int1b_entry);
+    ivt_set(0x19, 0xE800, (uint16_t)&iret_stub);
+    ivt_set(0x1A, 0xE800, (uint16_t)&iret_stub);
+    ivt_set(0x1C, 0xE800, (uint16_t)&iret_stub);
+    ivt_set(0x1D, 0xE800, (uint16_t)&iret_stub);
+    ivt_set(0x1F, 0xE800, (uint16_t)&iret_stub);
+    /* The BASIC handover parameter block lives at E800:000A
+     * in the ROM window (the consumer's contract). */
+    ivt_set(0x1E, 0xE800, 0x000A);
+
+    pic_init();
 
     basic_trampoline(seg);
 }
