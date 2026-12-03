@@ -135,7 +135,7 @@ design (unassigned, boundary, reserved).
 | 0x80–0x9F | ANK graphics (block fills, bars, box drawing, arcs) | geometric (§5.1) |
 | 0xA0 | blank | — |
 | 0xA1–0xDF | halfwidth katakana | base font (JIS X 0201 set) |
-| 0xE0–0xFF | blank | — |
+| 0xE0–0xEF, 0xF0–0xF7, 0xFC | populated in the genuine ROM (measured, §4.4); the remaining 0xE0–0xFF cells are blank | original drawing (build-stage) |
 
 ### 4.2 Kanji area, by JIS row (ku = row − 0x20)
 
@@ -146,13 +146,14 @@ design (unassigned, boundary, reserved).
 | 0x24–0x25 | hiragana, katakana | base font |
 | 0x26–0x27 | Greek, Cyrillic | base font |
 | 0x28 | keisen (JIS X 0208 line drawing) | base font; geometric fallback (§5.2) |
-| 0x29–0x2B | unassigned in JIS X 0208 | blank |
+| 0x29–0x2B | NEC extension block, ku 9–11 (measured, §4.4) | §5.5 |
 | 0x2C | NEC extension: ruled-line set | geometric (§5.2) |
 | 0x2D | NEC extension: special characters | §5.5 |
 | 0x2E–0x2F | unassigned in JIS X 0208 | blank |
 | 0x30–0x4F | JIS level 1 kanji | base font |
 | 0x50–0x74 | JIS level 2 kanji | base font |
-| 0x75–0x7C | outside JIS X 0208 | UNVERIFIED inventory (§8) |
+| 0x75 | reserved (new JIS), unused in the genuine ROM | blank (measured, §4.4) |
+| 0x78–0x7C | NEC-selected IBM extension characters, ku 88–92 (measured, §4.4) | §5.5 |
 | 0x76–0x77 | user-defined (gaiji) area | reserved, blank (§3) |
 
 (Rows 0x75–0x7C and 0x76–0x77 overlap in the table
@@ -163,10 +164,49 @@ because the loaders' copy ranges cross the gaiji rows:
 
 By construction the base font cannot supply: the ANK
 graphics (0x80–0x9F, PC-98-specific), the C0 mnemonic
-symbols as this machine displays them, and the NEC
-extension rows 0x2C and 0x2D (not part of JIS X 0208; in
-the fork's Unifont-based image these rows are blank).
-These are covered by §5.
+symbols as this machine displays them, the populated
+ANK cells at 0xE0–0xFF (§4.1), and the NEC extension
+rows 0x29–0x2D and 0x78–0x7C (not part of JIS X 0208;
+in the fork's Unifont-based image these rows are
+blank). These are covered by §5.
+
+### 4.4 Measured genuine coverage (2026-12-04)
+
+Measured by a coverage-only existence scan of the
+genuine font ROM: blank vs non-blank per cell, the one
+use of the genuine ROM §1 permits. No bitmap was
+compared or copied. Counts below are non-blank cells;
+"fork" is the fork's generated image.
+
+- Rows 0x78–0x7C (ku 88–92, the NEC-selected IBM
+  extension characters): genuine populates 475 cells
+  (per row 96, 95, 95, 96, 93); the fork populates 0.
+  A coverage requirement for our build (§4.2).
+- Rows 0x29–0x2B (ku 9–11) belong to the NEC extension
+  block ku 9–13, alongside ku 12 (row 0x2C) and ku 13
+  (row 0x2D): genuine populates 94, 94 and 93 cells;
+  the fork populates 0. A coverage requirement for
+  our build (§4.2).
+- ANK 0xE0–0xFF: the genuine ROM carries 25 non-blank
+  glyphs (0xE0–0xEF, 0xF0–0xF7, 0xFC) in both the 8x8
+  and the 8x16 areas; the fork carries 0. This
+  corrects the earlier expectation that the range was
+  blank (§4.1).
+- Row 0x75 (ku 85): genuine 0/96 — blank, settled.
+  The row is reserved for the new JIS and unused in
+  this ROM.
+- Gaiji rows 0x76–0x77: genuine 0/96 and fork 0/96,
+  consistent with the RAM-backed reservation of §3.
+- C0 control pictures (ANK 0x01–0x1F): genuine 31/32
+  and fork 31/32 (0x00 blank in both). The §4.1
+  requirement is confirmed, and the geometric /
+  original-drawing approach of §5.4 satisfies it.
+
+Side observations from the same scan (fork extras, not
+gaps): row 0x22 genuine 14 vs fork 53; row 0x28
+genuine 0 vs fork 32; row 0x74 genuine 0 vs fork 6.
+Halfwidth katakana in the 8x8 area: genuine 63/64 vs
+fork 62/64.
 
 ## 5. Generation and drawing rules
 
@@ -216,14 +256,16 @@ glyphs for 0x1C–0x1F; it also records the machine's
 conventions that VT is labelled HM and FF is labelled
 CL). Every code 0x01–0x1F is non-blank in both ANK areas.
 
-### 5.5 NEC special characters (row 0x2D)
+### 5.5 NEC extension rows (0x29–0x2D, 0x78–0x7C)
 
 Not geometric. Where a required shape is identical to a
 glyph the base font already supplies at a JIS X 0208 code
 point, the build reuses that base glyph (a clean source);
 the remaining cells are drawn originally for this
-project. The cell inventory itself is UNVERIFIED until
-the coverage audit of §7 enumerates it (existence only).
+project. The cell inventories of rows 0x29–0x2B and
+0x78–0x7C are measured (§4.4); the row 0x2D inventory
+itself is UNVERIFIED until the coverage audit of §7
+enumerates it (existence only).
 
 ## 6. Build outline
 
@@ -275,20 +317,18 @@ the coverage audit of §7 enumerates it (existence only).
 - The row 0x2D inventory: which cells the genuine ROM
   fills. Settled by the §7 coverage comparison
   (existence only) at build time.
-- Rows 0x75 and 0x78–0x7C: loaded by both loaders but
-  outside JIS X 0208; their genuine classification and
-  inventory are UNVERIFIED. The coverage comparison
-  enumerates the non-blank cells; filling them needs a
-  clean source per cell and is a build-stage decision.
+- Clean sources for the measured NEC extension rows
+  (§4.4) and the populated ANK 0xE0–0xFF cells: their
+  inventories are measured facts now, but which cells
+  the §5.5 reuse route covers and which need original
+  drawing is a per-cell, build-stage decision.
 - Whether the base font's row 0x28 (keisen) set is
   complete; the §5.2 geometric fallback covers any gap
   the coverage audit finds.
-- The genuine C0 mnemonic glyph shapes and label set
-  (existence is checkable by the coverage comparison;
-  ours are original designs per §5.4).
-- The genuine state of ANK 0xE0–0xFF (blank in the
-  fork's image; expected blank, confirmed by the
-  coverage comparison).
+- The genuine C0 mnemonic glyph shapes and label set.
+  Existence is measured (§4.4: all 31 cells populated);
+  the shapes are NEC's and not a target — ours are
+  original designs per §5.4.
 - The fill value of unused cells in the genuine ROM
   (ours are 0x00 per §3; not observable through the
   loaders and not needed).
