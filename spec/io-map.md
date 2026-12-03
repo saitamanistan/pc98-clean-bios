@@ -71,7 +71,7 @@ system-port bit 3 above.
 | 43h | R/W | Keyboard status / command |
 | 40h, 42h, 44h, 46h | R/W | Printer interface (data, status, control) |
 | 140h–14Eh | R/W | Printer interface, later-generation block (9821) |
-| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: bit 2 = FIFO empty, bit 1 = FIFO full, bit 5 = VSYNC, bit 0 = data ready). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h |
+| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: the µPD7220 status register — bit 7 = light-pen detect, bit 6 = horizontal blank, bit 5 = VSYNC, bit 4 = DMA execute, bit 3 = drawing, bit 2 = FIFO empty, bit 1 = FIFO full, bit 0 = data ready; see the GDC notes below). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h |
 | 62h | R/W | Text GDC command (write) / FIFO data (read) |
 | 64h, 66h | R/W | Text GDC auxiliary registers |
 | 68h | W | GDC mode register 1. One of its flip-flops is the memory-switch write gate (§4) |
@@ -88,6 +88,34 @@ system-port bit 3 above.
 | A8h–AEh (even) | W | Palette registers |
 | A1h–AFh (odd) | R/W | CG window: character-generator ROM/RAM access (code and line select, pattern data). The memory-switch persistent store lives behind this window (§4) |
 | 4A0h–4AFh | R/W | EGC register block (VX generation onward, NP21W model) |
+
+GDC chip notes. Both GDCs are µPD7220-family parts behind a
+two-address host interface: the lower address (60h text, A0h
+graphics) reads the status register and writes parameters into
+the FIFO; the upper address (62h, A2h) reads FIFO data and
+writes commands (NEC, µPD7220/7220A User's Manual, Dec 1985,
+§5; µPD7220 data sheet). A single 16-byte FIFO serves both
+directions half-duplex: it buffers commands and parameters on
+the way in and read data on the way out, a direction turnaround
+empties it, writing to a full FIFO overwrites the oldest byte,
+and the status bits are meaningless until the first RESET
+command after power-up (the RESET opcode is decoded ahead of
+the FIFO, not through it). On the µPD7220A, status bit 6 can
+be switched from horizontal blank to a vertical-blank flag
+(User's Manual, Appendix E). Command bytes the firmware
+display functions rest on (data sheet command summary; the
+PC-98 command name in parentheses where it differs): RESET
+00h (the 7220A adds the no-resync variants 01h and 09h), SYNC
+0Eh/0Fh, BCTRL 0Ch/0Dh (display blank / enable), VSYNC 6Eh/6Fh
+(master / slave select), START 6Bh, PRAM (scroll partitions)
+70h–7Fh, CCHAR (CSRFORM) 4Bh, CURS (CSRW) 49h, CURD (CSRR)
+E0h, LPRD (LPEN) C0h, PITCH 47h, ZOOM 46h, MASK 4Ah, FIGS
+(VECTW) 4Ch, FIGD (VECTE) 6Ch, GCHRD (TEXTE) 68h, WDAT
+20h–3Fh, RDAT A0h–BFh. Which family member is fitted per
+generation — µPD7220 in the original through VM generations,
+µPD7220A in later 9801 models, µPD72020 (a command-compatible
+successor outside the manual's scope) in the 9821 generation
+— is **UNVERIFIED** against the sources listed below.
 
 PEGC (9821) has no I/O ports of its own: it is programmed through
 the display mode path (INT 18h AH = 4Dh) and the E0000h memory
@@ -184,6 +212,12 @@ board118 model) and is not fixed in this map.
   formulas and parity positions).
 - Memory-switch specification (project note): CG store, port 68h
   write gate.
+- NEC, µPD7220/7220A Graphic Display Controller User's
+  Manual, December 1985, and the µPD7220 data sheet:
+  GDC host interface, FIFO and status-register semantics,
+  command bytes, and 7220/7220A differences (§3 notes).
+  Both are reference material held outside this
+  repository; only the spec-level facts are recorded here.
 - NEC PC-9800 Technical Data Book HARDWARE 1993: peripheral
   configuration background (no port tables were taken from it
   for this map).
