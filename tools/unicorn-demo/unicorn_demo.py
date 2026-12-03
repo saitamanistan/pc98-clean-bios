@@ -353,7 +353,7 @@ def ctrl_bytes(ch):
 
 class Font:
     """The compact CG image: ANK 8x8 at 0000h, ANK 8x16 at
-    0800h, JIS X 0208 16x16 at 1800h (94 glyphs per row,
+    0800h, JIS X 0208 16x16 at 1800h (96 slots per row,
     3072 bytes per row)."""
 
     def __init__(self, data):
@@ -369,15 +369,27 @@ class Font:
 
     def kanji_rows(self, word):
         """32 bytes (16 rows of 2) for a text-RAM kanji code
-        word, or None when the code is outside JIS X 0208."""
+        word, or None when the code is outside JIS X 0208.
+
+        In the file the glyph sits at
+        1800h + (ku - 21h) * 0C00h + (ten - 20h) * 32 and is
+        stored as the left half (16 rows of 1 byte) followed
+        by the right half; the bytes returned here are
+        interleaved into display rows (left, right) per row.
+        """
         ku = (word >> 8) & 0x7F
         ten = word & 0x7F
         if not (0x21 <= ku <= 0x7E and 0x21 <= ten <= 0x7E):
             return None
-        off = 0x1800 + (ku - 0x21) * 0x60 * 32 + (ten - 0x21) * 32
+        off = 0x1800 + (ku - 0x21) * 0xC00 + (ten - 0x20) * 32
         if off + 32 > len(self.data):
             return None
-        return self.data[off:off + 32]
+        raw = self.data[off:off + 32]
+        rows = bytearray(32)
+        for r in range(16):
+            rows[2 * r] = raw[r]            # left half, row r
+            rows[2 * r + 1] = raw[16 + r]   # right half, row r
+        return bytes(rows)
 
 
 # ---------------------------------------------------------------- views
