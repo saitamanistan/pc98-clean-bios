@@ -12,6 +12,17 @@ implementation's behaviour, and the implementation comes later.
 Nothing here is committed anywhere yet; this directory is the
 hand-off copy.
 
+## Companion spec documents
+
+- `boot-sequence.md` — the boot-sequence specification
+  (milestone M1-2): Part I is the original PC-9801's boot
+  sequence as the base spec; Part II records the VM/VX and
+  9821/ITF generations as delta sections, including the
+  measured IPL entry states and the E800:0000/0002 hand-back
+  service. Not a pair document — its test side is the boot
+  regression gate — and its UNVERIFIED items are listed where
+  they stand.
+
 ## Pair format
 
 **Unit.** One (INT, AH) value, or a tight group that shares one
