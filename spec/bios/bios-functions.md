@@ -157,6 +157,13 @@ Three groups at the entry:
 1. **Cassette group, AH = 00h–05h** — defined error returns only
    (AH = 0 for AH ∈ {0, 1, 2, 3, 5}; AH = 2 for AH = 4). Class **E**
    for all six; no function exists behind them.
+   Item sheet: the group is the subject of
+   [spec-1a-cmt.md](spec-1a-cmt.md), which scopes an
+   original-generation implementation (the class-E entries
+   here describe the VX-era set, where the group has
+   degenerated to defined errors) and the test-bench layering
+   for the virtual cassette; the BASIC-side load path is
+   [../basic/cassette-load.md](../basic/cassette-load.md).
 2. **AH = 30h** — print string (outputs the CX bytes at ES:BX
    through the single-character path). Class **P**.
 3. **Every other AH with bit 4 set** (10h–1Fh, B1h, F0h, 97h, …),

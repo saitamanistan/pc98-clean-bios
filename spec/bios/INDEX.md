@@ -110,6 +110,7 @@ run against the baseline; result = red (expected) / green.
 | 16 | INT 19h AH=05h RS-232C | spec-19-05.md ✓ | test-19-set.c ✓ | **red** (expected) |
 | 17 | INT 1Bh AH=52h diagnostic READ (+02h form) | spec-1b-52.md ✓ | test-1b-verify.c ✓ | **red** (expected) |
 | CF | INT 1Fh AH=CDh CF=0 contract | spec-1f-cd.md ✓ | — | — |
+| CMT | INT 1Ah AH=00h-05h cassette group - cassette load item (original generation) | spec-1a-cmt.md ✓ (+ ../basic/cassette-load.md) | - (item spec; test pair at implementation) | - |
 
 Spec sheets: 23 (22 defects + the CF-contract item; the
 VERIFY flag forms and the 97h alias get their own sheets as
