@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /* Probe IPL for spec-1b-01/21/31/52: INT 1Bh floppy VERIFY
  * (command nibble 1) and diagnostic READ (command nibble 2).
  *

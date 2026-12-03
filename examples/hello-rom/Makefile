@@ -1,3 +1,5 @@
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 # HELLO WORLD expansion ROM sample -- build and test.
 #
 # Toolchain: gcc-ia16 (ia16-elf-gcc and ia16-elf-objcopy) on

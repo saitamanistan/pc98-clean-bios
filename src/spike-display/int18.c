@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /* spike-display -- INT 18h entry and dispatch.
  *
  * The entry stub is the one place assembly appears, and only as

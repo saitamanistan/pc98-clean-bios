@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /* spike-display -- INT 18h text-display subset, implemented in C
  * for the M0 code-size spike (spec/bios/minimal-boot.md sections 4
  * and 8).

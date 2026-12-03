@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Pair test for spec-18-1b.md: INT 18h AH=1Bh, KCG access mode set.
  *

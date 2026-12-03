@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /* Probe IPL for spec-18-1b: INT 18h AH=1Bh (KCG access mode set).
  *
  * Precondition: CRT_MODE (0053Ch) bit 3 set by the probe itself.

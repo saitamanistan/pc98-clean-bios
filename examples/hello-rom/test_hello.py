@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Unicorn check for the HELLO WORLD expansion ROM.
 
 Loads the built image at C000:0000, far-calls the initialisation

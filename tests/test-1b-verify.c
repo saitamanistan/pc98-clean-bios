@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Pair test for spec-1b-01.md, spec-1b-21.md, spec-1b-31.md and
  * spec-1b-52.md: INT 1Bh floppy VERIFY (command nibble 1) and

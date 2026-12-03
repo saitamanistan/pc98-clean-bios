@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /* Probe IPL for spec-19-00..06: the INT 19h RS-232C function set.
  *
  * The channel-open far pointer at 00556h is zeroed first, so the

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Pair test for spec-19-00.md .. spec-19-06.md: the INT 19h
  * RS-232C function set {00h..06h}.  The free BIOS leaves the

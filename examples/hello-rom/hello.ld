@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /* HELLO WORLD expansion ROM: flat image, offsets are
    CS-relative with the ROM header at offset 0.  The image is
    loaded at a segment boundary in the C0000h-DFFFFh expansion

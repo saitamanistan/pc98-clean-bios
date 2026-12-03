@@ -1,3 +1,5 @@
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 # spike-display -- build with gcc-ia16, project flags as in
 # basic/Makefile (-march=i8086 -Os -ffreestanding -nostdlib
 # -fno-jump-tables).

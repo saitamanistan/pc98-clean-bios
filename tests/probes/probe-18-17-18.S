@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /* Probe IPL for spec-18-17 / spec-18-18: INT 18h buzzer pair.
  *
  * The buzzer gate is system-PPI port C bit 3 (active low), readable

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Pair test for spec-18-17.md and spec-18-18.md: the INT 18h
  * buzzer pair.  AH=17h starts the buzzer, AH=18h stops it; both

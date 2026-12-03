@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /* spike-display -- shared declarations for the M0 code-size spike.
  *
  * The saved-register frame layout matches the push order of the

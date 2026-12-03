@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Shared probe-boot helper for the BIOS spec/test pairs.
  *

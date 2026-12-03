@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Pair test for spec-18-0f.md: INT 18h AH=0Fh, text display area
  * set with multiple partitions.  The function publishes its
