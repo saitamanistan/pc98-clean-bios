@@ -1219,7 +1219,9 @@ def case_gfx_text(banks):
     bad = _gfx_preserved(m, before)
     if bad:
         return "fail", bad
-    # (b) plain form: GBLNG1 = GBLNG2 = 0 gives the same 8x8
+    # (b) plain form: GBLNG1 = GBLNG2 = 0 - NP21W computes
+    # 8 rows by 7 dots (spec-18-49.md); the 8th dot of each
+    # pattern byte is not drawn
     m, err = _gfx_machine(banks)
     if err:
         return "fail", err
@@ -1227,11 +1229,13 @@ def case_gfx_text(banks):
     _gfx_text_setup(m, 0, 2, 0, 0, pattern, 10, 20)
     for row in range(8):
         pat = pattern[7 - row]
-        for j in range(8):
+        for j in range(7):
             want = (pat >> (7 - j)) & 1
             if _gfx_dot(m, 0, 10 + j, 20 - row) != want:
                 return "fail", "text plain form: dot (%d,%d) wrong" \
                     % (10 + j, 20 - row)
+        if _gfx_dot(m, 0, 17, 20 - row):
+            return "fail", "text plain form: 8th dot drawn in row %d" % row
     # (c) text REPLACE leaves 0-bits untouched: COMPLEMENT on a
     # filled plane flips only the 1-bits of one row
     m, err = _gfx_machine(banks)
