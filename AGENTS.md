@@ -85,3 +85,23 @@ build produces one image set under both naming conventions.
   the fork with this BIOS, and a CPU-only harness — changing the
   environment versus changing the BIOS separates emulator
   differences from BIOS differences.
+
+## Pre-commit checks
+
+Before every commit, verify the staged changes:
+
+1. **Secret scan** — no private keys, service tokens, or
+   credential assignments in the diff; no credential or
+   environment files staged.
+2. **Content hygiene** — no unresolved-copyright material, no
+   machine-specific paths (see the rules above), and no
+   verification-only binaries (ROM dumps, disk images).
+3. **Tests green** for the stage being committed, or the red
+   state recorded with its reason.
+4. **Diff review** — `git status` and the staged diff contain
+   only what the commit is about.
+
+The hook in `tools/hooks/pre-commit` enforces checks 1–2
+mechanically; enable it once per clone with
+`git config core.hooksPath tools/hooks`. A blocked commit is
+fixed by correcting the content, never by bypassing the hook.
