@@ -7,10 +7,14 @@ that is a matter of record, not something to hide or to advertise.
 
 ## What this project is
 
-A clean-room implementation of the PC-98 BIOS in C. The firmware
-bank set built here (pc98bank0–7.bin) is loaded into the qemu-pc98
-fork with `-L <dir>`; the BASIC bank is developed in-tree under
-`basic/`.
+A clean-room implementation of the PC-98 BIOS in C, developed
+into a complete, licence-clean firmware set for distribution as
+ROMs: the BIOS banks, the BASIC bank (developed in-tree under
+`basic/`), the character font, and the ITF/option ROMs as they
+are implemented — everything needed, so no production ROM has
+to be sourced. The build emits both the qemu-pc98 fork's bank
+set (pc98bank0–7.bin, loaded with `-L <dir>`) and the ROM file
+layout NP21W expects.
 
 ## The rules that matter
 

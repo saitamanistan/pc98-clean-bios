@@ -38,12 +38,20 @@ implementation is transcribed or paraphrased into this tree.
 - `tools/` — build scripts, image assembly, and the size and
   checksum gates.
 
-## Output
+## Goal and output
 
-The build produces a coherent firmware bank set
-(pc98bank0–7.bin) that can be loaded by the qemu-pc98 fork
-with `-L <dir>`, so the BIOS is developed and verified in a
-separate tree from the emulator.
+The goal is a complete, licence-clean PC-98 firmware set that
+can be distributed as ROMs: everything needed lives in this
+repository — the BIOS banks, the BASIC bank (`basic/`), the
+character font, and, as they are implemented, the ITF and
+option ROMs — so that no production ROM has to be sourced to
+run it.
+
+The build emits both packagings: the firmware bank set
+(pc98bank0–7.bin) loaded by the qemu-pc98 fork with `-L <dir>`,
+and the ROM file layout NP21W expects (bios.rom, itf.rom,
+font.rom), so the same implementation is verified on both
+emulators.
 
 ## Status
 
