@@ -461,9 +461,10 @@ def _assert_curs(m, addr, who):
     if not cmds:
         return "%s did not issue the GDC CURS command" % who
     i = cmds[-1]
-    params = [e[2] for e in m.port_log[:i]
-              if e[0] == "out" and e[1] == 0x60][-3:]
-    expect = [addr & 0xFF, (addr >> 8) & 0x3F, 0]
+    params = [e[2] for e in m.port_log[i:]
+              if e[0] == "out" and e[1] == 0x60][:3]
+    chars = addr >> 1   # the GDC cursor address is in characters
+    expect = [chars & 0xFF, (chars >> 8) & 0x3F, 0]
     if params != expect:
         return "%s CURS parameters %s, want %s" % (who, params, expect)
     return None
@@ -472,9 +473,9 @@ def _assert_curs(m, addr, who):
 def case_disp_cursor(banks):
     """AH=13h programs the GDC CURS command with the cursor
     address; AH=11h re-issues it (the data-book CURS parameter
-    format; see src/spike-display/).  AH=13h takes the byte
-    address with the low byte in DH and the high byte in DL -
-    the display module's documented convention."""
+    format; see src/spike-display/: the command byte first,
+    then the address in character units and the dot address).
+    AH=13h takes the byte address in DX."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -482,9 +483,8 @@ def case_disp_cursor(banks):
     run_post(m)
     seg, off = ivt(m, 0x18)
     addr = 0x0140                      # byte address of cell 160
-    dx = ((addr & 0xFF) << 8) | (addr >> 8)
     del m.port_log[:]
-    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1300, UC_X86_REG_DX: dx})
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1300, UC_X86_REG_DX: addr})
     bad = _assert_curs(m, addr, "AH=13h")
     if bad:
         return "fail", bad
@@ -527,6 +527,7 @@ def case_kbd_block(banks):
         return "fail", err
     m = Machine(banks, media=None)
     run_post(m)
+    m.stopped = None   # run_post's hand-over marker; start clean
     seg, off = ivt(m, 0x18)
     m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0000}, budget=200000)
     if m.stopped is not None:

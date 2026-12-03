@@ -10,12 +10,14 @@
  * state at reset fixes its shape: it establishes the stack
  * and segments the C code runs on, then calls post_main.
  *
- * Stage 2 (this file): memory sizing and publication, the
- * IVT installation and the PIC initialisation join the
- * entry, the clear and the trampoline.  The display and
- * keyboard initialisation (and the real INT 18h / INT 09h
- * entries) land with their modules in stage 3; until then
- * those two vectors point at the IRET stub.
+ * POST order (the minimal subset): clear the IVT and the
+ * work area, size conventional memory and publish it,
+ * install the vectors the minimal set serves, initialise
+ * the two PICs, initialise the display and the keyboard
+ * through the same cores the INT 18h handlers use, and
+ * hand over to the BASIC bank.  The M0 configuration has
+ * no boot device (the FDD-less original model), so the
+ * fallback is unconditional.
  */
 
 #include <stdint.h>
@@ -145,14 +147,12 @@ void post_main(uint16_t seg)
 
     size_memory();
 
-    /* The vectors the minimal set serves.  INT 18h and the
-     * keyboard IRQ get their real entries in stage 3; the
-     * IRET stub holds their slots so the published segments
-     * are already the contract's.  The unserved vectors
-     * (19h/1Ah/1Ch/1Dh/1Fh, outside the minimal set) keep
-     * the stub permanently. */
-    ivt_set(0x09, 0xE800, (uint16_t)&iret_stub);
-    ivt_set(0x18, 0xE800, (uint16_t)&iret_stub);
+    /* The vectors the minimal set serves.  The unserved
+     * vectors (19h/1Ah/1Ch/1Dh/1Fh, outside the minimal
+     * set) point at the IRET stub: a defined return, not a
+     * wild jump. */
+    ivt_set(0x09, 0xE800, (uint16_t)&kbd_isr_entry);
+    ivt_set(0x18, 0xE800, (uint16_t)&int18_entry);
     ivt_set(0x1B, 0xE800, (uint16_t)&int1b_entry);
     ivt_set(0x19, 0xE800, (uint16_t)&iret_stub);
     ivt_set(0x1A, 0xE800, (uint16_t)&iret_stub);
@@ -164,6 +164,25 @@ void post_main(uint16_t seg)
     ivt_set(0x1E, 0xE800, 0x000A);
 
     pic_init();
+
+    /* Display initialisation (minimal-boot.md sections
+     * 2/4): mode set for the 80x25 text screen, VRAM
+     * cleared with the standard fill, display started,
+     * cursor shown at the home position. */
+    wa_wr16(WA_CRT_AREA, 0);
+    wa_wr16(WA_CRT_CURAD, 0);
+    wa_wr8(WA_CRT_CURON, 1);
+    wa_wr8(WA_CRT_BLINK, 1);
+    wa_wr8(WA_CRT_DISPON, 0);
+    wa_wr8(WA_CRT_LINES, 8);
+    disp_mode_set(0x00, seg);
+    disp_vram_clear(0x20, 0xE1);
+    disp_start();
+    disp_cursor_start();
+    disp_cursor_pos(0);
+
+    /* Keyboard initialisation (the AH=03h core). */
+    kbd_init();
 
     basic_trampoline(seg);
 }

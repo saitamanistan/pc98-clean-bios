@@ -24,8 +24,7 @@
    "id": "CORE-POST-WA",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "POST core (sizing, IVT, PIC) is in; the key buffer cells are published by the keyboard initialisation, which lands with the keyboard subset (M0 stage: keyboard subset)"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (POST minimum)",
@@ -35,8 +34,7 @@
    "id": "CORE-DISP-CLEAR",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: display subset)"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (display MUST set)",
@@ -46,8 +44,7 @@
    "id": "CORE-KBD-READ",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: keyboard subset)"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (keyboard MUST set)",
@@ -191,8 +188,7 @@
    "id": "CORE-DISP-MODE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: display subset)"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
@@ -202,8 +198,7 @@
    "id": "CORE-DISP-CURSOR",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: display subset)"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (display MUST set)",
@@ -213,8 +208,7 @@
    "id": "CORE-DISP-START",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: display subset)"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
@@ -224,8 +218,7 @@
    "id": "CORE-KBD-BLOCK",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: keyboard subset)"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (keyboard MUST set); tests/minimal-boot.md MB-5 (E5 leg)",
@@ -235,8 +228,7 @@
    "id": "CORE-KBD-DEQUEUE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: keyboard subset)"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (keyboard SHOULD set)",
