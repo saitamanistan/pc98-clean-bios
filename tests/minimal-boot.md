@@ -52,7 +52,8 @@ configuration it belongs to.
   split-file replacement) — the BASIC build is identical,
   so the screens must match.
 - Setup: firmware set = the minimal image; no floppy
-  inserted; no fixed disk.
+  drive attached (the M0 default configuration — kaz,
+  2026-12-03); no fixed disk.
 - Stimulus: power-on; when the files prompt
   (`How many files(0-15)?`) appears, answer it with Enter.
   (Revision, 2026-12-03: as first written this case asked
@@ -95,6 +96,11 @@ configuration it belongs to.
 
 ### MB-3 — FD IPL hand-off state
 
+**DEFERRED (2026-12-03):** FD boot is out of M0 scope —
+kaz's FDD-less decision (`spec/bios/minimal-boot.md` §6).
+This case belongs to the FDD generation stage and is kept
+written for it; the registry marks it deferred.
+
 - Configuration: two variants.
   - MB-3a (later-generation configuration; E4, with E1/E2
     as oracle): assert the measured entry state.
@@ -132,6 +138,14 @@ configuration it belongs to.
 
 ### MB-4 — Fallback behaviour
 
+**DEFERRED (2026-12-03):** as MB-3 — both variants belong
+to the FD stage. (MB-4a's earlier open question stands
+recorded for that stage: in the baseline runs the
+reference environment also did not fall through within the
+case budget on the unformatted image, and whether that was
+VM load or media behaviour was not determined. The case is
+not forced green.)
+
 - MB-4a (unreadable FD): setup as MB-3 but the floppy is
   one from which no IPL sector can be read in any medium
   class (the harness form: a D88 whose track 0 is
@@ -161,7 +175,13 @@ configuration it belongs to.
 
 - Configuration: E4 and E5 (the case is core+BIOS only);
   E2 as the genuine-side reference where the probe can
-  boot.
+  boot. (Revision, 2026-12-03: the fork-leg probe reaches
+  the machine through the FD boot path, which is deferred
+  with the FD stage — kaz's FDD-less decision. The case's
+  keyboard contract stays in M0 scope and is exercised on
+  E5 as CORE-KBD-READ and CORE-KBD-BLOCK
+  (`tests/harness/`); the fork leg stays expected-red with
+  that reason until the FD stage lands.)
 - Setup: a probe IPL (as MB-3) that issues INT 18h
   AH=00h twice and records both return values and a
   progress marker between the calls.
@@ -197,6 +217,10 @@ configuration it belongs to.
 
 ### Case × environment summary
 
+(Revision, 2026-12-03: MB-3a/MB-3b/MB-4a/MB-4b are
+deferred with the FD stage; the rows below describe the
+FD-stage matrix.)
+
 | Case | E1 oracle | E2 genuine on fork | E3 baseline | E4 target | E5 CPU harness |
 |---|---|---|---|---|---|
 | MB-1 | — (no original-gen oracle) | record | compare (same BASIC build) | **assert** | — |
@@ -215,6 +239,9 @@ Everything outside the minimal set of
 
 - DOS boot (any version) and the full INT 1Bh surface —
   only the IPL-load path of MB-3/MB-4 is exercised.
+- FD boot itself (MB-3/MB-4) in this milestone — deferred
+  to the FDD generation delta (kaz, 2026-12-03); the M0
+  configuration is FDD-less.
 - Fixed-disk boot, option ROMs, and the post-IPL
   continuation service (E800:0002).
 - INT 19h / 1Ah / 1Ch / 1Dh / 1Fh services — the census

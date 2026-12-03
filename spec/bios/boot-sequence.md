@@ -95,6 +95,12 @@ is **UNVERIFIED** in detail (no dump).
 
 ## I-3. Boot-device selection and the IPL handover
 
+Scope note (2026-12-03): the M0 target configuration is the
+FDD-less original model (kaz's decision; `minimal-boot.md`
+§6), so the FD boot specified in this section is the
+contract for the later FDD-generation stage, not for M0.
+M0's boot outcome is the BASIC fallback of §I-4.
+
 - The base machine has **one boot device class: the floppy
   disk.** A fixed-disk boot does not exist in the base form;
   it arrives with later models and expansion interfaces

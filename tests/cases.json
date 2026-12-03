@@ -29,7 +29,7 @@
     }
    },
    "spec": "spec/bios/minimal-boot.md (POST minimum)",
-   "title": "POST publishes the work-area contract (IVT entries, key buffer state, boot byte, FD class registration)"
+   "title": "POST publishes the work-area contract (IVT entries, key buffer state, boot byte)"
   },
   {
    "id": "CORE-DISP-CLEAR",
@@ -57,8 +57,8 @@
    "id": "CORE-IPL-HANDOFF",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "minimal BIOS image not built yet (M0 stage: FD IPL attempt)"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
    "spec": "spec/bios/boot-sequence.md I-3; spec/bios/minimal-boot.md (boot entry contract)",
@@ -96,15 +96,16 @@
    "id": "MB-3a",
    "layers": {
     "fork-free": {
-     "expect": "red",
-     "reason": "baseline divergence, measured 2026-12-03: the current free BIOS enters the IPL at 1FC0 with DS=ES=CS, IF=0 and a 1024-byte load; the measured genuine contract is 1FE0, DS=0, IF=1, 512 bytes (spec/bios/boot-sequence.md I-3)"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage; it supersedes the baseline-divergence red recorded earlier for the FD stage"
     },
     "fork-new": {
-     "expect": "red",
-     "reason": "minimal BIOS not implemented yet (M0)"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     },
     "oracle": {
-     "expect": "record"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
    "spec": "tests/minimal-boot.md MB-3a; spec/bios/boot-sequence.md II-A",
@@ -114,10 +115,12 @@
    "id": "MB-3b",
    "layers": {
     "fork-free": {
-     "expect": "record"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     },
     "fork-new": {
-     "expect": "record"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
    "spec": "tests/minimal-boot.md MB-3b",
@@ -127,11 +130,12 @@
    "id": "MB-4a",
    "layers": {
     "fork-free": {
-     "expect": "pass"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage. Open question recorded for the FD stage, not forced: in the earlier baseline run the reference environment also did not fall through within the case budget on the unformatted image; VM load vs media behaviour was not determined"
     },
     "fork-new": {
-     "expect": "red",
-     "reason": "minimal BIOS not implemented yet (M0)"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
    "spec": "tests/minimal-boot.md MB-4a",
@@ -141,11 +145,12 @@
    "id": "MB-4b",
    "layers": {
     "fork-free": {
-     "expect": "pass"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     },
     "fork-new": {
-     "expect": "red",
-     "reason": "minimal BIOS not implemented yet (M0)"
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
    "spec": "tests/minimal-boot.md MB-4b",
@@ -159,7 +164,7 @@
     },
     "fork-new": {
      "expect": "red",
-     "reason": "minimal BIOS not implemented yet (M0)"
+     "reason": "FD IPL stage deferred (kaz, 2026-12-03): the fork-leg probe is delivered through the FD boot path; the keyboard contract itself is in M0 scope and is exercised on the core layer (CORE-KBD-READ, CORE-KBD-BLOCK)"
     },
     "oracle": {
      "expect": "record"
@@ -181,7 +186,62 @@
    },
    "spec": "tests/minimal-boot.md MB-6",
    "title": "Text VRAM layout read-back (char at A0000+2n, attribute E1h at A2000+2n)"
+  },
+  {
+   "id": "CORE-DISP-MODE",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "minimal BIOS image not built yet (M0 stage: display subset)"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
+   "title": "INT 18h AH=0Ah stores the mode byte at [053Ch]; AH=0Bh returns it"
+  },
+  {
+   "id": "CORE-DISP-CURSOR",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "minimal BIOS image not built yet (M0 stage: display subset)"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST set)",
+   "title": "INT 18h AH=13h programs the GDC CURS command; AH=11h re-issues it"
+  },
+  {
+   "id": "CORE-DISP-START",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "minimal BIOS image not built yet (M0 stage: display subset)"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
+   "title": "INT 18h AH=0Dh issues GDC STOP; AH=0Ch issues GDC START"
+  },
+  {
+   "id": "CORE-KBD-BLOCK",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "minimal BIOS image not built yet (M0 stage: keyboard subset)"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard MUST set); tests/minimal-boot.md MB-5 (E5 leg)",
+   "title": "INT 18h AH=00h blocks on an empty buffer, returns the key after ISR delivery"
+  },
+  {
+   "id": "CORE-KBD-DEQUEUE",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "minimal BIOS image not built yet (M0 stage: keyboard subset)"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard SHOULD set)",
+   "title": "INT 18h AH=05h reports BH=0 on empty, dequeues in FIFO order with BH=1"
   }
  ],
- "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), or record (values recorded, never asserted). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."
+ "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), record (values recorded, never asserted), or deferred (out of the current milestone's scope; never executed, never a failure). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."
 }

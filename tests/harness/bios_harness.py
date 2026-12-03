@@ -375,8 +375,11 @@ def case_post_wa(banks):
         problems.append("KB_COUNT = %d want 0" % m.byte(0x0528))
     if m.byte(0x0584) != 0:
         problems.append("[0584] = %02x want 00 (no boot)" % m.byte(0x0584))
-    if m.word(0x04B0 + 2 * 9) == 0:
-        problems.append("FD class slot of the 04b0h table is empty")
+    # The 04b0h registration table stays empty in M0: FD class
+    # registration is part of the deferred FD stage (kaz,
+    # 2026-12-03; the M0 target is the FDD-less original model).
+    # The registration assertion lives in CORE-IPL-HANDOFF,
+    # deferred with that stage.
     detail = "CRT_MODE recorded %02x (UNVERIFIED, not asserted)" \
         % m.byte(0x053C)
     if problems:
@@ -422,6 +425,153 @@ def case_kbd_read(banks):
     if m.byte(0x0528) != 0:
         return "fail", "KB_COUNT = %d after the read, want 0" % m.byte(0x0528)
     return "pass", "queued make code 1dh read back as ASCII 61h via AH=00h"
+
+
+
+def case_disp_mode(banks):
+    """AH=0Ah stores AL at [053Ch]; AH=0Bh returns the stored
+    byte in AL (the data-book contract the display module is
+    built against; see src/spike-display/)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x18)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0A01})
+    if m.byte(0x053C) != 0x01:
+        return "fail", "AH=0Ah AL=01h did not store 01h at [053Ch]"
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0B00})
+    if m.uc.reg_read(UC_X86_REG_AX) & 0xFF != 0x01:
+        return "fail", "AH=0Bh returned AL=%02x, want the stored 01h" \
+            % (m.uc.reg_read(UC_X86_REG_AX) & 0xFF)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0A00})
+    if m.byte(0x053C) != 0x00:
+        return "fail", "AH=0Ah AL=00h did not store 00h at [053Ch]"
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0B00})
+    if m.uc.reg_read(UC_X86_REG_AX) & 0xFF != 0x00:
+        return "fail", "AH=0Bh returned AL=%02x, want the stored 00h" \
+            % (m.uc.reg_read(UC_X86_REG_AX) & 0xFF)
+    return "pass", "mode byte round-trips through [053Ch]"
+
+
+def _assert_curs(m, addr, who):
+    cmds = [i for i, e in enumerate(m.port_log)
+            if e[0] == "out" and e[1] == 0x62 and e[2] == 0x49]
+    if not cmds:
+        return "%s did not issue the GDC CURS command" % who
+    i = cmds[-1]
+    params = [e[2] for e in m.port_log[:i]
+              if e[0] == "out" and e[1] == 0x60][-3:]
+    expect = [addr & 0xFF, (addr >> 8) & 0x3F, 0]
+    if params != expect:
+        return "%s CURS parameters %s, want %s" % (who, params, expect)
+    return None
+
+
+def case_disp_cursor(banks):
+    """AH=13h programs the GDC CURS command with the cursor
+    address; AH=11h re-issues it (the data-book CURS parameter
+    format; see src/spike-display/).  AH=13h takes the byte
+    address with the low byte in DH and the high byte in DL -
+    the display module's documented convention."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x18)
+    addr = 0x0140                      # byte address of cell 160
+    dx = ((addr & 0xFF) << 8) | (addr >> 8)
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1300, UC_X86_REG_DX: dx})
+    bad = _assert_curs(m, addr, "AH=13h")
+    if bad:
+        return "fail", bad
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1100})
+    bad = _assert_curs(m, addr, "AH=11h")
+    if bad:
+        return "fail", bad
+    return "pass", "CURS issued with address %04xh by AH=13h and AH=11h" % addr
+
+
+def case_disp_start(banks):
+    """AH=0Dh stops the text display (GDC STOP, 6Dh) and
+    AH=0Ch starts it (GDC START, 6Bh) - the data-book command
+    bytes."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x18)
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0D00})
+    if ("out", 0x62, 0x6D) not in m.port_log:
+        return "fail", "AH=0Dh did not issue GDC STOP (6Dh)"
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0C00})
+    if ("out", 0x62, 0x6B) not in m.port_log:
+        return "fail", "AH=0Ch did not issue GDC START (6Bh)"
+    return "pass", "STOP and START command bytes observed"
+
+
+def case_kbd_block(banks):
+    """AH=00h with an empty buffer must not return (minimal-boot
+    section 5; the E5 leg of tests/minimal-boot.md MB-5).
+    After a key is delivered through the interrupt handler,
+    the same call returns it."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x18)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0000}, budget=200000)
+    if m.stopped is not None:
+        return "fail", "AH=00h returned with an empty key buffer"
+    m.kbd_rx += b"\x1d"  # the A key make code, device side
+    seg, off = ivt(m, 0x09)
+    m.invoke(seg, off)  # the keyboard ISR, delivery substituted
+    seg, off = ivt(m, 0x18)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0000})
+    al = m.uc.reg_read(UC_X86_REG_AX) & 0xFF
+    if al != 0x61:
+        return "fail", "AH=00h after delivery returned AL=%02x, want 61" % al
+    return "pass", "blocked on the empty buffer; returned 61h after ISR delivery"
+
+
+def case_kbd_dequeue(banks):
+    """AH=05h: BH=0 on an empty buffer; otherwise AX = key code
+    and BH=1, in FIFO order (minimal-boot section 5)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x18)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0500})
+    if m.uc.reg_read(UC_X86_REG_BX) >> 8 != 0:
+        return "fail", "AH=05h on an empty buffer returned BH=%d" \
+            % (m.uc.reg_read(UC_X86_REG_BX) >> 8)
+    for make in (0x1D, 0x2D):          # A, B make codes
+        m.kbd_rx += bytes([make])
+        s9, o9 = ivt(m, 0x09)
+        m.invoke(s9, o9)
+    for want in (0x61, 0x62):
+        m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0500})
+        if m.uc.reg_read(UC_X86_REG_BX) >> 8 != 1:
+            return "fail", "AH=05h returned BH=0 with keys queued"
+        al = m.uc.reg_read(UC_X86_REG_AX) & 0xFF
+        if al != want:
+            return "fail", "AH=05h returned AL=%02x, want %02x" % (al, want)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0500})
+    if m.uc.reg_read(UC_X86_REG_BX) >> 8 != 0:
+        return "fail", "AH=05h did not report the drained buffer"
+    if m.byte(0x0528) != 0:
+        return "fail", "KB_COUNT = %d after draining, want 0" % m.byte(0x0528)
+    return "pass", "BH flag and FIFO order conform"
 
 
 def case_ipl_handoff(banks):
@@ -470,7 +620,12 @@ CASE_FUNCS = {
     "CORE-SELFTEST": lambda banks: case_selftest(),
     "CORE-POST-WA": case_post_wa,
     "CORE-DISP-CLEAR": case_disp_clear,
+    "CORE-DISP-MODE": case_disp_mode,
+    "CORE-DISP-CURSOR": case_disp_cursor,
+    "CORE-DISP-START": case_disp_start,
     "CORE-KBD-READ": case_kbd_read,
+    "CORE-KBD-BLOCK": case_kbd_block,
+    "CORE-KBD-DEQUEUE": case_kbd_dequeue,
     "CORE-IPL-HANDOFF": case_ipl_handoff,
 }
 

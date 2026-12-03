@@ -1,8 +1,12 @@
 # Minimal boot configuration — specification
 
 The smallest BIOS this project will build first (milestone M0):
-minimal POST, a text display, a keyboard, one boot-device
-attempt, and the BASIC fallback. Kaz's definition (2026-12-03):
+minimal POST, a text display, a keyboard, and the BASIC
+fallback. (Scope revision, 2026-12-03: the M0 configuration
+is the original model without a floppy drive — kaz's
+decision — so M0 makes no boot-device attempt; the FD
+attempt is deferred to the FDD generation delta, §6.)
+Kaz's definition (2026-12-03):
 the core is the display and the keyboard, plus a boot entry;
 with no bootable disk the machine falls back to the in-tree
 BASIC (`basic/`, complete with its REPL), so M0 boots to a
@@ -40,7 +44,7 @@ BASIC depends on from the BIOS side:
 - **Input is one BIOS call: INT 18h AH=00h** (keyboard read,
   wait; AL = ASCII code). It is only safe because the BASIC's
   cold start runs from its RAM copy with the BIOS bank paged
-  back in — the handover in §5 must preserve that.
+  back in — the handover in §6 must preserve that.
 - **The cold-start handover surface** (`basic/STATUS.md`,
   "Resident-system handover"): entry through the BIOS
   trampoline, the entry-kind operation on work-area byte
@@ -64,7 +68,7 @@ ordering and the full sequence belong to `boot-sequence.md`):
 | Work-area initialisation of the fields in §3 | The display/keyboard state and the boot flags below |
 | Text display initialisation | The §3 display MUST calls, executed by POST directly: mode set, text VRAM clear, display start, cursor on |
 | Keyboard initialisation | The AH=03h sequence, executed by POST: controller initialised, key buffer head/count cells cleared |
-| Boot-device attempt and fallback | §5 |
+| BASIC fallback | §6 (the M0 boot outcome; the boot-device attempt is deferred to the FDD generation) |
 
 Explicitly out of the minimal POST:
 
@@ -95,7 +99,7 @@ Only fields with a cited source are listed; the full table is
 | [0500h] bit 0x40 | BASIC handover entry kind (boot-service vs disk-IPL) | `basic/STATUS.md` handover section |
 | [0522h]/[0524h] region | Key buffer head/count cells, cleared by keyboard init (AH=03h) | census phase 3 §2.1 |
 | [053Ch] (CRT_MODE) | Display mode state the INT 18h display functions maintain; bit 3 is the KCG access mode (out of minimal scope, but the cell itself is in scope) | census phase 3 §2.1; `spec-18-1b.md` |
-| [0584h] (BOOT_DEVICE) | Records which device the IPL was loaded from; IPL-loaded software reads it | the IPL-entry investigation in the project notes |
+| [0584h] (BOOT_DEVICE) | Records which device the IPL was loaded from; IPL-loaded software reads it. In M0 no IPL is loaded and the cell stays 00h (§6) | the IPL-entry investigation in the project notes |
 | [0597h] bit 7 | INT 18h dispatch-regime selector on the genuine ROM (banked extension regime vs main table). The minimal set implements the main-table regime; whether the minimal BIOS publishes this byte the same way is UNVERIFIED | census phase 3 §2.1 |
 
 ## 4. Display subset (INT 18h)
@@ -178,12 +182,18 @@ OUT:
 
 ## 6. Boot entry contract
 
-Reset → minimal POST (§2) → boot attempt → fallback:
+Reset → minimal POST (§2) → BASIC fallback (item 3). The
+boot-device attempt (items 1–2) is deferred with the FD
+stage; see the scope note in item 1.
 
-1. **FD attempt (the only boot device in the minimal set).**
-   On the original generation there is no internal hard-disk
+1. **FD attempt — DEFERRED (not part of M0).** The M0
+   configuration is the FDD-less original model (kaz,
+   2026-12-03); this item is the contract for the generation
+   delta that adds the floppy drive (first built-in FDD:
+   the F model, `../models.md`). In that stage: on the
+   original generation there is no internal hard-disk
    interface (`../models.md` §1) and hard-disk boot support
-   there is UNVERIFIED, so the minimal set attempts the
+   there is UNVERIFIED, so the stage attempts the
    floppy only. POST loads the FD's IPL sector through its
    own driver path. The genuine mechanism routes INT 1Bh
    through the class registration table at 0000:04B0h, which
@@ -215,9 +225,11 @@ Reset → minimal POST (§2) → boot attempt → fallback:
    assert the measured values only in the later-generation
    configuration and record them in the original-generation
    one.
-3. **BASIC fallback.** If no bootable IPL is found, POST
+3. **BASIC fallback (the M0 boot outcome).** POST
    enters the BASIC bank through the handover surface of
-   §1: trampoline entry, [0500h] bit 0x40 in the
+   §1 — in M0 unconditionally, since there is no boot
+   device; in the FD stage, when no bootable IPL is found:
+   trampoline entry, [0500h] bit 0x40 in the
    boot-service state, IVT[1Eh] = E800:000A, the work areas
    in the state the cold start expects. The E800-window
    geometry of this handover is the later generations' /
@@ -232,7 +244,7 @@ The container is the fork's banked firmware set
 | Bank | Minimal-set content |
 |---|---|
 | Bank 2 (32 KiB) | The BASIC, built from `basic/` (its own size/checksum gates apply; the `basic-rom` machine property selects it in the fork today) |
-| Banks 5–7 (E8000h–FFFFFh, 96 KiB window) | The minimal BIOS: POST subset, INT 18h subsets (§§4–5), the INT 1Bh router + FD path, the IPL loader and the BASIC trampoline |
+| Banks 5–7 (E8000h–FFFFFh, 96 KiB window) | The minimal BIOS: POST subset, INT 18h subsets (§§4–5), the INT 1Bh router and the BASIC trampoline (the FD path and the IPL loader arrive with the deferred FD stage) |
 | Option-ROM banks (IDE/SASI/SCSI) | Absent in the minimal image; nothing in the minimal set registers those classes |
 
 Constraints and inherited uncertainty:
@@ -374,7 +386,9 @@ material, but none is in the minimal set), graphics (GDC
 graphics screen and LIO), kanji, sound beyond the buzzer
 functions already excluded, fixed-disk and option-ROM boot,
 the post-IPL continuation service, memory switches and the
-setup screen, and every later generation's delta. The
+setup screen, and every later generation's delta. The FD
+boot attempt (§6 items 1–2) is deferred to the FDD
+generation delta, not out of scope permanently. The
 paired test spec (`tests/minimal-boot.md`) states the same
 boundary from the verification side.
 

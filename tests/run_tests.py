@@ -11,6 +11,9 @@ names its spec sheet and, per layer, an expectation:
           reason (the test-first flow: a case stays expected-red
           until the stage that implements it lands)
   record  the case only records values (spec: record-only)
+  deferred  out of the current milestone's scope; never
+          executed, never a failure (the reason names the
+          stage the case belongs to)
 
 Layers:
 
@@ -204,6 +207,9 @@ def main():
             status, detail = actual.get((case["id"], layer),
                                         ("fail", "not executed"))
             want = exp["expect"]
+            if want == "deferred":
+                row += "%-12s" % "deferred"
+                continue
             if want == "pass":
                 ok = status == "pass"
             elif want == "red":
@@ -232,7 +238,8 @@ def main():
             row += "%-12s" % label
         print(row)
     print("red* = expected-red (reason in tests/cases.json); "
-          "SKIP = environment not available")
+          "SKIP = environment not available; "
+          "deferred = out of this milestone's scope")
     if failures:
         print("RESULT: %d unexpected result(s)" % failures)
         return 1

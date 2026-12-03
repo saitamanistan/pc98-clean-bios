@@ -32,6 +32,9 @@ names its spec sheet and, per layer, an expectation:
   flipped in the same commit that turns it green);
 - `record` — the case records values and never asserts
   (the spec's record-only cases).
+- `deferred` — the case is out of the current milestone's
+  scope: never executed, never a failure; the reason names
+  the stage it belongs to.
 
 A result that differs from the declared expectation — an
 unexpected red, or an expected-red case that starts
@@ -86,3 +89,10 @@ AGENTS.md); the environment provides what it has:
 
 Run a subset with e.g. `make test ARGS="--layers core,basic"`
 or a single layer's script directly.
+
+The default target configuration is the FDD-less original
+model (kaz, 2026-12-03): the fork legs attach no floppy
+drive for the in-scope cases (MB-1/MB-2/MB-6 run in that
+configuration), and the FD-boot cases (MB-3/MB-4 and
+CORE-IPL-HANDOFF) are `deferred` to the FDD generation
+delta.
