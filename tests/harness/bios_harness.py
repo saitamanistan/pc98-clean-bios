@@ -158,8 +158,49 @@ class FDStub:
         return 0xFF
 
 
+
+class CMTStub:
+    """The cassette interface board (PC-9801-03), port level:
+    91h data, 93h command/status, 95h/97h the control latch
+    (the project assignment in spec/bios/spec-1a-cmt.md).
+    The bench supplies the byte stream a tape would deliver;
+    the status register is computed from the stream state:
+    RxRDY while bytes remain, and once the supply is
+    exhausted a framing error stands in for the end of the
+    tape (the spec's bench presentation of end-of-stream).
+    Transmit is always ready; transmitted bytes and the
+    latch bytes are captured for the cases to assert."""
+
+    def __init__(self, stream):
+        self.stream = stream      # bytes, or None = no supply
+        self.pos = 0
+        self.tx = bytearray()
+        self.latch_lo = None
+        self.latch_hi = None
+
+    def status(self):
+        val = 0x01 | 0x04         # TxRDY | TxEMPTY
+        if self.stream is not None:
+            if self.pos < len(self.stream):
+                val |= 0x02       # RxRDY
+            else:
+                val |= 0x20       # FE: the supplied stream is spent
+        return val
+
+    def read_data(self):
+        if self.stream is not None and self.pos < len(self.stream):
+            byte = self.stream[self.pos]
+            self.pos += 1
+            return byte
+        return 0
+
+    def write_data(self, byte):
+        self.tx.append(byte)
+
+
 class Machine:
-    def __init__(self, banks, media=None, verbose=False):
+    def __init__(self, banks, media=None, verbose=False,
+                 cmt=None):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -170,6 +211,7 @@ class Machine:
         self.window = 4
         uc.mem_write(0xF8000, banks[4])
         self.fdc = FDStub(media)
+        self.cmt = CMTStub(cmt)
         self.kbd_rx = bytearray()
         self.stop_addrs = set()
         self.stop_on_magic = False
@@ -200,6 +242,10 @@ class Machine:
             return val
         if port == 0x41:
             return self.kbd_rx.pop(0) if self.kbd_rx else 0
+        if port == 0x91:
+            return self.cmt.read_data()
+        if port == 0x93:
+            return self.cmt.status()
         if port == 0x90:
             return self.fdc.msr()
         if port == 0x92:
@@ -220,6 +266,12 @@ class Machine:
         elif port == 0x43F:
             if (value & 0xF0) == 0xE0:
                 self._set_window((value >> 1) & 7)
+        elif port == 0x91:
+            self.cmt.write_data(value)
+        elif port == 0x95:
+            self.cmt.latch_lo = value
+        elif port == 0x97:
+            self.cmt.latch_hi = value
         elif port == 0x92:
             self.fdc.write_data(value)
         elif port == 0x94:
@@ -1289,6 +1341,91 @@ def case_gfx_mode(banks):
 
 
 
+
+def _cmt_call(m, ah, al=0x00):
+    seg, off = ivt(m, 0x1A)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: (ah << 8) | al})
+    return m.uc.reg_read(UC_X86_REG_AX)
+
+
+def case_cmt_open(banks):
+    """INT 1Ah cassette open/close (spec-1a-cmt.md, project
+    assignment): AH=00h programs the USART (writes to 93h)
+    and the rate latch - AL=02h (CAS2:, 600 bit/s) sets the
+    divider bit at 95h, AL=01h (CAS1:, 1200 bit/s) clears
+    it; AH=04h closes; status returns in AH."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, cmt=b"")
+    run_post(m)
+    ax = _cmt_call(m, 0x00, 0x02)
+    if ax >> 8 != 0:
+        return "fail", "AH=00h AL=02h returned AH=%02x, want 00" % (ax >> 8)
+    if not any(e[0] == "out" and e[1] == 0x93 for e in m.port_log):
+        return "fail", "open wrote nothing to the USART command port 93h"
+    if m.cmt.latch_lo is None or not (m.cmt.latch_lo & 0x10):
+        return "fail", "CAS2: open left latch byte %r, want bit 4 set" \
+            % (m.cmt.latch_lo,)
+    ax = _cmt_call(m, 0x00, 0x01)
+    if ax >> 8 != 0:
+        return "fail", "AH=00h AL=01h returned AH=%02x, want 00" % (ax >> 8)
+    if m.cmt.latch_lo is None or (m.cmt.latch_lo & 0x10):
+        return "fail", "CAS1: open left latch byte %r, want bit 4 clear" \
+            % (m.cmt.latch_lo,)
+    ax = _cmt_call(m, 0x04)
+    if ax >> 8 != 0:
+        return "fail", "AH=04h close returned AH=%02x, want 00" % (ax >> 8)
+    return "pass", "open programs the USART and the rate latch; close returns 00h"
+
+
+def case_cmt_recv(banks):
+    """INT 1Ah AH=01h receive (spec-1a-cmt.md, project
+    assignment): bytes arrive in stream order with AH=00h;
+    when the supplied stream is spent, the bench presents a
+    framing error and the call returns AH=01h."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, cmt=b"Hi!")
+    run_post(m)
+    ax = _cmt_call(m, 0x00, 0x02)
+    if ax >> 8 != 0:
+        return "fail", "open returned AH=%02x, want 00" % (ax >> 8)
+    for want in b"Hi!":
+        ax = _cmt_call(m, 0x01)
+        if ax >> 8 != 0 or (ax & 0xFF) != want:
+            return "fail", "receive returned AX=%04x, want AH=00 AL=%02x" \
+                % (ax, want)
+    ax = _cmt_call(m, 0x01)
+    if ax >> 8 != 0x01:
+        return "fail", "receive at end-of-stream returned AH=%02x, want 01" \
+            % (ax >> 8)
+    return "pass", "stream bytes in order; end-of-stream reports AH=01h"
+
+
+def case_cmt_xmit(banks):
+    """INT 1Ah AH=02h transmit (spec-1a-cmt.md, project
+    assignment): the byte in AL reaches the data port and
+    the call returns AH=00h."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, cmt=b"")
+    run_post(m)
+    ax = _cmt_call(m, 0x00, 0x01)
+    if ax >> 8 != 0:
+        return "fail", "open returned AH=%02x, want 00" % (ax >> 8)
+    for byte in b"XY":
+        ax = _cmt_call(m, 0x02, byte)
+        if ax >> 8 != 0:
+            return "fail", "transmit of %02x returned AH=%02x, want 00" \
+                % (byte, ax >> 8)
+    if bytes(m.cmt.tx) != b"XY":
+        return "fail", "data port captured %r, want b'XY'" % bytes(m.cmt.tx)
+    return "pass", "transmitted bytes reach the data port in order"
+
+
 CASE_FUNCS = {
     "CORE-SELFTEST": lambda banks: case_selftest(),
     "CORE-POST-WA": case_post_wa,
@@ -1312,6 +1449,9 @@ CASE_FUNCS = {
     "CORE-GFX-ARC": case_gfx_arc,
     "CORE-GFX-TEXT": case_gfx_text,
     "CORE-GFX-MODE": case_gfx_mode,
+    "CORE-CMT-OPEN": case_cmt_open,
+    "CORE-CMT-RECV": case_cmt_recv,
+    "CORE-CMT-XMIT": case_cmt_xmit,
 }
 
 

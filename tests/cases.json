@@ -350,6 +350,39 @@
    },
    "spec": "spec/bios/spec-18-4a.md",
    "title": "INT 18h AH=4Ah drawing mode set: PRXDUPD bit 3 from CH bit 4, PRXCRT gate"
+  },
+  {
+   "id": "CORE-CMT-OPEN",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 1Ah cassette group not yet implemented: POST still serves the vector with the IRET stub; the project assignment is recorded in spec-1a-cmt.md and the implementation is the next stage"
+    }
+   },
+   "spec": "spec/bios/spec-1a-cmt.md (project assignment)",
+   "title": "INT 1Ah AH=00h open: USART programming, rate latch (CAS1:/CAS2:), AH=04h close"
+  },
+  {
+   "id": "CORE-CMT-RECV",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 1Ah cassette group not yet implemented: POST still serves the vector with the IRET stub; the project assignment is recorded in spec-1a-cmt.md and the implementation is the next stage"
+    }
+   },
+   "spec": "spec/bios/spec-1a-cmt.md (project assignment)",
+   "title": "INT 1Ah AH=01h receive: stream order, end-of-stream error AH=01h"
+  },
+  {
+   "id": "CORE-CMT-XMIT",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 1Ah cassette group not yet implemented: POST still serves the vector with the IRET stub; the project assignment is recorded in spec-1a-cmt.md and the implementation is the next stage"
+    }
+   },
+   "spec": "spec/bios/spec-1a-cmt.md (project assignment)",
+   "title": "INT 1Ah AH=02h transmit: bytes reach the data port, AH=00h"
   }
  ],
  "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), record (values recorded, never asserted), or deferred (out of the current milestone's scope; never executed, never a failure). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."
