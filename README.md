@@ -30,6 +30,11 @@ implementation is transcribed or paraphrased into this tree.
   (sources in `tests/probes/`) that issues the function calls
   and records the results; the assertions encode the spec only.
 - `src/` — the implementation, organised by bank/module.
+- `basic/` — the BASIC ROM (the clean-room N88-BASIC(86)-token-
+  compatible interpreter for the 32 KiB BASIC bank), developed
+  in-tree here. It was merged in from the former pc98-basic-rom
+  repository on 2026-12-03, with its history preserved; see
+  `basic/README.md` and `basic/STATUS.md`.
 - `tools/` — build scripts, image assembly, and the size and
   checksum gates.
 
@@ -46,4 +51,6 @@ M0: repository scaffolding. The specification/test pairs for
 the confirmed defect set are imported under `spec/` and
 `tests/`; the remaining coverage (functions already conforming,
 functions the reference does not provide, and the boot
-sequence) is being specified.
+sequence) is being specified. The BASIC ROM lives under
+`basic/` and is verified by its own harness (`make -C basic
+test`, 75/75 at the time of the merge).
