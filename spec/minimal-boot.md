@@ -1,0 +1,305 @@
+# Minimal boot configuration — specification
+
+The smallest BIOS this project will build first (milestone M0):
+minimal POST, a text display, a keyboard, one boot-device
+attempt, and the BASIC fallback. Kaz's definition (2026-12-03):
+the core is the display and the keyboard, plus a boot entry;
+with no bootable disk the machine falls back to the in-tree
+BASIC (`basic/`, complete with its REPL), so M0 boots to a
+usable BASIC.
+
+Target generation: the original PC-9801 (see `models.md` §1).
+Later generations are deltas on top of this set, not part of
+it. The full boot order and POST sequence are specified in
+`boot-sequence.md`; this sheet fixes only the minimal subset
+and references that document for everything else. The
+work-area field table is `memory-map.md`'s; the port table is
+`io-map.md`'s; the per-function contracts are the census
+material (`bios-call-census-phase3.md` §2.1 in the project
+notes, summarised in `bios-functions.md`) and the existing
+per-function sheets in this directory.
+
+Clean-room rule, as everywhere in this repo: spec-level facts
+only. Parts the sources do not settle are marked UNVERIFIED
+and are never asserted by the paired tests
+(`tests/minimal-boot.md`).
+
+## 1. What the in-tree BASIC actually requires
+
+The minimal set is anchored on the real consumer. `basic/`'s
+machine layer (`basic/src/mdl_qemu.S`) shows exactly what the
+BASIC depends on from the BIOS side:
+
+- **Output is direct text-VRAM writes, not BIOS calls.** The
+  BASIC writes character words at A000:cell*2 and attribute
+  bytes at A000:2000h+cell*2 (attribute E1h), on an 80×25 text
+  screen, and keeps its own cursor in private cells. So the
+  BIOS-side display duty is to *leave the text screen running
+  in that layout*: mode set, text VRAM initialised, display
+  started, before the BASIC bank is entered.
+- **Input is one BIOS call: INT 18h AH=00h** (keyboard read,
+  wait; AL = ASCII code). It is only safe because the BASIC's
+  cold start runs from its RAM copy with the BIOS bank paged
+  back in — the handover in §5 must preserve that.
+- **The cold-start handover surface** (`basic/STATUS.md`,
+  "Resident-system handover"): entry through the BIOS
+  trampoline, the entry-kind operation on work-area byte
+  [0500h] bit 0x40 (boot-service entry clears it, disk-IPL
+  entry sets it), the RAM-copy bootstrap, IVT[1Eh] =
+  E800:000A, and the zeroed work areas the cold start expects.
+  The minimal BIOS must provide this surface unmodified; the
+  BASIC is not adapted to the BIOS, the BIOS meets the
+  handover contract.
+
+## 2. Minimal POST subset
+
+In scope (each item is a requirement on the minimal POST;
+ordering and the full sequence belong to `boot-sequence.md`):
+
+| POST step | Why the minimal set needs it |
+|---|---|
+| Reset entry reaches the BIOS with a usable stack and segments | Everything below runs as C (plan §2); the entry itself is inline-asm territory |
+| Conventional-memory sizing, published into the system common area | The BASIC and any IPL size themselves from it. The publishing cell is the one named in the TDB ch. 10 table (see `memory-map.md`); this sheet does not assert its address |
+| IVT installation for the vectors the minimal set serves | INT 18h (display+keyboard), INT 1Bh (the class router of §4), the keyboard interrupt handler (§4), and IVT[1Eh] = E800:000A for the BASIC handover |
+| Work-area initialisation of the fields in §3 | The display/keyboard state and the boot flags below |
+| Text display initialisation | The §3 display MUST calls, executed by POST directly: mode set, text VRAM clear, display start, cursor on |
+| Keyboard initialisation | The AH=03h sequence, executed by POST: controller initialised, key buffer head/count cells cleared |
+| Boot-device attempt and fallback | §5 |
+
+Explicitly out of the minimal POST:
+
+- Memory-switch publication and the HELP-key setup branch
+  (9821-generation concerns; `models.md` §5).
+- Option-ROM scan and the post-IPL continuation service
+  (E800:0002 on the later generations) — deferred with
+  `boot-sequence.md`; the minimal IPL path does not rely on
+  it.
+- Initialisation of every other device class: RS-232C,
+  printer, cassette, calendar/timer services, fixed disks,
+  additional floppy units beyond the boot unit.
+- Kanji/KCG setup. On the original generation, level-1 kanji
+  is an optional ROM board (`models.md` §1); the minimal set
+  is ANK-only.
+- DIP-switch reading beyond what the boot attempt needs.
+  The original generation's switch port contract is
+  UNVERIFIED (`models.md` §1); the minimal POST must not
+  depend on it.
+
+## 3. Work-area fields the minimal set depends on
+
+Only fields with a cited source are listed; the full table is
+`memory-map.md`'s.
+
+| Cell | Role in the minimal set | Source |
+|---|---|---|
+| [0500h] bit 0x40 | BASIC handover entry kind (boot-service vs disk-IPL) | `basic/STATUS.md` handover section |
+| [0522h]/[0524h] region | Key buffer head/count cells, cleared by keyboard init (AH=03h) | census phase 3 §2.1 |
+| [053Ch] (CRT_MODE) | Display mode state the INT 18h display functions maintain; bit 3 is the KCG access mode (out of minimal scope, but the cell itself is in scope) | census phase 3 §2.1; `spec-18-1b.md` |
+| [0584h] (BOOT_DEVICE) | Records which device the IPL was loaded from; IPL-loaded software reads it | the IPL-entry investigation in the project notes |
+| [0597h] bit 7 | INT 18h dispatch-regime selector on the genuine ROM (banked extension regime vs main table). The minimal set implements the main-table regime; whether the minimal BIOS publishes this byte the same way is UNVERIFIED | census phase 3 §2.1 |
+
+## 4. Display subset (INT 18h)
+
+From the genuine main table (census phase 3 §2.1). All listed
+functions are provided on the genuine ROM and classified "ok"
+in the census (implemented and conforming in the current free
+BIOS) unless noted.
+
+MUST — required for a usable text screen and by §1:
+
+| AH | Function | Note |
+|---|---|---|
+| 0Ah | CRT mode set | POST applies it to leave the 80×25 text mode the BASIC's layout assumes |
+| 0Ch | Text display start | Display must be started before the BASIC handover |
+| 16h | Text VRAM initialize | The clear the BASIC's first screen relies on |
+| 11h | Cursor display start | A visible cursor at the BASIC prompt |
+| 13h | Cursor position set | POST leaves the hardware cursor at the home position; the in-tree BASIC tracks its own cursor cells and does not call this, but the minimal BIOS surface includes it — it is part of what a usable screen means for any other consumer (an IPL, a future DOS) |
+
+SHOULD — in the minimal surface, not load-bearing for M0:
+
+| AH | Function | Note |
+|---|---|---|
+| 0Bh | CRT mode sense | Test observability (the paired tests read state through it where possible) |
+| 0Eh | Display area set (single) | The default single area; POST's own setup path |
+| 10h | Cursor type set | POST default |
+| 0Dh | Text display stop | Counterpart of 0Ch; no minimal consumer |
+
+OUT — explicitly not in the minimal set:
+
+| AH | Function | Why out |
+|---|---|---|
+| 0Fh | Display area set (multiple partitions) | Single area suffices. Defect sheet: `spec-18-0f.md` |
+| 14h | Font pattern read | The text GDC renders from the character generator; no minimal consumer reads patterns back |
+| 15h / 19h | Light-pen functions | 15h has no minimal consumer; 19h is a stub on the genuine ROM |
+| 1Ah | User-character (gaiji) definition | Kanji-adjacent; out with kanji |
+| 1Bh | KCG access mode set | Kanji access mode; out of the ANK-only minimal set. Defect sheet: `spec-18-1b.md` (it is the census's only boot-window-executed defect — on the *later* generation; whether the original generation's boot window calls it is UNVERIFIED) |
+| 17h / 18h | Buzzer start / stop | No minimal consumer (the BASIC's v1 subset has no sound statement). Defect sheets: `spec-18-17.md`, `spec-18-18.md` |
+| 30h / 31h | CRT mode set / sense (extension regime) | Provided on the genuine ROM through the banked extension regime, not the main table (census §2.1). The minimal set standardises on the main-table 0Ah/0Bh; the extension regime is a later-generation delta |
+| 40h–4Dh | LIO graphics | Graphics is out of the minimal set entirely |
+
+Font handling in the minimal set: ANK glyphs are rendered by
+the text GDC from the character generator, as on the genuine
+machine; the BIOS keeps no font tables for the text screen.
+Anything beyond that (kanji ROM board handling, KCG window
+modes) is out of scope above.
+
+Initial mode: the genuine POST leaves the standard text mode
+with the display started. The exact CRT_MODE value the
+original generation's POST publishes is UNVERIFIED
+(inherited; `boot-sequence.md` owns the measurement).
+
+## 5. Keyboard subset (INT 18h + the interrupt path)
+
+From the genuine main table (census phase 3 §2.1); all
+provided and census-"ok".
+
+MUST:
+
+| Item | Contract |
+|---|---|
+| AH=00h keyboard read (wait) | Blocks until a key is available; returns the key code (the BASIC reads AL as the ASCII code). The one call `basic/` makes |
+| AH=03h keyboard initialize | The port sequence that initialises the keyboard controller and clears the buffer head/count cells ([0522h]/[0524h] region). POST executes it; it is also callable |
+| The keyboard interrupt handler + key buffer | Keys arriving between POST and any read are buffered FIFO and delivered to AH=00h/AH=05h in order. Buffer cells per §3. The handler's vector number and the controller port sequence are `io-map.md`/`boot-sequence.md` material; this sheet fixes the observable behaviour only |
+
+SHOULD:
+
+| AH | Function | Note |
+|---|---|---|
+| 05h | Key dequeue | Out AX = key code, BH = 1 if a key was taken, 0 if the buffer was empty (census §2.1). The non-blocking twin of AH=00h; DOS-era callers use it directly |
+| 01h | Key sense | Non-blocking sense; the break-check path a running BASIC program needs (the current BASIC core polls only via AH=00h — this is for the surface, not for M0's REPL) |
+| 02h | Shift sense | Provided; part of the keyboard surface |
+| 04h | Key-group state sense | In AL = group, out AH = state byte from the [052Ah]-based table (census §2.1) |
+
+OUT:
+
+| AH | Why out |
+|---|---|
+| 06h / 09h | **Not provided on the genuine ROM** (bare RET targets). The current free BIOS implements them — a census class-(c) divergence (free-only). A conforming minimal BIOS does not provide them |
+
+## 6. Boot entry contract
+
+Reset → minimal POST (§2) → boot attempt → fallback:
+
+1. **FD attempt (the only boot device in the minimal set).**
+   On the original generation there is no internal hard-disk
+   interface (`models.md` §1) and hard-disk boot support
+   there is UNVERIFIED, so the minimal set attempts the
+   floppy only. POST loads the FD's IPL sector through its
+   own driver path. The genuine mechanism routes INT 1Bh
+   through the class registration table at 0000:04B0h, which
+   is empty in the POST state — registration happens during
+   boot-device setup (census phase 3 §2.4). The FD command
+   nibbles the IPL load needs are INITIALIZE (3),
+   RECALIBRATE (7), READ (6), and SEEK (0) as the load
+   requires (command set: census §2.4). **There is no spec
+   sheet yet for the FD READ register contract** — that gap
+   is M1 work; this sheet fixes the command set and the
+   hand-off state only.
+2. **IPL hand-off.** If the loaded sector is a bootable IPL,
+   control passes to it with the entry state, and [0584h]
+   records the boot device. The measured entry state (later
+   generation, from the project notes' IPL investigation):
+   CS = 1FE0h (FD) with DS = ES = 0000, SP = 00FAh, DX =
+   0672h, AX = 0000, BX = 04E0h, CX = SI = DI = BP = 0000,
+   IF = 1. **For the original generation this entry state is
+   UNVERIFIED** (inherited from `models.md` §1: the
+   generation's ROM arrangement itself is UNVERIFIED;
+   `boot-sequence.md` owns resolving it). The paired tests
+   assert the measured values only in the later-generation
+   configuration and record them in the original-generation
+   one.
+3. **BASIC fallback.** If no bootable IPL is found, POST
+   enters the BASIC bank through the handover surface of
+   §1: trampoline entry, [0500h] bit 0x40 in the
+   boot-service state, IVT[1Eh] = E800:000A, the work areas
+   in the state the cold start expects. The E800-window
+   geometry of this handover is the later generations' /
+   the fork's bank picture (§7); its original-generation
+   form is UNVERIFIED (inherited).
+
+## 7. Image layout for the minimal set
+
+The container is the fork's banked firmware set
+(pc98bank0–7.bin, loaded with `-L`), per `models.md` §6:
+
+| Bank | Minimal-set content |
+|---|---|
+| Bank 2 (32 KiB) | The BASIC, built from `basic/` (its own size/checksum gates apply; the `basic-rom` machine property selects it in the fork today) |
+| Banks 5–7 (E8000h–FFFFFh, 96 KiB window) | The minimal BIOS: POST subset, INT 18h subsets (§§4–5), the INT 1Bh router + FD path, the IPL loader and the BASIC trampoline |
+| Option-ROM banks (IDE/SASI/SCSI) | Absent in the minimal image; nothing in the minimal set registers those classes |
+
+Constraints and inherited uncertainty:
+
+- The 96 KiB window is the binding size constraint, and on
+  the later generations it is shared with the ITF region
+  (F8000h–FFFFFh, `models.md` §3). How the minimal image
+  splits the window is an implementation decision the size
+  spike (§8) informs.
+- **The original generation's own ROM geometry is
+  UNVERIFIED** (`models.md` §1 and §6: "the
+  original-generation firmware is future work"). The
+  minimal milestone therefore ships in the fork's banked
+  container and targets the original generation's
+  *behaviour* (ANK text, buzzer-era keyboard/display set,
+  FD-only boot), not its physical ROM boards. This is a
+  deliberate, recorded substitution, not a finding about
+  the 1982 machine.
+
+## 8. The C code-size spike (M0 gate)
+
+The plan's M0 gate (launch plan §4): C code is bulkier than
+assembly, so density is measured before the project commits
+to the full implementation, on a representative module.
+
+- **Module:** the §4 display subset (AH=0Ah, 0Bh, 0Ch, 0Eh,
+  10h–13h, 16h) implemented in C with gcc-ia16 under the
+  project's build flags — the plan's named representative
+  ("part of INT 18h").
+- **Measured:** the linked bytes (code + read-only data)
+  those functions occupy in the ROM window, and the
+  per-function breakdown. The BASIC bank is excluded (it is
+  a separate, already-proven budget).
+- **Extrapolated:** (a) the whole minimal set of this sheet;
+  (b) the full genuine INT 18h (34 functions, census §2.1)
+  plus the INT 1Bh router, against the 96 KiB window of §7.
+- **Recorded:** both numbers and the breakdown are appended
+  to this sheet as the spike result; M0's go/no-go is judged
+  on them (launch plan §4). If the extrapolation does not
+  fit, the response is more inline asm in the largest
+  modules — the main language stays C (kaz's decision,
+  2026-12-03).
+- **Reference point already in-tree:** `basic/` builds a
+  complete interpreter in C into its 32 KiB bank (10,583
+  bytes of code+data at the GOSUB/RETURN commit; see
+  `basic/STATUS.md` size accounting) — evidence the
+  toolchain's density is workable at this scale, though the
+  BIOS's fixed-entry ABI makes its numbers non-transferable
+  except as an order of magnitude.
+
+## 9. Explicitly out of scope
+
+Everything not listed in §§2–6: all other INT vectors'
+services (INT 19h RS-232C, INT 1Ah, INT 1Ch, INT 1Dh,
+INT 1Fh — their genuine provision is recorded in the census
+material, but none is in the minimal set), graphics (GDC
+graphics screen and LIO), kanji, sound beyond the buzzer
+functions already excluded, fixed-disk and option-ROM boot,
+the post-IPL continuation service, memory switches and the
+setup screen, and every later generation's delta. The
+paired test spec (`tests/minimal-boot.md`) states the same
+boundary from the verification side.
+
+## 10. UNVERIFIED items (summary)
+
+- Original-generation IPL entry state and BASIC handover
+  geometry (inherited from `models.md` §1; owned by
+  `boot-sequence.md`).
+- Original-generation ROM arrangement — the minimal image
+  uses the fork's banked container instead (§7).
+- The initial CRT_MODE value the original POST publishes.
+- Whether the minimal BIOS should publish [0597h] bit 7 as
+  the genuine ROM does (§3).
+- The FD READ register contract (no sheet yet; M1 work).
+- The original generation's DIP-switch port contract
+  (inherited from `models.md` §1) — the minimal POST is
+  specified to not depend on it.

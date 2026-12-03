@@ -1,0 +1,195 @@
+# Minimal boot — test specification
+
+The paired test spec for `spec/minimal-boot.md`. This
+document specifies the verification cases for the minimal
+milestone (M0): for each case — setup, stimulus, observable
+assertion, pass criterion. It is a specification of tests,
+not test code; the harness form (probe/qtest style, per
+`tests/README.md` and `spec/INDEX.md`) is chosen when the
+cases are implemented.
+
+Conventions, inherited from `spec/INDEX.md`:
+
+- Assertions encode the SPEC only. A value the spec marks
+  UNVERIFIED is recorded by the test, never asserted.
+- Probes run under TCG, not the qtest accelerator (the BIOS
+  boot path's device-timing waits do not complete under the
+  virtual clock).
+
+## 1. Environment matrix
+
+The project's differential matrix (launch plan §5): the
+same case runs across execution environments so a failure
+separates into core/emulator-side vs BIOS-side.
+
+| ID | Environment | Role |
+|---|---|---|
+| E1 | NP2kai + genuine ROM | Oracle — **later generations only**: NP21W's model line starts at the VF generation (`spec/models.md` §0). There is no oracle for the original generation in this matrix |
+| E2 | qemu-pc98 fork + genuine ROM (via `-L`) | The bridge configuration: genuine BIOS on the fork's core |
+| E3 | qemu-pc98 fork + current free BIOS | Baseline. Note: its bank-2 BASIC is the stub, not the in-tree BASIC — cases that need the real BASIC say so |
+| E4 | qemu-pc98 fork + new BIOS (this project) | The target |
+| E5 | CPU-only harness (Unicorn-style, as in `basic/`) | Core-only cases; no devices beyond the harness stubs |
+
+Original-generation caveat, stated once for the whole
+matrix: the genuine ROM available to E1/E2 is of the later
+(VX-era unified) generation (`spec/models.md` §4/§6), and
+no original-generation dump or emulator model is on hand.
+Cases run in the *original-generation configuration* are
+therefore specified against this project's spec sheets, with
+genuine-side values recorded rather than oracle-checked;
+cases run in the *later-generation configuration* can be
+oracle-checked against E1/E2. Each case below states which
+configuration it belongs to.
+
+## 2. Cases
+
+### MB-1 — Boot to BASIC (no disk)
+
+- Configuration: original-generation behaviour, target E4
+  (bank 2 = the in-tree BASIC build). Baseline comparison:
+  E3 with bank 2 replaced by the same in-tree BASIC build
+  via the fork's `basic-rom` property — the BASIC build is
+  identical, so the screens must match.
+- Setup: firmware set = the minimal image; no floppy
+  inserted; no fixed disk.
+- Stimulus: power-on.
+- Assertions: within a bounded time after power-on, text
+  VRAM page 0 contains the BASIC's banner (the
+  "N-88 BASIC(86) compatible" banner the in-tree build
+  prints, per `basic/STATUS.md`) followed by the `Ok`
+  prompt; the machine has taken the BASIC fallback of
+  `spec/minimal-boot.md` §6 (not an IPL path).
+- Pass: banner and `Ok` present, and the E4 screen matches
+  the E3-with-same-BASIC screen cell for cell.
+
+### MB-2 — Typed input echoes; a one-line program runs
+
+- Configuration: as MB-1, continuing from its end state.
+- Setup: MB-1 completed (BASIC at the `Ok` prompt).
+- Stimulus: inject the keystrokes `print 8/2` + Enter
+  through the machine's keyboard path (device-level key
+  injection; the mechanism is the harness's choice, the
+  stimulus is fixed at the key level).
+- Assertions: the typed line echoes into text VRAM as it
+  is typed (the BASIC's line editor at work, fed by
+  INT 18h AH=00h); after Enter, a result line `4` appears
+  and a fresh `Ok` prompt follows (the in-tree BASIC's
+  measured direct-mode behaviour, `basic/STATUS.md`).
+- Pass: echo, `4`, and the returning `Ok` all present, in
+  order. This is the end-to-end case for the whole minimal
+  set: POST, display layout, keyboard ISR + buffer,
+  AH=00h, handover.
+
+### MB-3 — FD IPL hand-off state
+
+- Configuration: two variants.
+  - MB-3a (later-generation configuration; E4, with E1/E2
+    as oracle): assert the measured entry state.
+  - MB-3b (original-generation configuration; E4):
+    record-only — the entry state is UNVERIFIED for this
+    generation (`spec/minimal-boot.md` §6).
+- Setup: a bootable floppy whose IPL is a probe in the
+  pair-probe style of `spec/INDEX.md`: it records its
+  entry registers and the boot-device cell [0584h] to a
+  fixed physical address, writes a done magic, and halts.
+- Stimulus: power-on with the floppy inserted.
+- Assertions (MB-3a): entry CS = 1FE0h, DS = ES = 0000,
+  SP = 00FAh, DX = 0672h, AX = 0000, BX = 04E0h, CX = SI
+  = DI = BP = 0000, IF = 1; [0584h] names the floppy.
+  (MB-3b): the same fields are recorded to the case log
+  and compared against nothing.
+- Pass (MB-3a): every asserted field matches. (MB-3b):
+  the probe ran and recorded — the case exists to produce
+  the numbers `boot-sequence.md` will later settle.
+
+### MB-4 — Fallback behaviour
+
+- MB-4a (non-bootable FD): setup as MB-3 but the floppy's
+  first sector is not a bootable IPL. Stimulus: power-on.
+  Assertion: the machine reaches the BASIC banner + `Ok`
+  (as MB-1) within the same bounded time as MB-1 — the
+  IPL attempt must fail through, not hang. The exact
+  genuine-side timeout is UNVERIFIED; the bounded-time
+  assertion is the testable contract. Pass: MB-1's end
+  state reached inside the bound.
+- MB-4b (bootable FD wins): setup as MB-3a. Assertion:
+  the probe's done magic appears and the BASIC banner
+  never does — a bootable IPL suppresses the fallback.
+  Pass: magic present, banner absent.
+
+### MB-5 — Keyboard read semantics (the BASIC's contract)
+
+- Configuration: E4 and E5 (the case is core+BIOS only);
+  E2 as the genuine-side reference where the probe can
+  boot.
+- Setup: a probe IPL (as MB-3) that issues INT 18h
+  AH=00h twice and records both return values and a
+  progress marker between the calls.
+- Stimulus: boot with no keys queued; after a fixed
+  delay, inject one key (`A`); after the first read
+  returns, inject a second key (`B`).
+- Assertions: the progress marker shows the first AH=00h
+  still blocked before the first injection (a read with
+  an empty buffer does not return); the first read
+  returns `A`, the second returns `B` — FIFO order
+  through the buffer, including a key that arrives while
+  a read is pending.
+- Pass: block-then-return behaviour and both codes, in
+  order.
+
+### MB-6 — Display layout the BASIC writes into
+
+- Configuration: as MB-1.
+- Setup: MB-1 completed.
+- Stimulus: none (read-back only).
+- Assertions: the banner characters sit in text VRAM as
+  character words at A000:cell*2 with attribute byte E1h
+  at A000:2000h+cell*2 — the layout the in-tree BASIC's
+  machine layer writes (`basic/src/mdl_qemu.S`) — and a
+  screendump of the text screen shows the same text (the
+  GDC is displaying the page the BASIC wrote).
+- Pass: VRAM layout and screendump agree with the banner
+  MB-1 asserted. This case pins the handover surface:
+  the new BIOS must leave the text display in exactly the
+  state the unmodified BASIC expects.
+
+### Case × environment summary
+
+| Case | E1 oracle | E2 genuine on fork | E3 baseline | E4 target | E5 CPU harness |
+|---|---|---|---|---|---|
+| MB-1 | — (no original-gen oracle) | record | compare (same BASIC build) | **assert** | — |
+| MB-2 | — | record | compare | **assert** | — |
+| MB-3a | assert (later-gen) | assert | assert | **assert** | record |
+| MB-3b | — | — | record | record | record |
+| MB-4a | — | record | compare | **assert** | — |
+| MB-4b | assert (later-gen) | assert | assert | **assert** | — |
+| MB-5 | — | reference | compare | **assert** | **assert** |
+| MB-6 | — | record | compare | **assert** | — |
+
+## 3. Explicitly NOT covered
+
+Everything outside the minimal set of
+`spec/minimal-boot.md` §9, from the verification side:
+
+- DOS boot (any version) and the full INT 1Bh surface —
+  only the IPL-load path of MB-3/MB-4 is exercised.
+- Fixed-disk boot, option ROMs, and the post-IPL
+  continuation service (E800:0002).
+- INT 19h / 1Ah / 1Ch / 1Dh / 1Fh services — the census
+  pair tests in `tests/test-*.c` cover the defect units
+  among them; this spec adds nothing there.
+- Graphics (either GDC screen), LIO functions, kanji/KCG,
+  gaiji, buzzer conformance (its pair test exists:
+  `tests/test-18-17-18.c`), cursor-shape details beyond
+  MB-6's layout check.
+- Memory switches, DIP switches, the setup screen.
+- Later generations' deltas (PEGC, ITF behaviour, the
+  extension dispatch regime) except where MB-3a/MB-4b use
+  the later-generation configuration as the oracle-backed
+  variant.
+- Timing equivalence (boot duration, key latency) beyond
+  MB-4a's bounded-time assertion; performance is not a
+  conformance axis for M0.
+- The C size spike: it is a measurement with a recorded
+  result (`spec/minimal-boot.md` §8), not a test case, and
+  has no pass/fail in this spec.
