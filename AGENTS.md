@@ -1,0 +1,72 @@
+# AGENTS.md
+
+Working rules for anyone — human or AI agent — contributing to this
+repository. This project is developed with AI agents (implementation,
+specification and review are split across agents and the owner);
+that is a matter of record, not something to hide or to advertise.
+
+## What this project is
+
+A clean-room implementation of the PC-98 BIOS in C. The firmware
+bank set built here (pc98bank0–7.bin) is loaded into the qemu-pc98
+fork with `-L <dir>`; the BASIC bank is developed in-tree under
+`basic/`.
+
+## The rules that matter
+
+1. **The specification is the source of truth.** Behaviour is
+   defined by the sheets under `spec/`, each paired with tests
+   under `tests/`. The implementation's job is to pass the tests.
+2. **Test-first.** Write the tests from the spec first and confirm
+   they fail (red) before implementing. Turn them green stage by
+   stage; never commit a stage whose cases are red without
+   recording why.
+3. **The gap loop.** When implementation or testing reveals a
+   spec omission, do not patch around it in code. In this order:
+   update the SPEC, update the tests, then implement, then test.
+4. **Clean-room discipline.** Reference behaviour (a production
+   BIOS, established emulators) may be consulted only to establish
+   the specification: which functions exist, their register
+   contracts, return conventions, and work-area side effects.
+   Never transcribe or paraphrase a reference implementation into
+   this tree, in code or in notes. Spec sheets record spec-level
+   facts only.
+5. **Language policy.** C (gcc-ia16) wherever possible. Assembly
+   only as inline asm inside the C sources, and only where the ABI
+   fixes the code shape: entry points, bank switching, interrupt
+   prologues, IPL/BASIC hand-offs.
+6. **Unverified means unverified.** Anything not measured against
+   reference behaviour is marked UNVERIFIED in the spec. Do not
+   fill gaps from general knowledge or by guessing; a hole in the
+   spec delays the implementation of that part, it does not get
+   invented.
+7. **Start from the original PC-9801.** Coverage grows generation
+   by generation (E/F/M, VM/VF, VX/RX/RA, 9821), each as deltas on
+   the previous generation, in the specs and in the code alike.
+
+## Repository hygiene
+
+- Public repository: never put game titles, game-company names,
+  or "this change is for program X" framing anywhere — not in
+  commit messages, code comments, test names, or documents.
+  Describe changes purely by their technical content.
+- No credentials or tokens in any content, ever.
+- Reference ROM dumps and real disk images are local verification
+  material only; they never enter this repository.
+
+## Working conventions
+
+- Build/test environment: the owner's Linux VM (gcc-ia16 under
+  ~/tools/ia16). Emulator-side verification uses the qemu-pc98
+  fork; BIOS probes and tests run under TCG, not the qtest
+  accelerator (under the virtual clock the BIOS boot's floppy
+  timing waits do not complete).
+- Commits go to `main` with technical messages only, by the
+  identity the owner configures. A stage commits when its tests
+  are green.
+- Differential verification: the same test runs, where applicable,
+  against the reference emulator with a production BIOS, the fork
+  with a production BIOS, the fork with the current free BIOS,
+  the fork with this BIOS, and a CPU-only harness — changing the
+  environment versus changing the BIOS separates emulator
+  differences from BIOS differences.
