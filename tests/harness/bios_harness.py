@@ -15,7 +15,9 @@ what the minimal BIOS touches:
     bank ports 43Dh/43Fh exactly as the emulator contract
     specifies (43Dh: 02h -> top bank, 00h/10h/18h -> ITF;
     43Fh with (v & F0h) == E0h -> bank (v >> 1) & 7).
-  - Port stubs: text GDC status (FIFO empty), the 8251
+  - Port stubs: text GDC status read at 60h (FIFO empty;
+    the 62h read is FIFO data and returns 00h when empty),
+    the 8251
     keyboard (a receive queue the case feeds), the 1 MB
     floppy interface as a small command state machine
     (SPECIFY / RECALIBRATE / SEEK / SENSE INTERRUPT /
@@ -180,8 +182,10 @@ class Machine:
 
     def port_in(self, port):
         self.port_log.append(("in", port))
-        if port == 0x62:
+        if port == 0x60:
             return 0x04  # text GDC status: FIFO empty
+        if port == 0x62:
+            return 0x00  # text GDC FIFO data: empty
         if port == 0x43:
             val = 0x85   # TXRDY | TXEMPTY | DSR
             if self.kbd_rx:
@@ -303,7 +307,7 @@ def case_selftest():
     code = bytes([
         0xB8, 0x00, 0x70,        # mov ax, 7000h
         0x8E, 0xD8,              # mov ds, ax
-        0xE4, 0x62,              # in al, 62h
+        0xE4, 0x60,              # in al, 60h
         0xA2, 0x00, 0x00,        # mov [0], al
         0xBA, 0x3D, 0x04,        # mov dx, 043dh
         0xB0, 0x02,              # mov al, 2

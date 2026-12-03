@@ -9,6 +9,15 @@ recorded in `spec/bios/minimal-boot.md` §8. Nothing here is wired
 into a bootable image, and the real implementation does not
 inherit this code.
 
+**Erratum (2026-12-04):** this module polls the GDC status
+at port 62h. The status register is read at port **60h**
+(bit 2 = FIFO empty); 62h reads return FIFO data
+(`spec/io-map.md`, corrected the same day from NP21W and
+fork evidence, after the fork leg hung on the poll). The
+size measurement is unaffected; the port number is the
+only error, and the real implementation (../display.c)
+polls 60h.
+
 ## What is implemented
 
 The §4 display subset, against the contracts in the NEC

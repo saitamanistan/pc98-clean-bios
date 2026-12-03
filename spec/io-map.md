@@ -71,8 +71,8 @@ system-port bit 3 above.
 | 43h | R/W | Keyboard status / command |
 | 40h, 42h, 44h, 46h | R/W | Printer interface (data, status, control) |
 | 140h–14Eh | R/W | Printer interface, later-generation block (9821) |
-| 60h | R/W | Text GDC (µPD7220) parameter |
-| 62h | R/W | Text GDC command / status |
+| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: bit 2 = FIFO empty, bit 1 = FIFO full, bit 5 = VSYNC, bit 0 = data ready). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h |
+| 62h | R/W | Text GDC command (write) / FIFO data (read) |
 | 64h, 66h | R/W | Text GDC auxiliary registers |
 | 68h | W | GDC mode register 1. One of its flip-flops is the memory-switch write gate (§4) |
 | 6Ah | W | GDC mode register 2 (palette mode select: the fork's palette initialisation writes 00h here to select the digital palette — project-measured) |
@@ -82,8 +82,8 @@ system-port bit 3 above.
 | 73h | R/W | PIT channel 1 data |
 | 75h | R/W | PIT channel 2 data (beeper / interval source) |
 | 77h | W | PIT control |
-| A0h | R/W | Graphics GDC parameter |
-| A2h | R/W | Graphics GDC command / status |
+| A0h | R/W | Graphics GDC parameter (write) / status (read, same bit layout as 60h) |
+| A2h | R/W | Graphics GDC command (write) / FIFO data (read) |
 | A4h, A6h | R/W | Graphics GDC auxiliary registers |
 | A8h–AEh (even) | W | Palette registers |
 | A1h–AFh (odd) | R/W | CG window: character-generator ROM/RAM access (code and line select, pattern data). The memory-switch persistent store lives behind this window (§4) |

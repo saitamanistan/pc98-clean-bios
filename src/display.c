@@ -31,8 +31,10 @@
  *
  * GDC command numbers and parameter formats follow the
  * uPD7220 datasheet.  Ports: spec/io-map.md section 3 (text
- * GDC parameter 60h, command/status 62h, mode register 1 at
- * 68h; the KCG access values 0Ah/0Bh are the data book's).
+ * GDC parameter written at 60h, status read at 60h - bit 2
+ * is FIFO empty; command written at 62h, FIFO data read at
+ * 62h; mode register 1 at 68h; the KCG access values
+ * 0Ah/0Bh are the data book's).
  * AH=06h/09h are keyboard functions and live in keyboard.c;
  * the display OUT set (0Fh, 14h, 15h, 17h-1Bh, 19h, 30h+,
  * LIO) is not implemented, per the minimal spec.
@@ -42,6 +44,7 @@
 #include "bios.h"
 
 #define PORT_GDC_PARAM   0x60
+#define PORT_GDC_STAT    0x60
 #define PORT_GDC_CMD     0x62
 #define PORT_GDC_MODE1   0x68
 
@@ -76,7 +79,7 @@ static const uint8_t cell_table[2][2] = { { 8, 10 }, { 16, 20 } };
 
 static void gdc_cmd(uint8_t cmd)
 {
-    while ((inb(PORT_GDC_CMD) & GDC_ST_FIFO_EMPTY) == 0)
+    while ((inb(PORT_GDC_STAT) & GDC_ST_FIFO_EMPTY) == 0)
         ;
     outb(PORT_GDC_CMD, cmd);
 }
