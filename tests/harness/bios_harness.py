@@ -45,7 +45,8 @@ import struct
 import subprocess
 import sys
 
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN, \
+    UC_HOOK_INTR
 from unicorn.x86_const import (
     UC_X86_INS_IN, UC_X86_INS_OUT,
     UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX, UC_X86_REG_DX,
@@ -217,6 +218,7 @@ class Machine:
         self.stop_on_magic = False
         self.stopped = None
         uc.hook_add(UC_HOOK_CODE, self._code_hook)
+        uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0, UC_X86_INS_IN)
         uc.hook_add(UC_HOOK_INSN, self._out_hook, None, 1, 0, UC_X86_INS_OUT)
 
@@ -284,6 +286,32 @@ class Machine:
 
     def _out_hook(self, uc, port, size, value, _ud):
         self.port_out(port, value & (0xFF if size == 1 else 0xFFFF))
+
+    def _intr_hook(self, uc, intno, _ud):
+        """Unicorn does not dispatch real-mode software
+        interrupts (the int instruction raises
+        UC_ERR_EXCEPTION), so emulate the IVT dispatch:
+        push FLAGS/CS/IP (IP in the hook is the return
+        address), clear IF/TF, and jump through the vector.
+        The handler's iret is a plain instruction and runs
+        natively.  (The BASIC harness's pattern.)"""
+        ss = uc.reg_read(UC_X86_REG_SS)
+        sp = uc.reg_read(UC_X86_REG_SP)
+
+        def push(v):
+            nonlocal sp
+            sp = (sp - 2) & 0xFFFF
+            uc.mem_write(ss * 16 + sp, struct.pack("<H", v & 0xFFFF))
+
+        push(uc.reg_read(UC_X86_REG_EFLAGS))
+        push(uc.reg_read(UC_X86_REG_CS))
+        push(uc.reg_read(UC_X86_REG_IP))
+        uc.reg_write(UC_X86_REG_SP, sp)
+        uc.reg_write(UC_X86_REG_EFLAGS,
+                     uc.reg_read(UC_X86_REG_EFLAGS) & ~0x300)
+        off, seg = struct.unpack("<HH", uc.mem_read(4 * intno, 4))
+        uc.reg_write(UC_X86_REG_CS, seg)
+        uc.reg_write(UC_X86_REG_IP, off)
 
     # -- execution ----------------------------------------------------
     def _code_hook(self, uc, address, size, _ud):
@@ -391,7 +419,10 @@ def run_post(m):
     The machine's own code hook stays registered alongside;
     this adds the hand-over stop condition."""
     def hook(uc, address, size, ud):
+        if getattr(m, "_post_done", False):
+            return          # fired already: a case may run on
         if address == 0xF8000 and m.window == 2:
+            m._post_done = True
             m.stopped = "basic"
             uc.emu_stop()
 
@@ -1426,6 +1457,201 @@ def case_cmt_xmit(banks):
     return "pass", "transmitted bytes reach the data port in order"
 
 
+
+# ---- cassette end-to-end: boot to the BASIC and type at it ----
+
+# Make-code tables, transcribed from the keyboard module's
+# translation tables (src/keyboard.c keymap_lo / keymap_hi).
+# A shifted character is SHIFT make (70h), key make, SHIFT
+# break (F0h).
+_KB_LO = ("\x1b1234567890-^\\" "\x08\t" "qwertyuiop@["
+          "\r" "asdfghjkl;:]" "zxcvbnm,./\\" " ")
+_KB_HI = ("\x1b!\"#\u0024%&\'()" "\x00=~|" "\x08\t" "QWERTYUIOP`{"
+          "\r" "ASDFGHJKL+*}" "ZXCVBNM<>?_" " ")
+_KB_PLAIN = {}
+_KB_SHIFT = {}
+for _i in range(0x35):
+    if _KB_LO[_i] and _KB_LO[_i] not in _KB_PLAIN:
+        _KB_PLAIN[_KB_LO[_i]] = _i
+    if _KB_HI[_i] and _KB_HI[_i] != _KB_LO[_i] and _KB_HI[_i] not in _KB_SHIFT:
+        _KB_SHIFT[_KB_HI[_i]] = _i
+
+
+def _key_bytes(text):
+    out = []
+    for ch in text:
+        if ch in _KB_PLAIN:
+            out.append(_KB_PLAIN[ch])
+        else:
+            out += [0x70, _KB_SHIFT[ch], 0xF0]
+    return out
+
+
+_ALL_REGS = None  # filled lazily (unicorn consts)
+
+
+def _deliver_make(m, make):
+    """Queue one make code at the device and run the INT 09h
+    handler (delivery substituted, as in the keyboard cases),
+    preserving the guest register state around the call."""
+    global _ALL_REGS
+    if _ALL_REGS is None:
+        from unicorn.x86_const import (
+            UC_X86_REG_AX as _AX, UC_X86_REG_BX as _BX,
+            UC_X86_REG_CX as _CX, UC_X86_REG_DX as _DX,
+            UC_X86_REG_SI as _SI, UC_X86_REG_DI as _DI,
+            UC_X86_REG_BP as _BP, UC_X86_REG_SP as _SP,
+            UC_X86_REG_CS as _CS, UC_X86_REG_DS as _DS,
+            UC_X86_REG_ES as _ES, UC_X86_REG_SS as _SS,
+            UC_X86_REG_IP as _IP, UC_X86_REG_EFLAGS as _FL)
+        _ALL_REGS = [_AX, _BX, _CX, _DX, _SI, _DI, _BP, _SP,
+                     _CS, _DS, _ES, _SS, _IP, _FL]
+    saved = [m.uc.reg_read(r) for r in _ALL_REGS]
+    m.kbd_rx += bytes([make])
+    seg, off = ivt(m, 0x09)
+    m.invoke(seg, off)
+    for r, v in zip(_ALL_REGS, saved):
+        m.uc.reg_write(r, v)
+
+
+def _screen_text(m):
+    raw = m.uc.mem_read(0xA0000, 0x4000)
+    return "".join(chr(raw[i * 2]) if 0x20 <= raw[i * 2] < 0x7F
+                   else " " for i in range(2000))
+
+
+def _drive(m, text, done, first=False, slices=3000):
+    """Run the machine in slices, feeding `text` as
+    keystrokes, until done() holds.  When the CPU sits in
+    the keyboard wait's HLT with a key queued, IP steps
+    past the HLT - the position the interrupt return would
+    land on."""
+    pending = _key_bytes(text)
+    for _ in range(slices):
+        if done():
+            return True
+        delivered = 0
+        while pending and delivered < 6 and m.byte(0x0528) < 12:
+            _deliver_make(m, pending.pop(0))
+            delivered += 1
+        if first:
+            m.run(0xF800, 0x0000, budget=200000)
+            first = False
+            continue
+        cs = m.uc.reg_read(UC_X86_REG_CS)
+        ip = m.uc.reg_read(UC_X86_REG_IP)
+        if (m.byte(0x0528) > 0
+                and m.uc.mem_read(cs * 16 + ip, 1) == b"\xf4"):
+            ip += 1     # HLT: the delivered key wakes it
+        m.run(cs, ip, budget=200000)
+    return done()
+
+
+def _prog_seg(m):
+    return m.word(0x1A10)   # the [1410] cell (segment 0060)
+
+
+def _prog_bytes(m, n):
+    return m.uc.mem_read(_prog_seg(m) * 16, n)
+
+
+def _cmt_frame(files):
+    """Frame cassette files (spec/bios/spec-1a-cmt.md):
+    leader D3h x10, the 6-byte name block (00h-padded),
+    the tokenized image verbatim, 1Ah + zero padding."""
+    out = bytearray()
+    for name, payload in files:
+        out += b"\xd3" * 10
+        nb = name.encode("ascii")
+        out += nb + b"\x00" * (6 - len(nb))
+        out += payload
+        out += b"\x1a\x00\x00\x00\x00"
+    return bytes(out)
+
+
+# Tokenized images, hand-built by the encoding rules the
+# tokenizer mirrors (PRINT = C0h, space run = 01h, small
+# integers = 10h+v, '*' = F5h; a record is link, line
+# number, body, 00h; the image ends with a 0000h link).
+_IMG_PRINT_1 = bytes([0x08, 0x00, 0x0A, 0x00, 0xC0, 0x01, 0x11,
+                      0x00, 0x00, 0x00])          # 10 PRINT 1
+_IMG_PRINT_42 = bytes([0x0A, 0x00, 0x0A, 0x00, 0xC0, 0x01, 0x16,
+                       0xF5, 0x17, 0x00, 0x00, 0x00])  # 10 PRINT 6*7
+
+
+def _boot_cmt_case(banks, stream):
+    err = need_banks(banks)
+    if err:
+        return None, err
+    m = Machine(banks, media=None, cmt=stream)
+    run_post(m)
+    if not _drive(m, "\r", lambda: "Ok" in _screen_text(m), first=True):
+        return None, "boot did not reach the BASIC Ok prompt"
+    return m, None
+
+
+def case_cmt_load(banks):
+    """End to end (spec/basic/cassette-load.md): a framed
+    stream holds a decoy file and the target; LOAD
+    "CAS2:test" skips the decoy by name, installs the
+    target image in the program area, and RUN prints its
+    result."""
+    stream = _cmt_frame([("aaaa", _IMG_PRINT_1),
+                         ("test", _IMG_PRINT_42)])
+    m, err = _boot_cmt_case(banks, stream)
+    if err:
+        return "fail", err
+    if not _drive(m, 'LOAD "CAS2:test"\r',
+                  lambda: _prog_bytes(m, len(_IMG_PRINT_42))
+                  == _IMG_PRINT_42):
+        return "fail", "loaded image not in the program area; screen: %r" \
+            % _screen_text(m)[:500]
+    if not _drive(m, "RUN\r", lambda: "42" in _screen_text(m)):
+        return "fail", "RUN did not print 42; screen: %r" \
+            % _screen_text(m)[:500]
+    return "pass", "decoy skipped by name; image installed and RUN prints 42"
+
+
+def case_cmt_load_trunc(banks):
+    """A stream cut short mid-payload is a load error
+    (?IO) and installs nothing: a program stored before
+    the LOAD survives byte for byte."""
+    stream = _cmt_frame([("test", _IMG_PRINT_42)])[:21]
+    m, err = _boot_cmt_case(banks, stream)
+    if err:
+        return "fail", err
+    if not _drive(m, "10 PRINT 1\r",
+                  lambda: _prog_bytes(m, len(_IMG_PRINT_1))
+                  == _IMG_PRINT_1):
+        return "fail", "typed line was not stored; screen: %r" \
+            % _screen_text(m)[:500]
+    if not _drive(m, 'LOAD "CAS2:test"\r',
+                  lambda: "?IO" in _screen_text(m)):
+        return "fail", "truncated load printed no ?IO; screen: %r" \
+            % _screen_text(m)[:500]
+    if _prog_bytes(m, len(_IMG_PRINT_1)) != _IMG_PRINT_1:
+        return "fail", "the failed load disturbed the stored program"
+    return "pass", "truncated stream: ?IO, stored program untouched"
+
+
+def case_cmt_load_big(banks):
+    """An image larger than the published span is an
+    error (?IO), not a truncation, and installs nothing."""
+    rec = bytes([0xCD, 0x00, 0x0A, 0x00, 0xFF]) + b"A" * 199 + b"\x00"
+    payload = rec * 220 + b"\x00\x00"
+    stream = _cmt_frame([("test", payload)])
+    m, err = _boot_cmt_case(banks, stream)
+    if err:
+        return "fail", err
+    if not _drive(m, 'LOAD "CAS2:test"\r',
+                  lambda: "?IO" in _screen_text(m), slices=6000):
+        return "fail", "oversize load printed no ?IO; screen: %r" \
+            % _screen_text(m)[:500]
+    if _prog_bytes(m, 2) != b"\x00\x00":
+        return "fail", "the oversize load installed a partial image"
+    return "pass", "oversize image: ?IO, nothing installed"
+
+
 CASE_FUNCS = {
     "CORE-SELFTEST": lambda banks: case_selftest(),
     "CORE-POST-WA": case_post_wa,
@@ -1452,6 +1678,9 @@ CASE_FUNCS = {
     "CORE-CMT-OPEN": case_cmt_open,
     "CORE-CMT-RECV": case_cmt_recv,
     "CORE-CMT-XMIT": case_cmt_xmit,
+    "CORE-CMT-LOAD": case_cmt_load,
+    "CORE-CMT-LOAD-TRUNC": case_cmt_load_trunc,
+    "CORE-CMT-LOAD-BIG": case_cmt_load_big,
 }
 
 
