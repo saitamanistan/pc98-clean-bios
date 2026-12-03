@@ -267,6 +267,27 @@ project. The cell inventories of rows 0x29–0x2B and
 itself is UNVERIFIED until the coverage audit of §7
 enumerates it (existence only).
 
+### 5.6 Placeholders for not-yet-made glyphs
+
+A code point §4 marks required whose glyph is not yet
+made — no base-font glyph, and no rule in §5.1–§5.5 has
+produced one yet — is filled with a visible placeholder
+glyph, a ×-like mark (two diagonal strokes spanning the
+cell, in the cell's own width), instead of being left
+blank. The placeholder exists so unimplemented coverage
+is visible at a glance while debugging, for example in
+the character chart of §7's rendering check, where a
+placeholder cell cannot be mistaken for a blank-by-design
+cell. Cells that are blank by design (unassigned,
+boundary, reserved) stay blank; the placeholder never
+goes there.
+
+The placeholder is a build state, not a glyph: it does
+not satisfy the §4 requirement. The §7 coverage audit
+recognises the placeholder pattern, reports every cell
+still carrying it as unimplemented, and a finished image
+is expected to carry none in required cells.
+
 ## 6. Build outline
 
 1. Inputs: the recorded Shinonome 16-dot BDF files
@@ -278,8 +299,10 @@ enumerates it (existence only).
    by the generation rules; §5.3 derives the 8x8 set;
    §5.5 fills row 0x2D.
 4. Assembly: the image is assembled at exactly 0x46800
-   bytes, 0x00-filled wherever no glyph is placed, and
-   the build fails on any size mismatch.
+   bytes, 0x00-filled wherever no glyph is placed (with
+   the §5.6 placeholder in required cells whose glyph
+   is not yet made), and the build fails on any size
+   mismatch.
 5. Output: one image, installed under both names
    (`pc98font.bin`, `font.rom`).
 
@@ -289,14 +312,17 @@ enumerates it (existence only).
   bytes and is accepted by both loaders (the fork's
   `pc98font.bin` and NP21W's `font.rom`).
 - **Coverage audit (self).** Every code point §4 marks
-  required is non-blank in the built image; every code
+  required is non-blank in the built image and is not
+  the §5.6 placeholder; cells still carrying the
+  placeholder are reported as unimplemented. Every code
   point §4 marks blank is blank.
 - **Coverage comparison (genuine).** Blank/non-blank per
   cell is compared against the genuine ROM image —
   existence only, the one use of the genuine ROM the
   clean-room rules permit here. A cell that is non-blank
-  in the genuine ROM and blank in ours is a coverage
-  failure; bitmap comparison is prohibited.
+  in the genuine ROM and blank — or placeholder-only —
+  in ours is a coverage failure; bitmap comparison is
+  prohibited.
 - **Rendering check.** The Unicorn demo tool's text view
   renders a character chart from the built image —
   ASCII, ANK graphics, halfwidth kana, keisen, the NEC
