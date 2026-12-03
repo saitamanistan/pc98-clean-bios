@@ -17,3 +17,8 @@ CMT load path.  The mark/space frequencies are required
 parameters with no defaults - they are unverified bench
 calibration, and the spec (spec/basic/cassette-load.md)
 records them as such.
+
+The font-chart directory is a bench utility in the same spirit: it
+renders a character chart through the unicorn demo with a chosen
+font image and verifies every rendered cell against the font data
+(the rendering check of spec/font/font.md); see its own README.
