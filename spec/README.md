@@ -1,0 +1,29 @@
+# Specification tree
+
+The specifications are organised by ROM component: each
+directory covers one part of the distributed firmware set.
+Every specification is paired with tests under `tests/` (see
+`tests/README.md`); the specification is the source of truth,
+and the working loop is spec, then tests, then implementation.
+
+## Machine-wide references (this directory)
+
+- `models.md` — the model generations and how they differ.
+- `io-map.md` — the I/O port map.
+- `memory-map.md` — the memory map and the BIOS work area.
+
+## Components
+
+- `bios/` — the main BIOS: the per-function sheets
+  (`spec-*.md`, indexed by `bios/INDEX.md`), the full function
+  inventory (`bios/bios-functions.md`), the boot sequence
+  (`bios/boot-sequence.md`), and the minimal bootable
+  configuration (`bios/minimal-boot.md`).
+- `itf/` — the ITF. Not yet specified.
+- `option-rom/` — the IDE, SASI, SCSI and PCI option ROMs.
+  Not yet specified.
+- `font/` — the character font. Not yet specified.
+- `sound-bios/` — the sound-board Sound BIOS. Not yet
+  specified.
+- `basic/` — pointer only: the BASIC specification lives
+  with its code under `basic/` at the repository root.

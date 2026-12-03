@@ -2,10 +2,10 @@
 
 **This is a throwaway measurement artifact, not BIOS code.**
 It exists to answer the M0 gate question of
-`spec/minimal-boot.md` §8: how large is a faithful C
+`spec/bios/minimal-boot.md` §8: how large is a faithful C
 implementation of the INT 18h display subset when compiled
 with gcc-ia16 under the project flags? The measured result is
-recorded in `spec/minimal-boot.md` §8. Nothing here is wired
+recorded in `spec/bios/minimal-boot.md` §8. Nothing here is wired
 into a bootable image, and the real implementation does not
 inherit this code.
 
@@ -46,6 +46,6 @@ policy) and the AH dispatch.
   µPD7220 datasheet (CSRFORM = 4Bh is also the data book's
   value). The SYNC parameter bytes are datasheet-format
   constants for the standard modes; the genuine ROM's exact
-  bytes are a measurement item (`spec/minimal-boot.md` §10),
+  bytes are a measurement item (`spec/bios/minimal-boot.md` §10),
   and constants of the same size appear in any faithful
   implementation.

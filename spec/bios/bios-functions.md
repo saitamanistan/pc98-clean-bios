@@ -26,7 +26,7 @@ off; where a sheet exists it is linked.
 ## INT 18h — keyboard, display, buzzer
 
 The entry first tests work-area byte [0597h] bit 7 (see
-memory-map.md). With the bit set — the measured state of this
+../memory-map.md). With the bit set — the measured state of this
 machine class — AH = 30h/31h are served by a banked extension
 dispatcher, AH ≥ 40h routes to the graphics (LIO) module, and
 AH ≤ 1Eh uses the main table below. With the bit clear, AH = 20h–3Fh
@@ -160,7 +160,7 @@ caller intended.
 
 The genuine entry does not dispatch on AH. It takes the device
 class from the **high nibble of AL**, translates it through the
-registration table at 0000:04B0h (see memory-map.md), and far-jumps
+registration table at 0000:04B0h (see ../memory-map.md), and far-jumps
 to the registered class driver (segment from the table value,
 entry offset 18h). An unregistered class takes a defined error
 exit. The table is empty in the POST/BASIC state — registration

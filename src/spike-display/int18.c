@@ -10,7 +10,7 @@
  * Dispatch regime: the minimal set implements the genuine main
  * table (AH <= 1Eh).  AH = 20h-3Fh is unserved in the main-table
  * regime and AH >= 40h belongs to the graphics module; both
- * fall through unserved here (spec/minimal-boot.md sections
+ * fall through unserved here (spec/bios/minimal-boot.md sections
  * 4-5; whether the minimal BIOS publishes the [0597h] regime
  * byte as the genuine ROM does is UNVERIFIED there).
  */

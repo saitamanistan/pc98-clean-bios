@@ -1,7 +1,11 @@
 # BIOS spec/test pairs — index
 
+This index covers the main-BIOS sheets in this directory
+(`spec/bios/`). For the map of the whole specification tree,
+see `../README.md`.
+
 Hand-off material for the confirmed BIOS defects from the call
-census (phase 3, `../bios-call-census-phase3.md` §5.1/§6).
+census (phase 3, `../../bios-call-census-phase3.md` §5.1/§6).
 Kaz's design (2026-12-03): every defect unit gets a **pair** — a
 specification sheet and a test that encodes the contract — so
 any implementer (human, Codex, another agent) can verify an

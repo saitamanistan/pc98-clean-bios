@@ -2,7 +2,7 @@
 
 Purpose: the target machines of this BIOS, generation by generation,
 with the hardware facts that change the firmware picture. This is the
-map that `boot-sequence.md` and the per-function sheets hang off.
+map that `bios/boot-sequence.md` and the per-function sheets hang off.
 
 Sources: NEC PC-9800 Technical Data Book HARDWARE 1993 (system common
 area, ch. 10); the NP21W source tree (machine model definitions in
@@ -44,7 +44,7 @@ generation appended.
   A distinct BIOS ROM unit in the later sense is not established by
   the sources used: the detailed ROM arrangement of this generation
   (board, sizes, addresses) is **UNVERIFIED** and is a research item
-  for `boot-sequence.md`. ITF is not part of this generation's
+  for `bios/boot-sequence.md`. ITF is not part of this generation's
   documented picture (**UNVERIFIED** either way).
 - Sound: built-in buzzer only. The beeper pitch cannot be changed
   on this generation (it becomes changeable from the U model on).
@@ -158,7 +158,7 @@ generation appended.
 
 | Real models | Fork machine type | Firmware picture that applies |
 |---|---|---|
-| PC-9801 (1982), E, F, M | — (none yet) | Original-generation boot/BIOS spec; `boot-sequence.md` is being written original-first |
+| PC-9801 (1982), E, F, M | — (none yet) | Original-generation boot/BIOS spec; `bios/boot-sequence.md` is being written original-first |
 | VF, VM, UV | `pc9801` (closest) | NP21W-modelled ROM layout (96 KB at E8000h + ITF); dispsw/memsw work-area model |
 | VX, UX, RX, RA | `pc9801` | Same; the fork's measured genuine behaviour (IPL entry, census inventory) is of this generation |
 | PC-9821 first generation | `pc9821` | Same ROM arrangement, plus PEGC / PCI / Core-Graph additions |

@@ -22,10 +22,14 @@ implementation is transcribed or paraphrased into this tree.
 
 ## Layout
 
-- `spec/` — specification sheets, one per BIOS function or
-  tight function group, in the priority order of `spec/INDEX.md`.
-  Each sheet states the contract and marks the parts that are
-  not yet verified against reference behaviour.
+- `spec/` — the specification tree, organised by ROM
+  component; `spec/README.md` is the map. The machine-wide
+  references (`models.md`, `io-map.md`, `memory-map.md`) sit at
+  the top; the main-BIOS sheets live in `spec/bios/`, one per
+  BIOS function or tight function group, in the priority order
+  of `spec/bios/INDEX.md`. Each sheet states the contract and
+  marks the parts that are not yet verified against reference
+  behaviour.
 - `tests/` — the paired tests. Each test boots a small probe
   (sources in `tests/probes/`) that issues the function calls
   and records the results; the assertions encode the spec only.

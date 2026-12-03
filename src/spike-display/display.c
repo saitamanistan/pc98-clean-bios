@@ -1,5 +1,5 @@
 /* spike-display -- INT 18h text-display subset, implemented in C
- * for the M0 code-size spike (spec/minimal-boot.md sections 4
+ * for the M0 code-size spike (spec/bios/minimal-boot.md sections 4
  * and 8).
  *
  * Contracts implemented (NEC PC-9800 Technical Data Book, BIOS
@@ -40,7 +40,7 @@
  * uPD7220 datasheet (CSRFORM = 4Bh is also the value the data
  * book names).  The SYNC parameter bytes below are in datasheet
  * format for the standard modes; the genuine ROMs exact bytes
- * are a measurement item (spec/minimal-boot.md section 10), and
+ * are a measurement item (spec/bios/minimal-boot.md section 10), and
  * are constants of the same size in any faithful implementation.
  *
  * Port assignments: spec/io-map.md section 3 (text GDC

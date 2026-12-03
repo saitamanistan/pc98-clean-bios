@@ -10,7 +10,7 @@ generation differences flagged where the sources establish them.
 
 | Range | Contents | Notes |
 |---|---|---|
-| 00000h–003FFh | Interrupt vector table | 256 vectors. The firmware-owned vectors after POST are listed in bios-functions.md (INT 18h–1Fh and the stub vectors). |
+| 00000h–003FFh | Interrupt vector table | 256 vectors. The firmware-owned vectors after POST are listed in bios/bios-functions.md (INT 18h–1Fh and the stub vectors). |
 | 00400h–006FFh | BIOS work area (system common area) | Field table in §2. |
 | 00700h–9FFFFh | Main RAM | Conventional memory (up to 640 KiB). The bottom is the DOS/firmware hand-off area; the top is reduced by any resident firmware extensions. |
 | A0000h–A3FFFh | Text VRAM | §3. |
