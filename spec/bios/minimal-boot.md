@@ -406,3 +406,33 @@ boundary from the verification side.
 - The original generation's DIP-switch port contract
   (inherited from `../models.md` §1) — the minimal POST is
   specified to not depend on it.
+
+## 11. Implementation notes (this implementation's choices)
+
+Recorded so a reader can tell spec from choice; none of
+these are spec facts, and the paired tests assert none of
+them. (Added 2026-12-04, with the M0 implementation.)
+
+- Memory size is published as a word at [0401h] in
+  128 KiB units, counting conventional memory only (the
+  §2 publishing cell, adopted without asserting the
+  original generation's own cell or semantics).
+- The key buffer stores (ASCII, make) pairs, two bytes
+  per key in the 0502h-0521h ring. [053Ah] bit assignment:
+  bit 0 = SHIFT, bit 1 = CTRL, bit 2 = GRPH. AH=01h
+  returns the AH=05h result without dequeuing. The
+  AH=04h group table at [052Ah] is maintained cleared in
+  M0. Keys with no ASCII mapping (function keys and
+  friends) are not queued.
+- Display module state lives in the CRT work block:
+  cursor address [054Ah], cursor-on [054Ch], blink
+  [054Dh], display-on [054Eh], cell lines [054Fh].
+- INT 1Bh: an unregistered class returns with CF set in
+  the caller's stacked FLAGS. The far-call path to a
+  registered class lands with the first stage that
+  registers one (the FD stage).
+- POST runs on a stack at 0030:FFFE and probes
+  conventional memory in 16 KiB blocks below A0000h.
+- Bank packaging: each composed bank's byte sum is
+  adjusted to 0 mod 256 (last byte) - this project's own
+  packaging gate, not a hardware requirement.
