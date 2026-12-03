@@ -77,10 +77,13 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 #define WA_CRT_MODE   0x053C  /* CRT_MODE */
 #define WA_CRT_AREA   0x0548  /* CRT_W_VRAMADR: area start word */
 #define WA_CRT_CURAD  0x054A  /* cursor byte address (module state) */
-#define WA_CRT_CURON  0x054C  /* cursor visible flag (module state) */
-#define WA_CRT_BLINK  0x054D  /* cursor blink flag (module state) */
-#define WA_CRT_DISPON 0x054E  /* display started flag (module state) */
-#define WA_CRT_LINES  0x054F  /* raster lines per cell (module state) */
+#define WA_CRT_LINES  0x053B  /* CRT_RASTER: raster lines per cell */
+#define WA_CRT_CURON  0x053E  /* cursor visible flag (module state) */
+#define WA_CRT_BLINK  0x053F  /* cursor blink flag (module state) */
+#define WA_CRT_DISPON 0x0540  /* display started flag (module state) */
+#define WA_PRXCRT     0x054C  /* PRXCRT: CRT extension state */
+#define WA_PRXDUPD    0x054D  /* PRXDUPD: drawing/mode state */
+#define WA_PRXGLS     0x054E  /* PRXGLS: pattern work (8 bytes) */
 #define WA_DISK_BOOT  0x0584  /* DISK_BOOT: 00h when no disk boot */
 
 /* ---- entry points (inline-asm stubs) ---- */
@@ -100,6 +103,9 @@ void disp_vram_clear(uint8_t ch, uint8_t at);
 void disp_start(void);
 void disp_cursor_start(void);
 void disp_cursor_pos(uint16_t addr);
+
+/* ---- graphics module (graphics.c) ---- */
+int  graphics_dispatch(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- keyboard module (keyboard.c) ---- */
 int  kbd_dispatch(struct saved_regs __far *r, uint16_t seg);

@@ -5,9 +5,12 @@
  * minimal-boot.md section 4), grown from the code-size
  * spike (src/spike-display/) with the module state moved
  * from image data into the CRT work-area block: the ROM is
- * not writable on the target, so [0548h..054Fh] carry the
- * area start (CRT_W_VRAMADR) and the module's cursor/display
- * state.
+ * not writable on the target, so the work area carries the
+ * area start (CRT_W_VRAMADR [0548h]), the lines-per-cell
+ * value (CRT_RASTER [053Bh]) and the module's cursor/display
+ * flags ([053Eh..0540h], the unnamed CRT work cells — the
+ * named cells [054Ch..0555h] are the graphics extension
+ * state, spec/memory-map.md).
  *
  * Contracts (NEC PC-9800 Technical Data Book, BIOS volume,
  * ch. 3; census phase 3 section 2.1; spec/memory-map.md):
