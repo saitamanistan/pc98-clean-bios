@@ -11,6 +11,9 @@ This directory is the canonical specification location for the in-tree BASIC. Ea
 Secondary reference used for product-line and mode differences (not a
 measurement source, and not reproduced here): *N88-BASIC(86) 補足情報*
 (radioc.dat), <https://radioc.web.fc2.com/column/pc98bas/n8886column.htm>.
+Display reference, whose statement page cites the N88-日本語BASIC(86) Ver. 6.2
+reference manual (NEC, 1991) and therefore describes the DISK edition:
+*N88-BASIC(86) SCREEN命令*, <https://radioc.web.fc2.com/column/pc98bas/n88func/screen.htm>.
 Display-mode and page-count reference: *PC-98標準の表示機構*,
 <https://radioc.web.fc2.com/column/pc98bas/pc98dispcfg.htm>.
 
