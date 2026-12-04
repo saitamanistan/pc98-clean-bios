@@ -16,13 +16,13 @@ This directory is the canonical specification location for the in-tree BASIC. Ea
 
 The NEC N88-BASIC(86) Reference Manual OCR supplied as a project reference is available at [Internet Archive](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt). Page-level rules remain labeled with their evidence and applicability; MS-DOS manual facts are not silently treated as ROM measurements. Details the manual leaves open are marked UNVERIFIED and stay that way until a reference ROM is measured (for example under NP21W).
 
-## Coverage gaps (ROM features absent from this manual)
+## Coverage gaps
 
-The reference is the MS-DOS edition. It states that the following features of the ROM BASIC are not provided in that edition, so they have no entry here and no contract yet (UNVERIFIED until measured on a reference ROM):
-
-- terminal mode;
-- monitor mode (`MON` and the monitor commands);
-- cassette tape input/output commands;
-- light-pen control commands.
-
-The reserved-word list in [`reserved-words.md`](reserved-words.md) therefore does not contain `MON` or the other names of those modes.
+The reference is the MS-DOS edition and states that it does not provide
+terminal mode, monitor mode, cassette tape input/output commands or
+light-pen control commands. The PC-9800 series BASIC line in general also
+does not carry the PC-8001/PC-8801-style built-in machine-code monitor; `MON`
+and the other names of those modes are therefore outside the scope of this
+specification tree and absent from [`reserved-words.md`](reserved-words.md).
+If a specific ROM turns out to provide one of them, it enters the tree only
+through a measured contract.
