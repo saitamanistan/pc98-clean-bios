@@ -9,7 +9,8 @@
   memory (0, 100) appears at display (0, 0).
 - **Availability:** a high-resolution mode command of later machines (the
   PC-98XL and its generation), not part of the original PC-9801 graphics. It
-  belongs with the high-resolution screen modes of those models.
+  is not usable in the normal modes (the PC-9801 standard modes); to scroll
+  the graphics screen in a normal mode, `ROLL` is used instead.
 - **Evidence:** excerpt from the graphics-screen section (5.2 グラフィック画面)
   of a PC-9800 BASIC manual supplied as project material; the command is
   missing from one independent command list, which is therefore incomplete.

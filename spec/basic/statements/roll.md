@@ -8,6 +8,9 @@
   A positive horizontal count scrolls left and a negative count right; the
   horizontal amount is the largest multiple of 8 not greater than the given
   magnitude, within ±639.
+- **Relation to `SCROLL`:** `ROLL` is the scrolling statement of the normal
+  modes (the PC-9801 standard modes); `SCROLL` (display start row in graphics
+  memory) applies only to the high-resolution modes of later machines.
 - **Clearing:** `Y` fills the newly exposed area with the background colour;
   `N` or omission fills it with palette number 0.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `ROLL` entry, printed
