@@ -13,6 +13,15 @@
 - [`run.md`](run.md) — `RUN`
 - [`cont.md`](cont.md) — `CONT`
 - [`rem.md`](rem.md) — `REM`
+- [`let.md`](let.md) — `LET` / bare assignment
+- [`dim.md`](dim.md) — `DIM`
+- [`data.md`](data.md) — `DATA`
+- [`read.md`](read.md) — `READ`
+- [`restore.md`](restore.md) — `RESTORE`
+- [`swap.md`](swap.md) — `SWAP`
+- [`input.md`](input.md) — `INPUT`
+- [`input-string.md`](input-string.md) — `INPUT$`
+- [`line-input.md`](line-input.md) — `LINE INPUT`
 - [`print.md`](print.md) — console `PRINT` of numeric values
 - [`cls.md`](cls.md) — `CLS`
 - [`serial-output.md`](serial-output.md) — COM1 `OPEN`, `PRINT #`, `CLOSE`

@@ -42,7 +42,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `CVD` | function | 90 | **none** |
 | `CVI` | function | 90 | **none** |
 | `CVS` | function | 90 | **none** |
-| `DATA` | statement | 91 | **none** |
+| `DATA` | statement | 91 | [statements/data.md](statements/data.md) |
 | `DATE$` | function | 91 | **none** |
 | `DEF` | keyword |  | **none** |
 | `DEFDBL` | statement | 93 | **none** |
@@ -51,7 +51,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `DEFSTR` | statement | 93 | **none** |
 | `DELETE` | statement | 95 | **none** |
 | `DELIM` | keyword |  | **none** |
-| `DIM` | statement | 95 | **none** |
+| `DIM` | statement | 95 | [statements/dim.md](statements/dim.md) |
 | `DRAW` | statement | 96 | **none** |
 | `DSKF` | function | 100 | **none** |
 | `EDIT` | statement | 101 | **none** |
@@ -84,8 +84,8 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `IMP` | operator |  | **none** |
 | `INKEY$` | function | 118 | **none** |
 | `INP` | function | 119 | **none** |
-| `INPUT` | statement | 119 | **none** |
-| `INPUT$` | function | 121 | **none** |
+| `INPUT` | statement | 119 | [statements/input.md](statements/input.md) |
+| `INPUT$` | function | 121 | [statements/input-string.md](statements/input-string.md) |
 | `INSTR` | function | 123 | [functions/instr.md](functions/instr.md) |
 | `INT` | function | 123 | [functions/int.md](functions/int.md) |
 | `IRESET` | statement | 124 | **none** |
@@ -105,7 +105,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `KTYPE` | function | 133 | **none** |
 | `LEFT$` | function | 133 | [functions/left-string.md](functions/left-string.md) |
 | `LEN` | function | 134 | [functions/len.md](functions/len.md) |
-| `LET` | statement | 134 | **none** |
+| `LET` | statement | 134 | [statements/let.md](statements/let.md) |
 | `LFILES` | statement |  | **none** |
 | `LINE` | statement | 135 | **none** |
 | `LIST` | statement | 138 | **none** |
@@ -158,11 +158,11 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `PUT` | statement | 198 | **none** |
 | `RANDOMIZE` | statement | 201 | **none** |
 | `RBYTE` | statement | 201 | **none** |
-| `READ` | statement | 202 | **none** |
+| `READ` | statement | 202 | [statements/read.md](statements/read.md) |
 | `REM` | statement | 202 | [statements/rem.md](statements/rem.md) |
 | `REN` | statement |  | **none** |
 | `RENUM` | statement | 203 | **none** |
-| `RESTORE` | statement | 204 | **none** |
+| `RESTORE` | statement | 204 | [statements/restore.md](statements/restore.md) |
 | `RESUME` | statement | 204 | **none** |
 | `RETURN` | statement | 205 | [statements/return.md](statements/return.md) |
 | `RIGHT$` | statement | 205 | [functions/right-string.md](functions/right-string.md) |
@@ -189,7 +189,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `STOP` | statement | 224 | [statements/stop.md](statements/stop.md) |
 | `STR$` | function | 226 | [functions/str-string.md](functions/str-string.md) |
 | `STRING$` | function | 226 | [functions/string-string.md](functions/string-string.md) |
-| `SWAP` | statement | 227 | **none** |
+| `SWAP` | statement | 227 | [statements/swap.md](statements/swap.md) |
 | `SYSTEM` | statement | 227 | **none** |
 | `TAB` | function | 227 | **none** |
 | `TAN` | statement | 228 | [functions/tan.md](functions/tan.md) |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 45 with a sheet, 161 without.
+Total: 206 reserved words, 53 with a sheet, 153 without.
