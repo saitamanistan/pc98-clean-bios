@@ -48,6 +48,10 @@
 - [`view.md`](view.md) — `VIEW`
 - [`window.md`](window.md) — `WINDOW`
 - [`point.md`](point.md) — `POINT` (LP statement)
+- [`randomize.md`](randomize.md) — `RANDOMIZE`
+- [`poke.md`](poke.md) — `POKE`
+- [`out.md`](out.md) — `OUT`
+- [`wait.md`](wait.md) — `WAIT`
 - [`print.md`](print.md) — console `PRINT` of numeric values
 - [`print-using.md`](print-using.md) — `PRINT USING` format control
 - [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`

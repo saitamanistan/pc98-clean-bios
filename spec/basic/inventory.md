@@ -43,7 +43,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `CVI` | function | 90 | **none** |
 | `CVS` | function | 90 | **none** |
 | `DATA` | statement | 91 | [statements/data.md](statements/data.md) |
-| `DATE$` | function | 91 | **none** |
+| `DATE$` | function | 91 | [functions/date-string.md](functions/date-string.md) |
 | `DEF` | keyword |  | **none** |
 | `DEFDBL` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
 | `DEFINT` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
@@ -83,7 +83,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `IFC` | keyword |  | **none** |
 | `IMP` | operator |  | **none** |
 | `INKEY$` | function | 118 | **none** |
-| `INP` | function | 119 | **none** |
+| `INP` | function | 119 | [functions/inp.md](functions/inp.md) |
 | `INPUT` | statement | 119 | [statements/input.md](statements/input.md) |
 | `INPUT$` | function | 121 | [statements/input-string.md](statements/input-string.md) |
 | `INSTR` | function | 123 | [functions/instr.md](functions/instr.md) |
@@ -138,16 +138,16 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `OPEN` | statement | 165 | [statements/open.md](statements/open.md) |
 | `OPTION` | keyword | 168 | [statements/option-base.md](statements/option-base.md) |
 | `OR` | operator |  | **none** |
-| `OUT` | statement | 169 | **none** |
+| `OUT` | statement | 169 | [statements/out.md](statements/out.md) |
 | `PAINT` | statement | 169 | [statements/paint.md](statements/paint.md) |
-| `PEEK` | function | 177 | **none** |
+| `PEEK` | function | 177 | [functions/peek.md](functions/peek.md) |
 | `PCAL$` | function | 172 | **none** |
 | `PCHK` | function | 173 | **none** |
 | `PCNV` | function | 174 | **none** |
 | `PCNV$` | function | 175 | **none** |
 | `PLAY` | statement | 177 | **none** |
 | `POINT` | function | 187 | [functions/point.md](functions/point.md) |
-| `POKE` | statement | 188 | **none** |
+| `POKE` | statement | 188 | [statements/poke.md](statements/poke.md) |
 | `POLL` | statement | 189 | **none** |
 | `POS` | function | 190 | **none** |
 | `PPOLL` | statement | 190 | **none** |
@@ -156,7 +156,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `PRINT` | statement | 191 | [statements/print.md](statements/print.md) |
 | `PSET` | statement | 198 | [statements/pset.md](statements/pset.md) |
 | `PUT` | statement | 198 | [statements/put.md](statements/put.md) |
-| `RANDOMIZE` | statement | 201 | **none** |
+| `RANDOMIZE` | statement | 201 | [statements/randomize.md](statements/randomize.md) |
 | `RBYTE` | statement | 201 | **none** |
 | `READ` | statement | 202 | [statements/read.md](statements/read.md) |
 | `REM` | statement | 202 | [statements/rem.md](statements/rem.md) |
@@ -194,7 +194,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `TAB` | function | 227 | **none** |
 | `TAN` | statement | 228 | [functions/tan.md](functions/tan.md) |
 | `THEN` | keyword |  | **none** |
-| `TIME$` | function | 228 | **none** |
+| `TIME$` | function | 228 | [functions/time-string.md](functions/time-string.md) |
 | `TIMEOUT` | keyword |  | **none** |
 | `TO` | keyword |  | **none** |
 | `TROFF` | statement | 229 | **none** |
@@ -205,7 +205,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `VARPTR` | function | 231 | **none** |
 | `VIEW` | function | 232 | [statements/view.md](statements/view.md) |
 | `VOICE` | keyword | 234 | **none** |
-| `WAIT` | statement | 239 | **none** |
+| `WAIT` | statement | 239 | [statements/wait.md](statements/wait.md) |
 | `WBYTE` | statement | 239 | **none** |
 | `WEND` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WHILE` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | [statements/write-file.md](statements/write-file.md) |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 88 with a sheet, 118 without.
+Total: 206 reserved words, 96 with a sheet, 110 without.

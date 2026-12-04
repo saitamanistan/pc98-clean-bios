@@ -69,7 +69,11 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 ## Time, file and error state
 
-`DATE$`, `TIME$`, [`EOF`](eof.md), [`LOC`](loc.md), [`LOF`](lof.md), `DSKF`, [`ERL`](erl.md), [`ERR`](err.md)
+[`DATE$`](date-string.md), [`TIME$`](time-string.md), [`EOF`](eof.md), [`LOC`](loc.md), [`LOF`](lof.md), `DSKF`, [`ERL`](erl.md), [`ERR`](err.md)
+
+## Machine access
+
+[`PEEK`](peek.md), [`INP`](inp.md)
 
 ## Notes
 
