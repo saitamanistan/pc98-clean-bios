@@ -46,9 +46,13 @@ PYTHON   ?= $(HOME)/tools/venv-basic/bin/python
 test: basic_harness.bin basic_gfx_ext.bin
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tools/harness.py
+	$(PYTHON) tests/libgcc_diff/run_libgcc_diff.py
 	$(MAKE) -C ../src banks IA16_BIN=$(IA16BIN) IA16_LIB=$(IA16LIB)
 	$(PYTHON) tools/rom_test_suite.py
 
+libgcc-diff:
+	$(PYTHON) tests/libgcc_diff/run_libgcc_diff.py
+
 clean:
 	rm -f src/*.o src/kwtab.c *.elf *.map *.bin *.raw
-.PHONY: all test clean
+.PHONY: all test clean libgcc-diff
