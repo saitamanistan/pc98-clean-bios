@@ -1,0 +1,9 @@
+[
+  {
+    "name": "func_oct_negative_word",
+    "source": "10 PRINT OCT$(-1)\n20 END",
+    "run": "177777\n",
+    "memory_only": true,
+    "expected_red": "OCT$ negative 16-bit representation is specified by spec/basic/functions/oct-string.md but not implemented."
+  }
+]

@@ -1,88 +1,85 @@
-# Built-in functions (ROM BASIC)
+# Built-in function specifications
 
-Function contracts for the ROM BASIC surface, one sheet per function. The
-coverage list is [`../inventory.md`](../inventory.md); file-state functions
-belong to DISK mode and are outside this tree (see `../rom-boundary.md`).
+The token catalog establishes that the ROM recognizes these names; it does not by itself establish executable semantics. Each function has a separate sheet. A sheet marked **UNVERIFIED** is an inventory placeholder, not an implementation or test contract. Add test expectations only after reviewing the target reference manual or recording ROM measurements.
 
-Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
+The primary research source supplied for this work is the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt). The manual’s command/function reference begins around printed page 37.
 
-## Numeric
-
-- [`ABS`](abs.md)
-- [`ATN`](atn.md)
-- [`CDBL`](cdbl.md)
-- [`CINT`](cint.md)
-- [`COS`](cos.md)
-- [`CSNG`](csng.md)
-- [`EXP`](exp.md)
-- [`FIX`](fix.md)
-- `FRE`
-- [`INT`](int.md)
-- [`LOG`](log.md)
-- [`RND`](rnd.md)
-- [`SGN`](sgn.md)
-- [`SIN`](sin.md)
-- [`SQR`](sqr.md)
-- [`TAN`](tan.md)
-
-## String
-
-- [`AKCNV$`](akcnv-string.md)
-- [`ASC`](asc.md)
-- [`CHR$`](chr-string.md)
-- `ENVIRON$`
-- [`HEX$`](hex-string.md)
-- [`INKEY$`](inkey-string.md)
-- [`INPUT$`](../statements/input-string.md)
-- [`INSTR`](instr.md)
-- [`JIS$`](jis-string.md)
-- [`KACNV$`](kacnv-string.md)
-- [`KEXT$`](kext-string.md)
-- [`KINSTR`](kinstr.md)
-- [`KLEN`](klen.md)
-- [`KMID$`](kmid-string.md)
-- [`KNJ$`](knj-string.md)
-- [`KTYPE`](ktype.md)
-- [`LEFT$`](left-string.md)
-- [`LEN`](len.md)
-- [`MID$`](mid-string.md)
-- [`OCT$`](oct-string.md)
-- `PCAL$`
-- `PCNV$`
-- [`RIGHT$`](right-string.md)
-- [`SPACE$`](space-string.md)
-- [`STR$`](str-string.md)
-- [`STRING$`](string-string.md)
-- [`VAL`](val.md)
-
-## Screen, keyboard and device state
-
-- [`CSRLIN`](csrlin.md)
-- [`POS`](pos.md)
-- [`LPOS`](lpos.md)
-- [`TAB`](tab.md)
-- [`SPC`](spc.md)
-- [`INKEY$`](inkey-string.md)
-- [`POINT`](point.md)
-- [`MAP`](map.md)
-- [`FRE`](fre.md)
-- `INP`, `PEEK`, `PEN`
-- [`SEGPTR`](segptr.md)
-- [`VARPTR`](varptr.md)
-- [`USR`](usr.md)
-- [`SEARCH`](search.md)
-
-## Time and error state
+Numeric expression and console output contracts are in [`../expressions.md`](../expressions.md), [`../numeric-model.md`](../numeric-model.md), and [`../print.md`](../print.md). Numeric function sheets below distinguish manual language behavior from ROM availability. In particular, double-precision elementary-function results are documented for DISK mode only; ROM behavior needs direct confirmation.
 
 - [`DATE$`](date-string.md)
+- [`MID$`](mid-string.md)
+- [`POINT`](point.md)
+- [`PEN`](pen.md)
 - [`TIME$`](time-string.md)
+- [`VIEW`](view.md)
+- [`WINDOW`](window.md)
+- [`ABS`](abs.md)
+- [`ATN`](atn.md)
+- [`ASC`](asc.md)
+- [`ATTR$`](attr-string.md)
+- [`CSRLIN`](csrlin.md)
+- [`CINT`](cint.md)
+- [`CSNG`](csng.md)
+- [`CDBL`](cdbl.md)
+- [`CVI`](cvi.md)
+- [`CVS`](cvs.md)
+- [`CVD`](cvd.md)
+- [`COS`](cos.md)
+- [`CHR$`](chr-string.md)
+- [`DSKF`](dskf.md)
 - [`ERL`](erl.md)
 - [`ERR`](err.md)
+- [`EXP`](exp.md)
+- [`EOF`](eof.md)
+- [`FIX`](fix.md)
+- [`FPOS`](fpos.md)
+- [`HEX$`](hex-string.md)
+- [`INSTR`](instr.md)
+- [`INT`](int.md)
+- [`INP`](inp.md)
+- [`INKEY$`](inkey-string.md)
+- [`LPOS`](lpos.md)
+- [`LOG`](log.md)
+- [`LOC`](loc.md)
+- [`LEN`](len.md)
+- [`LEFT$`](left-string.md)
+- [`LOF`](lof.md)
+- [`MKI$`](mki-string.md)
+- [`MKS$`](mks-string.md)
+- [`MKD$`](mkd-string.md)
+- [`OCT$`](oct-string.md)
+- [`POS`](pos.md)
+- [`PEEK`](peek.md)
+- [`RIGHT$`](right-string.md)
+- [`RND`](rnd.md)
+- [`SEARCH`](search.md)
+- [`SGN`](sgn.md)
+- [`SQR`](sqr.md)
+- [`SIN`](sin.md)
+- [`STR$`](str-string.md)
+- [`STRING$`](string-string.md)
+- [`SPACE$`](space-string.md)
+- [`TAN`](tan.md)
+- [`VAL`](val.md)
+- [`DSKI$`](dski-string.md)
+- [`FRE`](fre.md)
+- [`VARPTR`](varptr.md)
+- [`INPUT$`](input-string.md)
+- [`JIS$`](jis-string.md)
+- [`KNJ$`](knj-string.md)
+- [`KTYPE`](ktype.md)
+- [`KLEN`](klen.md)
+- [`KMID$`](kmid-string.md)
+- [`KNEXT$`](knext-string.md)
+- [`KINSTR`](kinstr.md)
+- [`AKCNV$`](akcnv-string.md)
+- [`KACNV$`](kacnv-string.md)
+- [`IEEE`](ieee.md)
+- [`STATUS`](status.md)
+- [`SPC`](spc.md)
+- [`TAB`](tab.md)
 
-## Notes
+## Manual reconciliation notes
 
-- Kind assignment (statement v. function) follows the command reference; a few
-  names appear in both roles and get separate sheets when the manual documents
-  both forms.
-- ROM applicability is recorded per sheet. The manual is the MS-DOS edition,
-  so an entry is treated as ROM BASIC unless the manual marks it DISK only.
+- The token catalog spelling `KNEXT$` does not match the manual's indexed function name `KEXT$` (printed p.86). The `KNEXT$` sheet intentionally leaves that token's semantics unverified until an alias is confirmed.
+- `IEEE` and `STATUS` are present in the token catalog but have no corresponding function entries in the consulted manual index; their semantics remain unverified.

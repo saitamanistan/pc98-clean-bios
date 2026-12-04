@@ -1,0 +1,101 @@
+[
+  {
+    "name": "hello",
+    "source": "10 PRINT \"HELLO, WORLD\"\n20 END",
+    "run": "HELLO, WORLD\n",
+    "list": "10 PRINT \"HELLO, WORLD\"\n20 END\n"
+  },
+  {
+    "name": "arith_precedence",
+    "source": "10 PRINT 2+3*4\n20 PRINT (2+3)*4\n30 END",
+    "run": " 14 \n 20 \n"
+  },
+  {
+    "name": "arith_unary",
+    "source": "10 PRINT -5+2\n20 PRINT -(2+3)\n30 PRINT 4*-2\n40 END",
+    "run": "-3 \n-5 \n-8 \n"
+  },
+  {
+    "name": "var_assign",
+    "source": "10 A=5\n20 B=A+2\n30 PRINT B\n40 END",
+    "run": " 7 \n"
+  },
+  {
+    "name": "print_separators",
+    "source": "10 PRINT \"A\";\"B\"\n20 PRINT \"X\";\n30 PRINT \"Y\"\n40 END",
+    "run": "AB\nXY\n"
+  },
+  {
+    "name": "print_zone",
+    "source": "10 PRINT 1,2\n20 END",
+    "run": " 1             2 \n"
+  },
+  {
+    "name": "rem_and_colon",
+    "source": "10 REM IGNORE THIS: PRINT \"NO\"\n20 PRINT \"YES\": END",
+    "run": "YES\n",
+    "list": "10 REM IGNORE THIS: PRINT \"NO\"\n20 PRINT \"YES\": END\n"
+  },
+  {
+    "name": "list_for",
+    "source": "10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END",
+    "list": "10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END\n",
+    "run": " 1 \n 2 \n 3 \n 4 \n 5 \n"
+  },
+  {
+    "name": "list_if_goto",
+    "source": "10 IF A=0 THEN 40\n20 PRINT \"NO\"\n30 END\n40 PRINT \"YES\"\n50 END",
+    "list": "10 IF A=0 THEN 40\n20 PRINT \"NO\"\n30 END\n40 PRINT \"YES\"\n50 END\n",
+    "run": "YES\n"
+  },
+  {
+    "name": "int_division",
+    "source": "10 PRINT 7/2\n20 END",
+    "run": " 3.5 \n"
+  },
+  {
+    "name": "single_arithmetic",
+    "source": "10 PRINT 1.5+2.25\n20 PRINT 7/2\n30 END",
+    "run": " 3.75 \n 3.5 \n"
+  },
+  {
+    "name": "single_real_variable",
+    "source": "10 A=1.5\n20 B=A*3\n30 PRINT B\n40 END",
+    "run": " 4.5 \n"
+  },
+  {
+    "name": "single_power",
+    "source": "10 PRINT 2^3\n20 PRINT -2^2\n30 PRINT +2\n40 END",
+    "run": " 8 \n-4 \n 2 \n"
+  },
+  {
+    "name": "single_math_functions",
+    "source": "10 PRINT SIN(0)\n20 PRINT COS(0)\n30 PRINT SQR(4)\n40 PRINT ABS(-2)\n50 END",
+    "run": " 0 \n 1 \n 2 \n 2 \n"
+  },
+  {
+    "name": "single_math_function_edges",
+    "source": "10 PRINT ATN(1)\n20 PRINT EXP(1)\n30 PRINT LOG(2.718282)\n40 PRINT FIX(-1.9)\n50 PRINT INT(-1.9)\n60 PRINT TAN(0)\n70 PRINT SGN(-4)\n80 END",
+    "run": " 0.785398 \n 2.71828 \n 1 \n-1 \n-2 \n 0 \n-1 \n"
+  },
+  {
+    "name": "numeric_conversion_functions",
+    "source": "10 PRINT CINT(2.4)\n20 PRINT CSNG(2.5)\n30 PRINT CDBL(2.25)\n40 END",
+    "run": " 2 \n 2.5 \n 2.25 \n"
+  },
+  {
+    "name": "single_exponent_print",
+    "source": "10 PRINT 123456789.5\n20 PRINT 0.00001\n30 END",
+    "run": " 1.23457e+8 \n 1e-5 \n"
+  },
+  {
+    "name": "mult_table",
+    "source": "10 FOR I=1 TO 3\n20 FOR J=1 TO 3\n30 PRINT I*J;\n40 NEXT J\n50 PRINT\n60 NEXT I\n70 END",
+    "run": " 1  2  3 \n 2  4  6 \n 3  6  9 \n"
+  },
+  {
+    "name": "fizzbuzz_lite",
+    "source": "10 FOR I=1 TO 5\n20 IF I=3 THEN PRINT \"FIZZ\": GOTO 50\n30 IF I=5 THEN PRINT \"BUZZ\": GOTO 50\n40 PRINT I\n50 NEXT I\n60 END",
+    "run": " 1 \n 2 \nFIZZ\n 4 \nBUZZ\n"
+  }
+]

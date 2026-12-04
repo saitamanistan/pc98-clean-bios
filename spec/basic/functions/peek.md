@@ -2,16 +2,12 @@
 
 ## Contract
 
-- **Form:** `PEEK(<address>)`.
-- **Result:** one byte read from memory at the address, relative to the segment
-  base last set by `DEF SEG`.
-- **Address:** 0–65535.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `PEEK` entry, printed
-  p. 177.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `PEEK(address)` reads and returns one byte (8 bits) from memory (Reference Manual, printed p.120).
+- **Address:** A two-byte relative address in `0..65535`, measured from the segment base most recently declared by `DEF SEG`.
+- **Errors/safety:** The entry does not specify invalid-address behavior. It directs users to the memory map; accesses outside safe memory are not characterized.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.120.
 
 ## Tests
 
-- After `POKE`, `PEEK` of the same address returns the written byte.
-- Two different segment bases address different bytes at the same offset.
-- UNVERIFIED: reading outside the segment's valid memory.
+Only test mapped, known-readable addresses in a reference setup; exact ROM memory map remains separate evidence.

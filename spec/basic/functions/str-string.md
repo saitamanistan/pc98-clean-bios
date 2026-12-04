@@ -2,17 +2,12 @@
 
 ## Contract
 
-- **Form:** `STR$(<numeric expression>)`.
-- **Result:** the numeric value as a string.
-- **Sign column:** the first character is a space for a positive value and `-`
-  for a negative one.
-- **Accepted types:** integer, single-precision and double-precision values.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `STR$` entry, printed
-  p. 226.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `STR$(numeric-expression)` converts an integer, single-precision, or double-precision number to a string (Reference Manual, printed p.148).
+- **Sign formatting:** The first character is a space for a nonnegative value and `-` for a negative value.
+- **Errors/format precision:** Exact digits, exponent formatting, and overflow handling are not specified in this entry.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.148.
 
 ## Tests
 
-- A positive value produces a leading space, a negative value a leading `-`.
-- `VAL(STR$(n))` returns the original value for representable integers.
-- The empty string is never produced for a numeric value.
+Measure numeric formatting and precision separately by numeric type.

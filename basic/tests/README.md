@@ -1,6 +1,8 @@
 # BASIC test suite
 
-`cases.json` is the executable regression suite for the in-tree ROM BASIC.
+The JSON files under cases/ are the executable regression suite for the
+in-tree ROM BASIC. They are grouped by feature; each newly added built-in
+function has its own case file linked to the corresponding SPEC sheet.
 Each case either supplies BASIC source and an expected `list`/`run` result, or
 uses the real bank-head cold-start entry and asserts output, memory cells,
 keyboard interaction, or resident-system call order. `make test` runs the CPU
@@ -28,9 +30,11 @@ contract.
 | §4 prompt/REPL | `repl_basic`, `repl_edit`, `repl_bs`, `repl_err`, `repl_vars`, `repl_str`, `repl_prog` | Prompt, edits, direct mode, persistent variables, errors, and tokenized program entry |
 | §3 screen | `cls_text_default`, `cls_text_mode1` | Text screen clear, output cursor home, and same-line continuation |
 | Serial file output | `serial_print_text_and_number` | COM1 OPEN, PRINT # text and numeric output, CLOSE; harness captures transmitted bytes separately from screen output |
+| §3 built-in functions / PRINT control | `func_asc_first_character`, `func_chr_ascii`, `func_len_counts_bytes`, `func_left_basic`, `func_left_zero_and_overlength`, `func_mid_bounds`, `func_right_bounds`, `func_space_length`, `func_string_first_character`, `func_str_sign_format`, `func_val_radices_and_termination`, `func_oct_negative_word`, `func_hex_negative_word_length`, `func_mki_cvi_round_trip`, `func_mks_cvs_round_trip`, `func_mkd_cvd_round_trip`, `func_spc_print_control` | Manual-backed function results and selected boundaries; all are memory-injection-only expected-red cases until implemented |
 
-The current suite has 87 case records and 101 CPU-harness assertions/modes.
-The full-ROM bench additionally runs all 84 source-backed `run` and `list`
+The current suite has 104 case records and 118 CPU-harness assertions/modes.
+The 17 new function cases run only through memory injection in the CPU harness;
+the full-ROM bench continues to run its 84 source-backed `run` and `list`
 modes through virtual CAS2 loading.
 The six ELSE cases are specification-driven regressions for both branches,
 line and statement clauses, colon-separated statements, nested pairing, and

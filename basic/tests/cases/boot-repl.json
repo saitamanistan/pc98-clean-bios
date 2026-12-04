@@ -1,0 +1,466 @@
+[
+  {
+    "name": "cold_handover",
+    "cold": {
+      "entry": 3,
+      "seg0": {
+        "0500": 16,
+        "0501": 1
+      },
+      "resident": true,
+      "log": [
+        45,
+        46080,
+        46,
+        0
+      ],
+      "mem": [
+        [
+          1280,
+          1,
+          112
+        ],
+        [
+          1281,
+          1,
+          1
+        ],
+        [
+          2820,
+          1,
+          3
+        ],
+        [
+          6656,
+          2,
+          4096
+        ],
+        [
+          6672,
+          2,
+          5632
+        ],
+        [
+          6658,
+          2,
+          16384
+        ],
+        [
+          6660,
+          2,
+          16384
+        ],
+        [
+          6670,
+          2,
+          96
+        ],
+        [
+          6697,
+          1,
+          0
+        ],
+        [
+          3234,
+          2,
+          9727
+        ],
+        [
+          3244,
+          2,
+          63998
+        ],
+        [
+          3242,
+          2,
+          63486
+        ],
+        [
+          3240,
+          2,
+          62462
+        ],
+        [
+          3236,
+          2,
+          7424
+        ],
+        [
+          6664,
+          2,
+          6912
+        ],
+        [
+          7086,
+          2,
+          6912
+        ],
+        [
+          6662,
+          2,
+          514
+        ],
+        [
+          7042,
+          2,
+          65520
+        ],
+        [
+          7040,
+          2,
+          63472
+        ],
+        [
+          3250,
+          2,
+          63472
+        ],
+        [
+          6666,
+          2,
+          "sym:int_default"
+        ],
+        [
+          6668,
+          2,
+          36864
+        ],
+        [
+          6828,
+          2,
+          9329
+        ],
+        [
+          7028,
+          2,
+          3840
+        ],
+        [
+          7030,
+          2,
+          4096
+        ],
+        [
+          6970,
+          2,
+          255
+        ],
+        [
+          6972,
+          2,
+          255
+        ],
+        [
+          6974,
+          2,
+          255
+        ],
+        [
+          6976,
+          2,
+          255
+        ],
+        [
+          6674,
+          2,
+          40960
+        ],
+        [
+          7038,
+          1,
+          0
+        ],
+        [
+          792,
+          2,
+          256
+        ],
+        [
+          794,
+          2,
+          4608
+        ],
+        [
+          720,
+          2,
+          256
+        ],
+        [
+          722,
+          2,
+          4096
+        ],
+        [
+          120,
+          2,
+          10
+        ],
+        [
+          122,
+          2,
+          59392
+        ],
+        [
+          1534,
+          2,
+          96
+        ]
+      ],
+      "memstr": [
+        [
+          4276,
+          "Disk version\n"
+        ]
+      ],
+      "out": "Disk version\nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n"
+    }
+  },
+  {
+    "name": "cold_noprogram",
+    "cold": {
+      "entry": 0,
+      "seg0": {
+        "0500": 64,
+        "0501": 0
+      },
+      "keys": "3\r",
+      "mem": [
+        [
+          1280,
+          1,
+          32
+        ],
+        [
+          6656,
+          2,
+          0
+        ],
+        [
+          6672,
+          2,
+          4096
+        ],
+        [
+          6658,
+          2,
+          8192
+        ],
+        [
+          6660,
+          2,
+          8192
+        ],
+        [
+          6697,
+          1,
+          0
+        ],
+        [
+          2820,
+          1,
+          0
+        ],
+        [
+          3234,
+          2,
+          6144
+        ],
+        [
+          7042,
+          2,
+          32768
+        ],
+        [
+          7040,
+          2,
+          30720
+        ],
+        [
+          3250,
+          2,
+          30720
+        ],
+        [
+          792,
+          2,
+          "sym:c6_default"
+        ],
+        [
+          794,
+          2,
+          36864
+        ],
+        [
+          720,
+          2,
+          "sym:int_default"
+        ],
+        [
+          722,
+          2,
+          36864
+        ]
+      ],
+      "out": "Disk version\nHow many files(0-15)? 3\nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n"
+    }
+  },
+  {
+    "name": "cold_cells",
+    "cold": {
+      "entry": 0,
+      "seg0": {
+        "0500": 16,
+        "0501": 67
+      },
+      "keys": "\r",
+      "mem": [
+        [
+          1280,
+          1,
+          48
+        ],
+        [
+          1281,
+          1,
+          67
+        ],
+        [
+          6697,
+          1,
+          1
+        ],
+        [
+          6658,
+          2,
+          32768
+        ],
+        [
+          6660,
+          2,
+          32768
+        ],
+        [
+          3234,
+          2,
+          8191
+        ],
+        [
+          7042,
+          2,
+          65520
+        ],
+        [
+          7040,
+          2,
+          63472
+        ],
+        [
+          6672,
+          2,
+          4096
+        ],
+        [
+          6656,
+          2,
+          0
+        ]
+      ],
+      "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n"
+    }
+  },
+  {
+    "name": "cold_fallthrough",
+    "cold": {
+      "entry": 3,
+      "seg0": {
+        "0500": 0,
+        "0501": 0
+      },
+      "source": "10 PRINT \"HELLO, WORLD\"\n20 END",
+      "mem": [
+        [
+          1280,
+          1,
+          96
+        ],
+        [
+          6656,
+          2,
+          4096
+        ],
+        [
+          6672,
+          2,
+          5632
+        ],
+        [
+          792,
+          2,
+          "sym:c6_default"
+        ],
+        [
+          794,
+          2,
+          36864
+        ]
+      ],
+      "out": "Disk version\n10 PRINT \"HELLO, WORLD\"\n20 END\nHELLO, WORLD\n"
+    }
+  },
+  {
+    "name": "repl_basic",
+    "cold": {
+      "entry": 0,
+      "keys": "\r10 PRINT 1+2\rLIST\rRUN\rPRINT 3*4\r",
+      "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT 1+2\nOk\nLIST\n10 PRINT 1+2\nOk\nRUN\n 3 \nOk\nPRINT 3*4\n 12 \nOk\n"
+    }
+  },
+  {
+    "name": "repl_edit",
+    "cold": {
+      "entry": 0,
+      "keys": "\r20 PRINT 7\r10 PRINT 9\r10 PRINT 5\rLIST\r10\rLIST\rRUN\r",
+      "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n20 PRINT 7\nOk\n10 PRINT 9\nOk\n10 PRINT 5\nOk\nLIST\n10 PRINT 5\n20 PRINT 7\nOk\n10\nOk\nLIST\n20 PRINT 7\nOk\nRUN\n 7 \nOk\n"
+    }
+  },
+  {
+    "name": "repl_bs",
+    "cold": {
+      "entry": 0,
+      "keys": "\rPRINZ\bT 8\rprint 6\r",
+      "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
+    }
+  },
+  {
+    "name": "repl_err",
+    "cold": {
+      "entry": 0,
+      "keys": "\rPRINT 1/0\r10 GOTO 99\rRUN\r",
+      "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 1/0\n?SN\nOk\n10 GOTO 99\nOk\nRUN\n?UL\nOk\n"
+    }
+  },
+  {
+    "name": "repl_vars",
+    "cold": {
+      "entry": 0,
+      "keys": "\rA=41\r10 PRINT A+1\rRUN\r",
+      "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nA=41\nOk\n10 PRINT A+1\nOk\nRUN\n 42 \nOk\n"
+    }
+  },
+  {
+    "name": "repl_str",
+    "cold": {
+      "entry": 0,
+      "keys": "\r10 PRINT \"GOTO 100\"\rLIST\rRUN\r",
+      "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"GOTO 100\"\nOk\nLIST\n10 PRINT \"GOTO 100\"\nOk\nRUN\nGOTO 100\nOk\n"
+    }
+  },
+  {
+    "name": "repl_prog",
+    "cold": {
+      "entry": 0,
+      "keys": "\r10 FOR I=1 TO 3\r20 PRINT I*I\r30 NEXT I\r40 REM GOTO 99\rRUN\r",
+      "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 FOR I=1 TO 3\nOk\n20 PRINT I*I\nOk\n30 NEXT I\nOk\n40 REM GOTO 99\nOk\nRUN\n 1 \n 4 \n 9 \nOk\n"
+    }
+  }
+]

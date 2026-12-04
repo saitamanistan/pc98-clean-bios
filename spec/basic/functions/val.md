@@ -2,22 +2,14 @@
 
 ## Contract
 
-- **Form:** `VAL(<string expression>)`.
-- **Result:** the numeric value expressed by the string.
-- **Accepted notations:** decimal integer, octal (`&O` or leading `&`), hex
-  (`&H`), and real forms (fixed point and exponent).
-- **Parsing:** if the first character is not `+`, `-`, `&` or a digit the result
-  is 0. Parsing stops at the first character that cannot belong to the number;
-  the remainder is ignored. Spaces in the string are ignored.
-- **Digits:** `A`–`F` count as digits in hex; `8` and `9` do not in octal.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `VAL` entry, printed
-  p. 230.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `VAL(string)` converts a numeric textual representation to a numeric value (Reference Manual, printed p.154).
+- **Accepted notation:** The string may represent an integer in octal, decimal, or hexadecimal, or a real number in decimal or exponent notation.
+- **Prefix/termination:** If the first character is not `+`, `-`, `&`, or a digit, the result is 0. Characters after a character that is not part of the numeric representation are ignored. In hexadecimal notation A–F count as digits; in octal notation 8 and 9 are not digits.
+- Spaces in the string are ignored.
+- **Errors/precision:** Remaining malformed-prefix, overflow, and numeric precision details are not established by this entry excerpt.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.154.
 
 ## Tests
 
-- Decimal integers, signed numbers, fixed-point and exponent forms convert.
-- A leading non-numeric character yields 0.
-- Trailing non-numeric text stops the conversion.
-- Hex and octal prefixes convert; `VAL` of a string with spaces ignores them.
-- UNVERIFIED: overflow of an out-of-range literal.
+Test each numeric radix, leading invalid characters, termination, and overflow on the target ROM.

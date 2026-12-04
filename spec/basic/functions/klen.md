@@ -2,21 +2,12 @@
 
 ## Contract
 
-- **Form:** `KLEN(<string>[, <function>])`.
-- **Result:** the count of characters of one type in the string:
-  - 0 (default) — total characters, a two-byte Japanese character counting as
-    one;
-  - 1 — single-byte alphanumeric/kana characters;
-  - 2 — two-byte Japanese characters;
-  - 3 — two-byte full-width characters;
-  - 4 — two-byte half-width characters.
-- **Mode:** Japanese character mode only; otherwise `Illegal function call`.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `KLEN` entry, printed
-  p. 130.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `KLEN(string[, kind])` returns the count of characters matching `kind` (Reference Manual, printed p.89). If omitted, `kind` defaults to 0.
+- **Kinds:** 0 total characters (Japanese characters and each KI/KO code count as one); 1 one-byte alphanumeric/kana; 2 two-byte Japanese characters excluding KI/KO; 3 two-byte fullwidth; 4 two-byte halfwidth; 5 KI/KO codes.
+- **Mode:** The entry is marked DISK mode. ROM support is not specified by this entry.
+- **Errors:** Invalid `kind` behavior is not specified.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed pp.89–90.
 
 ## Tests
 
-- Function 0 on mixed text counts each Japanese character once.
-- The four type counts add up to the total.
-- A string without the requested type returns 0.
+Test documented character classes and counts in DISK mode; ROM availability and invalid-kind behavior remain unverified.

@@ -2,7 +2,7 @@
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Headless CPU+ROM harness (spec layer 0): Unicorn 16-bit, stubbed MDL.
-Cases are data (tests/cases.json): BASIC source -> project tokenizer ->
+Cases are data (tests/cases/): BASIC source -> project tokenizer ->
 tokenized image in RAM at segment 1000; entry at the harness LIST/RUN
 trampolines; output captured from the stub buffer.  One process runs
 all cases; exit status is nonzero on any failure.
@@ -16,6 +16,7 @@ recorded by fake in-RAM handlers (log count word at linear 40000h,
 entries from 40010h)."""
 import json, os, re, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from case_loader import load_cases
 from tokenize import tokenize
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INTR, \
     UC_HOOK_MEM_WRITE
@@ -238,7 +239,7 @@ def main():
         out, _, _ = run_case(bank, syms, image, syms["harness_list"], count=200000000)
         sys.stdout.buffer.write(out)
         return 0
-    cases = json.load(open(os.path.join(ROOT, "tests", "cases.json")))
+    cases = load_cases(os.path.join(ROOT, "tests", "cases"))
     total = passed = 0
     for case in cases:
         if "cold" in case:
@@ -257,11 +258,14 @@ def main():
             bk = 0xE8000 + syms[break_label] if break_label else None
             got, regs, serial = run_case(bank, syms, image, entry, bk)
             got = got.decode("ascii", "replace")
-            ok = got == case[mode]
+            expected_red = case.get("expected_red")
+            ok = got != case[mode] if expected_red else got == case[mode]
             passed += ok
-            print("%s %s/%s" % ("PASS" if ok else "FAIL", case["name"], mode))
+            label = "XFAIL" if ok and expected_red else ("XPASS" if not ok and expected_red else ("PASS" if ok else "FAIL"))
+            print("%s %s/%s" % (label, case["name"], mode))
             if regs: print("  break regs:", regs)
             if not ok:
+                if expected_red: print("  expected-red test passed unexpectedly; implement it and clear expected_red")
                 print("  expected: %r" % case[mode])
                 print("  got:      %r" % got)
             if "serial" in case:

@@ -2,20 +2,12 @@
 
 ## Contract
 
-- **Forms:** `VARPTR(<variable>[, <function>])` and
-  `VARPTR(#<file number>[, <function>])`.
-- **Variable form:** the address where the variable's (or array's) data is
-  stored. Function 0 gives the relative address, 1 the segment base; omitted
-  means 0.
-- **File form:** the start address of the file control block; the same 0/1
-  choice applies. The buffer address is stored as a relative offset at
-  `&H61` in the block, relative to `SEGPTR(7)`.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `VARPTR` entry, printed
-  p. 231.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signatures/result:** `VARPTR(variable[, kind])` returns the memory address of a variable or array data area; `VARPTR(#file-number[, kind])` returns the start address of that file's control block (Reference Manual, printed p.154).
+- **Kind:** For variables, 0 or omitted returns a relative address; a nonzero integer returns the segment base. For a file, 0 or omitted returns the relative address; 1 returns the segment base.
+- **File buffer:** The I/O buffer start address is stored in bytes 33–34 of the file control block.
+- **Mode/errors:** The function entry gives no DISK-only marker. Invalid kinds and file numbers are unspecified; target-ROM address layout remains unverified.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed pp.154–155.
 
 ## Tests
 
-- Writing through `POKE` at the reported address changes the variable's value.
-- Function 1 returns the segment base in which function 0's address lies.
-- UNVERIFIED: the file-control-block layout on the ROM bank.
+Address values and memory layout must be measured in a controlled target environment.

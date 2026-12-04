@@ -36,10 +36,12 @@ instead of the historical idle halt; see the REPL section below.
   `;` and `,` zone-14 separators), LET / bare assignment, END,
   REM, `:` multi-statement lines, and the control-flow statements
   GOTO / FOR / NEXT / IF / THEN (next section) and GOSUB / RETURN
-  (see the GOSUB section below).  LIST (`core_list`)
-  detokenizes the resident program through the same output path.
+  (see the GOSUB section below).  LIST, program storage/cassette
+  loading, and interactive tokenization are separated into
+  `src/list.c`, `src/program.c`, and `src/tokenizer.c`.
   Anything else prints `?SN` and halts — honest scope, no hangs.
-- Cold start (assembly, `src/entry.S`): full parity with the
+- Cold start policy (C, `src/entry.c`) with a small assembly entry
+  (`src/entry_boot.S`): full parity with the
   measured cold-start contract (see the handover section
   below): entry-kind-dependent `[0500]` bit 0x40 handling,
   RAM-copy bootstrap (the image runs from segment 9000h with the
@@ -49,12 +51,11 @@ instead of the historical idle halt; see the REPL section below.
   of a resident tokenized program when there is one.
 - Harness (spec layer 0): `make test`
   - Unicorn 16-bit, stubbed MDL output capture, data-driven cases
-    (`tests/cases.json`) authored as BASIC text and tokenized by
-    `tools/tokenize.py`.  **75/75 checks pass in well under a
-    second** (64 language checks, 4 cold-start cases that run
-    the real bank-head entries, including a synthetic resident
-    system exercising the INT C6h handover, and 7 REPL cases that
-    drive the real cold start with scripted keystrokes).  Cold
+    (`tests/cases/`) authored as BASIC text and tokenized by
+    `tools/tokenize.py`.  **118/118 checks pass**, including 17
+    expected-red built-in function cases, cold-start and REPL
+    coverage, and a synthetic resident system exercising INT C6h.
+    The full-ROM suite passes **84/84** source-backed modes. Cold
     cases stop as soon as their expected output is complete,
     since the no-program path now ends in the REPL, not a halt.
     `--break LABEL`

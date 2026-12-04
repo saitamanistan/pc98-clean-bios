@@ -1,0 +1,90 @@
+[
+  {
+    "name": "enc_space_runs",
+    "source": "10 PRINT  \"WIDE\"\n20 A=1:   PRINT A\n30 END",
+    "run": "WIDE\n 1 \n",
+    "list": "10 PRINT  \"WIDE\"\n20 A=1:   PRINT A\n30 END\n"
+  },
+  {
+    "name": "enc_small_ints",
+    "source": "10 A=0:B=7:C=10:D=200:E=3000\n20 PRINT A+B+C+D+E\n30 END",
+    "run": " 3217 \n",
+    "list": "10 A=0:B=7:C=10:D=200:E=3000\n20 PRINT A+B+C+D+E\n30 END\n"
+  },
+  {
+    "name": "enc_hex_const",
+    "source": "10 A=&H1C00\n20 PRINT A\n30 END",
+    "run": " 7168 \n",
+    "list": "10 A=&H1C00\n20 PRINT A\n30 END\n"
+  },
+  {
+    "name": "enc_long_names",
+    "source": "10 FACT1=3:HIGH=4\n20 PRINT FACT1+HIGH\n30 END",
+    "run": " 7 \n",
+    "list": "10 FACT1=3:HIGH=4\n20 PRINT FACT1+HIGH\n30 END\n"
+  },
+  {
+    "name": "enc_dotted_name",
+    "source": "10 COL.1=5\n20 PRINT COL.1\n30 END",
+    "run": " 5 \n",
+    "list": "10 COL.1=5\n20 PRINT COL.1\n30 END\n"
+  },
+  {
+    "name": "enc_suffix_name",
+    "source": "10 AB%=9\n20 PRINT AB%\n30 END",
+    "run": " 9 \n",
+    "list": "10 AB%=9\n20 PRINT AB%\n30 END\n"
+  },
+  {
+    "name": "enc_string_name",
+    "source": "10 NAME$=\"X\"\n20 END",
+    "list": "10 NAME$=\"X\"\n20 END\n"
+  },
+  {
+    "name": "enc_lineref_list",
+    "source": "10 ON X GOTO 100,200\n100 END\n200 END",
+    "list": "10 ON X GOTO 100,200\n100 END\n200 END\n"
+  },
+  {
+    "name": "enc_functions",
+    "source": "10 A$=CHR$(65):B=PEEK(100)\n20 END",
+    "list": "10 A$=CHR$(65):B=PEEK(100)\n20 END\n"
+  },
+  {
+    "name": "enc_func_stmt",
+    "source": "10 TIME$=\"00:00:00\"\n20 END",
+    "list": "10 TIME$=\"00:00:00\"\n20 END\n"
+  },
+  {
+    "name": "enc_float_single",
+    "source": "10 X=6.4:Y=3.14:Z=0.5\n20 END",
+    "list": "10 X=6.4:Y=3.14:Z=0.5\n20 END\n"
+  },
+  {
+    "name": "enc_float_double",
+    "source": "10 A=123456789.5\n20 END",
+    "list": "10 A=123456789.5\n20 END\n"
+  },
+  {
+    "name": "enc_data",
+    "source": "10 DATA 1,ABC,3.5\n20 END",
+    "list": "10 DATA 1,ABC,3.5\n20 END\n"
+  },
+  {
+    "name": "enc_apostrophe",
+    "source": "10 PRINT \"A\":' NOTE HERE\n20 END",
+    "run": "A\n",
+    "list": "10 PRINT \"A\":' NOTE HERE\n20 END\n"
+  },
+  {
+    "name": "enc_tab",
+    "source": "10 A=1:\tPRINT A\n20 END",
+    "run": " 1 \n",
+    "list": "10 A=1:\tPRINT A\n20 END\n"
+  },
+  {
+    "name": "enc_label",
+    "source": "10 GOSUB *SUB.1\n20 END\n30 *SUB.1: RETURN",
+    "list": "10 GOSUB *SUB.1\n20 END\n30 *SUB.1: RETURN\n"
+  }
+]

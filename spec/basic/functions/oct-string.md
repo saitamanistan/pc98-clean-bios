@@ -2,18 +2,12 @@
 
 ## Contract
 
-- **Form:** `OCT$(<numeric expression>)`.
-- **Result:** the value as an octal string.
-- **Range:** −32768 to 32767, or 0 to 65535.
-- **Negative values:** represented in 16-bit two's complement; the octal form
-  spans `100000` to `177777` for −32768 to −1.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `OCT$` entry, printed
-  p. 156.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `OCT$(numeric-expression)` returns the octal representation as a string (Reference Manual, printed p.107).
+- **Input domain:** `-32768..32767` or `0..65535`. Negative inputs use the 16-bit unsigned representation (`-1` -> `177777`); positive values span `0..177777`. Exact formatting beyond the table is not specified.
+- **Errors:** Behavior outside the stated range is not specified in this entry.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.107.
 
 ## Tests
 
-- Positive values produce their octal digits.
-- Negative values match the two's-complement octal form.
-- Values 32768–65535 produce the unsigned octal form.
-- UNVERIFIED: zero padding or leading blanks.
+Test signed/unsigned boundaries and representation after target-ROM measurement.

@@ -9,7 +9,7 @@ OBJCOPY  := $(IA16BIN)/ia16-elf-objcopy
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc
 LDFLAGS  := -T bank.ld
 
-OBJS     := src/entry.o src/core.o src/kwtab.o
+OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o src/kwtab.o
 
 all: basic.bin basic_harness.bin
 
@@ -21,10 +21,14 @@ src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
+src/core.o src/list.o src/program.o src/entry.o: src/basic_internal.h
+src/core.o src/tokenizer.o: src/tokenizer.h
+src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o: src/mdl.h
+
 basic.elf: $(OBJS) src/mdl_qemu.o bank.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(OBJS) src/mdl_qemu.o -lgcc -o $@
-basic_harness.elf: $(OBJS) src/mdl_harness.o bank.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(OBJS) src/mdl_harness.o -lgcc -o $@
+basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o -lgcc -o $@
 
 %.bin: %.elf tools/fixbank.py
 	$(OBJCOPY) -O binary $< $@.raw

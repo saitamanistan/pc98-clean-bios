@@ -1,0 +1,9 @@
+[
+  {
+    "name": "func_len_counts_bytes",
+    "source": "10 PRINT LEN(\"A B\")\n20 END",
+    "run": " 3 \n",
+    "memory_only": true,
+    "expected_red": "LEN is specified by spec/basic/functions/len.md but is not implemented in the ROM interpreter."
+  }
+]

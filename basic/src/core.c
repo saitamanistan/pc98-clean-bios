@@ -14,6 +14,8 @@
    Everything else halts with an error marker (honest v1 scope).
    No hardware access here: output goes through the MDL only. */
 #include "mdl.h"
+#include "tokenizer.h"
+#include "basic_internal.h"
 
 extern const unsigned char kwtab[];   /* packed token->name table */
 extern const unsigned char functab[]; /* packed function value->name table */
@@ -26,14 +28,20 @@ static int err;
 static int col;
 static int print_com;
 static int com_open;
+
+void basic_clear_vars(void)
+{
+    int i;
+    for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
+}
 static void print_putc(int c) { if (print_com) mdl_com_putc(c); else mdl_putc(c); }
-static void out_unum(unsigned int u);
+void out_unum(unsigned int u);
 
 static unsigned char rd(void) { return *txt; }
 static unsigned char adv(void) { return *txt++; }
 
-static void out_str(const char *s) { while (*s) mdl_putc(*s++); }
-static void out_num(int v) {
+void out_str(const char *s) { while (*s) mdl_putc(*s++); }
+void out_num(int v) {
     char buf[8]; int i = 0; unsigned int u;
     if (v < 0) { print_putc('-'); u = (unsigned int)(-v); } else u = (unsigned int)v;
     if (u == 0) { print_putc('0'); return; }
@@ -81,13 +89,13 @@ static void out_real(float x) {
     }
     print_putc(' '); col+=width+1;
 }
-static void out_unum(unsigned int u) {
+void out_unum(unsigned int u) {
     char buf[8]; int i = 0;
     if (u == 0) { print_putc('0'); return; }
     while (u) { buf[i++] = (char)('0' + (u % 10)); u /= 10; }
     while (i) print_putc(buf[--i]);
 }
-static void out_hex(unsigned int v) {
+void out_hex(unsigned int v) {
     char buf[5]; int i = 0;
     if (v == 0) { print_putc('0'); return; }
     while (v) { unsigned int d = v & 0xF; buf[i++] = (char)(d < 10 ? '0' + d : 'A' + d - 10); v >>= 4; }
@@ -392,7 +400,7 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
     *vp = expr();
 }
 
-static const unsigned char __far *prog_base(void) {
+const unsigned char __far *basic_prog_base(void) {
     return (const unsigned char __far *)(((unsigned long)g_prog_seg) << 16);
 }
 
@@ -430,7 +438,7 @@ static struct {
 static int gosub_sp;
 
 static const unsigned char __far *find_line(unsigned int no) {
-    const unsigned char __far *p = prog_base();
+    const unsigned char __far *p = basic_prog_base();
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
         unsigned int ln = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
@@ -728,214 +736,16 @@ static void run_records(const unsigned char __far *p) {
     }
 }
 
-void core_run(void) { run_records(prog_base()); }
+int core_run(void)
+{
+    run_records(basic_prog_base());
+    return err;
+}
 
 /* LIST: detokenize the resident program through the same output path.
    Decoding is faithful: stored whitespace is printed as stored and no
    spacing is synthesized, so LIST output matches the reference
    detokenizer byte for byte. */
-static const char *tab_name(const unsigned char *tab, unsigned char tok, int *len) {
-    const unsigned char *k = tab;
-    for (;;) {
-        unsigned char t = *k++; unsigned char n = *k++;
-        if (n == 0) return 0;          /* terminator entry */
-        if (t == tok) { *len = n; return (const char *)k; }
-        k += n;
-    }
-}
-static void out_tab(const unsigned char *tab, unsigned char tok) {
-    int nlen = 0; const char *nm = tab_name(tab, tok, &nlen);
-    if (nm) { int i; for (i = 0; i < nlen; i++) mdl_putc(nm[i]); }
-    else { mdl_putc('<'); mdl_putc('?'); mdl_putc('>'); }
-}
-
-/* MBF float printing with integer arithmetic only.
-   value = N * 2^k with N the mantissa incl. the implicit bit; the exact
-   decimal digits come from scaling N by 5^-k (k<0) or 2^k (k>=0).
-   Printed with P significant digits (7 single / 15 double), rounding
-   half up at the first dropped digit, %g-style notation. */
-static unsigned char fdig[280];       /* decimal digits, LSD first */
-static int d_from_uint(unsigned int v) {
-    int len = 0;
-    if (!v) { fdig[0] = 0; return 1; }
-    while (v) { fdig[len++] = (unsigned char)(v % 10); v /= 10; }
-    return len;
-}
-static int d_mul_add(int len, unsigned int mul, unsigned int add) {
-    unsigned int carry = add;
-    int i;
-    for (i = 0; i < len; i++) {
-        unsigned int cur = (unsigned int)fdig[i] * mul + carry;
-        fdig[i] = (unsigned char)(cur % 10);
-        carry = cur / 10;
-    }
-    while (carry) { fdig[len++] = (unsigned char)(carry % 10); carry /= 10; }
-    return len;
-}
-static void list_float(const unsigned char __far *b, int dbl) {
-    int P = dbl ? 15 : 7;
-    int sign, k, len, pt, eff, exp10, i;
-    if (dbl) {
-        if (b[7] == 0) { mdl_putc('0'); return; }
-        sign = (b[6] & 0x80) != 0;
-        len = d_from_uint((b[6] & 0x7F) | 0x80);
-        for (i = 5; i >= 0; i--) len = d_mul_add(len, 256, b[i]);
-        k = b[7] - 184;
-    } else {
-        if (b[3] == 0) { mdl_putc('0'); return; }
-        sign = (b[2] & 0x80) != 0;
-        len = d_from_uint((b[2] & 0x7F) | 0x80);
-        len = d_mul_add(len, 256, b[1]);
-        len = d_mul_add(len, 256, b[0]);
-        k = b[3] - 152;
-    }
-    if (k >= 0) {
-        for (i = 0; i < k; i++) len = d_mul_add(len, 2, 0);
-        pt = len;
-    } else {
-        for (i = 0; i < -k; i++) len = d_mul_add(len, 5, 0);
-        pt = len + k;
-    }
-    /* round to P significant digits; the significant digits stay at
-       the top of fdig (indices orig-1 down), eff counts them */
-    {
-        int orig = len;
-        eff = orig > P ? P : orig;
-        if (orig > P && fdig[orig - P - 1] >= 5) {
-            int carry = 1;
-            i = orig - P;
-            while (carry && i < orig) {
-                int cur = fdig[i] + carry;
-                fdig[i] = (unsigned char)(cur % 10);
-                carry = cur / 10;
-                i++;
-            }
-            if (carry) {           /* 999..9 -> 1 followed by zeros */
-                for (i = 0; i < orig; i++) fdig[i] = 0;
-                fdig[orig - 1] = 1;
-                pt++;
-            }
-        }
-        while (eff > 1 && fdig[orig - eff] == 0) eff--;  /* trailing zeros */
-        exp10 = pt - 1;
-        if (sign) mdl_putc('-');
-        if (exp10 >= -4 && exp10 < P) {
-            if (pt >= eff) {
-                for (i = 0; i < eff; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-                for (i = 0; i < pt - eff; i++) mdl_putc('0');
-            } else if (pt > 0) {
-                for (i = 0; i < pt; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-                mdl_putc('.');
-                for (i = pt; i < eff; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-            } else {
-                out_str("0.");
-                for (i = 0; i < -pt; i++) mdl_putc('0');
-                for (i = 0; i < eff; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-            }
-        } else {
-            mdl_putc('0' + fdig[orig - 1]);
-            if (eff > 1) {
-                mdl_putc('.');
-                for (i = 1; i < eff; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-            }
-        }
-        /* fall through to the exponent printing below */
-        if (exp10 >= -4 && exp10 < P) return;
-    }
-    mdl_putc('e');
-    mdl_putc(exp10 < 0 ? '-' : '+');
-    if (exp10 < 0) exp10 = -exp10;
-    if (exp10 < 10) mdl_putc('0');
-    out_unum((unsigned int)exp10);
-}
-
-static void list_body(const unsigned char __far *p, unsigned int len) {
-    unsigned int i = 0;
-    int raw = 0;                   /* 1 = REM tail, 2 = DATA tail */
-    while (i < len) {
-        unsigned char c = p[i];
-        if (raw) {
-            if (i == len - 1) { mdl_putc('\n'); return; }
-            if (raw == 2 && c == 0 && p[i + 1] == '\'') {
-                /* apostrophe comment after DATA: 00h + stored ' */
-                mdl_putc('\'');
-                for (i++; i < len - 1; i++) mdl_putc(p[i]);
-                mdl_putc('\n');
-                return;
-            }
-            mdl_putc(c); i++; continue;
-        }
-        if (c == 0) {              /* terminator, or apostrophe + raw tail */
-            if (i == len - 1) { mdl_putc('\n'); return; }
-            mdl_putc('\'');
-            for (i++; i < len - 1; i++) mdl_putc(p[i]);
-            mdl_putc('\n');
-            return;
-        }
-        if (c >= 0x01 && c <= 0x08) { int k; for (k = 0; k < c; k++) mdl_putc(' '); i++; continue; }
-        if (c == 0x09) { mdl_putc('\t'); i++; continue; }
-        if (c == 0x0A) { int k; for (k = 0; k < 10; k++) mdl_putc(' '); i++; continue; }
-        if (c == 0x0C) { out_str("&H"); out_hex((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
-        if (c == 0x0E) { out_unum((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
-        if (c == 0x0F) { out_unum(p[i + 1]); i += 2; continue; }
-        if (c >= 0x10 && c <= 0x1A) { out_unum(c - 0x10); i++; continue; }
-        if (c == 0x1C) { out_num((int)(short)((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8))); i += 3; continue; }
-        if (c == 0x1D) { list_float(p + i + 1, 0); i += 5; continue; }
-        if (c == 0x1F) { list_float(p + i + 1, 1); i += 9; continue; }
-        if (c == '"') {
-            int span = 0;
-            mdl_putc('"'); i++;
-            while (i < len) {
-                unsigned char s = p[i];
-                if (s == 0 && !span) break;   /* 00h inside an ESC K
-                                                   span is graphic content */
-                if (s == '"' && !span) { mdl_putc('"'); i++; break; }
-                mdl_putc(s);
-                if (s == 0x1B && i + 1 < len && p[i + 1] == 'K') span = 1;
-                else if (s == 0x1B && i + 1 < len && p[i + 1] == 'H') span = 0;
-                i++;
-            }
-            continue;
-        }
-        if (c == 0xFF) {
-            unsigned char nx = (i + 1 < len) ? p[i + 1] : 0;
-            if (nx >= 0x80 && nx <= 0xCF) { out_tab(functab, nx - 0x80); i += 2; continue; }
-            out_str("REM"); raw = 1; i++; continue;   /* REM tail */
-        }
-        if (c >= 0x80) {
-            out_tab(kwtab, c);
-            if (c == 0x91) raw = 2;              /* DATA tail */
-            i++; continue;
-        }
-        if (c >= 'A' && c <= 'Z') {
-            unsigned char cnt = p[i + 1];
-            unsigned int j;
-            mdl_putc(c);
-            for (j = 0; j < cnt; j++) mdl_putc(p[i + 2 + j]);
-            j = i + 2 + cnt;
-            if (j < len && (p[j] == '$' || p[j] == '%' || p[j] == '!' || p[j] == '#')) { mdl_putc(p[j]); j++; }
-            i = j;
-            continue;
-        }
-        mdl_putc(c); i++;
-    }
-    mdl_putc('\n');
-}
-void core_list(void) {
-    const unsigned char __far *p = prog_base();
-    for (;;) {
-        unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
-        unsigned int no;
-        if (link == 0) return;
-        no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
-        if ((link & 0xFF) == 0x1A && no == 0) return;  /* DISK-BASIC file
-                        form: a lone 1Ah byte replaces the 0000h link word */
-        out_unum(no); mdl_putc(' ');
-        list_body(p + 4, link - 4);
-        p += link;
-    }
-}
-
 /* ---- interactive REPL (direct mode) ----
    The Ok prompt loop of the no-program cold path.  Typed lines are
    tokenized by an in-ROM mirror of tools/tokenize.py (integer
@@ -959,449 +769,6 @@ static char linebuf[LINE_MAX + 1];
 static unsigned char tokbuf[2 * LINE_MAX + 16];
 static unsigned char drec[2 * LINE_MAX + 24];   /* direct-mode record */
 
-static int upcase(int c) { return (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c; }
-
-static unsigned char __far *near_far(void *p) {
-    /* C data lives in segment 0060 (the cold start's DS); build the
-       matching far pointer arithmetically, like prog_base does. */
-    return (unsigned char __far *)(((unsigned long)0x0060 << 16) |
-                                   (unsigned int)p);
-}
-
-/* Longest keyword/function name in a packed [tok][len][name] table
-   matching s case-insensitively under the reference boundary rule
-   (the following char must not be alnum, '$' or '.'; a name ending
-   in '$' needs no boundary).  Returns the token/value, or -1. */
-static int tab_lookup(const unsigned char *tab, const char *s, int *len_out) {
-    int best = -1, bestlen = 0;
-    const unsigned char *k = tab;
-    while (k[1]) {
-        int n = k[1], i, ok = 1;
-        if (n > bestlen) {
-            for (i = 0; i < n; i++)
-                if (upcase((unsigned char)s[i]) != k[2 + i]) { ok = 0; break; }
-            if (ok) {
-                char after = s[n];
-                if (k[2 + n - 1] == '$' ||
-                    !((after >= 'A' && after <= 'Z') ||
-                      (after >= 'a' && after <= 'z') ||
-                      (after >= '0' && after <= '9') ||
-                      after == '$' || after == '.')) {
-                    best = k[0]; bestlen = n;
-                }
-            }
-        }
-        k += 2 + n;
-    }
-    if (best < 0) return -1;
-    *len_out = bestlen;
-    return best;
-}
-
-static int name_is(const char *s, const char *w) {
-    while (*w) { if (upcase((unsigned char)*s++) != *w++) return 0; }
-    return 1;
-}
-
-/* Tokenize one line body (no line number) into out, 00-terminated;
-   returns the byte count including the terminator, or -1 on a
-   literal this milestone cannot represent.  Mirrors tokenize_line()
-   in tools/tokenize.py. */
-static int tok_line(const char *s, unsigned char *out, int cap) {
-    int n = 0, i = 0, lineref = 0;
-#define TOKPUT(b) do { if (n >= cap - 1) return -1; \
-                       out[n++] = (unsigned char)(b); } while (0)
-    while (s[i]) {
-        char ch = s[i];
-        if (ch == ' ') {
-            int k = 0;
-            while (s[i] == ' ') { i++; k++; }
-            while (k > 0) { int c = k > 8 ? 8 : k; TOKPUT(c); k -= c; }
-            continue;
-        }
-        if (ch == '\t') { TOKPUT(0x09); i++; continue; }
-        if (ch == '"') {
-            int span = 0;   /* ESC K .. ESC H graphic span, as in PRINT */
-            TOKPUT('"'); i++;
-            while (s[i]) {
-                unsigned char c = (unsigned char)s[i];
-                if (!span && c == '"') { TOKPUT('"'); i++; break; }
-                TOKPUT(c);
-                if (c == 0x1B && s[i + 1] == 'K') span = 1;
-                else if (c == 0x1B && s[i + 1] == 'H') span = 0;
-                i++;
-            }
-            continue;
-        }
-        if (ch == '\'') {           /* apostrophe: 00 + raw tail */
-            TOKPUT(0); i++;
-            while (s[i]) { TOKPUT((unsigned char)s[i]); i++; }
-            break;
-        }
-        if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '^' ||
-            ch == '=' || ch == '<' || ch == '>') {
-            TOKPUT(ch == '+' ? 0xF3 : ch == '-' ? 0xF4 : ch == '*' ? 0xF5 :
-                   ch == '/' ? 0xF6 : ch == '^' ? 0xF7 : ch == '=' ? 0xF1 :
-                   ch == '<' ? 0xF2 : 0xF0);
-            i++; lineref = 0; continue;
-        }
-        if (ch == '&' && (s[i + 1] == 'H' || s[i + 1] == 'h')) {
-            unsigned int v = 0;
-            i += 2;
-            while ((s[i] >= '0' && s[i] <= '9') ||
-                   (s[i] >= 'A' && s[i] <= 'F') ||
-                   (s[i] >= 'a' && s[i] <= 'f')) {
-                char c = s[i];
-                v = (v << 4) | (unsigned int)(c <= '9' ? c - '0' :
-                                              upcase(c) - 'A' + 10);
-                i++;
-            }
-            TOKPUT(0x0C); TOKPUT(v & 0xFF); TOKPUT(v >> 8);
-            continue;
-        }
-        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '?') {
-            int len = 0, tok;
-            if (ch == '?') { TOKPUT(0xC0); i++; lineref = 0; continue; }
-            tok = tab_lookup(kwtab, s + i, &len);
-            if (tok >= 0) {
-                if (len == 4 && name_is(s + i, "LOAD")) tok = 0xB1;
-                if (len == 4 && name_is(s + i, "SAVE")) tok = 0xD3;
-                TOKPUT(tok); i += len;
-                if (tok == 0xFF || tok == 0x91) {   /* REM / DATA: raw tail */
-                    while (s[i]) { TOKPUT((unsigned char)s[i]); i++; }
-                    break;
-                }
-                lineref = (tok == 0xA3 || tok == 0xA4 || tok == 0xD6 ||
-                           tok == 0x99 || tok == 0xC9 || tok == 0xC8);
-                continue;
-            }
-            tok = tab_lookup(functab, s + i, &len);
-            if (tok >= 0) {
-                TOKPUT(0xFF); TOKPUT(0x80 + tok); i += len; lineref = 0;
-                continue;
-            }
-            {   /* counted name: first char, count, rest, type suffix */
-                int j = i;
-                while ((s[j] >= 'A' && s[j] <= 'Z') ||
-                       (s[j] >= 'a' && s[j] <= 'z') ||
-                       (s[j] >= '0' && s[j] <= '9') || s[j] == '.') j++;
-                TOKPUT(upcase((unsigned char)s[i]));
-                TOKPUT(j - i - 1);
-                { int m; for (m = i + 1; m < j; m++)
-                      TOKPUT(upcase((unsigned char)s[m])); }
-                i = j;
-                if (s[i] == '$' || s[i] == '%' || s[i] == '!' || s[i] == '#') {
-                    TOKPUT(s[i]); i++;
-                }
-                lineref = 0; continue;
-            }
-        }
-        if (ch >= '0' && ch <= '9') {
-            unsigned long v = 0;
-            int j = i, isfloat = 0, big = 0;
-            while (s[j] >= '0' && s[j] <= '9') {
-                v = v * 10 + (unsigned long)(s[j] - '0');
-                if (v > 32767UL) big = 1;
-                j++;
-            }
-            if (s[j] == '.' && s[j + 1] >= '0' && s[j + 1] <= '9') isfloat = 1;
-            if (s[j] == 'e' || s[j] == 'E') {
-                int k = j + 1;
-                if (s[k] == '+' || s[k] == '-') k++;
-                if (s[k] >= '0' && s[k] <= '9') isfloat = 1;
-            }
-            if (s[j] == '#') isfloat = 1;
-            if (isfloat || big) return -1;   /* MBF float territory */
-            if (lineref) { TOKPUT(0x0E); TOKPUT(v & 0xFF); TOKPUT(v >> 8); }
-            else if (v <= 10) TOKPUT(0x10 + v);
-            else if (v <= 255) { TOKPUT(0x0F); TOKPUT(v); }
-            else { TOKPUT(0x1C); TOKPUT(v & 0xFF); TOKPUT(v >> 8); }
-            i = j; continue;
-        }
-        if (ch == ':') lineref = 0;
-        TOKPUT((unsigned char)ch); i++;
-    }
-    TOKPUT(0);
-    return n;
-#undef TOKPUT
-}
-
-static unsigned int rec_link(const unsigned char __far *p) {
-    return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
-}
-static unsigned int rec_no(const unsigned char __far *p) {
-    return (unsigned int)p[2] | ((unsigned int)p[3] << 8);
-}
-
-/* Byte capacity of the program area: the cold start publishes the
-   usable span, net of its reserve, in the 0060:1580 cell. */
-static unsigned int prog_cap(void) {
-    unsigned int cap = *(unsigned int __far *)
-        (((unsigned long)0x0060 << 16) | 0x1580);
-    if (cap < 512 || cap > 0xE000) cap = 0x2000;
-    return cap;
-}
-
-static unsigned int prog_used(void) {   /* bytes incl. the 0000h link word */
-    const unsigned char __far *p = prog_base();
-    unsigned int used = 2;
-    while (rec_link(p)) { used += rec_link(p); p += rec_link(p); }
-    return used;
-}
-
-static void far_copy(unsigned char __far *d, const unsigned char __far *s,
-                     unsigned int n) {
-    unsigned int i;
-    for (i = 0; i < n; i++) d[i] = s[i];
-}
-
-/* Insert or replace line `no` with the tokenized body (blen bytes
-   including the 00 terminator), keeping ascending line order;
-   blen == 0 deletes the line. */
-static void prog_store(unsigned int no, const unsigned char *body, int blen) {
-    unsigned char __far *base = (unsigned char __far *)prog_base();
-    unsigned char __far *p = base;
-    unsigned int old = 0, used, tail, newlen;
-    while (rec_link(p)) {
-        if (rec_no(p) >= no) { if (rec_no(p) == no) old = rec_link(p); break; }
-        p += rec_link(p);
-    }
-    used = prog_used();
-    tail = used - (unsigned int)(p - base) - old;   /* bytes past the old
-                                                       record, terminator
-                                                       word included */
-    if (blen == 0) {                                /* delete */
-        if (old) far_copy(p, p + old, tail);
-        return;
-    }
-    newlen = (unsigned int)blen + 4;
-    if (used - old + newlen > prog_cap()) { out_str("?OM\n"); return; }
-    if (newlen > old) {         /* open a gap: move the tail up, backwards */
-        unsigned char __far *d = p + newlen;
-        unsigned char __far *s = p + old;
-        unsigned int i = tail;
-        while (i) { i--; d[i] = s[i]; }
-    } else if (newlen < old) {
-        far_copy(p + newlen, p + old, tail);
-    }
-    p[0] = (unsigned char)(newlen & 0xFF); p[1] = (unsigned char)(newlen >> 8);
-    p[2] = (unsigned char)(no & 0xFF);     p[3] = (unsigned char)(no >> 8);
-    far_copy(p + 4, (const unsigned char __far *)near_far((void *)body),
-             (unsigned int)blen);
-}
-
-/* ---- cassette LOAD / LOAD? (spec/basic/statements/cassette-load.md)
-   ----
-   Direct-mode statements, dispatched in repl_line like
-   LIST and RUN.  The framed stream (leader, name block,
-   tokenized image) is consumed through the MDL cassette
-   primitives.  The image is staged in the free RAM segment
-   at 4000h and replaces the stored program only once it
-   has arrived complete, so a failed load installs nothing
-   (the spec's staging contract). */
-
-#define CMT_STAGE_SEG 0x4000
-
-static unsigned char __far *cmt_stage(unsigned int off)
-{
-    return (unsigned char __far *)
-        (((unsigned long)CMT_STAGE_SEG << 16) | off);
-}
-
-static void clear_vars(void)
-{
-    int i;
-    for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
-}
-
-/* Scan the stream to the next leader (10 x 0xD3). */
-static int cmt_leader(void)
-{
-    int run = 0, b;
-    while (run < 10) {
-        b = mdl_cmt_getc();
-        if (b < 0) return -1;
-        run = (b == 0xD3) ? run + 1 : 0;
-    }
-    return 0;
-}
-
-/* Consume one file's payload without keeping it (the
-   name-search skip).  0 = the image's end link was read. */
-static int cmt_skip_image(void)
-{
-    for (;;) {
-        int lo = mdl_cmt_getc();
-        int hi;
-        unsigned int link, i;
-        if (lo < 0) return -1;
-        hi = mdl_cmt_getc();
-        if (hi < 0) return -1;
-        link = (unsigned int)lo | ((unsigned int)hi << 8);
-        if (link == 0) return 0;
-        if (link < 5) return -1;
-        for (i = 2; i < link; i++)
-            if (mdl_cmt_getc() < 0) return -1;
-    }
-}
-
-/* Receive one file's payload into the staging segment.
-   0 = a complete image staged, *out_n its byte count.
-   An image larger than cap is an error, not a
-   truncation. */
-static int cmt_recv_image(unsigned int cap, unsigned int *out_n)
-{
-    unsigned int n = 0;
-    for (;;) {
-        int lo = mdl_cmt_getc();
-        int hi, b;
-        unsigned int link, i;
-        if (lo < 0) return -1;
-        hi = mdl_cmt_getc();
-        if (hi < 0) return -1;
-        link = (unsigned int)lo | ((unsigned int)hi << 8);
-        if (n + 2 > cap) return -1;
-        *cmt_stage(n++) = (unsigned char)lo;
-        *cmt_stage(n++) = (unsigned char)hi;
-        if (link == 0) { *out_n = n; return 0; }
-        if (link < 5) return -1;
-        for (i = 2; i < link; i++) {
-            b = mdl_cmt_getc();
-            if (b < 0) return -1;
-            if (n + 1 > cap) return -1;
-            *cmt_stage(n++) = (unsigned char)b;
-        }
-    }
-}
-
-/* Receive one file's payload comparing it byte for byte
-   against the stored program (length included).
-   0 = identical; 1 = differs or not received whole. */
-static int cmt_verify_image(void)
-{
-    const unsigned char __far *base = prog_base();
-    unsigned int used = prog_used();
-    unsigned int idx = 0;
-    int bad = 0;
-    for (;;) {
-        int lo = mdl_cmt_getc();
-        int hi, b;
-        unsigned int link, i;
-        if (lo < 0) return 1;
-        hi = mdl_cmt_getc();
-        if (hi < 0) return 1;
-        link = (unsigned int)lo | ((unsigned int)hi << 8);
-        if (idx >= used || base[idx] != (unsigned char)lo) bad = 1;
-        idx++;
-        if (idx >= used || base[idx] != (unsigned char)hi) bad = 1;
-        idx++;
-        if (link == 0) break;
-        if (link < 5) return 1;
-        for (i = 2; i < link; i++) {
-            b = mdl_cmt_getc();
-            if (b < 0) return 1;
-            if (idx >= used || base[idx] != (unsigned char)b) bad = 1;
-            idx++;
-        }
-    }
-    if (idx != used) bad = 1;
-    return bad;
-}
-
-/* The 6-byte name block against the requested name
-   (00h-padded).  An empty request matches the first
-   file.  A request longer than 6 never matches. */
-static int cmt_name_match(const unsigned char block[6],
-                          const char *name)
-{
-    int i, j;
-    if (!name[0]) return 1;
-    for (i = 0; i < 6; i++) {
-        unsigned char want = (unsigned char)name[i];
-        if (block[i] != want) return 0;
-        if (!want) {
-            for (j = i + 1; j < 6; j++)
-                if (block[j]) return 0;
-            return 1;
-        }
-    }
-    return name[6] == 0;
-}
-
-/* LOAD / LOAD? in direct mode; t points at the 0xB1
-   token.  Any failure prints ?IO and installs nothing;
-   a verify mismatch prints Bad. */
-static void st_load(const unsigned char *t)
-{
-    const unsigned char *p = t + 1;
-    char name[40];
-    int ni = 0, verify = 0, run_after = 0, rate, i;
-    unsigned char block[6];
-
-    if (*p == 0xC0) { verify = 1; p++; }       /* LOAD? */
-    while (*p >= 0x01 && *p <= 0x0A) p++;
-    if (*p != '"') { out_str("?SN\n"); return; }
-    p++;
-    while (*p && *p != '"') {
-        if (ni < (int)sizeof(name) - 1) name[ni++] = (char)*p;
-        p++;
-    }
-    if (*p != '"') { out_str("?SN\n"); return; }
-    p++;
-    name[ni] = 0;
-    while (*p >= 0x01 && *p <= 0x0A) p++;
-    if (*p == ',') {
-        p++;
-        while (*p >= 0x01 && *p <= 0x0A) p++;
-        if (*p == 'R' && p[1] == 0) run_after = 1;
-    }
-    /* The device part: CAS1: (1200 bit/s), CAS2: (600). */
-    if (!((name[0] == 'C' || name[0] == 'c') &&
-          (name[1] == 'A' || name[1] == 'a') &&
-          (name[2] == 'S' || name[2] == 's') &&
-          (name[3] == '1' || name[3] == '2') && name[4] == ':')) {
-        out_str("?SN\n");
-        return;
-    }
-    rate = name[3] - '0';
-    if (mdl_cmt_open(rate)) { out_str("?IO\n"); return; }
-    for (;;) {
-        if (cmt_leader()) break;
-        for (i = 0; i < 6; i++) {
-            int b = mdl_cmt_getc();
-            if (b < 0) break;
-            block[i] = (unsigned char)b;
-        }
-        if (i < 6) break;
-        if (!cmt_name_match(block, name + 5)) {
-            if (cmt_skip_image()) break;
-            continue;
-        }
-        if (verify) {
-            if (cmt_verify_image()) out_str("Bad\n");
-            mdl_cmt_close();
-            return;
-        }
-        {
-            unsigned int n = 0;
-            unsigned char __far *base;
-            unsigned int j;
-            if (cmt_recv_image(prog_cap(), &n)) break;
-            base = (unsigned char __far *)prog_base();
-            for (j = 0; j < n; j++) base[j] = *cmt_stage(j);
-            mdl_cmt_close();
-            clear_vars();
-            if (run_after) {
-                core_run();
-                if (err) out_str("?SN\n");
-            }
-            return;
-        }
-    }
-    mdl_cmt_close();
-    out_str("?IO\n");
-}
-
 static void repl_line(void) {
     const char *s = linebuf;
     unsigned int no = 0;
@@ -1421,20 +788,19 @@ static void repl_line(void) {
     if (has_no) {
         const char *t = s;
         while (*t == ' ' || *t == '\t') t++;
-        if (*t == 0) { prog_store(no, tokbuf, 0); return; }  /* bare
+        if (*t == 0) { basic_prog_store(no, tokbuf, 0); return; }  /* bare
                                                                 number */
     }
-    blen = tok_line(s, tokbuf, (int)sizeof(tokbuf));
+    blen = basic_tokenize(s, tokbuf, (int)sizeof(tokbuf));
     if (blen < 0) { out_str("?SN\n"); return; }
-    if (has_no) { prog_store(no, tokbuf, blen); return; }
+    if (has_no) { basic_prog_store(no, tokbuf, blen); return; }
     k = 0;
     while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
     if (tokbuf[k] == 0) return;                           /* empty line */
     if (tokbuf[k] == 0xE3) { core_list(); return; }
-    if (tokbuf[k] == 0xB1) { st_load(tokbuf + k); return; }  /* LOAD */       /* LIST */
+    if (tokbuf[k] == 0xB1) { basic_load(tokbuf + k); return; }  /* LOAD */       /* LIST */
     if (tokbuf[k] == 0xC8) {                              /* RUN */
-        core_run();
-        if (err) out_str("?SN\n");
+        if (core_run()) out_str("?SN\n");
         return;
     }
     drec[0] = (unsigned char)((blen + 4) & 0xFF);
@@ -1442,7 +808,7 @@ static void repl_line(void) {
     drec[2] = 0; drec[3] = 0;
     for (k = 0; k < blen; k++) drec[4 + k] = tokbuf[k];
     drec[4 + blen] = 0; drec[5 + blen] = 0;   /* end-of-program link */
-    run_records((const unsigned char __far *)near_far(drec));
+    run_records((const unsigned char __far *)basic_near_far(drec));
     if (err) out_str("?SN\n");
 }
 
@@ -1450,7 +816,7 @@ static void repl_line(void) {
    empty: the caller reached the prompt because no resident
    program was found there. */
 void core_repl(void) {
-    unsigned char __far *b = (unsigned char __far *)prog_base();
+    unsigned char __far *b = (unsigned char __far *)basic_prog_base();
     b[0] = 0; b[1] = 0;
     for (;;) {
         int n = 0;
@@ -1477,7 +843,7 @@ void core_repl(void) {
 }
 
 void core_boot(void) {
-    const unsigned char __far *p = prog_base();
+    const unsigned char __far *p = basic_prog_base();
     unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
     if (link == 0) return;             /* no resident program */
     core_list();

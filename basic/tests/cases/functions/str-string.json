@@ -1,0 +1,9 @@
+[
+  {
+    "name": "func_str_sign_format",
+    "source": "10 PRINT \"[\";STR$(5);\"]\"\n20 PRINT \"[\";STR$(-5);\"]\"\n30 END",
+    "run": "[ 5]\n[-5]\n",
+    "memory_only": true,
+    "expected_red": "STR$ sign formatting is specified by spec/basic/functions/str-string.md but is not implemented."
+  }
+]

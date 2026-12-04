@@ -1,0 +1,9 @@
+[
+  {
+    "name": "func_spc_print_control",
+    "source": "10 PRINT \"A\";SPC(2);\"B\"\n20 PRINT \"A\";SPC(-1);\"B\"\n30 END",
+    "run": "A  B\nAB\n",
+    "memory_only": true,
+    "expected_red": "SPC output control is specified by spec/basic/functions/spc.md but is not implemented."
+  }
+]

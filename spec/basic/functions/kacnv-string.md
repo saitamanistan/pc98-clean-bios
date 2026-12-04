@@ -2,19 +2,11 @@
 
 ## Contract
 
-- **Form:** `KACNV$(<string>)`.
-- **Result:** every two-byte full-width character replaced by the
-  corresponding single-byte alphanumeric/kana character; single-byte
-  characters are left unchanged.
-- **Errors:** `Illegal function call` when the mode is not Japanese character
-  mode, or when the string contains a two-byte character with no single-byte
-  equivalent.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `KACNV$` entry, printed
-  p. 126.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `KACNV$(string)` converts two-byte fullwidth characters to their corresponding one-byte alphanumeric/kana characters (Reference Manual, printed p.85).
+- **Errors/unsupported inputs:** The OCR entry's following continuation is partly corrupted; conversion behavior for unmappable characters, halfwidth two-byte characters, and control codes is not stated here.
+- **Mode:** Explicitly marked DISK mode; ROM support is not specified by this entry.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.85.
 
 ## Tests
 
-- Full-width letters and kana become single-byte.
-- A two-byte character without an equivalent raises `Illegal function call`.
-- `AKCNV$(KACNV$(s))` returns the original for convertible text.
+DISK-only behavior beyond the headline conversion is unverified pending a clearer manual page or measured reference behavior.

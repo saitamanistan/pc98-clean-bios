@@ -2,19 +2,12 @@
 
 ## Contract
 
-- **Form:** `LEN(<string expression>)`.
-- **Result:** the total byte length of the string.
-- **Counting:** spaces and non-printing control characters (codes 0–31) count;
-  a two-byte character counts as two bytes.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `LEN` entry, printed
-  p. 134.
-- **ROM applicability:** manual contract; ROM measurement pending. The
-  character-aware variant `KLEN` is separate.
+- **Signature/result:** `LEN(string)` returns the total byte length of the string (Reference Manual, printed p.93).
+- **Counting:** Spaces and nonprinting characters, including control codes 0–31, count. One-byte and two-byte character data are both counted by bytes, not display character count.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Errors:** None documented for this form.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.93.
 
 ## Tests
 
-- A plain ASCII string returns its character count.
-- A string with spaces returns the length including them.
-- A string containing a two-byte character returns two bytes for that
-  character.
-- The empty string returns 0.
+Test bytes including spaces, controls, and two-byte character encodings after measuring target-ROM behavior.

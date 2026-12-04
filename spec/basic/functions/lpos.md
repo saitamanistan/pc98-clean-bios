@@ -2,16 +2,12 @@
 
 ## Contract
 
-- **Form:** `LPOS(<dummy>)`.
-- **Result:** the current horizontal head position (column) of the printer in
-  use.
-- **Argument:** required but ignored.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `LPOS` entry, printed
-  p. 142.
-- **ROM applicability:** manual contract; ROM measurement pending; printer
-  availability in ROM mode is UNVERIFIED.
+- **Signature/result:** `LPOS(expression)` returns the current horizontal printer head position in columns (Reference Manual, printed p.100).
+- **Argument:** The expression is a required dummy argument; its value has no meaning and it cannot be omitted.
+- **Errors:** No error behavior is specified.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability and printer-specific measurements remain UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.100.
 
 ## Tests
 
-- After printing n characters on the printer, `LPOS` returns n.
-- UNVERIFIED: behaviour with no printer attached.
+Requires an output device or a reference probe to establish position update semantics.

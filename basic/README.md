@@ -28,8 +28,10 @@ material and are not committed.
 
 ## Status
 
-The interpreter and ROM cold-start path are implemented in small,
-specification-led milestones. `STATUS.md` records the current implementation
+The interpreter is split into execution, listing, program/cassette, and
+tokenization modules. Cold-start policy and the hardware MDL are written in C;
+assembly remains for the bank entry, segment setup, IRET gates, and the test
+harness segment trampolines. `STATUS.md` records the current implementation
 and verification state; the specification defines expected behavior.
 
 ## Build and test

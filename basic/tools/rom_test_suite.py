@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Run existing BASIC execution cases on the built ROM via virtual CAS2/COM1."""
 import argparse
-import json
 import os
 import sys
 import tempfile
@@ -11,6 +10,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
+from case_loader import load_cases
 from rom_serial_test import load_banks, run_program, serialise_source, type_line
 
 
@@ -19,13 +19,16 @@ def main():
     ap.add_argument("--banks", default=os.path.join(ROOT, "build", "banks"))
     ap.add_argument("--output-dir", default=os.path.join(tempfile.gettempdir(), "pc98-basic-rom-output"))
     args = ap.parse_args()
-    with open(os.path.join(ROOT, "basic", "tests", "cases.json"), encoding="utf-8") as f:
-        cases = json.load(f)
+    cases = load_cases(os.path.join(ROOT, "basic", "tests", "cases"))
     banks = load_banks(args.banks)
     os.makedirs(args.output_dir, exist_ok=True)
     total = passed = 0
     for case in cases:
         if "source" not in case:
+            continue
+        # Function-contract cases are injected directly into the CPU harness;
+        # keep them out of the slower full-ROM/CAS2 regression pass.
+        if case.get("memory_only"):
             continue
         if "run" in case:
             total += 1
@@ -39,15 +42,21 @@ def main():
             path = os.path.join(args.output_dir, case["name"] + "-run.txt")
             with open(path, "w", encoding="ascii", newline="") as f:
                 f.write(actual)
+            screen = machine.screen_text()
             if case["name"].startswith("cls_"):
-                screen = machine.screen_text()
                 ok = "VISIBLE" in screen and "ERASED" not in screen
             elif expected.startswith("?"):
-                ok = expected.strip() in machine.screen_text()
+                ok = expected.strip() in screen
+            elif case.get("expected_red"):
+                # Keep the desired output as the assertion. An expected-red
+                # case is valid only while the ROM reports the known
+                # unsupported-syntax marker instead of producing it.
+                ok = actual != expected and "?SN" in screen
             else:
                 ok = actual == expected
             passed += ok
-            print("%s %s/run" % ("PASS" if ok else "FAIL", case["name"]))
+            label = "XFAIL" if ok and case.get("expected_red") else ("XPASS" if not ok and case.get("expected_red") else ("PASS" if ok else "FAIL"))
+            print("%s %s/run" % (label, case["name"]))
             if not ok:
                 print("  expected: %r" % expected)
                 print("  serial:   %r" % actual)

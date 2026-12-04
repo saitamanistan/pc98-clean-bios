@@ -1,24 +1,14 @@
-# MID$ (function)
+# MID$
 
 ## Contract
 
-- **Form:** `MID$(<string>, <start>[, <count>])`.
-- **Result:** `<count>` characters starting at position `<start>`, counted from
-  1.
-- **Ranges:** start 1–255, count 0–255.
-- **Boundaries:** with the count omitted, or when fewer than `<count>`
-  characters remain, the rest of the string is returned. When `<start>` is
-  greater than the string length the result is the empty string.
-- **Mixed-width strings:** behaviour on strings that mix single-byte and
-  two-byte characters depends on byte boundaries; UNVERIFIED.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `MID$(関数)` entry,
-  printed p. 145.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `MID$(string, start[, length])` extracts a substring beginning at character position `start` (Reference Manual, printed p.104).
+- **Ranges:** `start` is 1–255; `length` is 0–255. If `start` exceeds the string length, the result is empty. If length is omitted or the remaining suffix is shorter than requested, the entire suffix is returned.
+- **Japanese/mixed strings:** The manual says it can be used with two-byte Japanese strings, but warns to account for KI/KO codes and character boundaries in mixed one-byte/two-byte strings; unexpected results can occur when a boundary is crossed.
+- **Errors:** Out-of-range behavior is not specified in the entry.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.104.
 
 ## Tests
 
-- A start of 1 and a count within the string return the leading substring.
-- Omitting the count returns the remainder from the start position.
-- A count larger than the remainder returns the remainder.
-- A start past the end returns the empty string.
-- UNVERIFIED: mixed single-byte/two-byte boundaries.
+Test one-byte boundaries first; mixed-width behavior requires dedicated ROM measurements.

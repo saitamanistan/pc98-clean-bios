@@ -1,0 +1,9 @@
+[
+  {
+    "name": "func_asc_first_character",
+    "source": "10 PRINT ASC(\"ABC\")\n20 END",
+    "run": " 65 \n",
+    "memory_only": true,
+    "expected_red": "ASC is specified by spec/basic/functions/asc.md but is not implemented in the ROM interpreter."
+  }
+]

@@ -2,18 +2,12 @@
 
 ## Contract
 
-- **Forms:** `STRING$(<count>, <string>)` and
-  `STRING$(<count>, <character code>)`.
-- **Result:** a string made of `<count>` copies of one character.
-- **Character selection:** with a string argument only its first character is
-  used; with a numeric argument the value must be 0–255.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `STRING$` entry, printed
-  p. 226.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `STRING$(count, character)` repeats a character `count` times and returns the resulting string (Reference Manual, printed p.148).
+- **Character argument:** It may be a string expression, in which case only its first character is used, or a numeric expression giving a character code in `0..255`.
+- **Unspecified:** Count range and invalid-argument error behavior are not specified in this entry excerpt.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.148.
 
 ## Tests
 
-- A string argument repeats its first character the requested number of times.
-- A numeric argument repeats the character with that code.
-- Only the first character of a longer string argument is used.
-- UNVERIFIED: a count outside 0–255 and a code outside 0–255.
+Measure count boundaries, empty character strings, and control-code handling on the target ROM.

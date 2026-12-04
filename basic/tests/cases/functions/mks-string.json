@@ -1,0 +1,9 @@
+[
+  {
+    "name": "func_mks_cvs_round_trip",
+    "source": "10 PRINT CVS(MKS$(1.5))\n20 END",
+    "run": " 1.5 \n",
+    "memory_only": true,
+    "expected_red": "MKS$/CVS inverse conversion is specified by spec/basic/functions/mks-string.md and cvs.md but not implemented."
+  }
+]

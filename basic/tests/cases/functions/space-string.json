@@ -1,0 +1,9 @@
+[
+  {
+    "name": "func_space_length",
+    "source": "10 PRINT \"[\";SPACE$(3);\"]\"\n20 END",
+    "run": "[   ]\n",
+    "memory_only": true,
+    "expected_red": "SPACE$ is specified by spec/basic/functions/space-string.md but is not implemented in the ROM interpreter."
+  }
+]

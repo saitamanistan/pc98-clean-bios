@@ -1,0 +1,9 @@
+[
+  {
+    "name": "func_mki_cvi_round_trip",
+    "source": "10 PRINT CVI(MKI$(-1234))\n20 END",
+    "run": "-1234 \n",
+    "memory_only": true,
+    "expected_red": "MKI$/CVI inverse conversion is specified by spec/basic/functions/mki-string.md and cvi.md but not implemented."
+  }
+]

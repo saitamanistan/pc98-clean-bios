@@ -2,18 +2,12 @@
 
 ## Contract
 
-- **Form:** `SPC(<numeric expression>)`, usable only inside `PRINT`
-  (and `LPRINT`) output lists; it is not a string expression.
-- **Effect:** outputs the given number of spaces.
-- **Range:** −32768 to 32767; a negative value is treated as 0. A value at or
-  beyond the current line width is taken modulo that width.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `SPC` entry, printed
-  p. 218.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Syntax/context:** `SPC(n)` is an output control usable only inside output statements such as `PRINT` or `LPRINT`; it is not a string expression (Reference Manual, printed p.146).
+- **Behavior:** Outputs `n` spaces in the current output line. `n` is in `-32768..32767`; negative values are treated as zero. A nonnegative value at least the current `WIDTH` is reduced modulo that width.
+- **Errors:** No additional error behavior is specified.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.146.
 
 ## Tests
 
-- `SPC(n)` between two strings inserts n spaces.
-- A negative argument inserts none.
-- An argument beyond the width wraps by modulo.
-- UNVERIFIED: effect at the right edge of the line.
+Verify width-dependent wrapping and device-specific output behavior on the target ROM.

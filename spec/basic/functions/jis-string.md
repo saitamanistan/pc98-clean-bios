@@ -2,19 +2,12 @@
 
 ## Contract
 
-- **Form:** `JIS$(<string>)`.
-- **Result:** the first two bytes of the string as four hexadecimal digits.
-  - a leading two-byte Japanese character gives its JIS code;
-  - two leading single-byte characters give their two two-digit hexadecimal
-    codes concatenated.
-- **Error:** a string of two bytes or fewer raises `Illegal function call`.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `JIS$` entry, printed
-  p. 125.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `JIS$(string)` returns the first two bytes as a four-digit hexadecimal code string (Reference Manual, printed p.85).
+- **Behavior:** If the first two bytes are a Japanese character, its preceding nonprinting KI code (`&H1B4B`) is returned; use `KMID$` to isolate the Japanese character before calling JIS$. If the first two bytes are one-byte characters, both character codes are returned as two hexadecimal byte values.
+- **Errors:** A string of length two bytes or fewer causes `Illegal function call`.
+- **Mode:** The entry is marked DISK mode. ROM support is not specified by this entry.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.85.
 
 ## Tests
 
-- A two-byte character returns four hex digits; `KNJ$` of that string returns
-  the character.
-- Two single-byte characters return their two hex codes.
-- A short string raises `Illegal function call`.
+Test DISK-mode strings with ASCII pairs and Japanese characters isolated from KI/KO codes.

@@ -2,16 +2,11 @@
 
 ## Contract
 
-- **Form:** `SPACE$(<numeric expression>)`.
-- **Result:** a string of that many space characters (code `&H20`).
-- **Range:** the count must be 0–255.
-- **Out of range:** the manual does not state the error; UNVERIFIED.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `SPACE$` entry, printed
-  p. 218.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Signature/result:** `SPACE$(numeric-expression)` returns a string of spaces of the requested length (Reference Manual, printed p.146).
+- **Count:** The expression must be in `0..255`; it specifies the number of space characters (character code `&H20`). Out-of-range error behavior is not specified in this entry.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.146.
 
 ## Tests
 
-- The returned string has exactly the requested length and consists of spaces.
-- A count of zero returns the empty string.
-- UNVERIFIED: a negative or over-255 count.
+Measure zero, negative, fractional, and maximum length behavior directly.

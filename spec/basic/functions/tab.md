@@ -2,19 +2,12 @@
 
 ## Contract
 
-- **Form:** `TAB(<numeric expression>)`, usable only inside `PRINT` (and
-  `LPRINT`) output lists; it is not a string expression.
-- **Effect:** outputs spaces up to the given column measured from the start of
-  the line.
-- **Range:** −32768 to 32767; a negative value is treated as 0. A value at or
-  beyond the current line width is taken modulo that width.
-- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `TAB` entry, printed
-  pp. 227–228.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **Syntax/context:** `TAB(n)` is an output control usable only inside `PRINT`, `LPRINT`, and similar output statements; it cannot be used as a string expression (Reference Manual, printed p.149).
+- **Behavior:** Inserts spaces from the beginning of the output line to column `n`. `n` may be `-32768..32767`; negative values are treated as zero. Positive values at least the current `WIDTH` are reduced modulo that width.
+- **Errors:** No additional error behavior is specified.
+- **Mode:** No DISK-only marker appears in the entry; target-ROM availability remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.149.
 
 ## Tests
 
-- `TAB(n)` followed by output places the text at column n.
-- A negative argument behaves like `TAB(0)`.
-- An argument beyond the width wraps by modulo.
-- UNVERIFIED: behaviour when the target column is before the current column.
+Verify column semantics, width wrap, and output-device handling on the target ROM.
