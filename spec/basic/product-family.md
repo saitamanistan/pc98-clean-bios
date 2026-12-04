@@ -28,9 +28,9 @@ N88-BASIC(86)
 | --- | --- | --- |
 | `N-BASIC(86)` | PC-98 port of the N-BASIC interpreter carried by the PC-8001; supplied for the original PC-9801 only, as the separately sold ROM `PC-9807`; unsupported on other models | Historical; no sheet |
 | `DISK-BASIC(86)` | Disk-based BASIC of that earlier line | Historical; no sheet |
-| `N88-BASIC(86)` | Standard ROM BASIC of the PC-98: an upward-compatible interpreter of the N88-BASIC carried by the PC-8801, ported to the 8086-class CPU | **This tree specifies this member** |
+| `N88-BASIC(86)` | Standard ROM BASIC of the PC-98: an upward-compatible interpreter of the N88-BASIC carried by the PC-8801, ported to the 8086-class CPU | **This tree specifies this member; the current work builds it** |
 | `N88DISK-BASIC(86)` | Disk version of the N88 language, for the same machines | Reference only: file and disk behaviour |
-| `N88-日本語BASIC(86)` | The Japanese ROM-resident BASIC of the N88 line | The exact ROM image this project builds |
+| `N88-日本語BASIC(86)` | The Japanese ROM-resident basic of the N88 line | Same generation, Japanese variant; not the target of the current work |
 | `N88-日本語BASIC(86)(MS-DOS版)` | The N88 Japanese BASIC running under Japanese MS-DOS | The reference manual in hand documents this member |
 | `N88-日本語BASIC(86)コンパイラ` | Compiler for the MS-DOS edition | Reference only: compiler-only differences |
 | `N88-日本語BASIC(WN)` | N88 Japanese BASIC for Japanese MS-Windows | Out of scope |
