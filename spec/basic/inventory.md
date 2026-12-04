@@ -177,7 +177,7 @@ measured.
 | `RUN` | ROM | statement | 208 | [statements/run.md](statements/run.md) |
 | `SAVE` | DISK-BASIC | statement | 209 | out of ROM scope |
 | `SCREEN` | ROM | statement | 210 | [statements/screen.md](statements/screen.md) |
-| `SCROLL` | ROM | statement |  | [statements/scroll.md](statements/scroll.md) |
+| `SCROLL` | DISK-BASIC | statement |  | out of ROM scope |
 | `SEARCH` | ROM | statement | 215 | [functions/search.md](functions/search.md) |
 | `SEG` | ROM | keyword |  | [statements/def-seg.md](statements/def-seg.md) |
 | `SEGPTR` | ROM | statement | 215 | [functions/segptr.md](functions/segptr.md) |

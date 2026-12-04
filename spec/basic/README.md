@@ -38,10 +38,9 @@ The NEC N88-BASIC(86) Reference Manual OCR supplied as a project reference is av
 ## Coverage gaps
 
 `SCROLL` appears only in the appendix E reserved-word list of this reference.
-Its contract here comes from the graphics-screen section of another PC-9800
-BASIC manual, which documents `SCROLL` as the statement selecting the graphics
-memory row shown at the top of the display. One independent command list omits
-it, so that list is incomplete rather than the command absent.
+It is the high-resolution-mode graphics scroll of later machines (the PC-98XL
+generation); it cannot be used in the normal PC-9801 modes, where `ROLL` does
+the scrolling. It is therefore outside the ROM baseline of this tree.
 
 The reference is the MS-DOS edition and states that it does not provide
 terminal mode, monitor mode, cassette tape input/output commands or
