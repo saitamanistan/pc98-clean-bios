@@ -26,7 +26,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `CHR$` | function | 41 | [functions/chr-string.md](functions/chr-string.md) |
 | `CINT` | function | 41 | [functions/cint.md](functions/cint.md) |
 | `CIRCLE` | statement | 42 | **none** |
-| `CLEAR` | statement | 43 | **none** |
+| `CLEAR` | statement | 43 | [statements/clear.md](statements/clear.md) |
 | `CLOSE` | statement | 47 | **none** |
 | `CLS` | statement | 48 | [statements/cls.md](statements/cls.md) |
 | `CMD` | statement |  | **none** |
@@ -45,10 +45,10 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `DATA` | statement | 91 | [statements/data.md](statements/data.md) |
 | `DATE$` | function | 91 | **none** |
 | `DEF` | keyword |  | **none** |
-| `DEFDBL` | statement | 93 | **none** |
-| `DEFINT` | statement | 93 | **none** |
-| `DEFSNG` | statement | 93 | **none** |
-| `DEFSTR` | statement | 93 | **none** |
+| `DEFDBL` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
+| `DEFINT` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
+| `DEFSNG` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
+| `DEFSTR` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
 | `DELETE` | statement | 95 | **none** |
 | `DELIM` | keyword |  | **none** |
 | `DIM` | statement | 95 | [statements/dim.md](statements/dim.md) |
@@ -61,7 +61,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `ENVIRON$` | function | 104 | **none** |
 | `EOF` | function | 104 | **none** |
 | `EQV` | operator |  | **none** |
-| `ERASE` | statement | 105 | **none** |
+| `ERASE` | statement | 105 | [statements/erase.md](statements/erase.md) |
 | `ERL` | function | 105 | **none** |
 | `ERR` | function | 105 | **none** |
 | `ERROR` | statement | 106 | **none** |
@@ -136,7 +136,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `OFF` | keyword |  | **none** |
 | `ON` | keyword |  | **none** |
 | `OPEN` | statement | 165 | **none** |
-| `OPTION` | keyword | 168 | **none** |
+| `OPTION` | keyword | 168 | [statements/option-base.md](statements/option-base.md) |
 | `OR` | operator |  | **none** |
 | `OUT` | statement | 169 | **none** |
 | `PAINT` | statement | 169 | **none** |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 57 with a sheet, 149 without.
+Total: 206 reserved words, 64 with a sheet, 142 without.

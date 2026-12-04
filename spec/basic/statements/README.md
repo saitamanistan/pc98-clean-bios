@@ -22,6 +22,11 @@
 - [`input.md`](input.md) — `INPUT`
 - [`input-string.md`](input-string.md) — `INPUT$`
 - [`line-input.md`](line-input.md) — `LINE INPUT`
+- [`def-fn.md`](def-fn.md) — `DEF FN`
+- [`def-type.md`](def-type.md) — `DEFINT` / `DEFSNG` / `DEFDBL` / `DEFSTR`
+- [`erase.md`](erase.md) — `ERASE`
+- [`option-base.md`](option-base.md) — `OPTION BASE`
+- [`clear.md`](clear.md) — `CLEAR`
 - [`print.md`](print.md) — console `PRINT` of numeric values
 - [`print-using.md`](print-using.md) — `PRINT USING` format control
 - [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`
