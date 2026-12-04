@@ -25,7 +25,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `CHILD` | statement | 38 | **none** |
 | `CHR$` | function | 41 | [functions/chr-string.md](functions/chr-string.md) |
 | `CINT` | function | 41 | [functions/cint.md](functions/cint.md) |
-| `CIRCLE` | statement | 42 | **none** |
+| `CIRCLE` | statement | 42 | [statements/circle.md](statements/circle.md) |
 | `CLEAR` | statement | 43 | [statements/clear.md](statements/clear.md) |
 | `CLOSE` | statement | 47 | [statements/close.md](statements/close.md) |
 | `CLS` | statement | 48 | [statements/cls.md](statements/cls.md) |
@@ -52,7 +52,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `DELETE` | statement | 95 | **none** |
 | `DELIM` | keyword |  | **none** |
 | `DIM` | statement | 95 | [statements/dim.md](statements/dim.md) |
-| `DRAW` | statement | 96 | **none** |
+| `DRAW` | statement | 96 | [statements/draw.md](statements/draw.md) |
 | `DSKF` | function | 100 | **none** |
 | `EDIT` | statement | 101 | **none** |
 | `ELSE` | keyword |  | [statements/if.md](statements/if.md) |
@@ -107,7 +107,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `LEN` | function | 134 | [functions/len.md](functions/len.md) |
 | `LET` | statement | 134 | [statements/let.md](statements/let.md) |
 | `LFILES` | statement |  | **none** |
-| `LINE` | statement | 135 | **none** |
+| `LINE` | statement | 135 | [statements/line.md](statements/line.md) |
 | `LIST` | statement | 138 | **none** |
 | `LLIST` | statement | 138 | **none** |
 | `LOAD` | statement | 139 | **none** |
@@ -139,22 +139,22 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `OPTION` | keyword | 168 | [statements/option-base.md](statements/option-base.md) |
 | `OR` | operator |  | **none** |
 | `OUT` | statement | 169 | **none** |
-| `PAINT` | statement | 169 | **none** |
+| `PAINT` | statement | 169 | [statements/paint.md](statements/paint.md) |
 | `PEEK` | function | 177 | **none** |
 | `PCAL$` | function | 172 | **none** |
 | `PCHK` | function | 173 | **none** |
 | `PCNV` | function | 174 | **none** |
 | `PCNV$` | function | 175 | **none** |
 | `PLAY` | statement | 177 | **none** |
-| `POINT` | function | 187 | **none** |
+| `POINT` | function | 187 | [functions/point.md](functions/point.md) |
 | `POKE` | statement | 188 | **none** |
 | `POLL` | statement | 189 | **none** |
 | `POS` | function | 190 | **none** |
 | `PPOLL` | statement | 190 | **none** |
 | `PPR` | statement |  | **none** |
-| `PRESET` | statement | 191 | **none** |
+| `PRESET` | statement | 191 | [statements/preset.md](statements/preset.md) |
 | `PRINT` | statement | 191 | [statements/print.md](statements/print.md) |
-| `PSET` | statement | 198 | **none** |
+| `PSET` | statement | 198 | [statements/pset.md](statements/pset.md) |
 | `PUT` | statement | 198 | [statements/put.md](statements/put.md) |
 | `RANDOMIZE` | statement | 201 | **none** |
 | `RBYTE` | statement | 201 | **none** |
@@ -172,7 +172,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `RSET` | statement | 143 | **none** |
 | `RUN` | statement | 208 | [statements/run.md](statements/run.md) |
 | `SAVE` | statement | 209 | **none** |
-| `SCREEN` | statement | 210 | **none** |
+| `SCREEN` | statement | 210 | [statements/screen.md](statements/screen.md) |
 | `SCROLL` | statement |  | **none** |
 | `SEARCH` | statement | 215 | **none** |
 | `SEG` | keyword |  | **none** |
@@ -203,15 +203,15 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `USR` | statement | 230 | **none** |
 | `VAL` | function | 230 | [functions/val.md](functions/val.md) |
 | `VARPTR` | function | 231 | **none** |
-| `VIEW` | function | 232 | **none** |
+| `VIEW` | function | 232 | [statements/view.md](statements/view.md) |
 | `VOICE` | keyword | 234 | **none** |
 | `WAIT` | statement | 239 | **none** |
 | `WBYTE` | statement | 239 | **none** |
 | `WEND` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WHILE` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WIDTH` | statement | 241 | **none** |
-| `WINDOW` | function | 242 | **none** |
+| `WINDOW` | function | 242 | [statements/window.md](statements/window.md) |
 | `WRITE` | statement | 244 | [statements/write-file.md](statements/write-file.md) |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 78 with a sheet, 128 without.
+Total: 206 reserved words, 88 with a sheet, 118 without.

@@ -65,7 +65,7 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 - [`CSRLIN`](csrlin.md)
 - `POS`, `LPOS`, `TAB`, `SPC`
-- `INP`, `PEEK`, `POINT`, `PEN`, `STATUS`
+- `INP`, `PEEK`, [`POINT`](point.md), `PEN`, `STATUS`
 
 ## Time, file and error state
 

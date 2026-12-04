@@ -38,6 +38,16 @@
 - [`put.md`](put.md) — `PUT`
 - [`input-file.md`](input-file.md) — `INPUT#`
 - [`write-file.md`](write-file.md) — `WRITE#`
+- [`screen.md`](screen.md) — `SCREEN`
+- [`line.md`](line.md) — `LINE`
+- [`pset.md`](pset.md) — `PSET`
+- [`preset.md`](preset.md) — `PRESET`
+- [`circle.md`](circle.md) — `CIRCLE`
+- [`paint.md`](paint.md) — `PAINT`
+- [`draw.md`](draw.md) — `DRAW`
+- [`view.md`](view.md) — `VIEW`
+- [`window.md`](window.md) — `WINDOW`
+- [`point.md`](point.md) — `POINT` (LP statement)
 - [`print.md`](print.md) — console `PRINT` of numeric values
 - [`print-using.md`](print-using.md) — `PRINT USING` format control
 - [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`
