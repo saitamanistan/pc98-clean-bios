@@ -14,6 +14,10 @@
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `PAINT` entry, printed
   pp. 169–171.
 - **ROM applicability:** manual contract; ROM measurement pending.
+- **Mixed-image behavior:** this implementation calls the project-private
+  BIOS resident-library ABI in `spec/bios/resident-library.md`. At cold start,
+  a missing or unsupported table makes PAINT print `?DE` and stop safely.
+  This is a project safety error, not a measured BASIC error contract.
 
 ## Tests
 
@@ -31,3 +35,5 @@
   region exceeds that capacity is UNVERIFIED.
 - Tile fills and interactions with non-rectangular `VIEW` borders remain
   unimplemented.
+- The resident service's fixed table and shared 4,096-byte RAM workspace are
+  project-private implementation details; they do not change PAINT semantics.

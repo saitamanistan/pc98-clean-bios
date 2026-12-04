@@ -133,7 +133,7 @@ established by the sources used here — **UNVERIFIED**.
   `pc98basic.bin`, `pc98ide.bin` (8 KiB), `pc98itf.bin`,
   `pc98bios.bin` (96 KiB)): bank 0 PCI, bank 1 APIC (not mapped),
   bank 2 BASIC, bank 3 IDE, bank 4 ITF, bank 5 the BIOS entry,
-  bank 6 the BASIC clipped-drawing far-call extension, and bank 7
+  bank 6 the BASIC helpers and private resident-library extension, and bank 7
   the BIOS reset-vector bank. Banks 5–7 are shipped together as
   `pc98bios.bin`; the extension is an in-tree packaging detail,
   not a claim about a production ROM layout. The ITF and BIOS

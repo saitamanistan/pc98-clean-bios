@@ -53,7 +53,6 @@ static unsigned int draw_pattern = 0xffff;
 static int view_x1, view_y1, view_x2 = 639, view_y2 = 399;
 static int view_border_enabled;
 static int window_active, window_x1, window_y1, window_x2, window_y2;
-static unsigned int paint_stack_x[1024], paint_stack_y[1024];
 struct BasicString { unsigned char *data; unsigned int len; };
 typedef int __far (*basic_strrel_ext_fn)(const unsigned char __far *,
                                          unsigned int *);
@@ -2101,40 +2100,15 @@ static int st_circle(void)
 
 static int gfx_paint_fill(int sx, int sy, int fill, int border)
 {
-    int target, left, right, top, bottom, sp = 0;
+    int left, right, top, bottom, result;
     left = view_x1 + (view_border_enabled ? 1 : 0);
     right = view_x2 - (view_border_enabled ? 1 : 0);
     top = view_y1 + (view_border_enabled ? 1 : 0);
     bottom = view_y2 - (view_border_enabled ? 1 : 0);
-    if (sx < left || sx > right || sy < top || sy > bottom) {
-        out_str("?FC\n"); return 1;
-    }
-    target = mdl_gfx_read_pixel(sx, sy);
-    if (target == border || target == fill) return 0;
-    paint_stack_x[sp] = (unsigned int)sx;
-    paint_stack_y[sp++] = (unsigned int)sy;
-    while (sp) {
-        int px = paint_stack_x[--sp], py = paint_stack_y[sp];
-        int a, b, yy, xx;
-        if (mdl_gfx_read_pixel(px, py) != target) continue;
-        a = px; b = px;
-        while (a > left && mdl_gfx_read_pixel(a - 1, py) == target) a--;
-        while (b < right && mdl_gfx_read_pixel(b + 1, py) == target) b++;
-        for (xx = a; xx <= b; xx++) mdl_gfx_write_pixel(xx, py, fill);
-        for (yy = py - 1; yy <= py + 1; yy += 2) {
-            int in_run = 0;
-            if (yy < top || yy > bottom) continue;
-            for (xx = a; xx <= b; xx++) {
-                if (mdl_gfx_read_pixel(xx, yy) == target) {
-                    if (!in_run && sp < 1024) {
-                        paint_stack_x[sp] = (unsigned int)xx;
-                        paint_stack_y[sp++] = (unsigned int)yy;
-                    }
-                    in_run = 1;
-                } else in_run = 0;
-            }
-        }
-    }
+    result = mdl_gfx_paint_fill(sx, sy, fill, border,
+                                left, right, top, bottom);
+    if (result == -2) { out_str("?DE\n"); return 1; }
+    if (result == 1) { out_str("?FC\n"); return 1; }
     return 0;
 }
 
