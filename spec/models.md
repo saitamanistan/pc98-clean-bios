@@ -3,6 +3,9 @@
 Purpose: the target machines of this BIOS, generation by generation,
 with the hardware facts that change the firmware picture. This is the
 map that `bios/boot-sequence.md` and the per-function sheets hang off.
+ROM address windows and the distinction between CPU-visible layout
+and physical ROM-bank organization are compared in
+`memory-map.md` §4.
 
 Sources: NEC PC-9800 Technical Data Book HARDWARE 1993 (system common
 area, ch. 10); the NP21W source tree (machine model definitions in
@@ -187,7 +190,8 @@ configuration — base GDC/GRCG/EGC display, no PCI, no PEGC, no
 local-bus accelerator board. `pc9821` adds PCI, PEGC support, the
 on-board Core-Graph bridge, and SMP (up to 8 CPUs). Both machine
 types load the same banked firmware set (pc98bank0–7.bin via
-`-L`; the main BIOS occupies banks 5–7, E8000h–FFFFFh; the
+`-L`; the BIOS image window spans banks 5–7, E8000h–FFFFFh; bank 6
+also carries the fork's BASIC clipped-drawing extension; the
 `basic-rom` property replaces bank 2). In other words, both fork
 machine types today run the later generations' unified firmware
 picture, whatever real generation their name suggests; the

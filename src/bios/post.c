@@ -159,6 +159,7 @@ void post_main(uint16_t seg)
     ivt_set(0x1B, 0xE800, (uint16_t)&int1b_entry);
     ivt_set(0x19, 0xE800, (uint16_t)&int19_entry);
     ivt_set(0x1A, 0xE800, (uint16_t)&int1a_entry);
+    ivt_set(0xA8, 0xE800, (uint16_t)&lio_circle_entry);
     ivt_set(0x1C, 0xE800, (uint16_t)&iret_stub);
     ivt_set(0x1D, 0xE800, (uint16_t)&iret_stub);
     ivt_set(0x1F, 0xE800, (uint16_t)&iret_stub);

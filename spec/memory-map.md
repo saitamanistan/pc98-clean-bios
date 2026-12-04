@@ -132,10 +132,40 @@ established by the sources used here — **UNVERIFIED**.
   `pc98bank7.bin`, or the split files `pc98pci.bin`,
   `pc98basic.bin`, `pc98ide.bin` (8 KiB), `pc98itf.bin`,
   `pc98bios.bin` (96 KiB)): bank 0 PCI, bank 1 APIC (not mapped),
-  bank 2 BASIC, bank 3 IDE, bank 4 ITF, banks 5–7 the main BIOS
-  at E8000h–FFFFFh. The ITF and BIOS banks are mandatory. At
+  bank 2 BASIC, bank 3 IDE, bank 4 ITF, bank 5 the BIOS entry,
+  bank 6 the BASIC clipped-drawing far-call extension, and bank 7
+  the BIOS reset-vector bank. Banks 5–7 are shipped together as
+  `pc98bios.bin`; the extension is an in-tree packaging detail,
+  not a claim about a production ROM layout. The ITF and BIOS
+  images are mandatory. At
   reset the ITF pages bank 7 into the F8000h window and enters
   the main BIOS at FD80:0002.
+
+### Model-family comparison
+
+The following separates the CPU-visible address map from the
+physical ROM organization. Capacity figures are reported by model
+specifications; bank details come from published ROM-layout
+research and are not interchangeable with the fork's packaging.
+
+| Model family | CPU-visible ROM region / reported capacity | Physical ROM organization and notable differences | Evidence status |
+|---|---|---|---|
+| PC-9801 original (1982) | Later PC-98 reference maps show the common 96 KiB region at E8000h–FFFFFh. Some historical research says the original could additionally populate E0000h–E7FFFh. | Board-level ROM arrangement and whether that extra 32 KiB was standard on any original configuration remain unclear. | The common later map is supported by the museum survey; the original-specific extra window is secondary research and **UNVERIFIED** for a concrete model/configuration. |
+| E / F / M | Later reference maps report the common BIOS + N88-BASIC(86) 96 KiB at E8000h–FFFFFh. | Exact chip count, ITF presence, and paging arrangement by each E/F/M model were not established in sources reviewed. | Capacity is a family-level generalization; per-model physical layout **UNVERIFIED**. |
+| VF / VM / UV | 96 KiB BIOS + BASIC reported; NP21W's model loads BIOS at E8000h–FFFFFh and a separate 32 KiB ITF image into the top banked region. | This is the first family represented in NP21W's machine model. The exact real-model transition to ITF and physical chip layout are not established by that emulator model. | Capacity supported by product specs; split-file layout is an emulator contract, not proof of the original ROM chips. |
+| VX / UX / RX | 96 KiB BIOS + N88-BASIC(86) reported for UX and the VX reference map. | VX/UX-era ROMs are described as four 27C256 devices with one ITF bank in secondary ROM research. Details may vary by suffix/model. | Capacity supported by NEC product data; chip organization is secondary-source research. |
+| RA / RS / RL and DX–FA (with RX called out as an exception in the source) | 96 KiB BIOS + BASIC remains the reported CPU-visible total. | Secondary ROM-layout research describes two 27C010 devices, eight selectable 32 KiB banks via port 043Fh, with ITF and BIOS/BASIC in the bank set; SASI and sound BIOS data occupy portions of banks on applicable models. DX has a reported sound-ROM duplication; do not generalize that detail to every model. | Independent ROM-layout analysis; exact per-model contents need dump-level confirmation. |
+| PC-9821 first generation | 96 KiB BIOS ROM measured at E8000h–FFFFFh in this project. | Main-body and banked firmware modules coexist within the project's measured unified ROM picture; this is distinct from the fork's eight-bank packaging. | Project-measured for the target class. |
+
+The broad historical address map is consistent with a 96 KiB
+BIOS/BASIC region at E8000h–FFFFFh. The museum survey also depicts
+the base 640 KiB RAM, text/graphics VRAM, and this ROM region as a
+general PC-9801 map, not as a guarantee that every early model has
+identical hardware. The 1993 NEC Technical Data Book separately
+documents model-dependent VRAM and RAM configurations; its OCR does
+not provide a clean per-model ROM-chip table. Therefore software
+must rely on CPU-visible documented windows and measured service
+contracts, not infer chip topology from the 96 KiB capacity alone.
 
 ## Sources
 
@@ -151,3 +181,15 @@ established by the sources used here — **UNVERIFIED**.
 - qemu-pc98 fork: `hw/i386/pc98-mem.c` (bank packaging),
   `hw/display/pc98-vga.c` (E0000h window roles),
   `roms/pc98bios/bios.S` (bank occupancy, ITF entry).
+- National Museum of Nature and Science, “Systematization Survey of
+  Personal Computer Technology,” fig. 4.5, basic PC-9801 memory map:
+  <https://sts.kahaku.go.jp/albums/abm.php?d=6689&f=abm00010796.pdf&n=086.pdf#page=37>.
+- NEC, *PC-9800 Technical Data Book HARDWARE* (1993), chapter 4
+  (memory maps; OCR copy):
+  <https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=54>.
+- NEC PC-9801UX official product specification (96 KiB BIOS +
+  N88-BASIC(86)): <https://www.kohgakusha.co.jp/qa/qapreview.cgi?id=3070>.
+- Secondary ROM-layout research for early ROM windows and the
+  VX/RA-era chip/bank arrangements (claims retained as secondary
+  evidence, not implementation facts):
+  <https://www7b.biglobe.ne.jp/~marimo9821/knowhow/rommap.html>.

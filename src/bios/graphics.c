@@ -121,6 +121,14 @@ static void gfx_pset(uint8_t plane, int x, int y, uint8_t ope, int bit)
     }
 }
 
+/* Graph LIO drawing uses the BIOS pixel engine as its hardware backend. */
+void graphics_lio_pixel(int x, int y, uint8_t colour)
+{
+    uint8_t plane;
+    for (plane = 0; plane < 3; plane++)
+        gfx_pset(plane, x, y, 0, (colour >> plane) & 1);
+}
+
 static int gfx_peek(uint8_t plane, int x, int y)
 {
     uint8_t __far *p;

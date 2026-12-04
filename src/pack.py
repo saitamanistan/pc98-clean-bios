@@ -3,10 +3,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Assemble the bank container for the minimal BIOS.
 
-Inputs:  src/bios/bios.bin (the flat E800h image, bank 5) and
-         basic/basic.bin (the in-tree BASIC, bank 2; built
-         by basic/'s own make, with its own size/checksum
-         gates - it is copied byte for byte).
+Inputs:  src/bios/bios.bin (the flat E800h image, bank 5),
+         basic/basic.bin (the in-tree BASIC, bank 2), and
+         basic/basic_gfx_ext.bin (BASIC graphics helper, bank 6).
 Output:  build/banks/ with both loader forms of the fork's
          firmware set: pc98bank0-7.bin and the split files
          pc98bios.bin (banks 5-7), pc98itf.bin (bank 4),
@@ -14,8 +13,8 @@ Output:  build/banks/ with both loader forms of the fork's
 
 Bank 4 (the reset window) and bank 7 carry a far jump to
 E800:0000 at offset 7FF0h - the reset vector reads bank 4
-offset 7FF0h.  Banks 0, 1, 3 and 6 are empty in the minimal
-set (no option-ROM banks).  Every bank this script composes
+offset 7FF0h. Banks 0, 1 and 3 are empty in the minimal
+set (no option-ROM banks). Every bank this script composes
 gets its last byte adjusted so the bank's byte sum is
 0 mod 256 - this project's own packaging gate (the same
 convention basic/'s fixbank.py applies to bank 2).
@@ -56,8 +55,16 @@ def main():
               % (len(basic), BANK))
         return 1
 
+    gfx_ext = open(os.path.join(ROOT, "basic", "basic_gfx_ext.bin"), "rb").read()
+    if len(gfx_ext) > BANK:
+        print("basic_gfx_ext.bin is %d bytes; bank 6 holds %d"
+              % (len(gfx_ext), BANK))
+        return 1
+
     b5 = bytearray(BANK)
     b5[:len(bios)] = bios
+    b6 = bytearray(BANK)
+    b6[:len(gfx_ext)] = gfx_ext
     banks = [
         blank(),                    # 0: PCI window (absent)
         blank(),                    # 1: APIC window (absent)
@@ -65,7 +72,7 @@ def main():
         blank(),                    # 3: IDE option ROM (absent)
         blank(with_reset=True),     # 4: ITF window / reset
         finish(b5),                 # 5: the minimal BIOS
-        blank(),                    # 6: BIOS window, unused
+        finish(b6),                 # 6: BASIC far-call graphics helper
         blank(with_reset=True),     # 7: top BIOS bank
     ]
     os.makedirs(OUT, exist_ok=True)

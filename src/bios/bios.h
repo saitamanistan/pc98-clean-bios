@@ -108,6 +108,9 @@ void disp_cursor_pos(uint16_t addr);
 
 /* ---- graphics module (graphics.c) ---- */
 int  graphics_dispatch(struct saved_regs __far *r, uint16_t seg);
+void graphics_lio_pixel(int x, int y, uint8_t colour);
+void lio_circle_entry(void);
+void lio_circle_dispatch(struct saved_regs __far *r);
 
 /* ---- keyboard module (keyboard.c) ---- */
 int  kbd_dispatch(struct saved_regs __far *r, uint16_t seg);
