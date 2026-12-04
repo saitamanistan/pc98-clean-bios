@@ -9,6 +9,8 @@ This directory is the canonical specification location for the in-tree BASIC. Ea
 - [`functions/README.md`](functions/README.md) — built-in function contracts.
 - [`numeric-model.md`](numeric-model.md) — numeric types, literals, operators and arithmetic model.
 - [`expressions.md`](expressions.md) — arithmetic expression behavior, precedence, division and remainder.
+- [`console.md`](console.md) — cursor model, control codes and keyboard interaction.
+- [`repl.md`](repl.md) — command level: direct mode, program lines and commands.
 - [`genuine-basic-bios-calls.md`](genuine-basic-bios-calls.md) — the genuine N88-BASIC(86) as a BIOS consumer: its measured interrupt, work-area and port surface, and the gap analysis against the minimal configuration.
 - BIOS handover: [`../bios/minimal-boot.md`](../bios/minimal-boot.md), [`../bios/boot-sequence.md`](../bios/boot-sequence.md).
 
