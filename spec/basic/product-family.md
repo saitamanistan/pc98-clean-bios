@@ -28,7 +28,7 @@ N88-BASIC(86)
 | --- | --- | --- |
 | `N-BASIC(86)` | PC-98 port of the N-BASIC interpreter carried by the PC-8001; supplied for the original PC-9801 only, as the separately sold ROM `PC-9807`; unsupported on other models | Historical; no sheet |
 | `DISK-BASIC(86)` | Disk-based BASIC of that earlier line | Historical; no sheet |
-| `N88-BASIC(86)` | The N88 generation: the ROM-resident BASIC | **This tree specifies this member** |
+| `N88-BASIC(86)` | Standard ROM BASIC of the PC-98: an upward-compatible interpreter of the N88-BASIC carried by the PC-8801, ported to the 8086-class CPU | **This tree specifies this member** |
 | `N88DISK-BASIC(86)` | Disk version of the N88 language, for the same machines | Reference only: file and disk behaviour |
 | `N88-日本語BASIC(86)` | The Japanese ROM-resident BASIC of the N88 line | The exact ROM image this project builds |
 | `N88-日本語BASIC(86)(MS-DOS版)` | The N88 Japanese BASIC running under Japanese MS-DOS | The reference manual in hand documents this member |
@@ -46,6 +46,18 @@ N88-BASIC(86)
 - Not supported on models other than the original PC-9801.
 - It is a separate interpreter from the N88 generation, so no sheet here
   describes its behaviour; any support would be a separate specification.
+
+### N88-BASIC(86)
+
+- Standard ROM BASIC of the PC-98 series.
+- Upward-compatible interpreter of the N88-BASIC carried by the PC-8801.
+  The PC-88 used a Z80-class CPU and the PC-98 an 8086-class CPU, so the
+  interpreter was ported to the 8086 — hence the `(86)` in the name.
+- Shipped in ROM on most models from the original PC-9801 through the 9821
+  series, except for some late 9821 models where it was omitted.
+- From the PC-9801F onward the version number stays 2.0, but minor changes
+  were made repeatedly across models; per-model deltas therefore belong in
+  this tree as generation deltas rather than as a new version number.
 
 ## How the reference is used
 
