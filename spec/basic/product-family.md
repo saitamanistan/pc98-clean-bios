@@ -26,7 +26,7 @@ N88-BASIC(86)
 
 | Product | Role | Relevance to this tree |
 | --- | --- | --- |
-| `N-BASIC(86)` | PC-98 port of the N-BASIC interpreter carried by the PC-8001; supplied for the original PC-9801 only, as the separately sold ROM `PC-9807`; unsupported on other models | Historical; no sheet |
+| `N-BASIC(86)` | PC-98 port of the N-BASIC interpreter carried by the PC-8001; supplied for the original PC-9801 only, as the separately sold ROM `PC-9807`; unsupported on other models | Out of scope: no source material |
 | `DISK-BASIC(86)` | Disk-based BASIC of that earlier line | Historical; no sheet |
 | `N88-BASIC(86)` | Standard ROM BASIC of the PC-98: an upward-compatible interpreter of the N88-BASIC carried by the PC-8801, ported to the 8086-class CPU | **This tree specifies this member; the current work builds it** |
 | `N88DISK-BASIC(86)` | Disk version of the N88 language, for the same machines | Reference only: file and disk behaviour |
@@ -44,8 +44,8 @@ N88-BASIC(86)
 - Offered for the original PC-9801 only, as a separately sold ROM
   (`PC-9807`).
 - Not supported on models other than the original PC-9801.
-- It is a separate interpreter from the N88 generation, so no sheet here
-  describes its behaviour; any support would be a separate specification.
+- No documentation for this product is available to the project, so it is out
+  of scope and no sheets are written for it.
 
 ### N88-BASIC(86)
 
@@ -81,6 +81,8 @@ N88-BASIC(86)
 
 ## Unverified
 
-- Which exact ROM revision corresponds to `N88-日本語BASIC(86)` versus
-  `N88-BASIC(86)`, and what each revision changed.
-- Product-line history of `N-BASIC(86)` and `DISK-BASIC(86)`.
+- Which exact ROM revision corresponds to `N88-BASIC(86)` versus
+  `N88-日本語BASIC(86)`, and what each revision changed.
+- Product-line details of `DISK-BASIC(86)`.
+- `N-BASIC(86)` is excluded for lack of source material rather than left
+  unverified.
