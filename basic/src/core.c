@@ -1190,7 +1190,7 @@ static void prog_store(unsigned int no, const unsigned char *body, int blen) {
              (unsigned int)blen);
 }
 
-/* ---- cassette LOAD / LOAD? (spec/basic/cassette-load.md)
+/* ---- cassette LOAD / LOAD? (spec/basic/statements/cassette-load.md)
    ----
    Direct-mode statements, dispatched in repl_line like
    LIST and RUN.  The framed stream (leader, name block,

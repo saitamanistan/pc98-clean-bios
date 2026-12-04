@@ -167,7 +167,7 @@ Three groups at the entry:
    here describe the VX-era set, where the group has
    degenerated to defined errors) and the test-bench layering
    for the virtual cassette; the BASIC-side load path is
-   [../basic/cassette-load.md](../basic/cassette-load.md).
+   [../basic/statements/cassette-load.md](../basic/statements/cassette-load.md).
 2. **AH = 30h** — print string (outputs the CX bytes at ES:BX
    through the single-character path). Class **P**.
 3. **Every other AH with bit 4 set** (10h–1Fh, B1h, F0h, 97h, …),

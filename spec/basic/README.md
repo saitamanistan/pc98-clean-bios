@@ -5,12 +5,10 @@ This directory is the canonical specification location for the in-tree BASIC. Ea
 - [`language.md`](language.md) — target/evidence rules, current language subset, program flow, LIST, REPL and references.
 - [`inventory.md`](inventory.md) — every reserved word with manual page and the sheet that covers it (the list of contracts still to write).
 - [`reserved-words.md`](reserved-words.md) — reserved words transcribed from appendix E.
-- [`statements/README.md`](statements/README.md) — statement contracts (control flow first; more families follow).
+- [`statements/README.md`](statements/README.md) — statement contracts (control flow, console output, serial and cassette I/O; more families follow).
+- [`functions/README.md`](functions/README.md) — built-in function contracts.
 - [`numeric-model.md`](numeric-model.md) — numeric types, literals, operators and arithmetic model.
 - [`expressions.md`](expressions.md) — arithmetic expression behavior, precedence, division and remainder.
-- [`print.md`](print.md) — console PRINT output for calculated numeric values.
-- [`cls.md`](cls.md) — text-screen clearing and cursor behavior for CLS.
-- [`serial-output.md`](serial-output.md) — COM1 OPEN, PRINT #, and CLOSE subset.
 - [`genuine-basic-bios-calls.md`](genuine-basic-bios-calls.md) — the genuine N88-BASIC(86) as a BIOS consumer: its measured interrupt, work-area and port surface, and the gap analysis against the minimal configuration.
 - BIOS handover: [`../bios/minimal-boot.md`](../bios/minimal-boot.md), [`../bios/boot-sequence.md`](../bios/boot-sequence.md).
 

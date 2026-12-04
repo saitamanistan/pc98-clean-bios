@@ -28,7 +28,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `CIRCLE` | statement | 42 | **none** |
 | `CLEAR` | statement | 43 | **none** |
 | `CLOSE` | statement | 47 | **none** |
-| `CLS` | statement | 48 | [cls.md](cls.md) |
+| `CLS` | statement | 48 | [statements/cls.md](statements/cls.md) |
 | `CMD` | statement |  | **none** |
 | `COLOR` | statement | 79 | **none** |
 | `COM` | statement |  | **none** |
@@ -153,7 +153,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `PPOLL` | statement | 190 | **none** |
 | `PPR` | statement |  | **none** |
 | `PRESET` | statement | 191 | **none** |
-| `PRINT` | statement | 191 | [print.md](print.md) |
+| `PRINT` | statement | 191 | [statements/print.md](statements/print.md) |
 | `PSET` | statement | 198 | **none** |
 | `PUT` | statement | 198 | **none** |
 | `RANDOMIZE` | statement | 201 | **none** |

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * INT 19h RS-232C subset for BASIC text output. The service mapping and
- * 8251 mode are project assignments in spec/basic/serial-output.md;
+ * 8251 mode are project assignments in spec/basic/statements/serial-output.md;
  * genuine function-level contracts remain UNVERIFIED.
  */
 #include <stdint.h>

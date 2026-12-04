@@ -102,5 +102,5 @@ Primary source: [NEC N88-BASIC(86) Reference Manual OCR](https://archive.org/str
 - PRINT entry, printed pp. 124–125: console output and number formatting.
 - §1 ROM/DISK distinction and function reference, printed p. 37: double-precision elementary functions are DISK-only.
 
-See [`expressions.md`](expressions.md), [`print.md`](print.md), and
+See [`expressions.md`](expressions.md), [`statements/print.md`](statements/print.md), and
 [`inventory.md`](inventory.md) for detailed contracts and evidence status.

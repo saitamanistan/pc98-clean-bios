@@ -20,7 +20,7 @@ turns a framed cassette byte stream into FSK audio and
 back, standing in for a tape drive while debugging the
 CMT load path.  The mark/space frequencies are required
 parameters with no defaults - they are unverified bench
-calibration, and the spec (spec/basic/cassette-load.md)
+calibration, and the spec (spec/basic/statements/cassette-load.md)
 records them as such.
 
 The font-chart directory is a bench utility in the same spirit: it

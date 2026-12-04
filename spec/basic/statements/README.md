@@ -13,6 +13,10 @@
 - [`run.md`](run.md) — `RUN`
 - [`cont.md`](cont.md) — `CONT`
 - [`rem.md`](rem.md) — `REM`
+- [`print.md`](print.md) — console `PRINT` of numeric values
+- [`cls.md`](cls.md) — `CLS`
+- [`serial-output.md`](serial-output.md) — COM1 `OPEN`, `PRINT #`, `CLOSE`
+- [`cassette-load.md`](cassette-load.md) — cassette `LOAD` path
 
 ## Conventions
 
