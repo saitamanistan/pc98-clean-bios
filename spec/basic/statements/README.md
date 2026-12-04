@@ -89,7 +89,6 @@ file commands and the directory commands are outside this tree.
 - [`call.md`](call.md) — `CALL`
 - [`def-seg.md`](def-seg.md) — `DEF SEG`
 - [`def-usr.md`](def-usr.md) — `DEF USR`
-- [`print-at.md`](print-at.md) — `PRINT@` (GP-IB)
 
 ## Conventions
 

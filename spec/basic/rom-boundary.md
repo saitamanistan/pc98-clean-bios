@@ -57,6 +57,18 @@ palette.
 | Double-precision elementary functions | DISK | chapter 1, §2 marker |
 | Device-file I/O over cassette/RS-232C | UNVERIFIED | secondary source says ROM can do it |
 
+GP-IB is not part of the ROM board: the interface is an optional board, and
+the GP-IB statements and functions (`IEEE`, `POLL`, `PPOLL`, `PPR`, `RBYTE`,
+`WBYTE`, `SRQ`, `ISET`, `IRESET`, `MAIL`, `PRINT@`, `INPUT@`, `LINE INPUT@`,
+the `STATUS` variable and the related parameters) are outside the ROM scope of
+this tree.
+
+Japanese text is split: the font and character display belong to the ROM
+BASIC, Japanese *input* (`KINPUT`, `KANJI`, conversion while typing) is a
+DISK-mode feature per chapter 1, §2, and the two-byte string functions
+(`AKCNV$`, `JIS$`, `KACNV$`, `KEXT$`, `KINSTR`, `KLEN`, `KMID$`, `KNJ$`,
+`KTYPE`) are UNVERIFIED for the ROM bank.
+
 The manual's feature list (chapter 1, §2) also marks palette colour, `CHAIN`,
 floppy/hard-disk access, Japanese input, modem/N-CU telephone control and
 double-precision mathematical functions as DISK mode only.

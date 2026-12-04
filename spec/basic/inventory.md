@@ -51,7 +51,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `DEFSNG` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
 | `DEFSTR` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
 | `DELETE` | statement | 95 | [statements/delete.md](statements/delete.md) |
-| `DELIM` | keyword |  | **none** |
+| `DELIM` | keyword |  | out of ROM scope |
 | `DIM` | statement | 95 | [statements/dim.md](statements/dim.md) |
 | `DRAW` | statement | 96 | [statements/draw.md](statements/draw.md) |
 | `DSKF` | function | 100 | out of ROM scope |
@@ -79,9 +79,9 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `GO TO` | keyword |  | [statements/goto.md](statements/goto.md) |
 | `HELP` | statement | 115 | **none** |
 | `HEX$` | function | 116 | [functions/hex-string.md](functions/hex-string.md) |
-| `IEEE` | statement | 116 | **none** |
+| `IEEE` | statement | 116 | out of ROM scope |
 | `IF` | statement |  | [statements/if.md](statements/if.md) |
-| `IFC` | keyword |  | **none** |
+| `IFC` | keyword |  | out of ROM scope |
 | `IMP` | operator |  | [expressions.md](expressions.md) |
 | `INKEY$` | function | 118 | [functions/inkey-string.md](functions/inkey-string.md) |
 | `INP` | function | 119 | [functions/inp.md](functions/inp.md) |
@@ -89,15 +89,15 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `INPUT$` | function | 121 | [statements/input-string.md](statements/input-string.md) |
 | `INSTR` | function | 123 | [functions/instr.md](functions/instr.md) |
 | `INT` | function | 123 | [functions/int.md](functions/int.md) |
-| `IRESET` | statement | 124 | **none** |
-| `ISET` | statement | 124 | **none** |
+| `IRESET` | statement | 124 | out of ROM scope |
+| `ISET` | statement | 124 | out of ROM scope |
 | `JIS$` | function | 125 | **none** |
 | `KACNV$` | function | 126 | **none** |
-| `KANJI` | statement |  | **none** |
+| `KANJI` | statement |  | out of ROM scope |
 | `KEXT$` | function | 126 | **none** |
 | `KEY` | statement | 127 | [statements/key.md](statements/key.md) |
 | `KILL` | statement | 128 | out of ROM scope |
-| `KINPUT` | statement | 129 | **none** |
+| `KINPUT` | statement | 129 | out of ROM scope |
 | `KINSTR` | function | 129 | **none** |
 | `KLEN` | function | 130 | **none** |
 | `KMID$` | function | 131 | **none** |
@@ -119,7 +119,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `LPOS` | function | 142 | [functions/lpos.md](functions/lpos.md) |
 | `LPRINT` | statement | 142 | out of ROM scope |
 | `LSET` | statement | 143 | out of ROM scope |
-| `MAIL` | statement |  | **none** |
+| `MAIL` | statement |  | out of ROM scope |
 | `MAP` | function | 143 | [functions/map.md](functions/map.md) |
 | `MERGE` | statement | 144 | out of ROM scope |
 | `MID$` | function | 145 | [functions/mid-string.md](functions/mid-string.md) |
@@ -149,16 +149,16 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `PLAY` | statement | 177 | **none** |
 | `POINT` | function | 187 | [functions/point.md](functions/point.md) |
 | `POKE` | statement | 188 | [statements/poke.md](statements/poke.md) |
-| `POLL` | statement | 189 | **none** |
+| `POLL` | statement | 189 | out of ROM scope |
 | `POS` | function | 190 | [functions/pos.md](functions/pos.md) |
-| `PPOLL` | statement | 190 | **none** |
-| `PPR` | statement |  | **none** |
+| `PPOLL` | statement | 190 | out of ROM scope |
+| `PPR` | statement |  | out of ROM scope |
 | `PRESET` | statement | 191 | [statements/preset.md](statements/preset.md) |
 | `PRINT` | statement | 191 | [statements/print.md](statements/print.md) |
 | `PSET` | statement | 198 | [statements/pset.md](statements/pset.md) |
 | `PUT` | statement | 198 | out of ROM scope |
 | `RANDOMIZE` | statement | 201 | [statements/randomize.md](statements/randomize.md) |
-| `RBYTE` | statement | 201 | **none** |
+| `RBYTE` | statement | 201 | out of ROM scope |
 | `READ` | statement | 202 | [statements/read.md](statements/read.md) |
 | `REM` | statement | 202 | [statements/rem.md](statements/rem.md) |
 | `REN` | statement |  | **none** |
@@ -184,7 +184,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `SPACE$` | function | 218 | [functions/space-string.md](functions/space-string.md) |
 | `SPC` | function | 218 | [functions/spc.md](functions/spc.md) |
 | `SQR` | function | 219 | [functions/sqr.md](functions/sqr.md) |
-| `SRQ` | statement |  | **none** |
+| `SRQ` | statement |  | out of ROM scope |
 | `STATUS` | function | 220 | out of ROM scope |
 | `STEP` | keyword |  | [statements/for-next.md](statements/for-next.md) |
 | `STOP` | statement | 224 | [statements/stop.md](statements/stop.md) |
@@ -196,7 +196,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `TAN` | statement | 228 | [functions/tan.md](functions/tan.md) |
 | `THEN` | keyword |  | [statements/if.md](statements/if.md) |
 | `TIME$` | function | 228 | [functions/time-string.md](functions/time-string.md) |
-| `TIMEOUT` | keyword |  | **none** |
+| `TIMEOUT` | keyword |  | out of ROM scope |
 | `TO` | keyword |  | [statements/for-next.md](statements/for-next.md) |
 | `TROFF` | statement | 229 | [statements/tron.md](statements/tron.md) |
 | `TRON` | statement | 229 | [statements/tron.md](statements/tron.md) |
@@ -207,7 +207,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `VIEW` | function | 232 | [statements/view.md](statements/view.md) |
 | `VOICE` | keyword | 234 | **none** |
 | `WAIT` | statement | 239 | [statements/wait.md](statements/wait.md) |
-| `WBYTE` | statement | 239 | **none** |
+| `WBYTE` | statement | 239 | out of ROM scope |
 | `WEND` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WHILE` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WIDTH` | statement | 241 | [statements/width.md](statements/width.md) |
@@ -215,4 +215,4 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | [expressions.md](expressions.md) |
 
-Total: 206 reserved words, 159 with a sheet, 47 without.
+Total: 206 reserved words, 174 with a sheet, 32 without.
