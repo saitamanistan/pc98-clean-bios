@@ -39,4 +39,6 @@ Per chapter 1 of the reference, disk file input/output is one of the
 extensions that DISK mode adds to ROM mode. Having a floppy drive installed
 does not add the file commands to ROM mode; DISK mode is entered by booting
 the disk BASIC system. Whether a particular ROM revision exposes disk access
-from ROM mode without that system is UNVERIFIED.
+from ROM mode without that system is UNVERIFIED. The reference does not state
+how that system disk was supplied (bundled or optional); that is a product
+question outside this specification.
