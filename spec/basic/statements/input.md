@@ -23,10 +23,17 @@
 
 ## In-tree implementation boundary
 
-- Initial executable coverage is limited to one numeric scalar variable and
-  signed decimal integer input. Multiple variables, prompt strings, string
-  variables, empty entries, redo, and BREAK handling remain unimplemented or
-  UNVERIFIED.
+- The next implementation slice accepts a string literal prompt, one or more
+  numeric scalar variables, comma-separated signed decimal integer values,
+  empty numeric fields as zero, and whole-line re-entry after a nonnumeric
+  value. One INPUT statement is limited to 32 numeric variables, matching the
+  interpreter's scalar variable table. String and array targets are not
+  verified by this slice. BREAK/CTRL+C behavior is UNVERIFIED against the
+  target ROM and input device.
+- Input is limited to the existing 79-character line buffer. Behavior when a
+  longer line is entered is UNVERIFIED.
+- Values outside the signed 16-bit integer range have not been measured and
+  remain UNVERIFIED.
 
 ## Tests
 
@@ -35,3 +42,8 @@
 - Return with no data assigns 0 or the null string.
 - A value of the wrong type re-prompts with `?Redo from start`.
 - BREAK during input leaves the variables unchanged.
+- A string literal followed by `;` displays the prompt and `? `; a following
+  `,` displays the prompt without `? `.
+- Multiple numeric variables receive comma-separated values in order.
+- Nonnumeric input displays `?Redo from start` and asks for the complete line
+  again without assigning any variable from the rejected line.

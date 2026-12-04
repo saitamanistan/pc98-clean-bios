@@ -120,16 +120,6 @@ mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
     }
 }
 
-int __far __attribute__((section(".text.input_parse"), used))
-mdl_basic_input_parse_ext(unsigned char __far *p)
-{
-    unsigned int n = 0;
-    int sign = 1;
-    while (*p == ' ' || *p == '\t') p++;
-    if (*p == '+' || *p == '-') { if (*p == '-') sign = -1; p++; }
-    while (*p >= '0' && *p <= '9') n = n * 10U + (unsigned int)(*p++ - '0');
-    return sign * (int)n;
-}
 
 static void pixel_write(int x, int y, int colour)
 {

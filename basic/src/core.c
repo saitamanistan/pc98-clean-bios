@@ -70,7 +70,6 @@ typedef basic_far_float_ptr __far (*basic_array_ref_ext_fn)(char, char,
     unsigned int __far *, int);
 typedef int __far (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
     float __far *, unsigned int __far *);
-typedef int __far (*basic_input_parse_ext_fn)(unsigned char __far *);
 static unsigned char string_pool[1024];
 static unsigned int string_used;
 
@@ -206,6 +205,42 @@ static float __far *variable_pointer(void) {
     return find_var(a, b);
 }
 static struct BasicString string_value(void);
+static struct BasicString string_literal(void);
+
+static int parse_input_values(unsigned int length, float *values,
+                              unsigned int count)
+{
+    unsigned int pos = 0, item;
+    for (item = 0; item < count; item++) {
+        unsigned int start, end, n = 0;
+        int sign = 1, digits = 0;
+        while (pos < length &&
+               (input_text[pos] == ' ' || input_text[pos] == '\t')) pos++;
+        start = pos;
+        while (pos < length && input_text[pos] != ',') pos++;
+        end = pos;
+        while (end > start &&
+               (input_text[end - 1] == ' ' || input_text[end - 1] == '\t')) end--;
+        if (start == end) values[item] = 0.0f;
+        else {
+            if (input_text[start] == '+' || input_text[start] == '-') {
+                if (input_text[start++] == '-') sign = -1;
+            }
+            while (start < end && input_text[start] >= '0' &&
+                   input_text[start] <= '9') {
+                n = n * 10U + (unsigned int)(input_text[start++] - '0');
+                digits++;
+            }
+            if (!digits || start != end) return -1;
+            values[item] = (float)(sign * (int)n);
+        }
+        if (item + 1 < count) {
+            if (pos >= length || input_text[pos] != ',') return -1;
+            pos++;
+        } else if (pos < length) return -1;
+    }
+    return 0;
+}
 
 static int st_dim(void)
 {
@@ -219,21 +254,47 @@ static int st_dim(void)
 
 static int st_input(void)
 {
-    unsigned int i;
+    unsigned int i, count = 0, j;
     int c;
-    float __far *target;
-    basic_input_parse_ext_fn parse = (basic_input_parse_ext_fn)0xf0002a00UL;
-    skip_ws(); target = variable_pointer(); skip_ws();
-    if (err || rd() == ',') { err = 1; return 1; }
-    out_str("? "); col = 2;
-    for (i = 0; i < sizeof(input_text) - 1; i++) {
-        c = mdl_getkey();
-        if (c == '\r' || c == '\n') break;
-        input_text[i] = (unsigned char)c;
-        mdl_putc(c); col++;
+    unsigned int sep = 0;
+    struct BasicString prompt;
+    float __far *targets[MAXVAR];
+    float values[MAXVAR];
+    prompt.data = 0; prompt.len = 0;
+    skip_ws();
+    if (rd() == '"') {
+        prompt = string_literal();
+        skip_ws();
+        if (rd() == ';' || rd() == ',') sep = adv();
+        else { err = 1; return 1; }
     }
-    input_text[i] = 0; mdl_putc('\n'); col = 0;
-    *target = (float)parse(input_text);
+    for (;;) {
+        skip_ws();
+        if (count == MAXVAR) { err = 1; return 1; }
+        targets[count] = variable_pointer();
+        if (err) return 1;
+        count++;
+        skip_ws();
+        if (rd() != ',') break;
+        adv();
+    }
+    for (;;) {
+        for (j = 0; j < prompt.len; j++) mdl_putc(prompt.data[j]);
+        col = prompt.len;
+        if (!prompt.data || sep == ';') { mdl_putc('?'); col++; }
+        if (!prompt.data || sep == ';') { mdl_putc(' '); col++; }
+        for (i = 0; i < sizeof(input_text) - 1; i++) {
+            c = mdl_getkey();
+            if (c == '\r' || c == '\n') break;
+            input_text[i] = (unsigned char)c;
+            mdl_putc(c); col++;
+        }
+        input_text[i] = 0;
+        mdl_putc('\n'); col = 0;
+        if (parse_input_values(i, values, count) == 0) break;
+        out_str("?Redo from start\n");
+    }
+    for (i = 0; i < count; i++) *targets[i] = values[i];
     return 0;
 }
 
