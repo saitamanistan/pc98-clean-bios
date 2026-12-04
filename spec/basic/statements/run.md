@@ -15,7 +15,7 @@
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `RUN` entry, printed
   p. 208.
 - **ROM applicability:** manual contract; ROM measurement pending. Disk forms
-  are DISK-mode features and must not be assumed for the ROM bank.
+  are DISK-mode features and are not assumed for the ROM bank.
 
 ## Tests
 

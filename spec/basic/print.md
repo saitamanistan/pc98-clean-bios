@@ -31,10 +31,10 @@ have not been measured.
 
 ## Required runtime coverage when implementation begins
 
-Tests should derive from this sheet and cover integer and real expression
-output, positive/negative sign columns, trailing blank, comma zones,
-semicolon continuation, suppressed newline, empty PRINT, fixed/exponent
-format selection, rounding, and line wrap. Expected byte-for-byte output for
+Coverage spans integer and real expression output, positive/negative sign
+columns, trailing blank, comma zones, semicolon continuation, suppressed
+newline, empty PRINT, fixed/exponent format selection, rounding, and line
+wrap. Expected byte-for-byte output for
 ROM-specific formatting requires a measurement against the target ROM first.
 
 ## Evidence

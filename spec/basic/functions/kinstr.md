@@ -10,4 +10,4 @@
 
 ## Tests
 
-DISK-mode tests should cover mixed-width positions and KI/KO counting; ROM mode remains unsupported/unverified by this manual entry.
+DISK-mode behaviour covers mixed-width positions and KI/KO counting; ROM-mode availability is UNVERIFIED.

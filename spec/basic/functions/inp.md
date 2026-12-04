@@ -10,4 +10,4 @@
 
 ## Tests
 
-Requires measured safe input-port fixtures; do not infer hardware values.
+Hardware values require measurement and are UNVERIFIED.

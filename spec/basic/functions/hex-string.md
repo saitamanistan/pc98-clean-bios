@@ -10,4 +10,4 @@
 
 ## Tests
 
-Test representative signed and unsigned values after ROM behavior is measured; do not assume padding, case, or out-of-range errors.
+Padding, letter case and out-of-range handling are UNVERIFIED.

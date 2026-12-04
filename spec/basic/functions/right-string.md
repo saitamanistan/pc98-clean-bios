@@ -3,7 +3,7 @@
 ## Contract
 
 - **Inventory:** `RIGHT$` is present in the specimen-derived ROM token catalog (`basic/tools/tokens.py`). This confirms token recognition only.
-- **Signature and behavior:** **UNVERIFIED** in this sheet. Review the corresponding entry in the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), then record argument form, result type, result rules, errors, and ROM/DISK mode availability with evidence. Do not use token spelling alone to define runtime behavior.
+- **Signature and behavior:** **UNVERIFIED** - the reference entry has not been transcribed into this sheet yet.
 
 ## Tests
 

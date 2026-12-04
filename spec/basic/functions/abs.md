@@ -11,5 +11,4 @@
 ## Tests
 
 Harness case `single_math_functions` covers a negative argument. Positive/zero
-and ROM-differential precision/error cases remain outstanding. Do not infer
-overflow behavior from this entry.
+and ROM-differential precision/error cases remain outstanding. Overflow behavior is UNVERIFIED.

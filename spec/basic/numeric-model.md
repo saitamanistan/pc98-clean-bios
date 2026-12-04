@@ -88,7 +88,7 @@ integer powers, variables, parentheses, and the numeric functions listed in
 the test suite. Runtime arithmetic range, exact MBF rounding, type suffix
 storage/conversion, exceptional values, and numerical agreement with the ROM
 remain UNVERIFIED. The software elementary functions are approximations and
-must not be treated as bit-exact NEC ROM results. PRINT currently emits up to
+are not treated as bit-exact NEC ROM results. PRINT currently emits up to
 6 significant decimal digits and follows the sign-column/trailing-blank rule.
 Token recognition and LIST serialization remain separate from runtime support.
 

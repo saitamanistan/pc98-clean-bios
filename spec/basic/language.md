@@ -28,8 +28,7 @@ Evidence labels used below:
   it is not a claim about the full language.
 - **UNVERIFIED** — evidence is insufficient to define a test expectation.
 
-Tests must assert a Manual, Specimen, Measured, or explicitly accepted Subset
-rule. They must not turn an UNVERIFIED item into an assumed fact. Reference
+Each sheet carries one of these statuses; an UNVERIFIED item is not a fact. Reference
 implementations may establish observations for the spec; their code and
 algorithm are not copied into this repository.
 

@@ -1,6 +1,6 @@
 # Built-in function specifications
 
-The token catalog establishes that the ROM recognizes these names; it does not by itself establish executable semantics. Each function has a separate sheet. A sheet marked **UNVERIFIED** is an inventory placeholder, not an implementation or test contract. Add test expectations only after reviewing the target reference manual or recording ROM measurements.
+The token catalog establishes that the ROM recognizes these names; it does not by itself establish executable semantics. Each function has a separate sheet. A sheet marked **UNVERIFIED** is an inventory placeholder, not an implementation or test contract.
 
 The primary research source supplied for this work is the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt). The manual’s command/function reference begins around printed page 37.
 
