@@ -4,31 +4,69 @@ Function contracts live here, one sheet per function. Statement contracts are
 in [`../statements/`](../statements/); the coverage list (which names exist and
 which sheets are written) is [`../inventory.md`](../inventory.md).
 
-The function names below are the ones the reference manual lists as functions
-(appendix E plus the chapter 3 entries). Sheets are added in batches; a name
-without a link has no contract sheet yet and its behaviour is UNVERIFIED.
+Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 ## Numeric
 
-`ABS`, `ATN`, `CDBL`, `CINT`, `COS`, `CSNG`, `EXP`, `FIX`, `FRE`, `INT`,
-`LOG`, `RND`, `SGN`, `SIN`, `SQR`, `TAN`
+- [`ABS`](abs.md)
+- [`ATN`](atn.md)
+- `CDBL`
+- `CINT`
+- [`COS`](cos.md)
+- [`CSNG`](csng.md)
+- [`EXP`](exp.md)
+- [`FIX`](fix.md)
+- `FRE`
+- [`INT`](int.md)
+- [`LOG`](log.md)
+- [`RND`](rnd.md)
+- [`SGN`](sgn.md)
+- [`SIN`](sin.md)
+- [`SQR`](sqr.md)
+- [`TAN`](tan.md)
 
 ## String
 
-`AKCNV$`, `ASC`, `CHR$`, `ENVIRON$`, `HEX$`, `INKEY$`, `INPUT$`, `INSTR`,
-`JIS$`, `KACNV$`, `KEXT$`, `KINSTR`, `KLEN`, `KMID$`, `KNJ$`, `KTYPE`,
-`LEFT$`, `LEN`, `MID$`, `MKD$`, `MKI$`, `MKS$`, `OCT$`, `PCAL$`,
-`PCNV$`, `RIGHT$`, `SPACE$`, `STR$`, `STRING$`, `VAL`
+- `AKCNV$`
+- [`ASC`](asc.md)
+- `CHR$`
+- `ENVIRON$`
+- `HEX$`
+- `INKEY$`
+- `INPUT$`
+- [`INSTR`](instr.md)
+- `JIS$`
+- `KACNV$`
+- `KEXT$`
+- `KINSTR`
+- `KLEN`
+- `KMID$`
+- `KNJ$`
+- `KTYPE`
+- `LEFT$`
+- `LEN`
+- `MID$`
+- `MKD$`
+- `MKI$`
+- `MKS$`
+- `OCT$`
+- `PCAL$`
+- `PCNV$`
+- `RIGHT$`
+- [`SPACE$`](space-string.md)
+- `STR$`
+- `STRING$`
+- `VAL`
 
-## Conversion of packed numbers
+## Packed-number conversion
 
-`CVD`, `CVI`, `CVS`, `MKD$`, `MKI$`, `MKS$` (also listed under String where the
-result is a string)
+`CVD`, `CVI`, `CVS` and the `MK*$` packers.
 
 ## Screen, keyboard and device state
 
-`CSRLIN`, `POS`, `LPOS`, `TAB`, `SPC`, `SCREEN`-related state readers,
-`INP`, `PEEK`, `POINT`, `PEN`, `STATUS`
+- [`CSRLIN`](csrlin.md)
+- `POS`, `LPOS`, `TAB`, `SPC`
+- `INP`, `PEEK`, `POINT`, `PEN`, `STATUS`
 
 ## Time and file state
 
@@ -37,7 +75,7 @@ result is a string)
 ## Notes
 
 - Kind assignment (statement v. function) follows the command reference; a few
-  names can appear in both roles and get separate sheets when the manual
-  documents both forms.
+  names appear in both roles and get separate sheets when the manual documents
+  both forms.
 - ROM applicability is recorded per sheet; the manual is the MS-DOS edition and
   documents DISK-mode functions alongside ROM-mode ones.

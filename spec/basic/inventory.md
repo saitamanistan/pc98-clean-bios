@@ -7,12 +7,12 @@ yet. ROM applicability is UNVERIFIED per entry.
 
 | Reserved word | Kind | Manual page | Spec sheet |
 | --- | --- | --- | --- |
-| `ABS` | function | 30 | **none** |
+| `ABS` | function | 30 | [functions/abs.md](functions/abs.md) |
 | `AKCNV$` | function | 30 | **none** |
 | `ALLOC` | keyword |  | **none** |
 | `AND` | operator |  | **none** |
-| `ASC` | function | 30 | **none** |
-| `ATN` | function | 31 | **none** |
+| `ASC` | function | 30 | [functions/asc.md](functions/asc.md) |
+| `ATN` | function | 31 | [functions/atn.md](functions/atn.md) |
 | `ATTR$` | function | 31 | **none** |
 | `AUTO` | statement | 32 | **none** |
 | `BEEP` | statement | 32 | **none** |
@@ -36,9 +36,9 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `CONSOLE` | statement | 87 | **none** |
 | `CONT` | statement | 87 | [statements/cont.md](statements/cont.md) |
 | `COPY` | statement | 88 | **none** |
-| `COS` | function | 89 | **none** |
-| `CSNG` | function | 90 | **none** |
-| `CSRLIN` | function | 90 | **none** |
+| `COS` | function | 89 | [functions/cos.md](functions/cos.md) |
+| `CSNG` | function | 90 | [functions/csng.md](functions/csng.md) |
+| `CSRLIN` | function | 90 | [functions/csrlin.md](functions/csrlin.md) |
 | `CVD` | function | 90 | **none** |
 | `CVI` | function | 90 | **none** |
 | `CVS` | function | 90 | **none** |
@@ -65,10 +65,10 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `ERL` | function | 105 | **none** |
 | `ERR` | function | 105 | **none** |
 | `ERROR` | statement | 106 | **none** |
-| `EXP` | function | 106 | **none** |
+| `EXP` | function | 106 | [functions/exp.md](functions/exp.md) |
 | `FIELD` | statement | 107 | **none** |
 | `FILES` | statement | 108 | **none** |
-| `FIX` | statement | 109 | **none** |
+| `FIX` | statement | 109 | [functions/fix.md](functions/fix.md) |
 | `FN` | keyword |  | **none** |
 | `FOR` | statement |  | [statements/for-next.md](statements/for-next.md) |
 | `FRE` | function | 111 | **none** |
@@ -86,8 +86,8 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `INP` | function | 119 | **none** |
 | `INPUT` | statement | 119 | **none** |
 | `INPUT$` | function | 121 | **none** |
-| `INSTR` | function | 123 | **none** |
-| `INT` | function | 123 | **none** |
+| `INSTR` | function | 123 | [functions/instr.md](functions/instr.md) |
+| `INT` | function | 123 | [functions/int.md](functions/int.md) |
 | `IRESET` | statement | 124 | **none** |
 | `ISET` | statement | 124 | **none** |
 | `JIS$` | function | 125 | **none** |
@@ -114,7 +114,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `LOC` | function | 140 | **none** |
 | `LOCATE` | statement | 140 | **none** |
 | `LOF` | function | 141 | **none** |
-| `LOG` | function | 141 | **none** |
+| `LOG` | function | 141 | [functions/log.md](functions/log.md) |
 | `LPOS` | function | 142 | **none** |
 | `LPRINT` | statement | 142 | **none** |
 | `LSET` | statement | 143 | **none** |
@@ -167,7 +167,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `RETURN` | statement | 205 | [statements/return.md](statements/return.md) |
 | `RIGHT$` | statement | 205 | **none** |
 | `RMDIR` | statement | 206 | **none** |
-| `RND` | function | 207 | **none** |
+| `RND` | function | 207 | [functions/rnd.md](functions/rnd.md) |
 | `ROLL` | statement | 208 | **none** |
 | `RSET` | statement | 143 | **none** |
 | `RUN` | statement | 208 | [statements/run.md](statements/run.md) |
@@ -178,11 +178,11 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `SEG` | keyword |  | **none** |
 | `SEGPTR` | statement | 215 | **none** |
 | `SET` | statement | 217 | **none** |
-| `SGN` | function | 217 | **none** |
-| `SIN` | function | 218 | **none** |
-| `SPACE$` | function | 218 | **none** |
+| `SGN` | function | 217 | [functions/sgn.md](functions/sgn.md) |
+| `SIN` | function | 218 | [functions/sin.md](functions/sin.md) |
+| `SPACE$` | function | 218 | [functions/space-string.md](functions/space-string.md) |
 | `SPC` | function | 218 | **none** |
-| `SQR` | function | 219 | **none** |
+| `SQR` | function | 219 | [functions/sqr.md](functions/sqr.md) |
 | `SRQ` | statement |  | **none** |
 | `STATUS` | function | 220 | **none** |
 | `STEP` | keyword |  | **none** |
@@ -192,7 +192,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `SWAP` | statement | 227 | **none** |
 | `SYSTEM` | statement | 227 | **none** |
 | `TAB` | function | 227 | **none** |
-| `TAN` | statement | 228 | **none** |
+| `TAN` | statement | 228 | [functions/tan.md](functions/tan.md) |
 | `THEN` | keyword |  | **none** |
 | `TIME$` | function | 228 | **none** |
 | `TIMEOUT` | keyword |  | **none** |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 17 with a sheet, 189 without.
+Total: 206 reserved words, 34 with a sheet, 172 without.
