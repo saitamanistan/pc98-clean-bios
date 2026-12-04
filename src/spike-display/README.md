@@ -15,7 +15,7 @@ at port 62h. The status register is read at port **60h**
 (`spec/io-map.md`, corrected the same day from NP21W and
 fork evidence, after the fork leg hung on the poll). The
 size measurement is unaffected; the port number is the
-only error, and the real implementation (../display.c)
+only error, and the real implementation (`../bios/display.c`)
 polls 60h.
 
 ## What is implemented

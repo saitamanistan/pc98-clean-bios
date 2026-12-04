@@ -65,7 +65,7 @@ book's OCR; it is settled by NP21W's dispatch (Inputs).
 
 Missing: the free LIO implements only AH=40h–43h and 4Dh of
 the range; AH=4Ah falls through. In this project the
-function is implemented in src/graphics.c (post-M0 growth,
+function is implemented in src/bios/graphics.c (post-M0 growth,
 2026-12-04).
 
 ## UNVERIFIED

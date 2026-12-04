@@ -1461,7 +1461,7 @@ def case_cmt_xmit(banks):
 # ---- cassette end-to-end: boot to the BASIC and type at it ----
 
 # Make-code tables, transcribed from the keyboard module's
-# translation tables (src/keyboard.c keymap_lo / keymap_hi).
+# translation tables (src/bios/keyboard.c keymap_lo / keymap_hi).
 # A shifted character is SHIFT make (70h), key make, SHIFT
 # break (F0h).
 _KB_LO = ("\x1b1234567890-^\\" "\x08\t" "qwertyuiop@["

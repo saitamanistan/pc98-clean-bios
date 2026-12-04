@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Assemble the bank container for the minimal BIOS.
 
-Inputs:  src/bios.bin (the flat E800h image, bank 5) and
+Inputs:  src/bios/bios.bin (the flat E800h image, bank 5) and
          basic/basic.bin (the in-tree BASIC, bank 2; built
          by basic/'s own make, with its own size/checksum
          gates - it is copied byte for byte).
@@ -25,6 +25,7 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC = os.path.join(ROOT, "src")
+BIOS = os.path.join(SRC, "bios")
 OUT = os.path.join(ROOT, "build", "banks")
 BANK = 32768
 RESET_JMP = bytes([0xEA, 0x00, 0x00, 0x00, 0xE8])  # ljmp E800:0000
@@ -45,7 +46,7 @@ def blank(with_reset=False):
 
 
 def main():
-    bios = open(os.path.join(SRC, "bios.bin"), "rb").read()
+    bios = open(os.path.join(BIOS, "bios.bin"), "rb").read()
     if len(bios) > BANK:
         print("bios.bin is %d bytes; bank 5 holds %d" % (len(bios), BANK))
         return 1

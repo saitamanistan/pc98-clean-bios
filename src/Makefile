@@ -15,23 +15,25 @@ export LD_LIBRARY_PATH := $(IA16_LIB)
 endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
-OBJS     := post.o int18.o display.o keyboard.o int1b.o graphics.o int1a.o int19.o
+BIOS_DIR := bios
+BIOS_OBJS := post.o int18.o display.o keyboard.o int1b.o graphics.o int1a.o int19.o
+OBJS     := $(addprefix $(BIOS_DIR)/,$(BIOS_OBJS))
 
 all: banks
 
-bios.bin: bios.elf
+bios/bios.bin: bios/bios.elf
 	$(OBJCOPY) -O binary $< $@
 
-bios.elf: $(OBJS) bios.ld
-	$(CC) $(CFLAGS) -T bios.ld -Wl,-Map=bios.map $(OBJS) -lgcc -o $@
+bios/bios.elf: $(OBJS) bios/bios.ld
+	$(CC) $(CFLAGS) -T bios/bios.ld -Wl,-Map=bios/bios.map $(OBJS) -lgcc -o $@
 
-%.o: %.c bios.h
-	$(CC) $(CFLAGS) -c $< -o $@
+$(BIOS_DIR)/%.o: $(BIOS_DIR)/%.c $(BIOS_DIR)/bios.h
+	$(CC) $(CFLAGS) -I$(BIOS_DIR) -c $< -o $@
 
-banks: bios.bin
+banks: bios/bios.bin
 	$(MAKE) -C ../basic
 	python3 pack.py
 
 clean:
-	rm -f *.o *.elf *.bin *.map
+	rm -f bios/*.o bios/*.elf bios/*.bin bios/*.map
 .PHONY: all banks clean

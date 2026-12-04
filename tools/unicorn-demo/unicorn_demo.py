@@ -311,7 +311,7 @@ def load_banks(banks_dir):
 
 # ---------------------------------------------------------------- keyboard
 
-# The BIOS translation tables (src/keyboard.c): unshifted and
+# The BIOS translation tables (src/bios/keyboard.c): unshifted and
 # shifted ASCII per PC-98 make code, 00h-34h.  The demo sends
 # make/break codes; the BIOS interrupt handler translates.
 KEYMAP_LO = [
