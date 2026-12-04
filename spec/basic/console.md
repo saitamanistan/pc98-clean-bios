@@ -12,6 +12,27 @@
 - `CONSOLE` defines the scroll window (start row and height); clearing and
   scrolling act on that window.
 
+## Cursor shape
+
+- The cursor shape shows the current input state: overwrite mode uses a block
+  (`■`) or an underline (`＿`), and insert mode uses the other shape.
+- Which shape belongs to which mode depends on the machine's settings
+  (environment or memory switch); a given unit therefore uses one fixed
+  mapping.
+- Insert mode is toggled with `CTRL+R` (see the control-code table below).
+
+## Function-key row
+
+- The bottom screen row (row 24 in 25-line mode, row 19 in 20-line mode)
+  displays the strings defined for function keys f.1–f.10 in reverse video.
+  At start-up the definitions include loader and utility strings such as
+  `LOAD"`, `SAVE"`, `LIST` and `RUN`.
+- Pressing a function key inserts its string at the current cursor position.
+- `CONSOLE`'s function-key display parameter shows or hides this row (1 shown,
+  0 hidden); the interpreter shows it at start-up.
+- `KEY` changes a definition (`statements/key.md`); `KEY LIST` displays all
+  definitions on the screen.
+
 ## Control codes
 
 Character codes 1–31 have an editor meaning while typing a line, and an
@@ -67,6 +88,12 @@ output meaning when the code is sent to the screen by a running program
 - `INKEY$` returns the empty string when no key is pending and does not wait.
 - BREAK during `INPUT` leaves the variable unchanged and returns to command
   level.
+- `CTRL+R` switches between the two cursor shapes, and each shape appears in
+  exactly one input mode.
+- A function key inserts its defined string at the cursor position.
+- `CONSOLE` with the function-key parameter 0 removes the bottom row content
+  and 1 restores the display.
+- The bottom row is row 24 in 25-line mode and row 19 in 20-line mode.
 
 ## Evidence
 
@@ -75,12 +102,17 @@ output meaning when the code is sent to the screen by a running program
   p. 241, `INKEY$` p. 118, `INPUT` pp. 119–120, `LINE INPUT` p. 136,
   `INPUT$` p. 121, control-code table p. 276, direct-mode execution p. 4,
   error output format p. 23.
+- The cursor-shape mapping and the function-key row content follow the
+  product's operation guide; the reference manual defines the `CONSOLE`
+  display toggle (p. 87) and the insert-mode toggle in the control-code table
+  (p. 276) but not the shape mapping.
 - ROM applicability: manual contract; measurement against the ROM bank is
   pending.
 
 ## Unverified
 
 - Screen wrap at the right edge and the exact scrolling step.
-- Cursor blink timing and the appearance of the cursor in the two screen
-  modes.
+- Cursor blink timing, and which shape a particular machine uses for overwrite
+  mode.
+- The exact start-up definition of each function key.
 - Which control codes are accepted inside string literals unchanged.
