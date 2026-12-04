@@ -122,7 +122,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `MAIL` | statement |  | **none** |
 | `MAP` | function | 143 | **none** |
 | `MERGE` | statement | 144 | out of ROM scope |
-| `MID$` | function | 145 | **none** |
+| `MID$` | function | 145 | [functions/mid-string.md](functions/mid-string.md) |
 | `MKD$` | function | 147 | out of ROM scope |
 | `MKDIR` | statement | 146 | out of ROM scope |
 | `MKI$` | function | 147 | out of ROM scope |
@@ -135,7 +135,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `NOT` | operator |  | [expressions.md](expressions.md) |
 | `OCT$` | function | 156 | [functions/oct-string.md](functions/oct-string.md) |
 | `OFF` | keyword |  | **none** |
-| `ON` | keyword |  | [statements/on-gosub.md](statements/on-gosub.md) |
+| `ON` | keyword |  | **none** |
 | `OPEN` | statement | 165 | out of ROM scope |
 | `OPTION` | keyword | 168 | [statements/option-base.md](statements/option-base.md) |
 | `OR` | operator |  | [expressions.md](expressions.md) |
