@@ -1,9 +1,0 @@
-[
-  {
-    "name": "func_mkd_cvd_round_trip",
-    "source": "10 PRINT CVD(MKD$(2.25))\n20 END",
-    "run": " 2.25 \n",
-    "memory_only": true,
-    "expected_red": "MKD$/CVD inverse conversion is specified by spec/basic/functions/mkd-string.md and cvd.md but not implemented."
-  }
-]

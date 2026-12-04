@@ -1,0 +1,26 @@
+[[case]]
+name = "func_rnd_sequence_controls"
+source = '''10 PRINT RND(1)>=0 AND RND(1)<1
+20 A=RND(1)
+30 PRINT A=RND(0)
+40 RANDOMIZE 7
+50 A=RND(1)
+60 RANDOMIZE 8
+70 PRINT A<>RND(1)
+80 RANDOMIZE 7
+90 A=RND(1)
+100 RANDOMIZE 7
+110 PRINT A=RND(1)
+120 A=RND(-7)
+130 PRINT A=RND(-7)
+140 PRINT RND()>=0 AND RND()<1
+150 PRINT RND>=0 AND RND<1
+160 END'''
+run = '''-1 
+-1 
+-1 
+-1 
+-1 
+-1 
+-1 
+'''

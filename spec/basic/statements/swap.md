@@ -11,9 +11,16 @@
   p. 227.
 - **ROM applicability:** manual contract; ROM measurement pending.
 
+## In-tree status
+
+- The current implementation exchanges unsuffixed numeric scalar variables.
+  String variables, type-mismatch checks, and distinct `%`, `!`, and `#`
+  storage remain unimplemented because the interpreter does not retain type
+  information.
+
 ## Tests
 
-- Two numeric variables exchange values.
+- Two unsuffixed numeric scalar variables exchange values.
 - Two string variables exchange values.
 - Mixing a numeric and a string variable reports `Type mismatch`.
 - UNVERIFIED: swapping array elements (the manual describes variables only).

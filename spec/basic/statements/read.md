@@ -16,6 +16,12 @@
   p. 202.
 - **ROM applicability:** manual contract; ROM measurement pending.
 
+## In-tree implementation boundary
+
+- Initial executable coverage is restricted to integer decimal DATA values
+  assigned to numeric scalar variables. Floating-point and string assignment
+  are out of scope; exact runtime error output remains UNVERIFIED.
+
 ## Tests
 
 - Values arrive in declaration order across multiple `DATA` lines.

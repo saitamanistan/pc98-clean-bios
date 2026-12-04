@@ -21,6 +21,21 @@
 
 - Variables defined before `RUN` are reset; values read after the run reflect
   the reset.
-- Open files are closed by `RUN`; the file is no longer open after the run.
-- Starting at a line skips earlier statements.
+- `repl_run_starts_at_existing_line` stores lines 10, 20 and 30, then checks
+  that `RUN 20` skips line 10 and starts at line 20.
+- `repl_run_starts_at_line_ten` checks `RUN 10` skips the earlier line 8.
+- The in-tree ROM subset closes an open COM1 channel on no-argument `RUN`; a
+  subsequent COM1 write is rejected. This does not establish all-file closing
+  behavior or the `,R` exception.
+- The subset returns `?SN` for a missing line; this behavior is covered by
+  `repl_run_missing_line_reports_subset_error` but remains UNVERIFIED against
+  the reference ROM.
 - UNVERIFIED: the exact handling of a missing file.
+
+## In-tree status
+
+No-argument `RUN` and `RUN <line>` for an existing stored line are implemented.
+Both clear numeric scalar variables, `DEF SEG`, and the in-tree RND state, and
+close COM1 if it is open. A missing line reports the subset's `?SN`; that error
+does not claim ROM compatibility. File-loading forms remain unimplemented.
+ROM-specific differential checks remain pending.

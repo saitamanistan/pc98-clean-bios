@@ -1,15 +1,53 @@
-# Status — boot from ROM; PRINT/LIST plus GOTO/FOR/IF/GOSUB
-# control flow and an interactive REPL
+# Status — ROM BASIC interpreter and verification
 
 The numeric evaluator now supports MBF single/double literal decoding,
 single-precision `+`, `-`, `*`, `/`, integer `^`, console numeric formatting,
 and the tested numeric functions ABS, ATN, CINT, CDBL, COS, CSNG, EXP, FIX,
-INT, LOG, SGN, SIN, SQR, and TAN. Values are evaluated with 32-bit compiler
+INT, LOG, SGN, SIN, SQR, TAN, and the RND range/state subset. Numeric relations return −1/0 in expressions;
+NOT, AND, OR, XOR, IMP, and EQV use the specified 16-bit bitwise model. Values
+are evaluated with 32-bit compiler
 `float`, so this is not exact MBF arithmetic and does not establish numerical
 equivalence to the target ROM. Double-precision elementary functions are not
-implemented; the manual marks them DISK-mode only. Current harness result:
-92/92 checks. The latest result supersedes earlier integer-only milestones
-below.
+implemented; the manual marks them DISK-mode only. DRAW now implements the
+literal-string D/E/F/G/H/L/R/U straight-move subset with B/N modifiers; see
+`spec/basic/statements/draw.md`. Its subset also supports M/W moves, integer
+S scale, C palette, Y line style, Q/T rectangles, and palette-based P/Z fill.
+Numeric variable parameters in the `=<variable>;` form are supported.
+The A0–A3 states rotate relative direction moves in quarter turns. Unsuffixed
+numeric scalar variables now support SWAP; string-variable SWAP, distinct
+numeric suffix types, and type-mismatch handling remain unimplemented because
+variables do not retain type data.
+RANDOMIZE accepts an explicit seed; its omitted-seed prompt remains
+unimplemented, and the RND sequence is not measured against the reference ROM.
+No-argument CLEAR resets numeric scalar variables, DEF SEG and the in-tree RND
+state; ROM behavior for size arguments and nonnumeric variable storage remains
+unverified.
+POS(dummy) reports the current output column in the 80-column text path; the
+40-column mode and ROM-specific device behavior remain unverified.
+TAB is supported as a PRINT control for the fixed 80-column path, including
+negative values and width wrap. Fractional arguments and backward movement
+remain unverified against the ROM. RUN starts at the first line or at a
+requested existing line, clears numeric scalar state, and closes open COM1
+before executing the stored program.
+String literal comparisons implement all documented relational spellings,
+character-code order, string length, and significant blanks. String-valued
+variables/functions as comparison operands and string concatenation remain
+unimplemented. Latest BASIC checks: 187/187 CPU-harness modes and 147/147
+packaged-ROM modes passed. The BASIC bank is 32,758 bytes, the graphics,
+language and token-table extension is 10,836 bytes in BIOS bank 6, and the CPU
+harness image is 32,650 bytes. The
+BASIC and harness banks have valid checksums. QEMU TCG previously passed the
+RND, arithmetic, SCREEN/COLOR/LINE/POINT demos using the packaged extension.
+The owner reran the QEMU prompt check five times; all eight assertions passed
+each time, including `RUN 10` starting at the requested line. The earlier
+one-off failure was a transient QMP key-delivery loss; no ROM change was needed.
+See `spec/basic/coverage.md`. The
+size-saving compiler options include link-time optimization,
+`-fno-inline-functions-called-once`, `-fno-ipa-cp`, `-fno-reorder-blocks`,
+`-fno-tree-dominator-opts`, and `-fno-tree-vrp`.
+Exact MBF
+arithmetic, type promotion, negative half-value ties, and overflow recovery
+remain unverified.
 
 Verified on VM1 (2026-12-02; REPL 2026-12-03).  The demo flow runs
 end to end on the qemu-pc98 fork: FD boot → IPL far-jumps to
@@ -52,10 +90,10 @@ instead of the historical idle halt; see the REPL section below.
 - Harness (spec layer 0): `make test`
   - Unicorn 16-bit, stubbed MDL output capture, data-driven cases
     (`tests/cases/`) authored as BASIC text and tokenized by
-    `tools/tokenize.py`.  **118/118 checks pass**, including 17
-    expected-red built-in function cases, cold-start and REPL
-    coverage, and a synthetic resident system exercising INT C6h.
-    The full-ROM suite passes **84/84** source-backed modes. Cold
+    `tools/tokenize.py`. **187/187 CPU-harness modes pass**, including
+    cold-start, REPL, CLEAR, POS, TAB, numeric SWAP, built-in functions, and a
+    synthetic resident system exercising INT C6h.
+    The full-ROM suite passes **147/147** source-backed modes. Cold
     cases stop as soon as their expected output is complete,
     since the no-program path now ends in the REPL, not a halt.
     `--break LABEL`
@@ -116,27 +154,27 @@ outside it and read back as zeros.
   controlled address (0x7C00) before any project code depended on it.
 - Assembly + linking: GNU as/ld (binutils-ia16-elf 2.39) for the
   machine layer; linker script `bank.ld`.
-- Harness: Python + Unicorn 2.1.4 in `~/tools/venv-basic`
+- Harness: Python 3.11 or newer + Unicorn 2.1.4 in `~/tools/venv-basic`
   (`uv pip install unicorn`).  `make test` uses that interpreter.
 
 ## Size accounting (32 KiB bank)
 
-- Whole image: **10,583 bytes** of code+data (rest is padding).
-  The control-flow milestone added ~1.4 KiB over the encoding
-  milestone's 5,013 (→ 6,434); the REPL milestone added ~3.9 KiB
-  (line editor, in-ROM tokenizer, program storage); the
-  GOSUB/RETURN milestone added 257 bytes (→ 10,583).
+- Current BASIC image: **32,758 bytes** of code+data, leaving 10 bytes in
+  the 32,768-byte bank. The CPU harness image is 31,662 bytes of code+data.
+- Graphics, language, and token-name-table extension: **10,836 bytes** in BIOS
+  bank 6. The 765-byte keyword table and 433-byte function-name table are
+  addressed as far ROM data at fixed offsets in that bank.
 - The REPL growth pushed `.text` past the linker script's fixed
   `.rodata` VMA of 0x2000 (a DS-space offset that only worked
   while the code stayed under 8 KiB).  `.rodata` now follows
   `.text` in the flat image and the cold start / harness
   trampolines copy it via the `__rodata_vma` symbol.
-- Reverse tables for LIST (`src/kwtab.c`, generated): keyword
+- Reverse tables for LIST and the prompt tokenizer (`src/kwtab.c`, generated,
+  placed in BIOS bank 6): keyword
   table **765 bytes** (127 main-token entries) plus function
   table **433 bytes** (70 entries), in packed
   `[token][len][name]` form.  (The genuine ROM's own table is
-  1,223 bytes for 200 entries; this is the price of LIST, as
-  anticipated in the spec.)
+  1,223 bytes for 200 entries.)
 
 ## Control-flow milestone: GOTO / FOR / NEXT / IF (2026-12-02)
 
@@ -298,7 +336,9 @@ idle halt, as before.
   prompt.
 
 Harness: 7 new cold-path cases (`repl_basic`, `repl_edit`,
-`repl_bs`, `repl_err`, `repl_vars`, `repl_str`, `repl_prog`)
+`repl_bs`, `repl_err`, `repl_run_clears_variables`,
+`repl_run_clears_previous_variables`, `repl_run_closes_com1`, `repl_str`,
+`repl_prog`)
 script the files answer plus typed lines — entry, replacement,
 deletion, LIST, RUN, direct PRINT, backspace editing, lowercase
 keywords, string/REM fidelity, a typed FOR loop, and the error

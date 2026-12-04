@@ -1,0 +1,10 @@
+[[case]]
+name = "func_str_sign_format"
+source = '''10 PRINT "[";STR$(5);"]"
+20 PRINT "[";STR$(-5);"]"
+30 END'''
+run = '''[ 5]
+[-5]
+'''
+memory_only = true
+

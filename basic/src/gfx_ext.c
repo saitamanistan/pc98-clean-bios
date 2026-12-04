@@ -1,0 +1,392 @@
+/* Copyright (C) 2026 @saitamanistan
+   SPDX-License-Identifier: GPL-2.0-or-later */
+/* BASIC's clipped graphics fallback, placed in the spare firmware bank. */
+#include <stdint.h>
+
+#define ARRAY_SLOTS 24
+#define ARRAY_DIMS 64
+#define ARRAY_CELLS 3072
+struct BasicArrayMeta {
+    char n0, n1;
+    unsigned int first, count, rank, dims[ARRAY_DIMS];
+};
+
+static int array_slot(char a, char b, unsigned char __far *raw)
+{
+    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
+    unsigned int i;
+    for (i = 0; i < ARRAY_SLOTS; i++)
+        if (m[i].n0 == a && m[i].n1 == b) return (int)i;
+    return -1;
+}
+
+static int array_free_slot(unsigned char __far *raw)
+{
+    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
+    unsigned int i;
+    for (i = 0; i < ARRAY_SLOTS; i++) if (!m[i].n0) return (int)i;
+    return -1;
+}
+
+float __far *__far __attribute__((section(".text.array_ref"), used))
+mdl_basic_array_ref_ext(char a, char b, unsigned int __far *indices,
+    unsigned int rank,
+    unsigned char __far *raw, float __far *cells,
+    unsigned int __far *used, int implicit)
+{
+    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
+    unsigned int i, n, offset = 0;
+    int slot = array_slot(a, b, raw);
+    if (slot < 0) {
+        if (!implicit || rank != 1 || (slot = array_free_slot(raw)) < 0 ||
+            *used + 11 > ARRAY_CELLS) return 0;
+        i = (unsigned int)slot;
+        m[i].n0 = a; m[i].n1 = b; m[i].first = *used;
+        m[i].count = 11; m[i].rank = 1; m[i].dims[0] = 11;
+        for (n = 0; n < 11; n++) cells[*used + n] = 0.0f;
+        *used += 11;
+    }
+    i = (unsigned int)slot;
+    if (rank != m[i].rank) return 0;
+    for (n = 0; n < rank; n++) {
+        if (indices[n] >= m[i].dims[n]) return 0;
+        offset = offset * m[i].dims[n] + indices[n];
+    }
+    return cells + m[i].first + offset;
+}
+
+int __far __attribute__((section(".text.array_dim"), used))
+mdl_basic_array_dim_ext(char a, char b, unsigned int count,
+    unsigned char __far *raw, float __far *cells,
+    unsigned int __far *used)
+{
+    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
+    unsigned int i;
+    int slot;
+    if (array_slot(a, b, raw) >= 0 || count > ARRAY_CELLS - *used ||
+        (slot = array_free_slot(raw)) < 0) return -1;
+    i = (unsigned int)slot;
+    m[i].n0 = a; m[i].n1 = b; m[i].first = *used;
+    m[i].count = count;
+    while (count--) cells[(*used)++] = 0.0f;
+    return 0;
+}
+
+int __far __attribute__((section(".text.dim_statement"), used))
+mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
+    float __far *cells, unsigned int __far *used)
+{
+    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
+    unsigned int pos = 0;
+    for (;;) {
+        unsigned int count = 1, value, i, rank = 0;
+        unsigned int dims[ARRAY_DIMS];
+        char a, b = 0;
+        int slot;
+        while (p[pos] >= 1 && p[pos] <= 10) pos++;
+        a = (char)p[pos++];
+        i = p[pos++];
+        if (i) { b = (char)p[pos++]; i--; while (i--) pos++; }
+        if (p[pos] != '%') return -1;
+        pos++;
+        while (p[pos] >= 1 && p[pos] <= 10) pos++;
+        if (p[pos++] != '(') return -1;
+        for (;;) {
+            while (p[pos] >= 1 && p[pos] <= 10) pos++;
+            if (p[pos] >= 0x10 && p[pos] <= 0x1A) value = p[pos++] - 0x10;
+            else if (p[pos] == 0x0F) { pos++; value = p[pos++]; }
+            else if (p[pos] == 0x1C) { pos++; value = p[pos++]; value |= (unsigned int)p[pos++] << 8; }
+            else return -1;
+            if (value > 32767 || rank == ARRAY_DIMS) return -1;
+            dims[rank++] = value + 1;
+            if (value + 1 > ARRAY_CELLS - *used ||
+                count > (ARRAY_CELLS - *used) / (value + 1)) return -1;
+            count *= value + 1;
+            while (p[pos] >= 1 && p[pos] <= 10) pos++;
+            if (p[pos] != ',') break;
+            pos++;
+        }
+        if (p[pos++] != ')') return -1;
+        if (array_slot(a, b, raw) >= 0 || count > ARRAY_CELLS - *used ||
+            (slot = array_free_slot(raw)) < 0) return -1;
+        m[slot].n0 = a; m[slot].n1 = b; m[slot].first = *used;
+        m[slot].count = count; m[slot].rank = rank;
+        for (i = 0; i < rank; i++) m[slot].dims[i] = dims[i];
+        while (count--) cells[(*used)++] = 0.0f;
+        while (p[pos] >= 1 && p[pos] <= 10) pos++;
+        if (p[pos] != ',') return (int)pos;
+        pos++;
+    }
+}
+
+int __far __attribute__((section(".text.input_parse"), used))
+mdl_basic_input_parse_ext(unsigned char __far *p)
+{
+    unsigned int n = 0;
+    int sign = 1;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '+' || *p == '-') { if (*p == '-') sign = -1; p++; }
+    while (*p >= '0' && *p <= '9') n = n * 10U + (unsigned int)(*p++ - '0');
+    return sign * (int)n;
+}
+
+static void pixel_write(int x, int y, int colour)
+{
+    uint8_t ucw[0x50], pattern = 0x80;
+    uint16_t ax = 0x4500, bx, cx = 0xb000;
+    unsigned int i;
+    if (x < 0 || x >= 640 || y < 0 || y >= 400) return;
+    for (i = 0; i < sizeof(ucw); i++) ucw[i] = 0;
+    ucw[0] = (uint8_t)colour & 7;
+    ucw[8] = (uint8_t)x; ucw[9] = (uint8_t)(x >> 8);
+    ucw[10] = (uint8_t)y; ucw[11] = (uint8_t)(y >> 8);
+    ucw[12] = 1;
+    ucw[14] = (uint8_t)(unsigned long)&pattern;
+    ucw[15] = (uint8_t)((unsigned long)&pattern >> 8);
+    bx = (uint16_t)(unsigned long)ucw;
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
+                      : : "cc", "memory");
+}
+
+static void direction_steps(int dir, int *x1, int *y1, int *x2, int *y2)
+{
+    switch (dir & 7) {
+    case 0: *x1=0;  *y1=1;  *x2=1;  *y2=0;  break;
+    case 1: *x1=1;  *y1=1;  *x2=1;  *y2=-1; break;
+    case 2: *x1=1;  *y1=0;  *x2=0;  *y2=-1; break;
+    case 3: *x1=1;  *y1=-1; *x2=-1; *y2=-1; break;
+    case 4: *x1=0;  *y1=-1; *x2=-1; *y2=0;  break;
+    case 5: *x1=-1; *y1=-1; *x2=-1; *y2=1;  break;
+    case 6: *x1=-1; *y1=0;  *x2=0;  *y2=1;  break;
+    default:*x1=-1; *y1=1;  *x2=1;  *y2=1;  break;
+    }
+}
+
+void __far __attribute__((section(".text.entry")))
+mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
+                 int rectangle, unsigned int pattern,
+                 int clip_x1, int clip_y1, int clip_x2, int clip_y2)
+{
+    uint16_t ax = 0x4700, bx, cx = 0xb000;
+    uint8_t ucw[0x50];
+    unsigned int i;
+    int dx = x2 - x1, dy = y2 - y1;
+    uint8_t dir = dx >= 0 ? (dy >= 0 ? 0 : 2) : (dy <= 0 ? 4 : 6);
+    if (x1 < clip_x1 || x1 > clip_x2 || x2 < clip_x1 || x2 > clip_x2 ||
+        y1 < clip_y1 || y1 > clip_y2 || y2 < clip_y1 || y2 > clip_y2) {
+        if (!rectangle) {
+            int axd = dx < 0 ? -dx : dx, ayd = dy < 0 ? -dy : dy;
+            int count = axd > ayd ? axd : ayd, j;
+            if (!count) {
+                if (x1 >= clip_x1 && x1 <= clip_x2 &&
+                    y1 >= clip_y1 && y1 <= clip_y2)
+                    pixel_write(x1, y1, colour);
+                return;
+            }
+            for (j = 0; j <= count; j++) {
+                int x = x1 + (dx < 0 ? -1 : 1) *
+                        (axd >= ayd ? j : (axd * j + count / 2) / count);
+                int y = y1 + (dy < 0 ? -1 : 1) *
+                        (ayd >= axd ? j : (ayd * j + count / 2) / count);
+                if ((pattern & (0x8000U >> (j & 15))) &&
+                    x >= clip_x1 && x <= clip_x2 &&
+                    y >= clip_y1 && y <= clip_y2)
+                    pixel_write(x, y, colour);
+            }
+        } else {
+            int axd = dx < 0 ? -dx : dx, ayd = dy < 0 ? -dy : dy;
+            int d = (dir & 3) == 0 ? ayd : axd;
+            int d2 = (dir & 3) == 0 ? axd : ayd;
+            int x = x1, y = y1, s1x, s1y, s2x, s2y, side, j, n = 0;
+            direction_steps(dir, &s1x, &s1y, &s2x, &s2y);
+            for (side = 0; side < 4; side++) {
+                int len = (side & 1) ? d2 : d;
+                for (j = 0; j < len; j++, n++) {
+                    if ((pattern & (0x8000U >> (n & 15))) &&
+                        x >= clip_x1 && x <= clip_x2 &&
+                        y >= clip_y1 && y <= clip_y2)
+                        pixel_write(x, y, colour);
+                    if (side == 0) { x += s1x; y += s1y; }
+                    else if (side == 1) { x += s2x; y += s2y; }
+                    else if (side == 2) { x -= s1x; y -= s1y; }
+                    else { x -= s2x; y -= s2y; }
+                }
+            }
+        }
+        return;
+    }
+    for (i = 0; i < sizeof(ucw); i++) ucw[i] = 0;
+    ucw[0] = (uint8_t)colour & 7;
+    ucw[3] = dir;
+    ucw[8] = (uint8_t)x1; ucw[9] = (uint8_t)(x1 >> 8);
+    ucw[10] = (uint8_t)y1; ucw[11] = (uint8_t)(y1 >> 8);
+    ucw[0x16] = (uint8_t)x2; ucw[0x17] = (uint8_t)(x2 >> 8);
+    ucw[0x18] = (uint8_t)y2; ucw[0x19] = (uint8_t)(y2 >> 8);
+    ucw[0x20] = (uint8_t)pattern; ucw[0x21] = (uint8_t)(pattern >> 8);
+    ucw[0x28] = rectangle ? 2 : 1;
+    bx = (uint16_t)(unsigned long)ucw;
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
+                      : : "cc", "memory");
+}
+
+static void harness_pixel_write(int x, int y, int colour)
+{
+    int plane;
+    uint16_t off = (uint16_t)(y * 80 + (x >> 3));
+    uint8_t mask = (uint8_t)(0x80U >> (x & 7));
+    for (plane = 0; plane < 3; plane++) {
+        uint16_t seg = (uint16_t)(0xa800 + plane * 0x800);
+        volatile uint8_t __far *p =
+            (volatile uint8_t __far *)(((uint32_t)seg << 16) | off);
+        if (colour & (1 << plane)) *p |= mask;
+        else *p &= (uint8_t)~mask;
+    }
+}
+
+void __far __attribute__((section(".text.harness_entry"), used))
+mdl_gfx_draw_harness_ext(int x1, int y1, int x2, int y2, int colour,
+                         int rectangle, unsigned int pattern,
+                         int clip_x1, int clip_y1, int clip_x2, int clip_y2)
+{
+    int dx = x2 - x1, dy = y2 - y1;
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    int dir = dx >= 0 ? (dy >= 0 ? 0 : 2) : (dy <= 0 ? 4 : 6);
+    int i, n = 0;
+    if (!rectangle) {
+        int count = ax > ay ? ax : ay;
+        if (!count) {
+            if (x1 >= clip_x1 && x1 <= clip_x2 &&
+                y1 >= clip_y1 && y1 <= clip_y2)
+                harness_pixel_write(x1, y1, colour);
+            return;
+        }
+        for (i = 0; i <= count; i++) {
+            int x = x1 + (dx < 0 ? -1 : 1) *
+                    (ax >= ay ? i : (ax * i + count / 2) / count);
+            int y = y1 + (dy < 0 ? -1 : 1) *
+                    (ay >= ax ? i : (ay * i + count / 2) / count);
+            if ((pattern & (0x8000U >> (i & 15))) &&
+                x >= clip_x1 && x <= clip_x2 &&
+                y >= clip_y1 && y <= clip_y2)
+                harness_pixel_write(x, y, colour);
+        }
+        return;
+    }
+    {
+        int d = (dir & 3) == 0 ? ay : ax;
+        int d2 = (dir & 3) == 0 ? ax : ay;
+        int x = x1, y = y1, s1x, s1y, s2x, s2y, side, j;
+        direction_steps(dir, &s1x, &s1y, &s2x, &s2y);
+        for (side = 0; side < 4; side++) {
+            int len = (side & 1) ? d2 : d;
+            for (j = 0; j < len; j++, n++) {
+                if ((pattern & (0x8000U >> (n & 15))) &&
+                    x >= clip_x1 && x <= clip_x2 &&
+                    y >= clip_y1 && y <= clip_y2)
+                    harness_pixel_write(x, y, colour);
+                if (side == 0) { x += s1x; y += s1y; }
+                else if (side == 1) { x += s2x; y += s2y; }
+                else if (side == 2) { x -= s1x; y -= s1y; }
+                else { x -= s2x; y -= s2y; }
+            }
+        }
+    }
+}
+
+float __far __attribute__((section(".text.rnd_entry"), used))
+mdl_basic_rnd_ext(uint16_t __far *state, float __far *last,
+                  int command, float argument)
+{
+    if (command == 2) {
+        *state = 1;
+        *last = 0.0f;
+        return 0.0f;
+    }
+    if (command == 1) {
+        *state = (uint16_t)(int)argument;
+        *last = 0.0f;
+        return 0.0f;
+    }
+    if (argument < 0.0f) {
+        *state = (uint16_t)(-(int)argument);
+        *last = 0.0f;
+    }
+    if (argument == 0.0f) return *last;
+    *state = (uint16_t)(*state * 25173U + 13849U);
+    *last = (float)*state / 65536.0f;
+    return *last;
+}
+
+static const unsigned char __far *relation_space(const unsigned char __far *p)
+{
+    while (*p >= 1 && *p <= 10) p++;
+    return p;
+}
+
+static int relation_parse(const unsigned char __far *start,
+                          unsigned int *consumed)
+{
+    const unsigned char __far *p = relation_space(start);
+    int relation, second;
+    if (*p == 0xf0) relation = 3;
+    else if (*p == 0xf1) relation = 1;
+    else if (*p == 0xf2) relation = 2;
+    else { *consumed = 0; return 0; }
+    p++; p = relation_space(p); second = *p;
+    if (second >= 0xf0 && second <= 0xf2) {
+        p++;
+        if (relation == 2 && second == 0xf1) relation = 4;
+        else if ((relation == 2 && second == 0xf0) ||
+                 (relation == 3 && second == 0xf2)) relation = 6;
+        else if (relation == 3 && second == 0xf1) relation = 5;
+        else if (relation == 1 && second == 0xf2) relation = 4;
+        else if (relation == 1 && second == 0xf0) relation = 5;
+        else return -1;
+    }
+    *consumed = (unsigned int)(p - start);
+    return relation;
+}
+
+int __far __attribute__((section(".text.relop_entry"), used))
+mdl_basic_relop_ext(const unsigned char __far *start,
+                    unsigned int *consumed)
+{
+    return relation_parse(start, consumed);
+}
+
+
+int __far __attribute__((section(".text.strcmp_entry"), used))
+mdl_basic_strrel_ext(const unsigned char __far *start,
+                     unsigned int *consumed)
+{
+    const unsigned char __far *p = start, *left, *right;
+    unsigned int left_len = 0, right_len = 0, i;
+    int relation, order = 0;
+    if (*p != '"') { *consumed = 0; return 0; }
+    p++; left = p;
+    while (*p && *p != '"') { p++; left_len++; }
+    if (*p != '"') return -1;
+    relation = relation_parse(p + 1, consumed);
+    if (!relation) { *consumed = 0; return 0; }
+    if (relation < 0) return -1;
+    p += 1 + *consumed;
+    p = relation_space(p);
+    if (*p != '"') return -1;
+    right = ++p;
+    while (*p && *p != '"') { p++; right_len++; }
+    if (*p != '"') return -1;
+    p++;
+    for (i = 0; i < left_len && i < right_len; i++) {
+        if (left[i] < right[i]) { order = -1; break; }
+        if (left[i] > right[i]) { order = 1; break; }
+    }
+    if (!order && left_len < right_len) order = -1;
+    if (!order && left_len > right_len) order = 1;
+    *consumed = (unsigned int)(p - start);
+    if (relation == 1) return order == 0 ? 2 : 1;
+    if (relation == 2) return order < 0 ? 2 : 1;
+    if (relation == 3) return order > 0 ? 2 : 1;
+    if (relation == 4) return order <= 0 ? 2 : 1;
+    if (relation == 5) return order >= 0 ? 2 : 1;
+    return order != 0 ? 2 : 1;
+}

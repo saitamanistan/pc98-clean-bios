@@ -19,8 +19,16 @@
 
 ## Tests
 
-- Variables of every type read back 0 or the null string after `CLEAR`.
+- `clear_resets_numeric_variables_and_rng` checks that a numeric scalar is
+  cleared and that the in-tree RND sequence returns to its initial state.
 - A user function defined before `CLEAR` is no longer callable; the error is
   UNVERIFIED.
-- Two runs produce the same `RND` sequence when `CLEAR` precedes them.
-- UNVERIFIED: acceptance and effect of size arguments on the ROM bank.
+- UNVERIFIED: string-variable clearing, user-function removal, and acceptance
+  or effect of size arguments on the ROM bank.
+
+## In-tree support
+
+No-argument `CLEAR` zeros numeric variable cells, resets `DEF SEG` and the
+in-tree RND state, and clears the string pool. It leaves graphics state intact;
+whether the reference ROM changes graphics state is UNVERIFIED. Size arguments
+are rejected because their ROM-mode behavior has not been measured.

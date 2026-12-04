@@ -10,4 +10,7 @@
 
 ## Tests
 
-Only test mapped, known-readable addresses in a reference setup; exact ROM memory map remains separate evidence.
+- With `DEF SEG = &H1000`, an injected readable byte at linear address
+  `10100h` is returned by `PEEK(&H100)` in the CPU harness.
+- Only test mapped, known-readable addresses in a reference setup; exact ROM
+  memory map remains separate evidence.

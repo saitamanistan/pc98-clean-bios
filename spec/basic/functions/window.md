@@ -11,3 +11,8 @@
 ## Tests
 
 Verify returned coordinates after WINDOW statement changes on the target ROM.
+
+## Verified subset for this implementation stage
+
+- `WINDOW(0..3)` reports the four bounds most recently set by the WINDOW
+  statement. An initial default is not asserted.

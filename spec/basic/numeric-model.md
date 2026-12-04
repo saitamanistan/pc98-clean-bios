@@ -19,6 +19,13 @@ and `#` identify integer, single-real, and double-real variables. `DEFINT` can
 change the default variable type. The OCR transcription of the double range
 and some glyphs is imperfect; exact endpoint behavior is not a ROM assertion.
 
+When a numeric value is assigned to an integer variable, including a `%`
+array element, it rounds to the nearest integer, with halves away from zero:
+`3.7` to `4`, `2.5` to `3`, `3.5` to `4`, `4.5` to `5`, `-2.5` to `-3`,
+`-3.5` to `-4`, and `-3.7` to `-4`. Scalar integer variables convert
+identically. This was measured against the genuine ROM on NP2kai's VX
+configuration.
+
 When a double value is mixed with single precision, the manual warns that
 conversion to single precision can lose significant digits. Assigning a
 double value to single precision rounds to 7 significant digits. The full
@@ -45,8 +52,8 @@ The manual gives this precedence from highest to lowest:
 8. Addition `+` and subtraction `-`
 
 The manual's table also places relations, `NOT`, `AND`, `OR`, `XOR`, `EQV`,
-and `IMP` in the overall expression precedence table; their details are
-outside this arithmetic sheet. Associativity for operators of equal
+and `IMP` in the overall expression precedence table; their contracts are in
+[`expressions.md`](expressions.md). Associativity for operators of equal
 precedence is UNVERIFIED in the ROM target.
 
 `/` performs real division. `\\` and `MOD` first round each real operand to
@@ -83,14 +90,29 @@ by this initial console PRINT contract.
 
 The in-tree evaluator now parses MBF single and double literal records, but
 evaluates values using the compiler's 32-bit `float`; double literals are
-therefore reduced to single precision. It implements `+`, `-`, `*`, `/`,
-integer powers, variables, parentheses, and the numeric functions listed in
-the test suite. Runtime arithmetic range, exact MBF rounding, type suffix
-storage/conversion, exceptional values, and numerical agreement with the ROM
-remain UNVERIFIED. The software elementary functions are approximations and
-are not treated as bit-exact NEC ROM results. PRINT currently emits up to
+therefore reduced to single precision. It implements arithmetic, numeric
+relations, 16-bit logical operators, integer powers, variables, parentheses,
+and the numeric functions listed in the test suite. Runtime arithmetic range,
+exact MBF rounding, type suffix storage/conversion, exceptional values, and
+numerical agreement with the ROM remain UNVERIFIED. The software elementary
+functions are approximations and are not treated as bit-exact NEC ROM results. PRINT currently emits up to
 6 significant decimal digits and follows the sign-column/trailing-blank rule.
 Token recognition and LIST serialization remain separate from runtime support.
+
+## Genuine ROM code placement
+
+The genuine ROM's expression-evaluation entry is BIOS-resident: it parses or
+dispatches expression work and provides shared interpreter services. The MBF
+arithmetic engine for ordinary operations (arithmetic, comparisons, and type
+conversion) is in the BASIC bank. The BIOS also contains an optional 8087
+kernel for selected elementary functions; that acceleration does not make the
+BIOS the owner of ordinary numeric arithmetic. Transcendental functions can
+use the BASIC software implementation, the 8087 kernel, or resident INT C6h
+services depending on the function and configuration. Exact per-function
+dispatch and 8087 availability remain UNVERIFIED here.
+
+This placement summary comes from static analysis of the genuine ROM's call
+paths. The BIOS entry is an evaluator/dispatcher, not the arithmetic engine.
 
 ## Evidence
 
@@ -98,7 +120,8 @@ Primary source: [NEC N88-BASIC(86) Reference Manual OCR](https://archive.org/str
 
 - §5.2–5.6, printed pp. 12–14: integer, single, double constants and literal forms.
 - §6.2 and §9, printed pp. 15–18: variable type suffixes, default types, conversions.
-- §10.1 and §10.6, printed pp. 19 and 24: arithmetic, integer division/remainder, precedence.
+- §10.1–10.6, printed pp. 19–25: arithmetic, relations, logical operations,
+  string comparisons, functions, and precedence.
 - PRINT entry, printed pp. 124–125: console output and number formatting.
 - §1 ROM/DISK distinction and function reference, printed p. 37: double-precision elementary functions are DISK-only.
 

@@ -22,6 +22,8 @@
 
 - Two points produce a line whose end points are drawn and whose midpoint on a
   straight run is drawn.
+- `STEP` coordinates are relative to the last reference point when the
+  statement begins; both endpoint pairs use that same origin.
 - `B` draws only the rectangle outline; `BF` fills the interior.
 - A line style mask repeats every 16 dots.
 - `STEP` coordinates are relative to LP, and LP moves to the end point.

@@ -1,0 +1,8 @@
+[[case]]
+name = "func_mks_cvs_round_trip"
+source = '''10 PRINT CVS(MKS$(1.5))
+20 END'''
+run = ''' 1.5 
+'''
+memory_only = true
+

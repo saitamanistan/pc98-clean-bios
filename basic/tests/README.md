@@ -1,13 +1,24 @@
 # BASIC test suite
 
-The JSON files under cases/ are the executable regression suite for the
+The TOML files under cases/ are the executable regression suite for the
 in-tree ROM BASIC. They are grouped by feature; each newly added built-in
 function has its own case file linked to the corresponding SPEC sheet.
+Each `[[case]]` entry keeps BASIC source and expected output in multiline
+strings so diffs show the actual program text. Python 3.11 or newer is required
+for the standard-library `tomllib` parser.
 Each case either supplies BASIC source and an expected `list`/`run` result, or
 uses the real bank-head cold-start entry and asserts output, memory cells,
 keyboard interaction, or resident-system call order. `make test` runs the CPU
 harness and then builds the ROM banks and runs all source-backed execution
 cases through virtual CAS2 loading and COM1 capture.
+
+Both runners print cases under category headings. Top-level TOML files form
+their own categories; cases under `cases/functions/` share the `functions`
+category. The category comes from the case file location, so adding a case
+does not require repeating category metadata in each `[[case]]` record.
+The root `make test` matrix reports BASIC CPU-harness and full ROM runs as
+separate category rows. Full ROM cases boot the packaged BIOS and BASIC banks;
+the BIOS POST installs the interrupt vectors used by BASIC's machine layer.
 
 The behavioral authority is [`../../spec/basic/README.md`](../../spec/basic/README.md) for the language
 subset and numeric boundary, and [`../../spec/bios/minimal-boot.md`](../../spec/bios/minimal-boot.md)
@@ -20,22 +31,27 @@ contract.
 
 | Spec area | Cases | What the assertions establish |
 |---|---|---|
-| §3.1 expressions/output | `arith_precedence`, `arith_unary`, `int_division`, `single_arithmetic`, `single_real_variable`, `single_power`, `single_math_functions`, `single_math_function_edges`, `numeric_conversion_functions`, `single_exponent_print`, `print_separators`, `print_zone`, `mult_table`, `hello` | Integer/single-real arithmetic, powers, selected numeric functions, PRINT numeric formatting, strings, separators, zones and line endings |
-| §3.1 assignment/statements | `var_assign`, `rem_and_colon`, `enc_apostrophe` | Assignment, zero-initialized variables, END, REM, colon, apostrophe comment |
+| §3.1 expressions/output | `arith_precedence`, `arith_unary`, `int_division`, `integer_division_and_mod_follow_manual_examples`, `numeric_relations_are_expression_values`, `string_relations`, `logical_operators_use_16_bit_masks`, `relation_and_logical_precedence`, `single_arithmetic`, `single_real_variable`, `single_power`, `single_math_functions`, `single_math_function_edges`, `numeric_conversion_functions`, `cint_fraction_threshold_and_range_edges`, `single_exponent_print`, `print_separators`, `print_zone`, `mult_table`, `hello` | Integer/single-real arithmetic, numeric and literal-string relations, 16-bit logical masks and precedence, integer division and MOD examples/precedence, powers, selected numeric functions, CINT positive half boundary and range endpoints, PRINT formatting, separators, zones and line endings |
+| §3.1 assignment/statements | `var_assign`, `let_assignment`, `swap_numeric_variables`, `clear_resets_numeric_variables_and_rng`, `poke_and_peek_with_def_seg`, `rem_and_colon`, `enc_apostrophe` | Bare and explicit LET assignment, numeric scalar SWAP, no-argument CLEAR reset, DEF SEG, POKE/PEEK byte round-trip, zero-initialized variables, END, REM, colon, apostrophe comment |
 | §3.2 GOTO/IF | `goto_forward`, `goto_backward_if`, `goto_undefined`, `if_then_stmt_true`, `if_then_stmt_false`, `if_then_stmts_colon`, `if_false_then_line`, `if_comparisons`, `if_bare_condition`, `if_else_true`, `if_else_false`, `if_else_word_in_string`, `if_else_false_colon`, `if_else_false_line`, `if_else_nearest_nested`, `if_else_nested_false_outer`, `list_if_goto`, `fizzbuzz_lite` | Line transfer, condition forms, THEN/ELSE statement and line clauses, string payload exclusion, nearest-THEN pairing, current error marker, combined control flow |
 | §3.2 FOR/NEXT | `list_for`, `for_step`, `for_negative_step`, `for_initial_outside_limit`, `for_nested`, `next_no_name`, `for_step0_breakout`, `for_final_value`, `next_without_for`, `next_wrong_name` | Loop counting, initial out-of-range case, nesting, STEP, unnamed/named NEXT, final value, missing-frame errors |
 | §3.2 GOSUB/RETURN | `gosub_basic`, `gosub_midline_resume`, `gosub_nested`, `gosub_recursive`, `gosub_in_for`, `gosub_undefined`, `return_without_gosub`, `gosub_overflow` | Call/return position, nesting/recursion, interaction with FOR, error markers and stack bound |
+| §3.2 DATA/READ/RESTORE | `read_crosses_data_lines_and_statements`, `restore_restarts_at_first_data_item`, `restore_line_starts_at_named_data_line` | Integer DATA read order across lines and READ statements; default and line-target RESTORE |
+| §3.2 DIM | `dim_integer_array_initializes_and_reads_elements`, `dim_declares_multiple_integer_arrays`, `dim_integer_array_reads_multidimensional_subscripts`, `implicit_integer_array_uses_default_maximum`, `dim_integer_array_rejects_subscript_above_declared_maximum`, `implicit_integer_array_rejects_subscript_above_default_maximum` | Zero-based integer array initialization, indexed reads/writes, multiple declarations, multidimensional subscripts, default maximum, and rejection of indices above the supported bounds |
+| §3.2 INPUT | `input_reads_numeric_value` | Keyboard entry of one signed decimal integer into a numeric scalar; CPU-harness key buffer supplies the input |
 | §3.3 tokenized LIST | `enc_space_runs`, `enc_small_ints`, `enc_hex_const`, `enc_long_names`, `enc_dotted_name`, `enc_suffix_name`, `enc_string_name`, `enc_lineref_list`, `enc_functions`, `enc_func_stmt`, `enc_float_single`, `enc_float_double`, `enc_data`, `enc_apostrophe`, `enc_tab`, `enc_label`, plus LIST modes in `hello`, `rem_and_colon`, `list_for`, `list_if_goto`, `gosub_basic` | Specimen token encoding round-trip and detokenized line text; float cases assert LIST only, not evaluation |
 | §4 cold start/handover | `cold_handover`, `cold_noprogram`, `cold_cells`, `cold_fallthrough` | Resident handover order, no-program path and project splash credit, published cells, and resident tokenized program path |
-| §4 prompt/REPL | `repl_basic`, `repl_edit`, `repl_bs`, `repl_err`, `repl_vars`, `repl_str`, `repl_prog` | Prompt, edits, direct mode, persistent variables, errors, and tokenized program entry |
+| §4 prompt/REPL | `repl_basic`, `repl_edit`, `repl_bs`, `repl_err`, `repl_run_clears_variables`, `repl_run_clears_previous_variables`, `repl_run_starts_at_existing_line`, `repl_run_starts_at_line_ten`, `repl_run_missing_line_reports_subset_error`, `repl_run_closes_com1`, `repl_str`, `repl_prog` | Prompt, edits, direct mode, RUN line selection and missing-line subset error, variable reset and COM1 close, and tokenized program entry |
 | §3 screen | `cls_text_default`, `cls_text_mode1` | Text screen clear, output cursor home, and same-line continuation |
 | Serial file output | `serial_print_text_and_number` | COM1 OPEN, PRINT # text and numeric output, CLOSE; harness captures transmitted bytes separately from screen output |
-| §3 built-in functions / PRINT control | `func_asc_first_character`, `func_chr_ascii`, `func_len_counts_bytes`, `func_left_basic`, `func_left_zero_and_overlength`, `func_mid_bounds`, `func_right_bounds`, `func_space_length`, `func_string_first_character`, `func_str_sign_format`, `func_val_radices_and_termination`, `func_oct_negative_word`, `func_hex_negative_word_length`, `func_mki_cvi_round_trip`, `func_mks_cvs_round_trip`, `func_mkd_cvd_round_trip`, `func_spc_print_control` | Manual-backed function results and selected boundaries; all are memory-injection-only expected-red cases until implemented |
+| §3 built-in functions / PRINT control | `func_asc_first_character`, `func_chr_ascii`, `func_len_counts_bytes`, `func_left_basic`, `func_left_zero_and_overlength`, `func_mid_bounds`, `func_right_bounds`, `func_space_length`, `func_string_first_character`, `func_str_sign_format`, `func_val_radices_and_termination`, `func_oct_negative_word`, `func_hex_negative_word_length`, `func_mki_cvi_round_trip`, `func_mks_cvs_round_trip`, `func_mkd_cvd_round_trip`, `func_spc_print_control`, `func_tab_column_negative_and_width_wrap`, `func_peek_uses_def_seg`, `func_pos_reports_current_output_column`, `func_rnd_sequence_controls` | Manual-backed smoke results and selected boundaries; TAB checks negative input and width wrap, POS checks columns after continuation/newline, PEEK uses injected CPU-harness memory, and RND tests range/state but not the reference sequence |
+| §3 graphics | `gfx_cls_graphics_clear`, `gfx_cls_both_clear`, `gfx_color_foreground_default`, `gfx_color_sets_border`, `gfx_draw_directions_and_lp`, `gfx_draw_blank_and_no_update_modifiers`, `gfx_draw_absolute_relative_scaled_and_colour`, `gfx_draw_y_line_style`, `gfx_draw_diagonal_directions`, `gfx_draw_relative_outline_and_filled_rectangle`, `gfx_draw_palette_fill_respects_boundary_and_lp`, `gfx_draw_numeric_variable_parameters`, `gfx_draw_rotation_quadrants`, `gfx_line_horizontal_point_readback`, `gfx_line_omitted_start_uses_point`, `gfx_line_step_diagonal_and_endpoint`, `gfx_line_style_mask_repeats`, `gfx_line_rectangle_outline`, `gfx_line_filled_rectangle`, `gfx_line_bf_respects_viewport`, `gfx_pset_point_readback`, `gfx_point_statement_step`, `gfx_preset_clears_pixel`, `gfx_view_function_and_lp`, `gfx_view_fill_border_and_clip`, `gfx_view_cls_keeps_border`, `gfx_view_clips_line`, `gfx_view_rejects_degenerate_rectangle`, `gfx_window_maps_corners_and_queries`, `gfx_window_rejects_degenerate_bounds`, `gfx_window_scales_interior_points`, `gfx_circle_full_circle_extremes_and_lp`, `gfx_circle_quarter_arc`, `gfx_circle_sector_radius_line`, `gfx_circle_aspect_ratio`, `gfx_circle_aspect_ratio_vertical_major`, `gfx_screen_modes_set_graphics_bounds`, `gfx_screen_resets_view_window_and_lp`, `gfx_paint_fills_closed_outline`, `gfx_paint_start_on_border_is_unchanged`, `gfx_paint_outside_window_errors`, `gfx_circle_fills_interior_only_with_f` | CLS 2/3 viewport clearing, VIEW query/LP/fill/border/clipping and coordinate error, WINDOW bound query/corner mapping/interior scaling, full CIRCLE outline, quarter arc, negative-angle radius/sector, horizontal-major and vertical-major aspect ratios, SCREEN modes and state reset, and F fill with interior/exterior checks, PAINT within a closed outline and outside-window error, COLOR graphics foreground and border, DRAW D/E/F/G/H/L/R/U, M/W, relative Q/T, integer S scale, C palette, Y decimal/hex line style, B/N modifiers, P/Z palette fill, numeric variable parameters and A0–A3 direction rotation; solid/style LINE and B/BF rectangles, PSET/PRESET and POINT readback; run both in the CPU harness and through the packaged BIOS ROM |
 
-The current suite has 104 case records and 118 CPU-harness assertions/modes.
-The 17 new function cases run only through memory injection in the CPU harness;
-the full-ROM bench continues to run its 84 source-backed `run` and `list`
-modes through virtual CAS2 loading.
+The current suite has 175 case records and 187 CPU-harness assertions/modes.
+The 18 memory-only function cases, POKE/PEEK memory case, and INPUT case run through
+the CPU harness; they use explicitly injected memory after `DEF SEG`. The
+latest full-ROM bench passed 147 source-backed `run` and
+`list` modes through virtual CAS2 loading, including SCREEN and graphics cases.
 The six ELSE cases are specification-driven regressions for both branches,
 line and statement clauses, colon-separated statements, nested pairing, and
 token-like text inside strings.
@@ -49,12 +65,22 @@ results; relevant boundary conditions, error behavior, and mode differences
 also need cases. Tokenization or LIST round-trip coverage alone does not count
 as execution coverage for a function.
 
+For the ROM inventory denominator, current test-corpus size, first-pass
+untested-word estimate, and handoff procedure, see the SPEC-side
+[`coverage ledger`](../../spec/basic/coverage.md). Its word-level scan is a
+presence check only; the case traceability below remains the authority for
+what each assertion currently checks.
+
 | Area | Current execution coverage | Remaining work |
 |---|---|---|
-| Integer and single-real arithmetic | `+`, `-`, `*`, `/`, unary minus, parentheses, precedence, integer powers, MBF literal loading | MBF arithmetic, type-aware promotion, rounding/range, signed integer quotient and exact ROM error behavior |
-| Numeric type conversions | `CINT`, `CSNG`, `CDBL` smoke cases | Type suffix storage and conversion precision/range; double-precision arithmetic is outside this ROM milestone |
-| Built-in numeric functions | ABS, ATN, COS, EXP, FIX, INT, LOG, SGN, SIN, SQR, TAN | ROM differential accuracy, domains, boundaries, errors, and RND sequence/seed behavior |
-| Other built-in functions | `CHR$`, `PEEK`, and `TIME$` appear in LIST/tokenization cases only | Runtime contracts and tests for each function applicable to the target ROM |
+| Integer and single-real arithmetic | `+`, `-`, `*`, `/`, unary minus, parentheses, precedence, integer powers, numeric relations and aliases, 16-bit logical operators and precedence, rounded fractional logical operands, MBF literal loading | MBF arithmetic, type-aware promotion, negative half-value ties, range, signed integer quotient and exact ROM error behavior |
+| Numeric type conversions | `CINT`, `CSNG`, `CDBL` smoke cases | Type suffix storage and conversion precision/range; double-precision arithmetic and full MKD$/CVD precision |
+| Built-in numeric functions | ABS, ATN, COS, EXP, FIX, INT, LOG, POS (80-column text), SGN, SIN, SQR, TAN, RND range and state controls | ROM differential accuracy, domains, boundaries and errors; exact RND sequence remains UNVERIFIED; POS 40-column mode is unverified |
+| Other built-in functions | ASC, CHR$, CVI/CVS/CVD, HEX$, LEFT$/MID$/RIGHT$, LEN, MKI$/MKS$/MKD$, OCT$, SPACE$, STR$, STRING$, VAL, SPC, TAB have runtime smoke coverage; PEEK has a synthetic CPU-harness case | Full documented boundaries, error behavior, string-variable support, PEEK ROM memory map and DEF SEG defaults, TIME$ and the remaining ROM functions |
+| Graphics commands | CLS 2/3 viewport clear, VIEW queries/fill/border and clipping, WINDOW bounds/corner mapping, full outline, quarter arc, sector/radius line, horizontal-major and vertical-major aspect ratios, F-filled CIRCLE, PAINT within a closed outline, COLOR foreground and border, solid/style LINE, B/BF rectangles, LINE STEP, PSET/PRESET and POINT readback/LP, DRAW D/E/F/G/H/L/R/U and M/W movement, Q/T rectangles, integer S scale, C palette, Y line style, B/N modifiers, P/Z palette fill, numeric variable parameters, A0–A3 direction rotation, SCREEN mode bounds and state reset | CPU-harness and packaged-ROM coverage includes the listed behaviors. Remaining work includes COLOR text/background, tiled fills, remaining DRAW forms, SCREEN active/display pages, WINDOW edge clipping and non-integral mapping, and remaining graphics clipping/state behavior |
+
+The BIOS services called by the in-tree BASIC, their SPEC links and the test
+path for each call are tracked in [`bios-coverage.md`](bios-coverage.md).
 
 Function behavior enters the executable suite only after its expected results
 are specified from primary documentation or measured against the reference
@@ -70,10 +96,9 @@ by the NEC manual or differential measurements. Passing these tests alone
 does not establish full compatibility with the reference BASIC.
 
 The qemu-pc98 integration runner [`../tools/qemu_prompt_check.sh`](../tools/qemu_prompt_check.sh)
-boots the built BASIC ROM with an empty test disk, enters two tokenized
-program lines that calculate `7/2`, `3-1`, `7/4`, and `9/3`, runs them,
-and checks the displayed results and return to `Ok` in
-text VRAM.
+boots the built BASIC ROM with an empty test disk, enters a program that uses
+CLEAR, SCREEN, LINE, POINT, numeric arithmetic and RND, runs it, and checks
+the displayed results and return to `Ok` in text VRAM.
 
 ## ROM serial output bench
 

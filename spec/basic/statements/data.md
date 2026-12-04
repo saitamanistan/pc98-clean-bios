@@ -14,6 +14,15 @@
   p. 91.
 - **ROM applicability:** manual contract; ROM measurement pending.
 
+## In-tree implementation boundary
+
+- Integer decimal constants are the initial executable subset. Floating-point
+  DATA values are out of scope, as are string DATA values until string scalar
+  storage is implemented.
+- The source-order, READ sequencing, and RESTORE positioning rules above apply
+  to this subset. Error output for exhausted DATA and invalid target types
+  remains UNVERIFIED for the in-tree runtime.
+
 ## Tests
 
 - `READ` receives the values in the order the `DATA` lines appear, regardless

@@ -1,0 +1,10 @@
+[[case]]
+name = "serial_print_text_and_number"
+source = '''10 OPEN "COM1:" AS #1
+20 PRINT #1,"VALUE=";2+3
+30 CLOSE #1
+40 END'''
+serial = '''VALUE= 5 
+'''
+run = ""
+

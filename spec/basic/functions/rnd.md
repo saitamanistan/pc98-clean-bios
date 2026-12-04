@@ -21,3 +21,12 @@
 - `RND(0)` repeated returns the same value.
 - Restarting the program reproduces the same sequence; `RANDOMIZE` changes it.
 - UNVERIFIED: the exact generator and the sequence itself.
+
+## In-tree support
+
+- `RND`, `RND()`, and `RND(expression)` implement the range and the documented
+  positive, zero, and negative argument state rules. `RANDOMIZE <expression>`
+  seeds the in-tree generator.
+- The generator sequence is an in-tree choice and is not evidence of ROM
+  compatibility. Exact ROM sequence and statistical behavior remain
+  UNVERIFIED.

@@ -24,6 +24,32 @@
 
 - A full circle plots the four extreme points at the radius distance.
 - Start/end angles draw only the arc in that range.
+- An aspect ratio of 0.4 with radius 5 gives horizontal and vertical extrema
+  at 5 and 2 dots respectively; the next vertical dot is outside the ellipse.
+- An aspect ratio of 2.0 with radius 5 gives horizontal and vertical extrema
+  at 3 and 5 dots respectively; the next horizontal dot is outside the ellipse.
+- A negative start angle draws the center-to-start radius. The tested arc from
+  −π/2 to π includes the upper-left quarter and excludes the lower interior.
 - A negative angle produces the radius line that makes a sector.
 - `F` fills the interior.
 - UNVERIFIED: clipping at the viewport and exact pixel rounding.
+
+## Current implementation status
+
+- A full outline circle with explicit center, integer radius, and optional
+  palette plots the four axis extreme points and sets LP to the center.
+- `F` fills the strict interior of a full circle; an optional palette selects
+  the fill colour, which defaults to the outline colour.
+- Start and end angles are converted to endpoint coordinates and dispatched
+  through graph-LIO `GCIRCLE` (INT A8h). Quarter-arc and both aspect-ratio
+  cases run through the CPU harness and packaged-ROM suite.
+- Midpoint rasterization is used for intermediate pixels; exact equivalence to
+  N88-BASIC pixel selection is UNVERIFIED.
+- The implementation quantizes positive ratios from 1/256 up to (but not
+  including) 256 in 1/256 increments. The two tested values cover
+  horizontal-major and vertical-major ellipses. Error behavior outside that
+  range, rounding outside those points, other display modes, and the target's
+  actual ratio bounds remain UNVERIFIED. Tile fill is not implemented.
+- The negative-start radius line and tested upper-left arc are covered. Other
+  sign combinations, sector-fill behavior, viewport clipping, and exact pixel
+  selection remain UNVERIFIED.

@@ -1,0 +1,422 @@
+[[case]]
+name = "cold_handover"
+
+[case.cold]
+entry = 3
+resident = true
+log = [45, 46080, 46, 0]
+mem = [
+    [1280, 1, 112],
+    [1281, 1, 1],
+    [2820, 1, 3],
+    [6656, 2, 4096],
+    [6672, 2, 5632],
+    [6658, 2, 16384],
+    [6660, 2, 16384],
+    [6670, 2, 96],
+    [6697, 1, 0],
+    [3234, 2, 9727],
+    [3244, 2, 63998],
+    [3242, 2, 63486],
+    [3240, 2, 62462],
+    [3236, 2, 7424],
+    [6664, 2, 6912],
+    [7086, 2, 6912],
+    [6662, 2, 514],
+    [7042, 2, 65520],
+    [7040, 2, 63472],
+    [3250, 2, 63472],
+    [6666, 2, "sym:int_default"],
+    [6668, 2, 36864],
+    [6828, 2, 9329],
+    [7028, 2, 3840],
+    [7030, 2, 4096],
+    [6970, 2, 255],
+    [6972, 2, 255],
+    [6974, 2, 255],
+    [6976, 2, 255],
+    [6674, 2, 40960],
+    [7038, 1, 0],
+    [792, 2, 256],
+    [794, 2, 4608],
+    [720, 2, 256],
+    [722, 2, 4096],
+    [120, 2, 10],
+    [122, 2, 59392],
+    [1534, 2, 96]
+]
+memstr = [
+    [4276, "Disk version\n"]
+]
+out = '''Disk version
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+'''
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "cold_noprogram"
+
+[case.cold]
+entry = 0
+keys = "3\r"
+mem = [
+    [1280, 1, 32],
+    [6656, 2, 0],
+    [6672, 2, 4096],
+    [6658, 2, 8192],
+    [6660, 2, 8192],
+    [6697, 1, 0],
+    [2820, 1, 0],
+    [3234, 2, 6144],
+    [7042, 2, 32768],
+    [7040, 2, 30720],
+    [3250, 2, 30720],
+    [792, 2, "sym:c6_default"],
+    [794, 2, 36864],
+    [720, 2, "sym:int_default"],
+    [722, 2, 36864]
+]
+out = '''Disk version
+How many files(0-15)? 3
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+'''
+
+[case.cold.seg0]
+0500 = 64
+0501 = 0
+
+[[case]]
+name = "cold_cells"
+
+[case.cold]
+entry = 0
+keys = "\r"
+mem = [
+    [1280, 1, 48],
+    [1281, 1, 67],
+    [6697, 1, 1],
+    [6658, 2, 32768],
+    [6660, 2, 32768],
+    [3234, 2, 8191],
+    [7042, 2, 65520],
+    [7040, 2, 63472],
+    [6672, 2, 4096],
+    [6656, 2, 0]
+]
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+'''
+
+[case.cold.seg0]
+0500 = 16
+0501 = 67
+
+[[case]]
+name = "cold_fallthrough"
+
+[case.cold]
+entry = 3
+source = '''10 PRINT "HELLO, WORLD"
+20 END'''
+mem = [
+    [1280, 1, 96],
+    [6656, 2, 4096],
+    [6672, 2, 5632],
+    [792, 2, "sym:c6_default"],
+    [794, 2, 36864]
+]
+out = '''Disk version
+10 PRINT "HELLO, WORLD"
+20 END
+HELLO, WORLD
+'''
+
+[case.cold.seg0]
+0500 = 0
+0501 = 0
+
+[[case]]
+name = "repl_basic"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT 1+2\rLIST\rRUN\rPRINT 3*4\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+10 PRINT 1+2
+Ok
+LIST
+10 PRINT 1+2
+Ok
+RUN
+ 3 
+Ok
+PRINT 3*4
+ 12 
+Ok
+'''
+
+[[case]]
+name = "repl_run_clears_variables"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT A\r20 END\rA=7\rRUN\rPRINT A\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+10 PRINT A
+Ok
+20 END
+Ok
+A=7
+Ok
+RUN
+ 0 
+Ok
+PRINT A
+ 0 
+Ok
+'''
+
+[[case]]
+name = "repl_run_starts_at_existing_line"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT 10\r20 PRINT 20\r30 END\rRUN 20\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+10 PRINT 10
+Ok
+20 PRINT 20
+Ok
+30 END
+Ok
+RUN 20
+ 20 
+Ok
+'''
+
+[[case]]
+name = "repl_run_starts_at_line_ten"
+
+[case.cold]
+entry = 0
+keys = "\r8 PRINT 8\r10 PRINT 10\r20 END\rRUN 10\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+8 PRINT 8
+Ok
+10 PRINT 10
+Ok
+20 END
+Ok
+RUN 10
+ 10 
+Ok
+'''
+
+[[case]]
+name = "repl_run_missing_line_reports_subset_error"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT 10\rRUN 99\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+10 PRINT 10
+Ok
+RUN 99
+?SN
+Ok
+'''
+
+[[case]]
+name = "repl_run_closes_com1"
+
+[case.cold]
+entry = 0
+keys = "\rOPEN \"COM1:\" AS #1\r10 END\rRUN\rPRINT #1,1\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+OPEN "COM1:" AS #1
+Ok
+10 END
+Ok
+RUN
+Ok
+PRINT #1,1
+?SN
+?SN
+Ok
+'''
+
+[[case]]
+name = "repl_edit"
+
+[case.cold]
+entry = 0
+keys = "\r20 PRINT 7\r10 PRINT 9\r10 PRINT 5\rLIST\r10\rLIST\rRUN\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+20 PRINT 7
+Ok
+10 PRINT 9
+Ok
+10 PRINT 5
+Ok
+LIST
+10 PRINT 5
+20 PRINT 7
+Ok
+10
+Ok
+LIST
+20 PRINT 7
+Ok
+RUN
+ 7 
+Ok
+'''
+
+[[case]]
+name = "repl_bs"
+
+[case.cold]
+entry = 0
+keys = "\rPRINZ\bT 8\rprint 6\r"
+out = "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
+
+[[case]]
+name = "repl_err"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT 1/0\r10 GOTO 99\rRUN\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+PRINT 1/0
+?SN
+Ok
+10 GOTO 99
+Ok
+RUN
+?UL
+Ok
+'''
+
+[[case]]
+name = "repl_run_clears_previous_variables"
+
+[case.cold]
+entry = 0
+keys = "\rA=41\r10 PRINT A+1\rRUN\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+A=41
+Ok
+10 PRINT A+1
+Ok
+RUN
+ 1 
+Ok
+'''
+
+[[case]]
+name = "repl_str"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT \"GOTO 100\"\rLIST\rRUN\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+10 PRINT "GOTO 100"
+Ok
+LIST
+10 PRINT "GOTO 100"
+Ok
+RUN
+GOTO 100
+Ok
+'''
+
+[[case]]
+name = "repl_prog"
+
+[case.cold]
+entry = 0
+keys = "\r10 FOR I=1 TO 3\r20 PRINT I*I\r30 NEXT I\r40 REM GOTO 99\rRUN\r"
+out = '''Disk version
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+10 FOR I=1 TO 3
+Ok
+20 PRINT I*I
+Ok
+30 NEXT I
+Ok
+40 REM GOTO 99
+Ok
+RUN
+ 1 
+ 4 
+ 9 
+Ok
+'''
+

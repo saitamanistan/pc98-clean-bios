@@ -10,6 +10,12 @@
   p. 204.
 - **ROM applicability:** manual contract; ROM measurement pending.
 
+## In-tree implementation boundary
+
+- No-argument RESTORE and a line reference naming a DATA line are in scope.
+- RESTORE to a line without DATA remains UNVERIFIED and is not implemented by
+  inference.
+
 ## Tests
 
 - `RESTORE` followed by `READ` returns the first datum again.

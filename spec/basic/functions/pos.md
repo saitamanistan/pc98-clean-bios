@@ -10,4 +10,14 @@
 
 ## Tests
 
-Measure column values in both supported text widths on the target ROM.
+`func_pos_reports_current_output_column` checks the current column after
+semicolon continuation and after a newline in the in-tree 80-column text path.
+The target ROM has not been measured for this behavior; 40-column mode and
+device-specific cursor behavior remain UNVERIFIED.
+
+## In-tree support
+
+`POS(expression)` parses its required dummy numeric expression and returns the
+interpreter's current output column. The implementation currently uses the
+80-column text layout. It is available in numeric expressions; whether the ROM
+restricts it to output statements is UNVERIFIED.

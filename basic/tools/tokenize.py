@@ -104,7 +104,7 @@ def tokenize_line(text):
             out.append(0x00)
             out += text[i + 1:].encode('latin-1')
             return bytes(out)
-        if ch in '+-*/^=<>':
+        if ch in '+-*/^=<>\\':
             out.append(NAME2TOK[ch])
             i += 1
             lineref = False

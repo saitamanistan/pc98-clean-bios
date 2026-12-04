@@ -23,6 +23,7 @@ def main():
     banks = load_banks(args.banks)
     os.makedirs(args.output_dir, exist_ok=True)
     total = passed = 0
+    active_category = None
     for case in cases:
         if "source" not in case:
             continue
@@ -30,6 +31,10 @@ def main():
         # keep them out of the slower full-ROM/CAS2 regression pass.
         if case.get("memory_only"):
             continue
+        category = case.get("category", "other")
+        if category != active_category:
+            active_category = category
+            print("\n[%s]" % category.replace("-", " ").title())
         if "run" in case:
             total += 1
             source = case["source"]
@@ -43,23 +48,24 @@ def main():
             with open(path, "w", encoding="ascii", newline="") as f:
                 f.write(actual)
             screen = machine.screen_text()
+            expected_ports = [tuple(pair) for pair in case.get("port_expect", [])]
+            ports_ok = all(pair in machine.port_log for pair in expected_ports)
             if case["name"].startswith("cls_"):
                 ok = "VISIBLE" in screen and "ERASED" not in screen
             elif expected.startswith("?"):
                 ok = expected.strip() in screen
-            elif case.get("expected_red"):
-                # Keep the desired output as the assertion. An expected-red
-                # case is valid only while the ROM reports the known
-                # unsupported-syntax marker instead of producing it.
-                ok = actual != expected and "?SN" in screen
             else:
                 ok = actual == expected
+            ok = ok and ports_ok
             passed += ok
-            label = "XFAIL" if ok and case.get("expected_red") else ("XPASS" if not ok and case.get("expected_red") else ("PASS" if ok else "FAIL"))
-            print("%s %s/run" % (label, case["name"]))
+            print("%s %s/run" % ("PASS" if ok else "FAIL", case["name"]))
             if not ok:
                 print("  expected: %r" % expected)
                 print("  serial:   %r" % actual)
+                if not ports_ok:
+                    print("  missing port writes: %r" %
+                          [pair for pair in expected_ports
+                           if pair not in machine.port_log])
                 print("  screen:\n%s" % machine.screen_text())
         if "list" in case:
             total += 1
@@ -80,7 +86,9 @@ def main():
             if not found:
                 print("  expected rows: %r" % expected_rows)
                 print("  screen:\n%s" % screen)
-    print("%d/%d passed; byte captures: %s" % (passed, total, args.output_dir))
+    failed = total - passed
+    print("%s (%d/%d failed); byte captures: %s"
+          % ("FAIL" if failed else "PASS", failed, total, args.output_dir))
     return 0 if passed == total else 1
 
 

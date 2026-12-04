@@ -1,0 +1,10 @@
+[[case]]
+name = "input_reads_numeric_value"
+source = '''10 INPUT A
+20 PRINT A
+30 END'''
+keys = "42\r"
+run = '''? 42
+ 42 
+'''
+memory_only = true

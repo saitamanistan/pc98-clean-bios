@@ -12,6 +12,143 @@ static volatile uint16_t __far *cursor_row(void)
 static volatile uint16_t __far *cursor_col(void)
 { return FAR_AT(0x0060, 0x1f02, volatile uint16_t); }
 
+/* BIOS work fields occupy the UCW tail from offset 2Ah; reserve the
+   documented full 80-byte block so graphics calls cannot overwrite
+   the neighbouring pattern and read buffers. */
+static uint8_t gfx_ucw[0x50];
+static uint8_t gfx_pattern;
+static uint8_t gfx_read[3];
+
+static void gfx_w16(unsigned int off, uint16_t value)
+{
+    gfx_ucw[off] = (uint8_t)value;
+    gfx_ucw[off + 1] = (uint8_t)(value >> 8);
+}
+
+void mdl_gfx_set_mode(int mode, int display_switch)
+{
+    uint16_t ax = 0x4200, bx = 0, cx;
+    uint8_t condition = mode == 0 ? 0x80 : mode == 1 ? 0xa0 :
+                        mode == 2 ? 0xe0 : 0xc0;
+    cx = (uint16_t)condition << 8;
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
+                      : : "cc", "memory");
+    ax = display_switch < 2 ? 0x4000 : 0x4100;
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
+                      : : "cc", "memory");
+}
+
+void mdl_gfx_set_border(int colour)
+{
+    uint16_t ax = 0x4400;
+    uint16_t bx = (uint16_t)(unsigned long)gfx_ucw;
+    uint16_t cx = 0xb000;
+    gfx_ucw[1] = (uint8_t)(colour & 7) << 4;
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
+                      : : "cc", "memory");
+}
+
+void mdl_gfx_write_pixel(int x, int y, int colour)
+{
+    uint16_t ax = 0x4500, bx, cx = 0xb000;
+    unsigned int i;
+    if (x < 0 || x >= 640 || y < 0 || y >= 400) return;
+    for (i = 0; i < sizeof(gfx_ucw); i++) gfx_ucw[i] = 0;
+    gfx_ucw[0] = (uint8_t)colour & 7;
+    gfx_w16(0x08, (uint16_t)x);
+    gfx_w16(0x0a, (uint16_t)y);
+    gfx_w16(0x0c, 1);
+    gfx_pattern = 0x80;
+    gfx_w16(0x0e, (uint16_t)(unsigned long)&gfx_pattern);
+    bx = (uint16_t)(unsigned long)gfx_ucw;
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
+                      : : "cc", "memory");
+}
+
+int mdl_gfx_read_pixel(int x, int y)
+{
+    uint16_t ax = 0x4600, bx, cx = 0xb000;
+    unsigned int i;
+    int colour = 0;
+    if (x < 0 || x >= 640 || y < 0 || y >= 400) return -1;
+    for (i = 0; i < sizeof(gfx_ucw); i++) gfx_ucw[i] = 0;
+    gfx_w16(0x08, (uint16_t)x);
+    gfx_w16(0x0a, (uint16_t)y);
+    gfx_w16(0x0c, 1);
+    for (i = 0; i < 3; i++) {
+        gfx_read[i] = 0;
+        gfx_w16(0x10 + i * 2,
+                (uint16_t)(unsigned long)&gfx_read[i]);
+    }
+    bx = (uint16_t)(unsigned long)gfx_ucw;
+    __asm__ volatile ("push %%es\n\tpush %%ds\n\tpop %%es\n\t"
+                      "int $0x18\n\tpop %%es"
+                      : "+a" (ax), "+b" (bx), "+c" (cx)
+                      : : "cc", "memory");
+    for (i = 0; i < 3; i++) if (gfx_read[i] & 0x80) colour |= 1 << i;
+    return colour;
+}
+
+void mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border)
+{
+    int plane, y, b, first, last;
+    if (inset_border) { x1++; y1++; x2--; y2--; }
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
+    if (x2 > 639) x2 = 639;
+    if (y2 > 399) y2 = 399;
+    if (x1 > x2 || y1 > y2) return;
+    first = x1 >> 3; last = x2 >> 3;
+    for (plane = 0; plane < 3; plane++) {
+        volatile uint8_t __far *p = FAR_AT((uint16_t)(0xa800 + plane * 0x800),
+                                           0, volatile uint8_t);
+        for (y = y1; y <= y2; y++)
+            for (b = first; b <= last; b++) {
+                uint8_t mask = 0xff;
+                if (b == first) mask &= (uint8_t)(0xffU >> (x1 & 7));
+                if (b == last) mask &= (uint8_t)(0xffU << (7 - (x2 & 7)));
+                p[y * 80 + b] &= (uint8_t)~mask;
+            }
+    }
+}
+
+typedef void __far (*gfx_draw_extension_fn)(
+    int, int, int, int, int, int, unsigned int,
+    int, int, int, int);
+
+void mdl_gfx_draw(int x1, int y1, int x2, int y2, int colour,
+                  int rectangle, unsigned int pattern,
+                  int clip_x1, int clip_y1, int clip_x2, int clip_y2)
+{
+    gfx_draw_extension_fn draw = (gfx_draw_extension_fn)0xf0000000UL;
+    draw(x1, y1, x2, y2, colour, rectangle, pattern,
+         clip_x1, clip_y1, clip_x2, clip_y2);
+}
+
+void mdl_gfx_fill_rect(int x1, int y1, int x2, int y2, int colour,
+                       int clip_x1, int clip_y1, int clip_x2, int clip_y2)
+{
+    int x, y, left = x1 < x2 ? x1 : x2, right = x1 > x2 ? x1 : x2;
+    int top = y1 < y2 ? y1 : y2, bottom = y1 > y2 ? y1 : y2;
+    left++; right--; top++; bottom--;
+    if (left < clip_x1) left = clip_x1;
+    if (right > clip_x2) right = clip_x2;
+    if (top < clip_y1) top = clip_y1;
+    if (bottom > clip_y2) bottom = clip_y2;
+    for (y = top; y <= bottom; y++)
+        for (x = left; x <= right; x++)
+            mdl_gfx_write_pixel(x, y, colour);
+}
+
+void mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour)
+{
+    int x, y, left = x1 < x2 ? x1 : x2, right = x1 > x2 ? x1 : x2;
+    int top = y1 < y2 ? y1 : y2, bottom = y1 > y2 ? y1 : y2;
+    for (y = top; y <= bottom; y++)
+        for (x = left; x <= right; x++)
+            mdl_gfx_write_pixel(x, y, colour);
+}
+
 void mdl_init(void)
 {
     *cursor_row() = 0;

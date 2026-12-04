@@ -1,9 +1,0 @@
-[
-  {
-    "name": "func_val_radices_and_termination",
-    "source": "10 PRINT VAL(\"12.5\")\n20 PRINT VAL(\"&H10\")\n30 PRINT VAL(\"&O17\")\n40 PRINT VAL(\"12X\")\n50 PRINT VAL(\"X12\")\n60 END",
-    "run": " 12.5 \n 16 \n 15 \n 12 \n 0 \n",
-    "memory_only": true,
-    "expected_red": "VAL decimal, octal, hexadecimal, and termination behavior is specified by spec/basic/functions/val.md but not implemented."
-  }
-]

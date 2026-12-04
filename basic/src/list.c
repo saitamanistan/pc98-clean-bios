@@ -5,20 +5,21 @@
 #include "mdl.h"
 #include "basic_internal.h"
 
-extern const unsigned char kwtab[];
-extern const unsigned char functab[];
+/* Keep these BIOS-bank-6 far ROM addresses in sync with gfx_ext.ld. */
+#define kwtab ((const unsigned char __far *)0xf0001a00UL)
+#define functab ((const unsigned char __far *)0xf0001d00UL)
 
-static const char *tab_name(const unsigned char *tab, unsigned char tok, int *len) {
-    const unsigned char *k = tab;
+static const char __far *tab_name(const unsigned char __far *tab, unsigned char tok, int *len) {
+    const unsigned char __far *k = tab;
     for (;;) {
         unsigned char t = *k++; unsigned char n = *k++;
         if (n == 0) return 0;          /* terminator entry */
-        if (t == tok) { *len = n; return (const char *)k; }
+        if (t == tok) { *len = n; return (const char __far *)k; }
         k += n;
     }
 }
-static void out_tab(const unsigned char *tab, unsigned char tok) {
-    int nlen = 0; const char *nm = tab_name(tab, tok, &nlen);
+static void out_tab(const unsigned char __far *tab, unsigned char tok) {
+    int nlen = 0; const char __far *nm = tab_name(tab, tok, &nlen);
     if (nm) { int i; for (i = 0; i < nlen; i++) mdl_putc(nm[i]); }
     else { mdl_putc('<'); mdl_putc('?'); mdl_putc('>'); }
 }

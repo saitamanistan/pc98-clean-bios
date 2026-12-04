@@ -1,0 +1,105 @@
+[[case]]
+name = "gfx_line_horizontal_point_readback"
+source = '''10 LINE (2,4)-(8,4),3
+20 PRINT POINT(2,4)
+30 PRINT POINT(5,4)
+40 PRINT POINT(8,4)
+50 PRINT POINT(0)
+60 PRINT POINT(1)
+70 END'''
+run = ''' 3 
+ 3 
+ 3 
+ 8 
+ 4 
+'''
+
+[[case]]
+name = "gfx_line_omitted_start_uses_point"
+source = '''10 POINT (2,4)
+20 LINE -(4,4),5
+30 PRINT POINT(2,4)
+40 PRINT POINT(4,4)
+50 PRINT POINT(0)
+60 PRINT POINT(1)
+70 END'''
+run = ''' 5 
+ 5 
+ 4 
+ 4 
+'''
+
+[[case]]
+name = "gfx_line_step_diagonal_and_endpoint"
+source = '''10 POINT (10,10)
+20 LINE STEP (0,0)-STEP (6,3),4
+30 PRINT POINT(10,10)
+40 PRINT POINT(13,12)
+50 PRINT POINT(16,13)
+60 PRINT POINT(0)
+70 PRINT POINT(1)
+80 END'''
+run = ''' 4 
+ 4 
+ 4 
+ 16 
+ 13 
+'''
+
+[[case]]
+name = "gfx_line_style_mask_repeats"
+source = '''10 LINE (0,0)-(16,0),2,,&H8001
+20 PRINT POINT(0,0)
+30 PRINT POINT(1,0)
+40 PRINT POINT(15,0)
+50 PRINT POINT(16,0)
+60 END'''
+run = ''' 2 
+ 0 
+ 2 
+ 2 
+'''
+
+[[case]]
+name = "gfx_line_rectangle_outline"
+source = '''10 LINE (2,2)-(6,6),3,B
+20 PRINT POINT(2,2)
+30 PRINT POINT(4,2)
+40 PRINT POINT(4,4)
+50 PRINT POINT(6,6)
+60 END'''
+run = ''' 3 
+ 3 
+ 0 
+ 3 
+'''
+
+[[case]]
+name = "gfx_line_filled_rectangle"
+source = '''10 LINE (2,2)-(6,6),3,BF,4
+20 PRINT POINT(2,2)
+30 PRINT POINT(4,2)
+40 PRINT POINT(4,4)
+50 PRINT POINT(6,6)
+60 END'''
+run = ''' 3 
+ 3 
+ 4 
+ 3 
+'''
+
+[[case]]
+name = "gfx_line_bf_respects_viewport"
+source = '''10 VIEW (10,10)-(20,20)
+20 LINE (5,5)-(25,25),3,BF,4
+30 VIEW (0,0)-(639,399)
+40 PRINT POINT(9,15)
+50 PRINT POINT(10,15)
+60 PRINT POINT(20,15)
+70 PRINT POINT(21,15)
+80 END'''
+run = ''' 0 
+ 4 
+ 4 
+ 0 
+'''

@@ -21,6 +21,13 @@
   pp. 119–120.
 - **ROM applicability:** manual contract; ROM measurement pending.
 
+## In-tree implementation boundary
+
+- Initial executable coverage is limited to one numeric scalar variable and
+  signed decimal integer input. Multiple variables, prompt strings, string
+  variables, empty entries, redo, and BREAK handling remain unimplemented or
+  UNVERIFIED.
+
 ## Tests
 
 - `;` after the prompt displays `? `; `,` does not.

@@ -1,0 +1,18 @@
+[[case]]
+name = "func_left_basic"
+source = '''10 PRINT LEFT$("ABCDE",2)
+20 END'''
+run = '''AB
+'''
+memory_only = true
+
+[[case]]
+name = "func_left_zero_and_overlength"
+source = '''10 PRINT "[";LEFT$("ABC",0);"]"
+20 PRINT LEFT$("ABC",9)
+30 END'''
+run = '''[]
+ABC
+'''
+memory_only = true
+

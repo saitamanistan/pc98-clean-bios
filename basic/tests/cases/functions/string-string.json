@@ -1,9 +1,0 @@
-[
-  {
-    "name": "func_string_first_character",
-    "source": "10 PRINT STRING$(3,\"xy\")\n20 END",
-    "run": "xxx\n",
-    "memory_only": true,
-    "expected_red": "STRING$ character selection is specified by spec/basic/functions/string-string.md but is not implemented."
-  }
-]

@@ -1,0 +1,8 @@
+[[case]]
+name = "func_mki_cvi_round_trip"
+source = '''10 PRINT CVI(MKI$(-1234))
+20 END'''
+run = '''-1234 
+'''
+memory_only = true
+

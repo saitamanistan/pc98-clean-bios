@@ -56,8 +56,8 @@ is specified. The case names refer to `basic/tests/cases.json`.
   starts at zero. The current subset identifies variables by their first two
   name characters and ignores a type suffix during evaluation. That restricted
   identity rule is a project limitation, not a general N88 language claim.
-  Cases: `var_assign`, `enc_long_names`, `enc_dotted_name`,
-  `enc_suffix_name`, `if_then_stmt_false`, `repl_vars`.
+  Cases: `var_assign`, `let_assignment`, `enc_long_names`, `enc_dotted_name`,
+  `enc_suffix_name`, `if_then_stmt_false`, `repl_run_clears_variables`.
 - `END` stops execution. `REM` and apostrophe comments do not execute their
   tails. `:` separates statements unless it is inside REM/DATA/string content.
   Cases: `hello`, `rem_and_colon`, `enc_apostrophe`.
@@ -117,7 +117,9 @@ Case set: all `enc_*` cases and the LIST expectations in `hello`,
 `Copyright (C) 2026 @saitamanistan` after the version line and before the
 available-memory line. This is project identification, not an emulated
 N88-BASIC message. Cases: `cold_noprogram`, `repl_basic`, `repl_edit`,
-`repl_bs`, `repl_err`, `repl_vars`, `repl_str`, and `repl_prog`.
+`repl_bs`, `repl_err`, `repl_run_clears_variables`,
+`repl_run_clears_previous_variables`, `repl_run_closes_com1`, `repl_str`,
+and `repl_prog`.
 
 Cold-start work-area and resident-system contracts are specified in
 `../bios/minimal-boot.md` and `../bios/boot-sequence.md`. BASIC harness cases that exercise
@@ -126,11 +128,15 @@ does not make boot behavior a language rule.
 
 For the interactive prompt, the current subset's regression cases cover
 line submission, numbered-line insert/replace/delete, LIST and RUN, direct
-execution, backspace editing, lowercase keyword entry, persistent variables,
-error return to `Ok`, and tokenized string/REM content. These are local ROM
-subset contracts pending broader differential coverage. Cases:
-`repl_basic`, `repl_edit`, `repl_bs`, `repl_err`, `repl_vars`, `repl_str`,
-`repl_prog`.
+execution, backspace editing, lowercase keyword entry, variable persistence
+between direct commands, RUN starting at an existing line, variable reset and
+COM1 close on RUN, error return to `Ok`, and tokenized string/REM content.
+These are local ROM subset contracts pending broader differential coverage.
+Cases: `repl_basic`, `repl_edit`, `repl_bs`, `repl_err`,
+`repl_run_clears_variables`, `repl_run_clears_previous_variables`,
+`repl_run_starts_at_existing_line`,
+`repl_run_missing_line_reports_subset_error`, `repl_run_closes_com1`,
+`repl_str`, `repl_prog`.
 
 ## 5. Test and evidence index
 

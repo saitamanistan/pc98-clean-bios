@@ -68,20 +68,37 @@ time.sleep(0.3)
 qmp({"execute": "send-key", "arguments": {"keys": [{"type": "qcode", "data": "ret"}], "hold-time": 100}})
 time.sleep(1)
 def type_line(line):
-    ordinary = {" ": "spc", ".": "dot", ",": "comma", "/": "slash", "-": "minus"}
+    ordinary = {" ": "spc", ".": "dot", ",": "comma", "/": "slash",
+                "-": "minus", "(": ["shift", "8"], ")": ["shift", "9"]}
     for key in line:
+        codes = ordinary.get(key, key)
+        if not isinstance(codes, list):
+            codes = [codes]
         qmp({"execute": "send-key", "arguments": {
-            "keys": [{"type": "qcode", "data": ordinary.get(key, key)}], "hold-time": 100}})
+            "keys": [{"type": "qcode", "data": code} for code in codes],
+            "hold-time": 100}})
         time.sleep(0.12)
     qmp({"execute": "send-key", "arguments": {
         "keys": [{"type": "qcode", "data": "ret"}], "hold-time": 100}})
-    time.sleep(1)
+    time.sleep(2)
 
-# Exercise the actual ROM tokenizer, program store, RUN evaluator, and
-# numeric screen output rather than only a one-number direct-mode smoke test.
-type_line("10 print 7/2,3-1")
-type_line("20 print 7/4,9/3")
-type_line("run")
+# Exercise ROM tokenization, SCREEN mode selection, the BIOS-bank far-call
+# drawing and numeric helpers, POINT readback, and program return.
+type_line("5 cls")
+type_line("8 print 8")
+type_line("10 screen 3")
+type_line("20 color ,,5")
+type_line("30 line (10,10)-(20,10),3")
+type_line("40 print point(10,10)")
+type_line("50 print 7/2,3-1")
+type_line("55 print pos(0)")
+type_line("60 print 7/4,9/3")
+type_line("70 randomize 7")
+type_line("80 print rnd()")
+type_line("85 print 85")
+type_line("90 end")
+type_line("cls")
+type_line("run 10")
 time.sleep(2)
 qmp({"execute": "pmemsave", "arguments": {"val": 0xA0000, "size": 4000, "filename": vram_path}})
 raw = open(vram_path, "rb").read()
@@ -97,16 +114,22 @@ print(screen)
 if "Ok" not in screen:
     raise SystemExit("FAIL: BASIC Ok prompt not found in text VRAM")
 compact = lambda row: " ".join(row.split()).lower()
-typed_lines = any("10 print 7/2,3-1" in compact(row) for row in rows)
-typed_lines = typed_lines and any("20 print 7/4,9/3" in compact(row) for row in rows)
 demo_results = [compact(row) for row in rows]
-if not typed_lines:
-    raise SystemExit("FAIL: numeric demo source lines not found in text VRAM")
 if "3.5 2" not in demo_results:
     raise SystemExit("FAIL: real arithmetic/division results not found in text VRAM")
 if "1.75 3" not in demo_results:
     raise SystemExit("FAIL: real arithmetic results not found in text VRAM")
+if not any(row.strip() == "0" for row in rows):
+    raise SystemExit("FAIL: POS current-column result not found in text VRAM")
+if not any(row.strip().startswith("0.") for row in rows):
+    raise SystemExit("FAIL: RND result not found in text VRAM")
+if not any(row.strip() == "3" for row in rows):
+    raise SystemExit("FAIL: SCREEN/LINE/POINT graphics demo did not print 3")
+if sum(row.strip() == "85" for row in rows) != 1:
+    raise SystemExit("FAIL: requested-line run did not reach line 85")
+if any(row.strip() == "8" for row in rows):
+    raise SystemExit("FAIL: RUN 10 executed the earlier line 8")
 if not any(row.strip() == "Ok" for row in rows):
     raise SystemExit("FAIL: BASIC did not return to the Ok prompt")
-print("PASS: BASIC ROM booted, ran arithmetic demo, and returned to Ok")
+print("PASS: BASIC ROM booted, ran arithmetic, RND, and graphics demos, and returned to Ok")
 PY

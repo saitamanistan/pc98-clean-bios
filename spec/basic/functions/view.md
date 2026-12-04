@@ -5,9 +5,13 @@
 - **Signature/result:** `VIEW(kind)` returns one coordinate of the current viewport in screen coordinates (Reference Manual, printed p.156).
 - **Kinds:** 0 top-left X; 1 top-left Y; 2 bottom-right X; 3 bottom-right Y. The manual documents kind values 0–3.
 - **Errors:** Behavior for values outside 0–3 is not specified in this entry.
-- **Mode:** No DISK-only marker appears in the function entry; target-ROM support remains UNVERIFIED.
-- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.156.
+- **Mode:** The Ver.6.2 reference documents `VIEW` as both a statement and a
+  function.
+- **Evidence:** NEC *N88-日本語BASIC(86)(Ver.6.2) リファレンスマニュアル*,
+  `VIEW` entry (1991); the user supplied a transcription of the function
+  query and the matching statement contract.
 
 ## Tests
 
-Verify values against the viewport set by the VIEW statement on the target ROM.
+Verify values against the four coordinates set by the VIEW statement and the
+top-left LP update.

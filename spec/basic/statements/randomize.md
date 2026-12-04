@@ -17,3 +17,9 @@
   point (the sequence itself is UNVERIFIED).
 - Omitting the seed prompts for input.
 - An out-of-range seed raises `Overflow`.
+
+## In-tree support
+
+- `RANDOMIZE <expression>` accepts a numeric seed and resets the RND
+  sequence. The omitted-seed prompt and exact overflow presentation are not
+  implemented; ROM behavior remains to be measured.

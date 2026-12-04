@@ -6,12 +6,12 @@ IA16LIB  := $(HOME)/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
 export LD_LIBRARY_PATH := $(IA16LIB)
 CC       := $(IA16BIN)/ia16-elf-gcc
 OBJCOPY  := $(IA16BIN)/ia16-elf-objcopy
-CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc
+CFLAGS   := -march=i8086 -Os -flto -fno-inline-functions-called-once -fno-ipa-cp -fno-reorder-blocks -fno-tree-dominator-opts -fno-tree-vrp -mregparmcall -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc
 LDFLAGS  := -T bank.ld
 
-OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o src/kwtab.o
+OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o
 
-all: basic.bin basic_harness.bin
+all: basic.bin basic_harness.bin basic_gfx_ext.bin
 
 src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 	python3 tools/gen_kwtab.py $@
@@ -30,13 +30,20 @@ basic.elf: $(OBJS) src/mdl_qemu.o bank.ld
 basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o bank.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o -lgcc -o $@
 
+basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o gfx_ext.ld
+	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map src/gfx_ext.o src/kwtab.o -lgcc -o $@
+
 %.bin: %.elf tools/fixbank.py
 	$(OBJCOPY) -O binary $< $@.raw
 	python3 tools/fixbank.py $@.raw $@
 
+basic_gfx_ext.bin: basic_gfx_ext.elf
+	$(OBJCOPY) -O binary $< $@
+
 PYTHON   ?= $(HOME)/tools/venv-basic/bin/python
 
-test: basic_harness.bin
+test: basic_harness.bin basic_gfx_ext.bin
+	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tools/harness.py
 	$(MAKE) -C ../src banks IA16_BIN=$(IA16BIN) IA16_LIB=$(IA16LIB)
 	$(PYTHON) tools/rom_test_suite.py

@@ -18,3 +18,14 @@
 - A figure drawn outside the window is clipped.
 - Changing the window size scales the same figure.
 - UNVERIFIED: interaction with `VIEW` ordering and the default window.
+
+## Verified subset for this implementation stage
+
+- `WINDOW (x1,y1)-(x2,y2)` stores the world-coordinate bounds and maps the
+  two corners to the current viewport corners.
+- Bounds must be strictly increasing; invalid bounds produce `?FC`.
+- PSET/PRESET and LINE use the active mapping. `POINT(x,y)` continues to
+  inspect physical screen coordinates; `POINT(0..3)` reports the latest
+  world-coordinate point.
+- Exact rounding for non-integral interior mappings, clipping at a window
+  edge, and WINDOW/VIEW ordering remain UNVERIFIED.

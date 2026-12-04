@@ -2,11 +2,29 @@
    SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef MDL_H
 #define MDL_H
+#include <stdint.h>
+struct mdl_gcircle {
+    int16_t cx, cy, rx, ry;
+    uint8_t colour, flags;
+    int16_t sx, sy, ex, ey;
+    uint8_t fill_colour;
+};
 /* Machine-dependent layer: the ONLY code allowed to touch hardware
    (or, in the harness build, the stub surface).  See spec section 4. */
 void mdl_init(void);
 void mdl_putc(int c);
 void mdl_cls(void);  /* clear the 80x25 text screen and home its cursor */
+void mdl_gfx_write_pixel(int x, int y, int colour);
+int  mdl_gfx_read_pixel(int x, int y);
+void mdl_gfx_draw(int x1, int y1, int x2, int y2, int colour,
+                  int rectangle, unsigned int pattern,
+                  int clip_x1, int clip_y1, int clip_x2, int clip_y2);
+void mdl_gfx_fill_rect(int x1, int y1, int x2, int y2, int colour,
+                       int clip_x1, int clip_y1, int clip_x2, int clip_y2);
+void mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour);
+void mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border);
+void mdl_gfx_set_mode(int mode, int display_switch);
+void mdl_gfx_set_border(int colour);
 int  mdl_com_open(void);
 void mdl_com_putc(int c);
 void mdl_com_close(void);

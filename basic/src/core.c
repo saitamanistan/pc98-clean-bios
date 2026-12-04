@@ -17,22 +17,68 @@
 #include "tokenizer.h"
 #include "basic_internal.h"
 
-extern const unsigned char kwtab[];   /* packed token->name table */
-extern const unsigned char functab[]; /* packed function value->name table */
 unsigned int g_prog_seg;              /* set by the cold start / trampoline */
 
 #define MAXVAR 32
 static struct { char n0, n1; float v; } vars[MAXVAR];
+#define MAXARRAY 24
+#define MAXDIMS 64
+#define ARRAYCELLS 3072
+static struct {
+    char n0, n1;
+    unsigned int first, count, rank, dims[MAXDIMS];
+} arrays[MAXARRAY];
+static float array_cells[ARRAYCELLS];
+static unsigned int array_used;
+static unsigned char input_text[80];
+static uint16_t def_segment;
+static uint16_t rnd_state;
+static float rnd_last;
+typedef float __far (*basic_rnd_ext_fn)(uint16_t __far *, float __far *,
+                                        int, float);
 static unsigned char __far *txt;      /* current position in token stream */
 static int err;
 static int col;
-static int print_com;
-static int com_open;
+static uint8_t print_com;
+static uint8_t com_open;
+static int last_point_x, last_point_y;
+static int last_point_sx, last_point_sy;
+static int graphics_foreground = 7;
+static int graphics_mode = 3;
+static int draw_colour = 7, draw_scale = 1;
+static int draw_angle;
+static int draw_fill_colour = 7;
+static int draw_fill_explicit;
+static unsigned int draw_pattern = 0xffff;
+static int view_x1, view_y1, view_x2 = 639, view_y2 = 399;
+static int view_border_enabled;
+static int window_active, window_x1, window_y1, window_x2, window_y2;
+static unsigned int paint_stack_x[1024], paint_stack_y[1024];
+struct BasicString { unsigned char *data; unsigned int len; };
+typedef int __far (*basic_strrel_ext_fn)(const unsigned char __far *,
+                                         unsigned int *);
+typedef int __far (*basic_relop_ext_fn)(const unsigned char __far *,
+                                        unsigned int *);
+typedef float __far *basic_far_float_ptr;
+typedef basic_far_float_ptr __far (*basic_array_ref_ext_fn)(char, char,
+    unsigned int __far *, unsigned int, unsigned char __far *, float __far *,
+    unsigned int __far *, int);
+typedef int __far (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
+    float __far *, unsigned int __far *);
+typedef int __far (*basic_input_parse_ext_fn)(unsigned char __far *);
+static unsigned char string_pool[1024];
+static unsigned int string_used;
 
 void basic_clear_vars(void)
 {
     int i;
     for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
+    for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
+    array_used = 0;
+    def_segment = 0;
+    rnd_state = 1;
+    rnd_last = 0.0f;
+    string_used = 0;
 }
 static void print_putc(int c) { if (print_com) mdl_com_putc(c); else mdl_putc(c); }
 void out_unum(unsigned int u);
@@ -114,6 +160,7 @@ static float __far *find_var(char a, char b) {
 /* whitespace in the token stream: space runs 01h-08h, TAB 09h,
    space-run-of-10 0Ah */
 static void skip_ws(void) { while (rd() >= 0x01 && rd() <= 0x0A) adv(); }
+static float expr(void);
 
 /* counted name: first char, count byte, that many chars, optional
    type suffix; variable identity is the first two chars (v1 scope) */
@@ -125,7 +172,65 @@ static void read_name(char *pa, char *pb) {
     if (rd() == '$' || rd() == '%' || rd() == '!' || rd() == '#') adv();
     *pa = a; *pb = b;
 }
-static float expr(void);
+static float __far *variable_pointer(void) {
+    char a, b;
+    read_name(&a, &b);
+    skip_ws();
+    if (rd() == '(') {
+        unsigned int indices[MAXDIMS], rank = 0;
+        adv();
+        for (;;) {
+            float sub = expr();
+            skip_ws();
+            if (sub < 0.0f || sub > 32767.0f || sub != (float)(int)sub ||
+                rank == MAXDIMS) { err = 1; return &vars[0].v; }
+            indices[rank++] = (unsigned int)sub;
+            if (rd() == ')') { adv(); break; }
+            if (rd() != ',') { err = 1; return &vars[0].v; }
+            adv();
+        }
+        {
+            basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)0xf0002000UL;
+            float __far *v = ref(a, b, indices, rank, (unsigned char __far *)arrays,
+                                 (float __far *)array_cells, &array_used,
+                                 1);
+            if (!v) { err = 1; return &vars[0].v; }
+            return v;
+        }
+    }
+    return find_var(a, b);
+}
+static struct BasicString string_value(void);
+
+static int st_dim(void)
+{
+    basic_dim_stmt_ext_fn dim = (basic_dim_stmt_ext_fn)0xf0002600UL;
+    int n = dim(txt, (unsigned char __far *)arrays, array_cells,
+                &array_used);
+    if (n < 0) { err = 1; return 1; }
+    txt += n;
+    return 0;
+}
+
+static int st_input(void)
+{
+    unsigned int i;
+    int c;
+    float __far *target;
+    basic_input_parse_ext_fn parse = (basic_input_parse_ext_fn)0xf0002a00UL;
+    skip_ws(); target = variable_pointer(); skip_ws();
+    if (err || rd() == ',') { err = 1; return 1; }
+    out_str("? "); col = 2;
+    for (i = 0; i < sizeof(input_text) - 1; i++) {
+        c = mdl_getkey();
+        if (c == '\r' || c == '\n') break;
+        input_text[i] = (unsigned char)c;
+        mdl_putc(c); col++;
+    }
+    input_text[i] = 0; mdl_putc('\n'); col = 0;
+    *target = (float)parse(input_text);
+    return 0;
+}
 
 /* Single-precision elementary functions. The ROM's elementary-function
    ABI is not used here; these bounded series keep the implementation
@@ -206,9 +311,482 @@ static float powf_soft(float x, float y) {
     if (x <= 0.0f) { err=1; return 0.0f; }
     return expf_soft(y*logf_soft(x));
 }
+
+static struct BasicString alloc_string(unsigned int len) {
+    struct BasicString s;
+    if (len > sizeof(string_pool) - string_used) {
+        err = 1; s.data = string_pool; s.len = 0; return s;
+    }
+    s.data = string_pool + string_used;
+    s.len = len;
+    string_used += len;
+    return s;
+}
+
+static int function_close(void) {
+    skip_ws();
+    if (rd() != ')') { err = 1; return 0; }
+    adv();
+    return 1;
+}
+
+static int function_comma(void) {
+    skip_ws();
+    if (rd() != ',') { err = 1; return 0; }
+    adv();
+    return 1;
+}
+
+static struct BasicString string_literal(void) {
+    struct BasicString s = alloc_string(0);
+    unsigned int len = 0;
+    unsigned char __far *start;
+    int span = 0;
+    if (rd() != '"') { err = 1; return s; }
+    adv();
+    start = txt;
+    while (rd() && (span || rd() != '"')) {
+        unsigned char c = adv();
+        len++;
+        if (c == 0x1b && rd() == 'K') span = 1;
+        else if (c == 0x1b && rd() == 'H') span = 0;
+    }
+    s = alloc_string(len);
+    if (len) {
+        unsigned int i;
+        for (i = 0; i < len; i++) s.data[i] = start[i];
+    }
+    if (rd() == '"') adv();
+    return s;
+}
+
+static struct BasicString make_number_string(float x) {
+    struct BasicString s;
+    unsigned char tmp[32];
+    unsigned long sig, scale = 100000UL;
+    int n = 6, exp10 = 0, i, point, len = 0, neg = x < 0.0f;
+    unsigned char digits[6];
+    if (neg) x = -x;
+    if (x == 0.0f) {
+        tmp[len++] = neg ? '-' : ' ';
+        tmp[len++] = '0';
+    } else {
+        while (x >= 10.0f) { x /= 10.0f; exp10++; }
+        while (x < 1.0f) { x *= 10.0f; exp10--; }
+        sig = (unsigned long)(x * (float)scale + 0.5f);
+        if (sig >= 1000000UL) { sig /= 10UL; exp10++; }
+        for (i = 0; i < 6; i++) {
+            digits[i] = (unsigned char)(sig / scale);
+            sig %= scale; scale /= 10UL;
+        }
+        tmp[len++] = neg ? '-' : ' ';
+        point = exp10 + 1;
+        if (exp10 >= -4 && exp10 < 6) {
+            if (point <= 0) {
+                tmp[len++] = '0'; tmp[len++] = '.';
+                for (i = 0; i < -point; i++) tmp[len++] = '0';
+                while (n > 1 && digits[n - 1] == 0) n--;
+                for (i = 0; i < n; i++) tmp[len++] = (unsigned char)('0' + digits[i]);
+            } else {
+                for (i = 0; i < point && i < 6; i++) tmp[len++] = (unsigned char)('0' + digits[i]);
+                for (i = 6; i < point; i++) tmp[len++] = '0';
+                n = 6 - point;
+                while (n > 0 && digits[point + n - 1] == 0) n--;
+                if (n > 0) {
+                    tmp[len++] = '.';
+                    for (i = 0; i < n; i++) tmp[len++] = (unsigned char)('0' + digits[point + i]);
+                }
+            }
+        } else {
+            tmp[len++] = (unsigned char)('0' + digits[0]);
+            while (n > 1 && digits[n - 1] == 0) n--;
+            if (n > 1) {
+                tmp[len++] = '.';
+                for (i = 1; i < n; i++) tmp[len++] = (unsigned char)('0' + digits[i]);
+            }
+            tmp[len++] = 'E'; tmp[len++] = exp10 < 0 ? '-' : '+';
+            if (exp10 < 0) exp10 = -exp10;
+            if (exp10 >= 100) tmp[len++] = (unsigned char)('0' + exp10 / 100);
+            if (exp10 >= 10) tmp[len++] = (unsigned char)('0' + (exp10 / 10) % 10);
+            tmp[len++] = (unsigned char)('0' + exp10 % 10);
+        }
+    }
+    s = alloc_string((unsigned int)len);
+    for (i = 0; i < len; i++) s.data[i] = tmp[i];
+    return s;
+}
+
+static void encode_mbf(float x, unsigned char *p) {
+    float m;
+    unsigned long fraction;
+    int exponent = 0, negative = x < 0.0f;
+    if (negative) x = -x;
+    if (x == 0.0f) { p[0] = p[1] = p[2] = p[3] = 0; return; }
+    m = x;
+    while (m >= 2.0f) { m *= 0.5f; exponent++; }
+    while (m < 1.0f) { m *= 2.0f; exponent--; }
+    fraction = (unsigned long)((m - 1.0f) * 8388608.0f + 0.5f);
+    if (fraction >= 0x800000UL) { fraction = 0; exponent++; }
+    p[0] = (unsigned char)fraction;
+    p[1] = (unsigned char)(fraction >> 8);
+    p[2] = (unsigned char)((fraction >> 16) | (negative ? 0x80 : 0));
+    p[3] = (unsigned char)(exponent + 129);
+}
+
+static float decode_mbf(const unsigned char *p) {
+    unsigned long mantissa;
+    int exponent, i, negative;
+    float x;
+    if (p[3] == 0) return 0.0f;
+    negative = (p[2] & 0x80) != 0;
+    mantissa = 0x800000UL | p[0] | ((unsigned long)p[1] << 8) |
+               ((unsigned long)(p[2] & 0x7f) << 16);
+    exponent = (int)p[3] - 152;
+    x = (float)mantissa;
+    for (i = 0; i < exponent; i++) x *= 2.0f;
+    for (i = 0; i > exponent; i--) x *= 0.5f;
+    return negative ? -x : x;
+}
+
+static float decode_mbf_double(const unsigned char *p) {
+    float fraction = 0.0f, place = 1.0f / 128.0f, x;
+    int i, exponent = (int)p[7] - 129, negative = (p[6] & 0x80) != 0;
+    for (i = 6; i >= 0; i--) {
+        fraction += (float)(i == 6 ? (p[i] & 0x7f) : p[i]) * place;
+        place /= 256.0f;
+    }
+    x = 1.0f + fraction;
+    for (i = 0; i < exponent; i++) x *= 2.0f;
+    for (i = 0; i > exponent; i--) x *= 0.5f;
+    return negative ? -x : x;
+}
+
+static struct BasicString string_function(unsigned char fn) {
+    struct BasicString in, out;
+    float x, countf;
+    unsigned int count, start, i;
+    unsigned long u;
+    unsigned char tmp[8];
+    int len;
+    if (fn == 0x1c) {                  /* CHR$ */
+        x = expr(); function_close();
+        if (x < 0.0f || x > 255.0f) { err = 1; return alloc_string(0); }
+        out = alloc_string(1); out.data[0] = (unsigned char)(int)x; return out;
+    }
+    if (fn == 0x24 || fn == 0x33) {    /* HEX$, OCT$ */
+        x = expr(); function_close();
+        u = (unsigned int)(int)x & 0xffffU;
+        if (fn == 0x24) {
+            unsigned char rev[4]; len = 0;
+            do { unsigned int d = (unsigned int)(u & 15U); rev[len++] = (unsigned char)(d < 10 ? '0' + d : 'A' + d - 10); u >>= 4; } while (u && len < 4);
+            if (x < 0.0f) while (len < 4) rev[len++] = '0';
+            out = alloc_string((unsigned int)len);
+            for (i = 0; i < (unsigned int)len; i++) out.data[i] = rev[len - i - 1];
+        } else {
+            unsigned char rev[6]; len = 0;
+            do { rev[len++] = (unsigned char)('0' + (u & 7U)); u >>= 3; } while (u && len < 6);
+            if (x < 0.0f) while (len < 6) rev[len++] = '0';
+            out = alloc_string((unsigned int)len);
+            for (i = 0; i < (unsigned int)len; i++) out.data[i] = rev[len - i - 1];
+        }
+        return out;
+    }
+    if (fn == 0x3c) {                  /* STR$ */
+        x = expr(); function_close(); return make_number_string(x);
+    }
+    if (fn == 0x3e) {                  /* SPACE$ */
+        countf = expr(); function_close();
+        count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+        out = alloc_string(count); for (i = 0; i < count; i++) out.data[i] = ' ';
+        return out;
+    }
+    if (fn == 0x3d) {                  /* STRING$ */
+        countf = expr(); function_comma();
+        skip_ws();
+        if (rd() == '"' || (rd() == 0xff &&
+            ((txt[1] - 0x80) == 0x1c || (txt[1] - 0x80) == 0x24 ||
+             (txt[1] - 0x80) == 0x2d || (txt[1] - 0x80) == 0x01 ||
+             (txt[1] - 0x80) == 0x2f || (txt[1] - 0x80) == 0x30 ||
+             (txt[1] - 0x80) == 0x31 || (txt[1] - 0x80) == 0x33 ||
+             (txt[1] - 0x80) == 0x36 || (txt[1] - 0x80) == 0x3c ||
+             (txt[1] - 0x80) == 0x3d || (txt[1] - 0x80) == 0x3e))) {
+            in = string_value();
+            if (!in.len) { err = 1; return alloc_string(0); }
+            tmp[0] = in.data[0];
+        } else { x = expr(); tmp[0] = (unsigned char)(int)x; }
+        function_close();
+        count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+        out = alloc_string(count); for (i = 0; i < count; i++) out.data[i] = tmp[0];
+        return out;
+    }
+    if (fn == 0x2d || fn == 0x36 || fn == 0x01) { /* LEFT$, RIGHT$, MID$ */
+        in = string_value(); function_comma();
+        if (fn == 0x01) {
+            x = expr();
+            skip_ws();
+            if (rd() == ',') adv();
+            else if (rd() != ')') err = 1;
+            skip_ws();
+            countf = (rd() == ')') ? (float)in.len : expr();
+            start = x <= 1.0f ? 0U : (unsigned int)x - 1U;
+            count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+            if (start >= in.len) count = 0;
+            else if (count > in.len - start) count = in.len - start;
+        } else {
+            countf = expr();
+            count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+            if (count > in.len) count = in.len;
+            start = fn == 0x2d ? 0U : in.len - count;
+        }
+        function_close();
+        out = alloc_string(count);
+        for (i = 0; i < count; i++) out.data[i] = in.data[start + i];
+        return out;
+    }
+    if (fn == 0x2f) {                  /* MKI$ */
+        x = expr(); function_close();
+        u = (unsigned int)(int)x;
+        out = alloc_string(2); out.data[0] = (unsigned char)u; out.data[1] = (unsigned char)(u >> 8); return out;
+    }
+    if (fn == 0x30 || fn == 0x31) {    /* MKS$, MKD$ */
+        x = expr(); function_close();
+        out = alloc_string(fn == 0x30 ? 4U : 8U);
+        if (out.len == 4) encode_mbf(x, out.data);
+        else {
+            float m = x < 0.0f ? -x : x;
+            float fraction;
+            int exponent = 0, j;
+            if (m == 0.0f) {
+                for (j = 0; j < 8; j++) out.data[j] = 0;
+            } else {
+                while (m >= 2.0f) { m *= 0.5f; exponent++; }
+                while (m < 1.0f) { m *= 2.0f; exponent--; }
+                fraction = m - 1.0f;
+                for (j = 6; j >= 0; j--) {
+                    fraction *= j == 6 ? 128.0f : 256.0f;
+                    out.data[j] = (unsigned char)fraction;
+                    fraction -= (float)out.data[j];
+                }
+                if (x < 0.0f) out.data[6] |= 0x80;
+                out.data[7] = (unsigned char)(exponent + 129);
+            }
+        }
+        return out;
+    }
+    err = 1;
+    return alloc_string(0);
+}
+
+static struct BasicString string_value(void) {
+    unsigned char c = rd();
+    if (c == '"') return string_literal();
+    if (c == 0xff && txt[1] >= 0x80 && txt[1] <= 0xcf) {
+        unsigned char fn;
+        adv(); fn = (unsigned char)(adv() - 0x80);
+        skip_ws();
+        if (rd() != '(') { err = 1; return alloc_string(0); }
+        adv();
+        return string_function(fn);
+    }
+    err = 1;
+    return alloc_string(0);
+}
+
+static int is_string_function_token(void) {
+    unsigned char fn;
+    if (rd() != 0xff || txt[1] < 0x80 || txt[1] > 0xcf) return 0;
+    fn = (unsigned char)(txt[1] - 0x80);
+    return fn == 0x01 || fn == 0x1c || fn == 0x24 || fn == 0x2d ||
+           fn == 0x2f || fn == 0x30 || fn == 0x31 || fn == 0x33 ||
+           fn == 0x36 || fn == 0x3c || fn == 0x3d || fn == 0x3e;
+}
+
+static int relation_operator(void) {
+    unsigned int consumed = 0;
+    basic_relop_ext_fn parse = (basic_relop_ext_fn)0xf0001700UL;
+    int relation = parse(txt, &consumed);
+    txt += consumed;
+    if (relation < 0) err = 1;
+    return relation;
+}
+
+static int try_string_relation(float *value) {
+    unsigned int consumed = 0;
+    basic_strrel_ext_fn parse = (basic_strrel_ext_fn)0xf0001500UL;
+    int result;
+    result = parse(txt, &consumed);
+    if (!result) return 0;
+    if (result < 0) { err = 1; return 1; }
+    txt += consumed;
+    *value = result == 2 ? -1.0f : 0.0f;
+    return 1;
+}
+
+static float rnd_value(int command, float argument)
+{
+    basic_rnd_ext_fn call = (basic_rnd_ext_fn)0xf0001400UL;
+    return call((uint16_t __far *)&rnd_state, (float __far *)&rnd_last,
+                command, argument);
+}
+
 static float numeric_function(unsigned char fn) {
-    float x=expr();
-    skip_ws(); if (rd() == ')') adv(); else err=1;
+    float x;
+    struct BasicString s;
+    unsigned int i;
+    long whole = 0;
+    float value = 0.0f, scale = 1.0f;
+    int sign = 1, seen = 0, decimal = 0, expsign = 1, exppower = 0;
+    if (fn == 0x34) {                  /* POS(dummy) */
+        (void)expr(); function_close();
+        return (float)col;
+    }
+    if (fn == 0x37) {                  /* RND */
+        x = rd() == ')' ? 1.0f : expr();
+        function_close();
+        return err ? 0.0f : rnd_value(0, x);
+    }
+    if (fn == 0x35) {                  /* PEEK */
+        volatile uint8_t __far *p;
+        unsigned int address;
+        x = expr(); function_close();
+        if (err) return 0.0f;
+        address = (unsigned int)(int)x;
+        p = (volatile uint8_t __far *)(((uint32_t)def_segment << 16) |
+                                        address);
+        return (float)*p;
+    }
+    if (fn == 0x02) {                  /* POINT: LP query or pixel colour */
+        int kind;
+        x = expr();
+        skip_ws();
+        if (rd() == ',') {
+            float y;
+            adv(); y = expr(); function_close();
+            if (err) return 0.0f;
+            int px = (int)x, py = (int)y;
+            if (px < view_x1 || px > view_x2 || py < view_y1 || py > view_y2)
+                return -1.0f;
+            int colour = mdl_gfx_read_pixel(px, py);
+            return graphics_mode == 1 || graphics_mode == 2
+                   ? (colour != 0) : (float)colour;
+        }
+        function_close();
+        kind = (int)x;
+        if (kind == 0) return (float)last_point_x;
+        if (kind == 1) return (float)last_point_y;
+        if (kind == 2) return (float)last_point_sx;
+        if (kind == 3) return (float)last_point_sy;
+        err = 1;
+        return 0.0f;
+    }
+    if (fn == 0x05) {                  /* VIEW coordinate query */
+        int kind;
+        x = expr();
+        function_close();
+        if (err) return 0.0f;
+        kind = (int)x;
+        if (kind == 0) return (float)view_x1;
+        if (kind == 1) return (float)view_y1;
+        if (kind == 2) return (float)view_x2;
+        if (kind == 3) return (float)view_y2;
+        err = 1;
+        return 0.0f;
+    }
+    if (fn == 0x06) {                  /* WINDOW coordinate query */
+        int kind;
+        x = expr();
+        function_close();
+        if (err) return 0.0f;
+        kind = (int)x;
+        if (!window_active) { err = 1; return 0.0f; }
+        if (kind == 0) return (float)window_x1;
+        if (kind == 1) return (float)window_y1;
+        if (kind == 2) return (float)window_x2;
+        if (kind == 3) return (float)window_y2;
+        err = 1;
+        return 0.0f;
+    }
+    if (fn == 0x12 || fn == 0x2c || fn == 0x40 ||
+        fn == 0x18 || fn == 0x19 || fn == 0x1a) {
+        s = string_value();
+        function_close();
+        if (err) return 0.0f;
+        if (fn == 0x12) {              /* ASC */
+            if (!s.len) { err = 1; return 0.0f; }
+            return (float)s.data[0];
+        }
+        if (fn == 0x2c) return (float)s.len; /* LEN */
+        if (fn == 0x18) {              /* CVI */
+            if (s.len < 2) { err = 1; return 0.0f; }
+            return (float)(int)(short)((unsigned int)s.data[0] |
+                                      ((unsigned int)s.data[1] << 8));
+        }
+        if (fn == 0x19 || fn == 0x1a) { /* CVS / CVD */
+            if (s.len < (fn == 0x19 ? 4U : 8U)) { err = 1; return 0.0f; }
+            return fn == 0x19 ? decode_mbf(s.data) : decode_mbf_double(s.data);
+        }
+        /* VAL: accept decimal, exponent, hexadecimal and octal prefixes;
+           stop at the first byte not part of the selected number. */
+        i = 0;
+        while (i < s.len && (s.data[i] == ' ' || s.data[i] == '\t')) i++;
+        if (i < s.len && (s.data[i] == '+' || s.data[i] == '-')) {
+            if (s.data[i++] == '-') sign = -1;
+        }
+        if (i < s.len && s.data[i] == '&') {
+            unsigned int base = 0;
+            i++;
+            if (i < s.len && (s.data[i] == 'H' || s.data[i] == 'h')) { base = 16; i++; }
+            else if (i < s.len && (s.data[i] == 'O' || s.data[i] == 'o')) { base = 8; i++; }
+            if (base) {
+                unsigned long n = 0;
+                while (i < s.len) {
+                    unsigned char c = s.data[i++];
+                    unsigned int d;
+                    if (c == ' ' || c == '\t') continue;
+                    if (c >= '0' && c <= '9') d = c - '0';
+                    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                    else break;
+                    if (d >= base) break;
+                    n = n * base + d;
+                    seen = 1;
+                }
+                return seen ? (float)(sign * (long)n) : 0.0f;
+            }
+        }
+        for (; i < s.len; i++) {
+            unsigned char c = s.data[i];
+            if (c == ' ' || c == '\t') continue;
+            if (c >= '0' && c <= '9') {
+                if (!decimal) whole = whole * 10L + (c - '0');
+                else { scale *= 10.0f; value += (float)(c - '0') / scale; }
+                seen = 1;
+            } else if (c == '.' && !decimal) decimal = 1;
+            else if ((c == 'E' || c == 'e' || c == 'D' || c == 'd') && seen) {
+                int esign = 1, exp = 0, j = i + 1;
+                if (j < s.len && (s.data[j] == '+' || s.data[j] == '-')) {
+                    if (s.data[j++] == '-') esign = -1;
+                }
+                while (j < s.len && s.data[j] >= '0' && s.data[j] <= '9') {
+                    exp = exp * 10 + s.data[j++] - '0';
+                }
+                if (j == i + 1 || (j == i + 2 &&
+                    (s.data[i + 1] == '+' || s.data[i + 1] == '-'))) break;
+                exppower = exp;
+                expsign = esign;
+                i = j - 1;
+                break;
+            } else break;
+        }
+        value += (float)whole;
+        while (exppower > 0 && exppower < 39) {
+            value = expsign > 0 ? value * 10.0f : value * 0.1f;
+            exppower--;
+        }
+        return seen ? (float)sign * value : 0.0f;
+    }
+    x=expr();
+    function_close();
     if (err) return 0.0f;
     switch (fn) {
     case 0x10: return absf(x);                         /* ABS */
@@ -235,9 +813,15 @@ static float primary(void) {
     float v;
     skip_ws();
     c = rd();
-    if (c == 0xFF && txt[1] >= 0x90 && txt[1] <= 0xBF) {
+    if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xC0) {
         unsigned char fn; adv(); fn=(unsigned char)(adv()-0x80);
-        skip_ws(); if (rd() != '(') { err=1; return 0.0f; } adv();
+        skip_ws();
+        if (fn == 0x37) {
+            if (rd() != '(') return rnd_value(0, 1.0f);
+            adv();
+            return numeric_function(fn);
+        }
+        if (rd() != '(') { err=1; return 0.0f; } adv();
         return numeric_function(fn);
     }
     if (c == '(') { adv(); v = expr(); skip_ws(); if (rd() == ')') adv(); return v; }
@@ -265,7 +849,7 @@ static float primary(void) {
         while (k<0) { x/=2.0f; k++; }
         return x;
     }
-    if (c >= 'A' && c <= 'Z') { char a, b; read_name(&a, &b); return *find_var(a, b); }
+    if (c >= 'A' && c <= 'Z') return *variable_pointer();
     err = 1; return 0;
 }
 static float factor(void);
@@ -292,22 +876,123 @@ static float term(void) {
         else return v;
     }
 }
-static float expr(void) {
+static long rounded_integer_operand(float value)
+{
+    if (value < 0.0f) { err = 1; return 0; }
+    return (long)(value + 0.5f);
+}
+static float integer_division(void)
+{
     float v = term();
+    for (;;) {
+        float divisor;
+        long a, b;
+        skip_ws();
+        if (rd() != 0xFE) return v;     /* integer division: \ */
+        adv(); divisor = term();
+        a = rounded_integer_operand(v);
+        b = rounded_integer_operand(divisor);
+        if (err) return 0.0f;
+        if (!b) { err = 2; return 0.0f; }
+        v = (float)(a / b);
+    }
+}
+static float modulo_term(void)
+{
+    float v = integer_division();
+    for (;;) {
+        float divisor;
+        long a, b;
+        skip_ws();
+        if (rd() != 0xFD) return v;     /* MOD */
+        adv(); divisor = integer_division();
+        a = rounded_integer_operand(v);
+        b = rounded_integer_operand(divisor);
+        if (err) return 0.0f;
+        if (!b) { err = 2; return 0.0f; }
+        v = (float)(a % b);
+    }
+}
+static float additive_expr(void) {
+    float v = modulo_term();
     for (;;) {
         unsigned char c;
         skip_ws();
         c = rd();
-        if (c == 0xF3) { adv(); v = v + term(); }
-        else if (c == 0xF4) { adv(); v = v - term(); }
+        if (c == 0xF3) { adv(); v = v + modulo_term(); }
+        else if (c == 0xF4) { adv(); v = v - modulo_term(); }
         else return v;
     }
 }
 
+static int __attribute__((noinline)) logical_integer(float value)
+{
+    if (value <= -32768.5f || value >= 32767.5f) {
+        err = 1; return 0;
+    }
+    return (short)(value < 0.0f ? value - 0.5f : value + 0.5f);
+}
+
+static float expr_precedence(int min_precedence)
+{
+    float v;
+    unsigned char op;
+    int precedence;
+    skip_ws();
+    if (min_precedence <= 7 && rd() == '"' && try_string_relation(&v)) {
+        if (err) return 0.0f;
+    } else if (rd() == 0xBA) {
+        int n;
+        adv(); n = logical_integer(expr_precedence(7));
+        v = err ? 0.0f : (float)(short)~n;
+    } else v = additive_expr();
+    while (!err) {
+        float right;
+        int left, operand;
+        skip_ws(); op = rd();
+        if (op == 0xF0 || op == 0xF1 || op == 0xF2) {
+            int relation;
+            if (7 < min_precedence) return v;
+            relation = relation_operator();
+            right = additive_expr();
+            if (relation == 1) v = v == right ? -1.0f : 0.0f;
+            else if (relation == 2) v = v < right ? -1.0f : 0.0f;
+            else if (relation == 3) v = v > right ? -1.0f : 0.0f;
+            else if (relation == 4) v = v <= right ? -1.0f : 0.0f;
+            else if (relation == 5) v = v >= right ? -1.0f : 0.0f;
+            else v = v != right ? -1.0f : 0.0f;
+            continue;
+        }
+        if (op == 0xF8) precedence = 5;
+        else if (op == 0xF9) precedence = 4;
+        else if (op == 0xFA) precedence = 3;
+        else if (op == 0xFC) precedence = 2;
+        else if (op == 0xFB) precedence = 1;
+        else return v;
+        if (precedence < min_precedence) return v;
+        left = logical_integer(v); adv();
+        right = expr_precedence(precedence + 1);
+        operand = logical_integer(right);
+        if (err) return 0.0f;
+        switch (op) {
+            case 0xF8: v = (float)(short)(left & operand); break;
+            case 0xF9: v = (float)(short)(left | operand); break;
+            case 0xFA: v = (float)(short)(left ^ operand); break;
+            case 0xFC: v = (float)(short)(~left | operand); break;
+            default: v = (float)(short)~(left ^ operand); break;
+        }
+    }
+    return 0.0f;
+}
+
+static float expr(void) { return expr_precedence(1); }
+
 /* PRINT: items separated by ';' (no space) or ',' (zone 14). */
 static void st_print(void) {
     int tail_sep = 0;
+    float compared;
     print_com = 0;
+    string_used = 0;
     skip_ws();
     if (rd() == '#') {
         adv(); skip_ws();
@@ -320,16 +1005,32 @@ static void st_print(void) {
     if (rd() == 0 || rd() == ':') { print_putc('\n'); col=0; print_com=0; return; }
     for (;;) {
         skip_ws();
-        if (rd() == '"') {
-            int span = 0;   /* inside an ESC K .. ESC H graphic span */
-            adv();
-            while (rd() && (span || rd() != '"')) {
-                unsigned char c = adv();
-                print_putc(c); col++;
-                if (c == 0x1B && rd() == 'K') span = 1;
-                else if (c == 0x1B && rd() == 'H') span = 0;
-            }
-            if (rd() == '"') adv();
+        if (rd() == 0xd4) {             /* SPC is output control, not a value */
+            float count;
+            adv(); skip_ws();
+            if (rd() != '(') { err = 1; return; }
+            adv(); count = expr(); function_close();
+            while (count > 0.0f) { print_putc(' '); col++; count -= 1.0f; }
+            tail_sep = 0;
+        } else if (rd() == 0xd9) {      /* TAB is output-only */
+            int target;
+            adv(); skip_ws();
+            if (rd() != '(') { err = 1; return; }
+            adv(); target = (int)expr(); function_close();
+            if (err) return;
+            if (target < 0) target = 0;
+            if (target >= 80) target %= 80;
+            while (col < target) { print_putc(' '); col++; }
+            tail_sep = 0;
+        } else if (rd() == '"' && try_string_relation(&compared)) {
+            if (err) return;
+            out_real(compared);
+            tail_sep = 0;
+        } else if (rd() == '"' || is_string_function_token()) {
+            struct BasicString s = string_value();
+            unsigned int i;
+            if (err) return;
+            for (i = 0; i < s.len; i++) { print_putc(s.data[i]); col++; }
             tail_sep = 0;
         } else {
             float v = expr(); if (err) return;
@@ -374,8 +1075,8 @@ static int st_close(void) {
     mdl_com_close(); com_open=0; return 0;
 }
 
-/* Text-only CLS for this ROM milestone. The optional graphics clear modes
-   need graphics viewport state that this interpreter does not implement. */
+/* CLS supports the reference's text, graphics, and combined clear modes.
+   Graphics clearing respects the current viewport and preserves its border. */
 static int st_cls(void) {
     float mode = 1.0f;
     skip_ws();
@@ -383,21 +1084,196 @@ static int st_cls(void) {
         mode = expr();
         if (err) return 1;
     }
-    if (mode != 1.0f) { out_str("?SN\n"); return 1; }
-    mdl_cls();
-    col = 0;
+    if (mode == 1.0f) {
+        mdl_cls();
+        col = 0;
+    } else if (mode == 2.0f) {
+        mdl_gfx_clear_rect(view_x1, view_y1, view_x2, view_y2,
+                           view_border_enabled);
+    } else if (mode == 3.0f) {
+        mdl_gfx_clear_rect(view_x1, view_y1, view_x2, view_y2,
+                           view_border_enabled);
+        mdl_cls();
+        col = 0;
+    } else {
+        out_str("?SN\n"); return 1;
+    }
+    return 0;
+}
+
+static int st_screen(void)
+{
+    int mode = graphics_mode, display_switch = 1;
+    skip_ws();
+    if (rd() != ',' && rd() != 0 && rd() != ':') {
+        mode = (int)expr();
+        if (err) return 1;
+    }
+    skip_ws();
+    if (rd() == ',') {
+        adv(); skip_ws();
+        if (rd() != ',' && rd() != 0 && rd() != ':') {
+            display_switch = (int)expr();
+            if (err) return 1;
+        }
+    }
+    if ((unsigned)mode > 3) {
+        out_str("?FC\n"); return 1;
+    }
+    graphics_mode = mode;
+    view_x1 = view_y1 = 0;
+    view_x2 = 639;
+    view_y2 = (mode & 2) ? 399 : 199;
+    view_border_enabled = 0;
+    window_active = 0;
+    last_point_x = last_point_y = last_point_sx = last_point_sy = 0;
+    mdl_gfx_set_mode(mode, display_switch);
+    return 0;
+}
+
+static int view_pair(int *x, int *y)
+{
+    skip_ws();
+    if (rd() != '(') { err = 1; return 0; }
+    adv(); *x = (int)expr();
+    if (!function_comma()) return 0;
+    *y = (int)expr();
+    skip_ws();
+    if (rd() != ')') { err = 1; return 0; }
+    adv();
+    return !err;
+}
+
+static int st_view(void)
+{
+    int x1, y1, x2, y2, fill = -1, border = -1;
+    if (!view_pair(&x1, &y1)) return 1;
+    skip_ws();
+    if (rd() != 0xf4) { err = 1; return 1; }
+    adv();
+    if (!view_pair(&x2, &y2)) return 1;
+    skip_ws();
+    if (rd() == ',') {
+        adv(); skip_ws();
+        if (rd() != ',') fill = (int)expr();
+        skip_ws();
+        if (rd() == ',') { adv(); border = (int)expr(); }
+    }
+    if (err) return 1;
+    if (x1 < 0 || y1 < 0 || x2 > 639 ||
+        y2 > (graphics_mode < 2 ? 199 : 399) ||
+        x1 >= x2 || y1 >= y2) {
+        out_str("?FC\n");
+        return 1;
+    }
+    view_x1 = x1; view_y1 = y1; view_x2 = x2; view_y2 = y2;
+    view_border_enabled = border >= 0;
+    if (fill >= 0) {
+        if (border >= 0)
+            mdl_gfx_fill_rect(x1, y1, x2, y2, fill, view_x1, view_y1,
+                              view_x2, view_y2);
+        else mdl_gfx_fill_area(x1, y1, x2, y2, fill);
+    }
+    if (view_border_enabled) {
+        mdl_gfx_draw(x1, y1, x2, y2, border, 1, 0xffff,
+                     view_x1, view_y1, view_x2, view_y2);
+    }
+    last_point_x = x1; last_point_y = y1;
+    last_point_sx = view_x1; last_point_sy = view_y1;
+    return 0;
+}
+
+/* COLOR's foreground field supplies the default palette used by graphics
+   statements; the border field uses the BIOS graphics service. */
+static int st_color(void)
+{
+    int slot;
+    for (slot = 0; slot < 5; slot++) {
+        float value;
+        skip_ws();
+        if (rd() == 0 || rd() == ':') break;
+        if (rd() == ',') { adv(); continue; }
+        value = expr();
+        if (err) return 1;
+        if (slot == 2) mdl_gfx_set_border((int)value);
+        else if (slot == 3) graphics_foreground = (int)value;
+        skip_ws();
+        if (rd() != ',') break;
+        adv();
+    }
+    return err != 0;
+}
+
+static int st_def_seg(void)
+{
+    skip_ws();
+    if (rd() != 0xE4) { err = 1; return 1; }
+    adv(); skip_ws();
+    if (rd() != 0xF1) { err = 1; return 1; }
+    adv(); def_segment = (uint16_t)(int)expr();
+    return err != 0;
+}
+
+static int st_poke(void)
+{
+    float address, value;
+    volatile uint8_t __far *p;
+    address = expr();
+    if (!function_comma()) return 1;
+    value = expr();
+    if (err) return 1;
+    p = (volatile uint8_t __far *)(((uint32_t)def_segment << 16) |
+                                    (unsigned int)(int)address);
+    *p = (uint8_t)(int)(value + 0.5f);
+    return 0;
+}
+
+static int st_randomize(void)
+{
+    float seed;
+    skip_ws();
+    if (rd() == 0 || rd() == ':') { err = 1; return 1; }
+    seed = expr();
+    if (err) return 1;
+    if (seed < -32768.0f || seed > 32767.0f) { err = 1; return 1; }
+    rnd_value(1, seed);
+    return 0;
+}
+
+static int st_clear(void)
+{
+    skip_ws();
+    if (rd() != 0 && rd() != ':') { err = 1; return 1; }
+    basic_clear_vars();
     return 0;
 }
 
 static void st_let(void) {   /* LET token already consumed, or bare assignment */
-    char a, b; float __far *vp;
+    float __far *vp;
     skip_ws();
-    read_name(&a, &b);
-    vp = find_var(a, b);
+    vp = variable_pointer();
     skip_ws();
     if (rd() == 0xF1) adv();                     /* '=' token */
     else if (rd() == '=') adv();
     *vp = expr();
+}
+
+static int st_swap(void)
+{
+    float __far *left;
+    float __far *right;
+    float value;
+    skip_ws();
+    left = variable_pointer();
+    skip_ws();
+    if (rd() != ',') { err = 1; return 1; }
+    adv(); skip_ws();
+    right = variable_pointer();
+    if (err) return 1;
+    value = *left;
+    *left = *right;
+    *right = value;
+    return 0;
 }
 
 const unsigned char __far *basic_prog_base(void) {
@@ -414,6 +1290,81 @@ static const unsigned char __far *jump_rec;  /* transfer target record */
 static unsigned char __far *jump_txt;        /* resume point in jump_rec
                                                 (0 = its body start) */
 static unsigned char __far *pend_txt;        /* consumed by core_run */
+static const unsigned char __far *data_rec;
+static const unsigned char __far *data_pos;
+static int read_lineref(unsigned int *out);
+static const unsigned char __far *find_line(unsigned int no);
+
+/* DATA stores its payload as source bytes after the DATA token.  This first
+   runtime slice accepts decimal integer constants only (see data/read SPEC). */
+static int next_data_integer(float *value)
+{
+    for (;;) {
+        if (data_pos) {
+            const unsigned char __far *q = data_pos;
+            unsigned long n = 0;
+            int sign = 1, digits = 0;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q == 0) { data_pos = 0; }
+            else {
+                if (*q == '+' || *q == '-') { if (*q == '-') sign = -1; q++; }
+                while (*q >= '0' && *q <= '9') {
+                    n = n * 10UL + (unsigned long)(*q++ - '0'); digits++;
+                }
+                if (!digits) { err = 1; return 0; }
+                while (*q == ' ' || *q == '\t') q++;
+                if (*q == ',') q++;
+                else if (*q != 0) { err = 1; return 0; }
+                data_pos = q;
+                *value = (float)((long)n * sign);
+                return 1;
+            }
+        }
+        if (!data_rec) return 0;
+        {
+            unsigned int link = (unsigned int)data_rec[0] |
+                                ((unsigned int)data_rec[1] << 8);
+            unsigned int i;
+            const unsigned char __far *p = data_rec + 4;
+            if (!link) { data_rec = 0; return 0; }
+            for (i = 0; i + 4 < link; i++) {
+                if (p[i] == 0xFF) break;
+                if (p[i] == 0x91) { data_pos = p + i + 1; break; }
+            }
+            data_rec += link;
+            if (data_pos) continue;
+        }
+    }
+}
+
+static int st_read(void)
+{
+    for (;;) {
+        float value;
+        float __far *vp;
+        skip_ws();
+        vp = variable_pointer();
+        if (err || !next_data_integer(&value)) { err = 1; return 1; }
+        *vp = value;
+        skip_ws();
+        if (rd() != ',') break;
+        adv();
+    }
+    return 0;
+}
+
+static int st_restore(void)
+{
+    unsigned int no;
+    const unsigned char __far *p = basic_prog_base();
+    if (read_lineref(&no)) {
+        p = find_line(no);
+        if (!p) { err = 1; return 1; }
+    }
+    data_rec = p;
+    data_pos = 0;
+    return 0;
+}
 
 /* FOR loop stack: fixed depth, work-area (BSS) resident. */
 #define MAXFOR 10
@@ -469,35 +1420,8 @@ static int do_goto(unsigned int no) {   /* 0 = transfer set, 1 = halt */
    F2 '<', alone or paired in either order (<=, >=, <>).  A bare
    expression is true when nonzero. */
 static int cond(void) {
-    float l = expr(), r; int op = 0; /* op: 1 =  2 <  3 >  4 <=  5 >=  6 <> */
-    unsigned char c;
-    if (err) return 0;
-    skip_ws();
-    c = rd();
-    if (c != 0xF0 && c != 0xF1 && c != 0xF2) return l != 0;
-    adv();
-    op = (c == 0xF1) ? 1 : (c == 0xF2) ? 2 : 3;
-    skip_ws();
-    c = rd();
-    if (c == 0xF0 || c == 0xF1 || c == 0xF2) {
-        adv();
-        if (op == 2 && c == 0xF1) op = 4;        /* <= */
-        else if (op == 2 && c == 0xF0) op = 6;   /* <> */
-        else if (op == 3 && c == 0xF1) op = 5;   /* >= */
-        else if (op == 1 && c == 0xF2) op = 4;   /* =< */
-        else if (op == 1 && c == 0xF0) op = 5;   /* => */
-        else { err = 1; return 0; }
-    }
-    r = expr();
-    if (err) return 0;
-    switch (op) {
-        case 1: return l == r;
-        case 2: return l < r;
-        case 3: return l > r;
-        case 4: return l <= r;
-        case 5: return l >= r;
-        default: return l != r;
-    }
+    float value = expr();
+    return err ? 0 : value != 0.0f;
 }
 
 /* Statement handlers: 0 = next statement, 1 = halt,
@@ -533,12 +1457,10 @@ static int st_return(void) {            /* RETURN token already consumed */
 }
 
 static int st_for(void) {               /* FOR token already consumed */
-    char a, b;
     float __far *vp;
     float init, limit, step = 1.0f; int i;
     skip_ws();
-    read_name(&a, &b);
-    vp = find_var(a, b);
+    vp = variable_pointer();
     if (err) return 1;
     skip_ws();
     if (rd() == 0xF1 || rd() == '=') adv();
@@ -571,10 +1493,8 @@ static int st_next(void) {              /* NEXT token already consumed */
     int idx = -1, i;
     skip_ws();
     if (rd() >= 'A' && rd() <= 'Z') {
-        char a, b;
         float __far *vp;
-        read_name(&a, &b);
-        vp = find_var(a, b);
+        vp = variable_pointer();
         if (err) return 1;
         for (i = for_sp - 1; i >= 0; i--)
             if (forstk[i].vp == vp) { idx = i; break; }
@@ -680,6 +1600,570 @@ static int st_if(void) {                /* IF token already consumed */
     return 0;                           /* THEN <statements>: fall in */
 }
 
+static int gfx_map_coordinate(int value, int low, int high, int screen_low,
+                              int screen_high)
+{
+    long numerator = (long)(value - low) * (screen_high - screen_low);
+    long denominator = high - low;
+    return screen_low + (int)(numerator / denominator);
+}
+
+static int gfx_map_point(int x, int y, int *sx, int *sy)
+{
+    if (!window_active) { *sx = x; *sy = y; }
+    else {
+        if (x < window_x1 || x > window_x2 || y < window_y1 || y > window_y2)
+            return 0;
+        *sx = gfx_map_coordinate(x, window_x1, window_x2, view_x1, view_x2);
+        *sy = gfx_map_coordinate(y, window_y1, window_y2, view_y1, view_y2);
+    }
+    return *sx >= view_x1 && *sx <= view_x2 &&
+           *sy >= view_y1 && *sy <= view_y2;
+}
+
+static int st_window(void)
+{
+    float fx, fy;
+    int x1, y1, x2, y2;
+    skip_ws();
+    if (rd() != '(') { err = 1; return 1; }
+    adv(); fx = expr();
+    if (!function_comma()) return 1;
+    fy = expr(); x1 = (int)fx; y1 = (int)fy;
+    skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
+    skip_ws(); if (rd() != 0xF4) { err = 1; return 1; } adv();
+    skip_ws(); if (rd() != '(') { err = 1; return 1; } adv();
+    fx = expr(); if (!function_comma()) return 1;
+    fy = expr(); x2 = (int)fx; y2 = (int)fy;
+    skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
+    if (err) return 1;
+    if (x1 >= x2 || y1 >= y2) { out_str("?FC\n"); return 1; }
+    window_x1 = x1; window_y1 = y1; window_x2 = x2; window_y2 = y2;
+    window_active = 1;
+    return 0;
+}
+
+static int gfx_coordinates(int allow_default, int *x, int *y)
+{
+    int relative = 0;
+    float fx, fy;
+    skip_ws();
+    if (rd() == 0xd5) { adv(); relative = 1; skip_ws(); } /* STEP */
+    if (rd() != '(') {
+        if (!allow_default) { err = 1; return 0; }
+        *x = last_point_x; *y = last_point_y;
+        return 1;
+    }
+    adv(); fx = expr();
+    if (!function_comma()) return 0;
+    fy = expr();
+    skip_ws();
+    if (rd() != ')') { err = 1; return 0; }
+    adv();
+    if (err) return 0;
+    *x = (int)fx; *y = (int)fy;
+    if (relative) { *x += last_point_x; *y += last_point_y; }
+    return 1;
+}
+
+static int st_point_statement(void)
+{
+    int x, y;
+    if (!gfx_coordinates(0, &x, &y)) return 1;
+    last_point_x = x; last_point_y = y;
+    if (window_active) {
+        last_point_sx = gfx_map_coordinate(x, window_x1, window_x2,
+                                            view_x1, view_x2);
+        last_point_sy = gfx_map_coordinate(y, window_y1, window_y2,
+                                            view_y1, view_y2);
+    } else { last_point_sx = x; last_point_sy = y; }
+    return 0;
+}
+
+static int st_pset(int preset)
+{
+    int x, y, sx = last_point_sx, sy = last_point_sy;
+    int colour = preset ? 0 : graphics_foreground;
+    if (!gfx_coordinates(1, &x, &y)) return 1;
+    skip_ws();
+    if (rd() == ',') { adv(); colour = (int)expr(); }
+    if (err) return 1;
+    if (gfx_map_point(x, y, &sx, &sy)) mdl_gfx_write_pixel(sx, sy, colour);
+    last_point_x = x; last_point_y = y;
+    last_point_sx = sx; last_point_sy = sy;
+    return 0;
+}
+
+static int st_line(void)
+{
+    int x1, y1, x2, y2, sx1, sy1, sx2, sy2, colour = graphics_foreground;
+    int fill_colour = graphics_foreground;
+    int omitted = 0, rectangle = 0;
+    int fill = 0, mode_seen = 0;
+    unsigned int pattern = 0xffff;
+    skip_ws();
+    if (rd() == 0xF4) {
+        x1 = last_point_x; y1 = last_point_y;
+        omitted = 1;
+        adv();
+    } else if (!gfx_coordinates(0, &x1, &y1)) return 1;
+    skip_ws();
+    if (!omitted) {
+        if (rd() != 0xF4) { err = 1; return 1; }
+        adv();
+    }
+    if (!gfx_coordinates(0, &x2, &y2)) return 1;
+    skip_ws();
+    if (rd() == ',') {
+        adv(); skip_ws();
+        if (rd() == ',') {
+            adv(); skip_ws();
+            if (rd() == 'B') {
+                rectangle = 1; mode_seen = 1;
+                if (txt[1] == 1 && txt[2] == 'F') fill = 1;
+                adv(); adv();
+                if (fill) adv();
+            } else {
+                pattern = (unsigned int)(unsigned long)expr();
+            }
+        } else if (rd() == 'B') {
+            rectangle = 1; mode_seen = 1;
+            if (txt[1] == 1 && txt[2] == 'F') fill = 1;
+            adv(); adv();
+            if (fill) adv();
+        } else {
+            colour = (int)expr();
+            skip_ws();
+            if (rd() == ',') {
+                adv(); skip_ws();
+                if (rd() == 'B') {
+                    rectangle = 1; mode_seen = 1;
+                    if (txt[1] == 1 && txt[2] == 'F') fill = 1;
+                    adv(); adv();
+                    if (fill) adv();
+                } else if (rd() == ',') {
+                    adv(); pattern = (unsigned int)(unsigned long)expr();
+                } else {
+                    pattern = (unsigned int)(unsigned long)expr();
+                }
+            }
+        }
+    }
+    skip_ws();
+    if (mode_seen && !fill && rd() == ',') {
+        adv(); pattern = (unsigned int)(unsigned long)expr();
+    }
+    if (fill) {
+        fill_colour = colour;
+        skip_ws();
+        if (rd() == ',') { adv(); fill_colour = (int)expr(); }
+    }
+    if (err) return 1;
+    if (!window_active) {
+        sx1 = x1; sy1 = y1; sx2 = x2; sy2 = y2;
+    }
+    if (!window_active || (gfx_map_point(x1, y1, &sx1, &sy1) &&
+                           gfx_map_point(x2, y2, &sx2, &sy2))) {
+        mdl_gfx_draw(sx1, sy1, sx2, sy2, colour, rectangle, pattern,
+                     view_x1, view_y1, view_x2, view_y2);
+        if (fill)
+            mdl_gfx_fill_rect(sx1, sy1, sx2, sy2, fill_colour, view_x1, view_y1,
+                              view_x2, view_y2);
+    }
+    last_point_x = x2; last_point_y = y2;
+    last_point_sx = sx2; last_point_sy = sy2;
+    return 0;
+}
+
+static int draw_number(const unsigned char *s, unsigned int len,
+                       unsigned int *pos, int *value)
+{
+    unsigned int hex = 0;
+    int sign = 1, n = 0, have = 0;
+    if (*pos < len && s[*pos] == '=') {
+        char a, b = 0;
+        float __far *vp;
+        (*pos)++;
+        if (*pos >= len || !((s[*pos] >= 'A' && s[*pos] <= 'Z') ||
+                             (s[*pos] >= 'a' && s[*pos] <= 'z')))
+            return 0;
+        a = (char)s[(*pos)++];
+        if (a >= 'a' && a <= 'z') a -= 'a' - 'A';
+        if (*pos < len && ((s[*pos] >= 'A' && s[*pos] <= 'Z') ||
+                           (s[*pos] >= 'a' && s[*pos] <= 'z'))) {
+            b = (char)s[(*pos)++];
+            if (b >= 'a' && b <= 'z') b -= 'a' - 'A';
+        }
+        if (*pos < len && (s[*pos] == '%' || s[*pos] == '!' ||
+                           s[*pos] == '#')) (*pos)++;
+        if (*pos >= len || s[(*pos)++] != ';') return 0;
+        vp = find_var(a, b);
+        *value = (int)*vp;
+        return !err;
+    }
+    if (*pos + 1 < len && s[*pos] == '&' &&
+        (s[*pos + 1] == 'H' || s[*pos + 1] == 'h')) {
+        *pos += 2;
+        while (*pos < len) {
+            unsigned char c = s[*pos];
+            unsigned int digit;
+            if (c >= '0' && c <= '9') digit = c - '0';
+            else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+            else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+            else break;
+            hex = (hex << 4) | digit;
+            (*pos)++; have = 1;
+        }
+        if (!have || *pos >= len || s[(*pos)++] != ';') return 0;
+        *value = (int)hex;
+        return 1;
+    }
+    if (*pos < len && (s[*pos] == '+' || s[*pos] == '-')) {
+        if (s[(*pos)++] == '-') sign = -1;
+    }
+    while (*pos < len && s[*pos] >= '0' && s[*pos] <= '9') {
+        n = n * 10 + s[(*pos)++] - '0';
+        have = 1;
+    }
+    if (!have) return 0;
+    if (*pos < len && s[*pos] == ';') (*pos)++;
+    *value = sign * n;
+    return 1;
+}
+
+static void draw_line_world(int x1, int y1, int x2, int y2, int colour,
+                            unsigned int pattern)
+{
+    int sx1, sy1, sx2, sy2;
+    if (window_active) {
+        if (!gfx_map_point(x1, y1, &sx1, &sy1) ||
+            !gfx_map_point(x2, y2, &sx2, &sy2)) return;
+    } else { sx1 = x1; sy1 = y1; sx2 = x2; sy2 = y2; }
+    mdl_gfx_draw(sx1, sy1, sx2, sy2, colour, 0, pattern,
+                 view_x1, view_y1, view_x2, view_y2);
+}
+
+static void draw_rect_world(int x1, int y1, int x2, int y2, int fill)
+{
+    int sx1, sy1, sx2, sy2;
+    if (window_active) {
+        if (!gfx_map_point(x1, y1, &sx1, &sy1) ||
+            !gfx_map_point(x2, y2, &sx2, &sy2)) return;
+    } else { sx1 = x1; sy1 = y1; sx2 = x2; sy2 = y2; }
+    mdl_gfx_draw(sx1, sy1, sx2, sy2, draw_colour, 1, draw_pattern,
+                 view_x1, view_y1, view_x2, view_y2);
+    if (fill)
+        mdl_gfx_fill_rect(sx1, sy1, sx2, sy2, draw_colour,
+                          view_x1, view_y1, view_x2, view_y2);
+}
+
+static void draw_rotate_vector(int *dx, int *dy)
+{
+    int x = *dx, y = *dy;
+    switch (draw_angle) {
+    case 1: *dx = -y; *dy = x; break;
+    case 2: *dx = -x; *dy = -y; break;
+    case 3: *dx = y; *dy = -x; break;
+    }
+}
+
+static int gfx_paint_fill(int sx, int sy, int fill, int border);
+
+/* DRAW's integer straight-movement subset. */
+static int st_draw(void)
+{
+    skip_ws();
+    struct BasicString program = string_value();
+    unsigned int pos = 0;
+    if (err) return 1;
+    while (pos < program.len) {
+        int blank = 0, no_update = 0, x1 = last_point_x;
+        int y1 = last_point_y, x2, y2, amount = 0, amount2;
+        unsigned char command;
+        while (pos < program.len &&
+               (program.data[pos] == ' ' || program.data[pos] == '\t' ||
+                program.data[pos] == ',' || program.data[pos] == ';')) pos++;
+        if (pos >= program.len) break;
+        while (pos < program.len &&
+               (program.data[pos] == 'B' || program.data[pos] == 'N')) {
+            if (program.data[pos] == 'B') blank = 1;
+            else no_update = 1;
+            pos++;
+        }
+        if (pos >= program.len) { err = 1; return 1; }
+        command = program.data[pos++];
+        if (command == 'P') {
+            while (pos < program.len && program.data[pos] == ' ') pos++;
+            amount = draw_colour;
+            if (pos < program.len &&
+                ((program.data[pos] >= '0' && program.data[pos] <= '9') ||
+                 program.data[pos] == '+' || program.data[pos] == '-' ||
+                 program.data[pos] == '&')) {
+                if (!draw_number(program.data, program.len, &pos, &amount)) {
+                    err = 1; return 1;
+                }
+            }
+        } else if (!draw_number(program.data, program.len, &pos, &amount)) {
+            err = 1; return 1;
+        }
+        if (command == 'C') {
+            draw_colour = amount;
+            if (!draw_fill_explicit) draw_fill_colour = amount;
+            continue;
+        }
+        if (command == 'A') {
+            if (amount < 0 || amount > 3) { err = 1; return 1; }
+            draw_angle = amount;
+            continue;
+        }
+        if (command == 'Z') {
+            draw_fill_colour = amount;
+            draw_fill_explicit = 1;
+            continue;
+        }
+        if (command == 'S') {
+            if (amount <= 0) { err = 1; return 1; }
+            draw_scale = amount;
+            continue;
+        }
+        if (command == 'Y') { draw_pattern = (unsigned int)amount; continue; }
+        if (command == 'P') {
+            int sx, sy;
+            if (!blank) {
+                if (!gfx_map_point(last_point_x, last_point_y, &sx, &sy)) {
+                    out_str("?FC\n"); return 1;
+                }
+                if (gfx_paint_fill(sx, sy, draw_fill_colour, amount)) return 1;
+            }
+            if (no_update) { last_point_x = 0; last_point_y = 0; }
+            if (window_active) {
+                last_point_sx = gfx_map_coordinate(last_point_x, window_x1,
+                                                   window_x2, view_x1, view_x2);
+                last_point_sy = gfx_map_coordinate(last_point_y, window_y1,
+                                                   window_y2, view_y1, view_y2);
+            } else { last_point_sx = last_point_x; last_point_sy = last_point_y; }
+            continue;
+        }
+        x2 = x1; y2 = y1;
+        if (command == 'M' || command == 'W' ||
+            command == 'Q' || command == 'T') {
+            while (pos < program.len && program.data[pos] == ' ') pos++;
+            if (pos >= program.len || program.data[pos++] != ',' ||
+                !draw_number(program.data, program.len, &pos, &amount2)) {
+                err = 1; return 1;
+            }
+            if (command == 'M') { x2 = amount; y2 = amount2; }
+            else if (command == 'W') {
+                x2 += amount * draw_scale;
+                y2 += amount2 * draw_scale;
+            } else {
+                x2 += amount * draw_scale;
+                y2 += amount2 * draw_scale;
+            }
+        } else {
+            amount *= draw_scale;
+        switch (command) {
+        case 'D': y2 += amount; break;
+        case 'E': x2 += amount; y2 -= amount; break;
+        case 'F': x2 -= amount; y2 -= amount; break;
+        case 'G': x2 -= amount; y2 += amount; break;
+        case 'H': x2 += amount; y2 += amount; break;
+        case 'L': x2 -= amount; break;
+        case 'R': x2 += amount; break;
+        case 'U': y2 -= amount; break;
+        default: err = 1; return 1;
+        }
+        }
+        if (command == 'D' || command == 'E' || command == 'F' ||
+            command == 'G' || command == 'H' || command == 'L' ||
+            command == 'R' || command == 'U') {
+            int dx = x2 - x1, dy = y2 - y1;
+            draw_rotate_vector(&dx, &dy);
+            x2 = x1 + dx; y2 = y1 + dy;
+        }
+        if (!blank) {
+            if (command == 'Q' || command == 'T')
+                draw_rect_world(x1, y1, x2, y2, command == 'T');
+            else draw_line_world(x1, y1, x2, y2, draw_colour, draw_pattern);
+        }
+        if (no_update) { last_point_x = 0; last_point_y = 0; }
+        else { last_point_x = x2; last_point_y = y2; }
+        if (window_active) {
+            last_point_sx = gfx_map_coordinate(last_point_x, window_x1,
+                                               window_x2, view_x1, view_x2);
+            last_point_sy = gfx_map_coordinate(last_point_y, window_y1,
+                                               window_y2, view_y1, view_y2);
+        } else { last_point_sx = last_point_x; last_point_sy = last_point_y; }
+    }
+    return 0;
+}
+
+static int circle_round(float value)
+{
+    return (int)(value + (value < 0.0f ? -0.5f : 0.5f));
+}
+
+static int circle_scale(int radius, unsigned int ratio)
+{
+    return (radius >> 8) * ratio + (((radius & 255) * ratio + 128) >> 8);
+}
+
+static int st_circle(void)
+{
+    int cx = last_point_x, cy = last_point_y, radius, rx, ry;
+    int colour = graphics_foreground;
+    int fill = 0, fill_colour = graphics_foreground, field = 0;
+    int relative = 0, flags = 0, sx, sy, ex, ey;
+    float fradius;
+    unsigned int ratio = graphics_mode < 2 ? 128 : 256;
+    float start_angle = 0.0f, end_angle = 6.2831853f;
+    struct mdl_gcircle circle;
+    skip_ws();
+    if (rd() == 0xd5) { adv(); relative = 1; skip_ws(); }
+    if (rd() == '(') {
+        float fx, fy;
+        adv(); fx = expr();
+        if (!function_comma()) return 1;
+        fy = expr();
+        skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
+        cx = (int)fx; cy = (int)fy;
+        if (relative) { cx += last_point_x; cy += last_point_y; }
+    }
+    skip_ws(); if (rd() != ',') { err = 1; return 1; } adv();
+    fradius = expr(); radius = (int)fradius;
+    while (!err) {
+        skip_ws();
+        float value;
+        if (rd() != ',' || field > 5) break;
+        adv(); skip_ws();
+        if (rd() == ',') { field++; continue; }
+        if (rd() == 'F') {
+            fill = 1; fill_colour = colour; adv();
+            if (rd() == 0) adv();
+            field = 5;
+            skip_ws();
+            if (rd() == ',') {
+                adv(); skip_ws();
+                if (rd() != 0 && rd() != ':' && rd() != ',')
+                    fill_colour = (int)expr();
+            }
+            break;
+        }
+        value = expr();
+        if (field == 0) colour = (int)value;
+        else if (field == 1) start_angle = value;
+        else if (field == 2) end_angle = value;
+        else if (field == 3) {
+            if (value <= 0.0f || value >= 256.0f) { err = 1; break; }
+            ratio = (unsigned int)(value * 256.0f);
+        }
+        else { err = 1; break; }
+        field++;
+    }
+    if (err) return 1;
+    if (radius < 0) { out_str("?FC\n"); return 1; }
+    rx = ry = radius;
+    if (!ratio) { out_str("?FC\n"); return 1; }
+    if (ratio < 256) ry = circle_scale(radius, ratio);
+    else if (ratio > 256) rx = circle_scale(radius, (65535U / ratio) + 1);
+    if (start_angle < 0.0f) { flags |= 0x02; start_angle = -start_angle; }
+    if (end_angle < 0.0f) { flags |= 0x08; end_angle = -end_angle; }
+    if (start_angle > 6.2831853f || end_angle > 6.2831853f) {
+        out_str("?FC\n"); return 1;
+    }
+    sx = cx + circle_round((float)rx * cosf_soft(start_angle));
+    sy = cy - circle_round((float)ry * sinf_soft(start_angle));
+    ex = cx + circle_round((float)rx * cosf_soft(end_angle));
+    ey = cy - circle_round((float)ry * sinf_soft(end_angle));
+    if (start_angle != 0.0f || end_angle != 6.2831853f || (flags & 0x0a))
+        flags |= 0x05;
+    if ((flags & 0x05) && sx == ex && sy == ey) flags |= 0x10;
+    if (fill) flags |= 0x20;
+    circle.cx = cx; circle.cy = cy; circle.rx = rx; circle.ry = ry;
+    circle.colour = (unsigned char)colour;
+    circle.flags = (unsigned char)flags;
+    circle.sx = sx; circle.sy = sy; circle.ex = ex; circle.ey = ey;
+    circle.fill_colour = (unsigned char)fill_colour;
+    {
+        uint16_t ax = 0, bx = (uint16_t)(unsigned long)&circle;
+        __asm__ volatile ("int $0xa8" : "+a" (ax), "+b" (bx)
+                          : : "cc", "memory");
+    }
+    last_point_x = cx; last_point_y = cy;
+    if (window_active) {
+        last_point_sx = gfx_map_coordinate(cx, window_x1, window_x2,
+                                            view_x1, view_x2);
+        last_point_sy = gfx_map_coordinate(cy, window_y1, window_y2,
+                                            view_y1, view_y2);
+    } else { last_point_sx = cx; last_point_sy = cy; }
+    return 0;
+}
+
+static int gfx_paint_fill(int sx, int sy, int fill, int border)
+{
+    int target, left, right, top, bottom, sp = 0;
+    left = view_x1 + (view_border_enabled ? 1 : 0);
+    right = view_x2 - (view_border_enabled ? 1 : 0);
+    top = view_y1 + (view_border_enabled ? 1 : 0);
+    bottom = view_y2 - (view_border_enabled ? 1 : 0);
+    if (sx < left || sx > right || sy < top || sy > bottom) {
+        out_str("?FC\n"); return 1;
+    }
+    target = mdl_gfx_read_pixel(sx, sy);
+    if (target == border || target == fill) return 0;
+    paint_stack_x[sp] = (unsigned int)sx;
+    paint_stack_y[sp++] = (unsigned int)sy;
+    while (sp) {
+        int px = paint_stack_x[--sp], py = paint_stack_y[sp];
+        int a, b, yy, xx;
+        if (mdl_gfx_read_pixel(px, py) != target) continue;
+        a = px; b = px;
+        while (a > left && mdl_gfx_read_pixel(a - 1, py) == target) a--;
+        while (b < right && mdl_gfx_read_pixel(b + 1, py) == target) b++;
+        for (xx = a; xx <= b; xx++) mdl_gfx_write_pixel(xx, py, fill);
+        for (yy = py - 1; yy <= py + 1; yy += 2) {
+            int in_run = 0;
+            if (yy < top || yy > bottom) continue;
+            for (xx = a; xx <= b; xx++) {
+                if (mdl_gfx_read_pixel(xx, yy) == target) {
+                    if (!in_run && sp < 1024) {
+                        paint_stack_x[sp] = (unsigned int)xx;
+                        paint_stack_y[sp++] = (unsigned int)yy;
+                    }
+                    in_run = 1;
+                } else in_run = 0;
+            }
+        }
+    }
+    return 0;
+}
+
+static int st_paint(void)
+{
+    int x = last_point_x, y = last_point_y, sx, sy;
+    int fill = graphics_foreground, border;
+    int relative = 0;
+    float fx, fy;
+    skip_ws();
+    if (rd() == 0xd5) { adv(); relative = 1; skip_ws(); }
+    if (rd() == '(') {
+        adv(); fx = expr();
+        if (!function_comma()) return 1;
+        fy = expr();
+        skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
+        x = (int)fx; y = (int)fy;
+        if (relative) { x += last_point_x; y += last_point_y; }
+    }
+    skip_ws();
+    if (rd() == ',') { adv(); fill = (int)expr(); }
+    border = fill;
+    skip_ws();
+    if (rd() == ',') { adv(); border = (int)expr(); }
+    if (err) return 1;
+    if (!gfx_map_point(x, y, &sx, &sy)) { out_str("?FC\n"); return 1; }
+    return gfx_paint_fill(sx, sy, fill, border);
+}
+
 /* Execute statements of one line body; returns 0 = next line, 1 = halt. */
 static int exec_line(void) {
     for (;;) {
@@ -689,6 +2173,21 @@ static int exec_line(void) {
         if (c == 0) return 0;
         if (c == ':') { adv(); continue; }
         if (c == 0xFF) {                                        /* REM, or a */
+            if (txt[1] == 0x82) {                                /* POINT */
+                adv(); adv();
+                if (st_point_statement()) return 1;
+                continue;
+            }
+            if (txt[1] == 0x85) {                                /* VIEW */
+                adv(); adv();
+                if (st_view()) return 1;
+                continue;
+            }
+            if (txt[1] == 0x86) {                                /* WINDOW */
+                adv(); adv();
+                if (st_window()) return 1;
+                continue;
+            }
             if (txt[1] >= 0x80 && txt[1] <= 0xCF) {             /* function-led */
                 out_str("?SN\n"); return 1;                     /* statement: v1 */
             }                                                   /* scope ends */
@@ -696,11 +2195,28 @@ static int exec_line(void) {
             return 0;                                            /* REM */
         }
         if (c == 0x91) { while (rd()) adv(); return 0; }        /* DATA: inert */
+        if (c == 0x92) { adv(); if (st_dim()) return 1; continue; } /* DIM */
+        if (c == 0xA7) { adv(); if (st_input()) return 1; continue; } /* INPUT */
+        if (c == 0xC7) { adv(); if (st_read()) return 1; continue; } /* READ */
+        if (c == 0xC9) { adv(); if (st_restore()) return 1; continue; } /* RESTORE */
         if (c == 0xC0) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
+        if (c == 0xC3) { adv(); if (st_pset(0)) return 1; continue; } /* PSET */
+        if (c == 0xC4) { adv(); if (st_pset(1)) return 1; continue; } /* PRESET */
+        if (c == 0xB0) { adv(); if (st_line()) return 1; continue; } /* LINE */
+        if (c == 0xA2) { adv(); if (st_draw()) return 1; continue; } /* DRAW */
+        if (c == 0x8D) { adv(); if (st_circle()) return 1; continue; } /* CIRCLE */
+        if (c == 0xC5) { adv(); if (st_paint()) return 1; continue; } /* PAINT */
+        if (c == 0x8E) { adv(); if (st_color()) return 1; continue; } /* COLOR */
         if (c == 0xBB) { adv(); if (st_open()) return 1; continue; } /* OPEN */
         if (c == 0x86) { adv(); if (st_close()) return 1; continue; } /* CLOSE */
         if (c == 0x8F) { int r; adv(); r = st_cls(); if (r) return 1; continue; } /* CLS */
+        if (c == 0xD0) { adv(); if (st_screen()) return 1; continue; } /* SCREEN */
         if (c == 0xAF) { adv(); st_let(); if (err) return 1; continue; }    /* LET */
+        if (c == 0xD2) { adv(); if (st_swap()) return 1; continue; }        /* SWAP */
+        if (c == 0x98) { adv(); if (st_def_seg()) return 1; continue; }     /* DEF SEG */
+        if (c == 0x88) { adv(); if (st_clear()) return 1; continue; }      /* CLEAR */
+        if (c == 0xC2) { adv(); if (st_poke()) return 1; continue; }        /* POKE */
+        if (c == 0xCE) { adv(); if (st_randomize()) return 1; continue; }   /* RANDOMIZE */
         if (c == 0x9A) { return 1; }                                       /* END */
         if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
         if (c == 0xA4) { int r; adv(); r = st_gosub(); if (r == 1) return 1; return 0; }  /* GOSUB */
@@ -719,6 +2235,7 @@ static int exec_line(void) {
    mode (a scratch record holding one typed line). */
 static void run_records(const unsigned char __far *p) {
     err = 0; col = 0; for_sp = 0; gosub_sp = 0; pend_txt = 0;
+    data_rec = basic_prog_base(); data_pos = 0;
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
         unsigned int no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
@@ -736,11 +2253,17 @@ static void run_records(const unsigned char __far *p) {
     }
 }
 
-int core_run(void)
+int core_run_from(unsigned int line)
 {
-    run_records(basic_prog_base());
+    const unsigned char __far *p = basic_prog_base();
+    if (com_open) { mdl_com_close(); com_open = 0; }
+    basic_clear_vars();
+    if (line && !(p = find_line(line))) return 1;
+    run_records(p);
     return err;
 }
+
+int core_run(void) { return core_run_from(0); }
 
 /* LIST: detokenize the resident program through the same output path.
    Decoding is faithful: stored whitespace is printed as stored and no
@@ -800,7 +2323,11 @@ static void repl_line(void) {
     if (tokbuf[k] == 0xE3) { core_list(); return; }
     if (tokbuf[k] == 0xB1) { basic_load(tokbuf + k); return; }  /* LOAD */       /* LIST */
     if (tokbuf[k] == 0xC8) {                              /* RUN */
-        if (core_run()) out_str("?SN\n");
+        unsigned int line = 0;
+        txt = tokbuf + k + 1;
+        read_lineref(&line);
+        skip_ws();
+        if (rd() || core_run_from(line)) out_str("?SN\n");
         return;
     }
     drec[0] = (unsigned char)((blen + 4) & 0xFF);

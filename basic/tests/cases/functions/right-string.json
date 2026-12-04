@@ -1,9 +1,0 @@
-[
-  {
-    "name": "func_right_bounds",
-    "source": "10 PRINT RIGHT$(\"ABCDE\",2)\n20 PRINT \"[\";RIGHT$(\"ABC\",0);\"]\"\n30 PRINT RIGHT$(\"ABC\",9)\n40 END",
-    "run": "DE\n[]\nABC\n",
-    "memory_only": true,
-    "expected_red": "RIGHT$ count and overlength behavior is specified by spec/basic/functions/right-string.md but not implemented."
-  }
-]

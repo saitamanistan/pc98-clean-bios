@@ -2,10 +2,13 @@
 
 What BIOS surface the genuine N88-BASIC(86) ROM requires, measured
 by a static census of the genuine BASIC bank (32 KiB), 2026-12-03.
-Method and full tables: the project census note
-(`genuine-basic-bios-calls.md`). This sheet records spec-level
-facts only — which functions a real consumer calls, with what
-frequency; no reference code is reproduced.
+This census covered software interrupt instructions, work-area
+references and port I/O. It did **not** census direct far `CALL`
+targets, so it is not a complete inventory of BIOS services used by
+the genuine BASIC. In particular, it missed the drawing path described
+in [`graphics-lio.md`](graphics-lio.md). Treat conclusions below that
+depend on absence of direct calls as incomplete until that census is
+extended.
 
 Method in brief: recursive-descent disassembly (16-bit) merged
 over a resynchronising linear sweep; selectors resolved by
@@ -14,9 +17,10 @@ marked sweep-only. Static limits: sites found are not calls
 executed, and dynamic selectors stay dynamic (no dynamic trace
 exists).
 
-## 1. The interrupt surface
+## 1. The interrupt-instruction surface
 
-The genuine BASIC's entire BIOS-vector surface (INT 10h–1Fh) is
+The genuine BASIC's BIOS-vector interrupt-instruction surface
+(INT 10h–1Fh) is
 15 sites, all recursive-descent confirmed:
 
 | Vector | Sites | Selectors | Provision on the genuine BIOS |
@@ -29,10 +33,11 @@ The genuine BASIC's entire BIOS-vector surface (INT 10h–1Fh) is
 | 1Eh | 1 | AH dynamic | data vector, not a service (§3) |
 | 1Fh | 1 | AH dynamic | P for AH ∈ {90h, 91h, 93h, CEh}; CF=0 no-op contract otherwise |
 
-**INT 18h and INT 1Bh are absent, byte-proven**: the `int 18h`
-and `int 1Bh` encodings occur nowhere in the bank, and the bank
-contains no immediate far calls and no IVT-mediated far calls
-that could bypass the INT form.
+**INT 18h and INT 1Bh instructions are absent from the scanned bank**:
+the corresponding encodings occur nowhere in the census. This says
+nothing about direct far `CALL`s into BIOS services or the graphics
+LIO vector table. The earlier claim that there were no far calls
+bypassing these interrupt forms was too broad and is withdrawn.
 
 INT 1Ah detail: AH=01h/02h/04h are the cassette group
 (AH=00h–05h), defined error returns only (class E in
@@ -46,6 +51,14 @@ this set is a confirmed defect (absent, bare IRET — census
 class (a)); it is the one live defect on the genuine BASIC's
 surface. INT 1Ah AH=30h and INT 1Ch AH=00h/01h are implemented
 in the free BIOS (census ok).
+
+This interrupt table is only one part of the interface census. The
+genuine BASIC also makes 149 direct calls into BIOS-resident routines.
+Five BIOS routine entries called by the drawing cluster are shared
+interpreter services for expression evaluation and variable, array, and
+device-name handling; they are not drawing routines. Four have been
+identified and one remains under investigation. The drawing operations
+themselves go through graph LIO; see [`graphics-lio.md`](graphics-lio.md).
 
 ## 2. The INT C6h protocol is its disk path
 
@@ -113,10 +126,12 @@ handover surface of `../bios/minimal-boot.md` §1).
 
 Against `../bios/minimal-boot.md`:
 
-1. The genuine BASIC exercises **none** of the minimal INT 18h
-   display/keyboard subsets. (The in-tree BASIC's single call,
-   INT 18h AH=00h, is conversely one the genuine BASIC never
-   makes; the two surfaces are disjoint.)
+1. The interrupt census found no INT 18h instructions, but it does
+   not establish that the genuine BASIC avoids BIOS services: direct
+   far calls, including calls through the graphics LIO, were outside
+   that census. The in-tree BASIC's INT 18h AH=00h keyboard call is a
+   separate implementation choice, not evidence about the genuine
+   ROM's interface.
 2. Cells the genuine BASIC reads that minimal POST must
    publish: [0500h] (already listed in minimal-boot §3),
    **[0501h] and [05C0h] (not listed there — recorded here as

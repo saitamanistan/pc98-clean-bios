@@ -1,0 +1,88 @@
+[[case]]
+name = "gosub_basic"
+source = '''10 GOSUB 100
+20 PRINT "BACK"
+30 END
+100 PRINT "SUB"
+110 RETURN'''
+run = '''SUB
+BACK
+'''
+list = '''10 GOSUB 100
+20 PRINT "BACK"
+30 END
+100 PRINT "SUB"
+110 RETURN
+'''
+
+[[case]]
+name = "gosub_midline_resume"
+source = '''10 A=1: GOSUB 100: PRINT "AFTER";A
+20 END
+100 A=A+10: RETURN'''
+run = '''AFTER 11 
+'''
+
+[[case]]
+name = "gosub_nested"
+source = '''10 GOSUB 100
+20 PRINT "OUTER"
+30 END
+100 PRINT "MID"
+110 GOSUB 200
+120 PRINT "MID2"
+130 RETURN
+200 PRINT "INNER"
+210 RETURN'''
+run = '''MID
+INNER
+MID2
+OUTER
+'''
+
+[[case]]
+name = "gosub_recursive"
+source = '''10 A=3: GOSUB 100: PRINT "DONE"
+20 END
+100 PRINT A: A=A-1: IF A>0 THEN GOSUB 100
+110 RETURN'''
+run = ''' 3 
+ 2 
+ 1 
+DONE
+'''
+
+[[case]]
+name = "gosub_in_for"
+source = '''10 FOR I=1 TO 3
+20 GOSUB 100
+30 NEXT I
+40 END
+100 PRINT I*10
+110 RETURN'''
+run = ''' 10 
+ 20 
+ 30 
+'''
+
+[[case]]
+name = "gosub_undefined"
+source = '''10 GOSUB 99
+20 END'''
+run = '''?UL
+'''
+
+[[case]]
+name = "return_without_gosub"
+source = '''10 RETURN
+20 END'''
+run = '''?RG
+'''
+
+[[case]]
+name = "gosub_overflow"
+source = '''10 GOSUB 10
+20 END'''
+run = '''?OM
+'''
+

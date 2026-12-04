@@ -10,6 +10,7 @@ void basic_load(const unsigned char *tokens);
 void basic_clear_vars(void);
 void core_list(void);
 int core_run(void);
+int core_run_from(unsigned int line);
 void out_str(const char *s);
 void out_num(int value);
 void out_unum(unsigned int value);

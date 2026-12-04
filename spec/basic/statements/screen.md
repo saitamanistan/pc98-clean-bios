@@ -36,6 +36,13 @@
   in a secondary source taken from the N88-日本語BASIC(86) Ver. 6.2 reference
   manual (NEC, 1991); see `../README.md` references.
 - **ROM applicability:** manual contract; ROM measurement pending.
+- **In-tree status:** the four mode bounds, monochrome `POINT` result and
+  window/viewport/LP reset are exercised in the CPU harness. Active/display
+  page selection is not implemented because the graph-LIO `GSCREEN` page
+  parameter contract is still UNVERIFIED. The four mode bounds, monochrome
+  `POINT` result and state reset pass in both the CPU harness and packaged-ROM
+  suite. The clipped drawing fallback executes from the auxiliary code in
+  BIOS bank 6.
 
 ## Tests
 
@@ -49,3 +56,8 @@
   two separate.
 - After `SCREEN`, a drawing statement that relies on the default window,
   viewport or LP behaves as if none had been set, with LP at (0, 0).
+- In 200-line modes the default viewport ends at Y=199; in 400-line modes it
+  ends at Y=399. A point on that last row is drawable and the next row is
+  outside the viewport.
+- `POINT(x,y)` returns 1 for a set pixel in monochrome modes, while colour
+  modes preserve the three-bit palette value.

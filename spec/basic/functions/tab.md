@@ -10,4 +10,15 @@
 
 ## Tests
 
-Verify column semantics, width wrap, and output-device handling on the target ROM.
+`func_tab_column_negative_and_width_wrap` checks the output column from the
+line start, negative input, and reduction modulo the in-tree 80-column width.
+Reference-ROM behavior has not been measured.
+
+## In-tree support
+
+`TAB(n)` is implemented as a PRINT output control. The in-tree text width is
+fixed at 80 columns; negative values act as zero and values of 80 or more are
+reduced modulo 80. Fractional arguments are truncated. If the current output
+column is already beyond the target column, no spaces are emitted. Fractional
+argument handling, backward TAB behavior, other output devices, and the ROM's
+current-width behavior remain UNVERIFIED.

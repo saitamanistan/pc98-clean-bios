@@ -27,6 +27,7 @@ from unicorn.x86_const import (UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_SS,
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BANK = os.path.join(ROOT, "basic_harness.bin")
+GFX_EXT = os.path.join(ROOT, "basic_gfx_ext.bin")
 MAPF = os.path.join(ROOT, "basic_harness.map")
 OUT_LEN, OUT_BUF = 0x30000, 0x30010
 KEY_PTR, KEY_BUF = 0x38000, 0x38010
@@ -95,11 +96,19 @@ def symbols():
         if m: syms[m.group(2)] = int(m.group(1), 16)
     return syms
 
-def run_case(bank, syms, image, entry, break_at=None, count=4000000):
+def run_case(bank, syms, image, entry, break_at=None, count=4000000,
+             memory=None, keys=None):
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x100000)
     uc.mem_write(0xE8000, bank)
+    uc.mem_write(0xF0000, open(GFX_EXT, "rb").read())
     uc.mem_write(0x10000, image)
+    if keys is not None:
+        uc.mem_write(KEY_PTR, struct.pack("<H", 0))
+        uc.mem_write(KEY_BUF, keys.encode("ascii") + b"\x00")
+    for address, value in memory or ():
+        uc.mem_write(address, bytes([value & 0xFF]))
+    uc.hook_add(UC_HOOK_INTR, _intr_hook)
     uc.reg_write(UC_X86_REG_CS, 0xE800)
     uc.reg_write(UC_X86_REG_DS, 0x0060)
     uc.reg_write(UC_X86_REG_SS, 0x0060)
@@ -126,6 +135,85 @@ def _intr_hook(uc, intno, _):
     dispatch: push FLAGS/CS/IP (IP in the hook is the return
     address), clear IF/TF, and jump through the vector.  The
     handler's iret is a plain instruction and runs natively."""
+    if intno == 0xA8:
+        # CPU-only graph-LIO model for GCIRCLE.  DS:BX names the
+        # chapter-6 parameter list; the real ROM path is handled by
+        # the BIOS LIO vector installed by POST.
+        ds = uc.reg_read(UC_X86_REG_DS)
+        bx = uc.reg_read(UC_X86_REG_BX)
+        raw = bytes(uc.mem_read(ds * 16 + bx, 19))
+        cx, cy, rx, ry = struct.unpack_from("<hhhh", raw, 0)
+        colour, flags = raw[8], raw[9]
+        sx, sy, ex, ey = struct.unpack_from("<hhhh", raw, 10)
+        fill = raw[18]
+
+        def put(x, y, c):
+            if not (0 <= x < 640 and 0 <= y < 400):
+                return
+            off = y * 80 + (x >> 3)
+            mask = 0x80 >> (x & 7)
+            for plane in range(3):
+                addr = (0xA800 + plane * 0x800) * 16 + off
+                old = uc.mem_read(addr, 1)[0]
+                value = old | mask if c & (1 << plane) else old & ~mask
+                uc.mem_write(addr, bytes([value & 0xFF]))
+
+        def in_arc(x, y):
+            if not flags & 1:
+                return True
+            if flags & 0x10 and (sx, sy) == (ex, ey):
+                return (x, y) == (sx, sy)
+            ax, ay = sx - cx, cy - sy
+            bx, by = ex - cx, cy - ey
+            px, py = x - cx, cy - y
+            c1, c2 = ax * py - ay * px, px * by - py * bx
+            return (c1 >= 0 or c2 >= 0) if ax * by - ay * bx < 0 \
+                   else (c1 >= 0 and c2 >= 0)
+
+        if flags & 0x20:
+            for yy in range(-ry, ry + 1):
+                for xx in range(-rx, rx + 1):
+                    if ((xx * xx * ry * ry + yy * yy * rx * rx <
+                         rx * rx * ry * ry) and
+                        in_arc(cx + xx, cy + yy)):
+                        put(cx + xx, cy + yy, fill)
+
+        if rx == ry:
+            x, y, d = rx, 0, 1 - rx
+            while x >= y:
+                points = ((cx+x,cy+y),(cx+y,cy+x),(cx-y,cy+x),(cx-x,cy+y),
+                          (cx-x,cy-y),(cx-y,cy-x),(cx+y,cy-x),(cx+x,cy-y))
+                for px, py in points:
+                    if in_arc(px, py):
+                        put(px, py, colour)
+                y += 1
+                if d <= 0:
+                    d += 2 * y + 1
+                else:
+                    x -= 1
+                    d += 2 * (y - x) + 1
+        else:
+            # Ellipse edge sampling is sufficient for the injected MDL;
+            # pixel selection is verified against the ROM LIO separately.
+            import math
+            def round_dot(value):
+                return int(value + .5 if value >= 0 else value - .5)
+            for degree in range(3600):
+                angle = degree * math.pi / 1800.0
+                px = cx + round_dot(rx * math.cos(angle))
+                py = cy - round_dot(ry * math.sin(angle))
+                if in_arc(px, py):
+                    put(px, py, colour)
+        if flags & 2:
+            steps = max(abs(sx-cx), abs(sy-cy), 1)
+            for i in range(steps + 1):
+                put(cx+(sx-cx)*i//steps, cy+(sy-cy)*i//steps, colour)
+        if flags & 8:
+            steps = max(abs(ex-cx), abs(ey-cy), 1)
+            for i in range(steps + 1):
+                put(cx+(ex-cx)*i//steps, cy+(ey-cy)*i//steps, colour)
+        return
+
     ss = uc.reg_read(UC_X86_REG_SS)
     sp = uc.reg_read(UC_X86_REG_SP)
     def push(v):
@@ -149,6 +237,7 @@ def run_cold(bank, syms, cfg):
     uc.mem_map(0, 0x100000)
     uc.hook_add(UC_HOOK_INTR, _intr_hook)
     uc.mem_write(0xE8000, bank)
+    uc.mem_write(0xF0000, open(GFX_EXT, "rb").read())
     for off, val in cfg.get("seg0", {}).items():
         uc.mem_write(int(off, 16), bytes([val]))
     if cfg.get("resident"):
@@ -241,7 +330,12 @@ def main():
         return 0
     cases = load_cases(os.path.join(ROOT, "tests", "cases"))
     total = passed = 0
+    active_category = None
     for case in cases:
+        category = case.get("category", "other")
+        if category != active_category:
+            active_category = category
+            print("\n[%s]" % category.replace("-", " ").title())
         if "cold" in case:
             total += 1
             problems = check_cold(case, bank, syms)
@@ -256,16 +350,15 @@ def main():
             total += 1
             entry = syms["harness_list" if mode == "list" else "harness_run"]
             bk = 0xE8000 + syms[break_label] if break_label else None
-            got, regs, serial = run_case(bank, syms, image, entry, bk)
+            got, regs, serial = run_case(
+                bank, syms, image, entry, bk, memory=case.get("memory"),
+                keys=case.get("keys"))
             got = got.decode("ascii", "replace")
-            expected_red = case.get("expected_red")
-            ok = got != case[mode] if expected_red else got == case[mode]
+            ok = got == case[mode]
             passed += ok
-            label = "XFAIL" if ok and expected_red else ("XPASS" if not ok and expected_red else ("PASS" if ok else "FAIL"))
-            print("%s %s/%s" % (label, case["name"], mode))
+            print("%s %s/%s" % ("PASS" if ok else "FAIL", case["name"], mode))
             if regs: print("  break regs:", regs)
             if not ok:
-                if expected_red: print("  expected-red test passed unexpectedly; implement it and clear expected_red")
                 print("  expected: %r" % case[mode])
                 print("  got:      %r" % got)
             if "serial" in case:
@@ -274,7 +367,8 @@ def main():
                 total += 1; passed += serial_ok
                 print("%s %s/serial" % ("PASS" if serial_ok else "FAIL", case["name"]))
                 if not serial_ok: print("  expected: %r\n  got:      %r" % (case["serial"], serial))
-    print("%d/%d passed" % (passed, total))
+    failed = total - passed
+    print("%s (%d/%d failed)" % ("FAIL" if failed else "PASS", failed, total))
     return 0 if passed == total else 1
 
 if __name__ == "__main__":

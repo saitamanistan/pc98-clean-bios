@@ -1,0 +1,161 @@
+[[case]]
+name = "enc_space_runs"
+source = '''10 PRINT  "WIDE"
+20 A=1:   PRINT A
+30 END'''
+run = '''WIDE
+ 1 
+'''
+list = '''10 PRINT  "WIDE"
+20 A=1:   PRINT A
+30 END
+'''
+
+[[case]]
+name = "enc_small_ints"
+source = '''10 A=0:B=7:C=10:D=200:E=3000
+20 PRINT A+B+C+D+E
+30 END'''
+run = ''' 3217 
+'''
+list = '''10 A=0:B=7:C=10:D=200:E=3000
+20 PRINT A+B+C+D+E
+30 END
+'''
+
+[[case]]
+name = "enc_hex_const"
+source = '''10 A=&H1C00
+20 PRINT A
+30 END'''
+run = ''' 7168 
+'''
+list = '''10 A=&H1C00
+20 PRINT A
+30 END
+'''
+
+[[case]]
+name = "enc_long_names"
+source = '''10 FACT1=3:HIGH=4
+20 PRINT FACT1+HIGH
+30 END'''
+run = ''' 7 
+'''
+list = '''10 FACT1=3:HIGH=4
+20 PRINT FACT1+HIGH
+30 END
+'''
+
+[[case]]
+name = "enc_dotted_name"
+source = '''10 COL.1=5
+20 PRINT COL.1
+30 END'''
+run = ''' 5 
+'''
+list = '''10 COL.1=5
+20 PRINT COL.1
+30 END
+'''
+
+[[case]]
+name = "enc_suffix_name"
+source = '''10 AB%=9
+20 PRINT AB%
+30 END'''
+run = ''' 9 
+'''
+list = '''10 AB%=9
+20 PRINT AB%
+30 END
+'''
+
+[[case]]
+name = "enc_string_name"
+source = '''10 NAME$="X"
+20 END'''
+list = '''10 NAME$="X"
+20 END
+'''
+
+[[case]]
+name = "enc_lineref_list"
+source = '''10 ON X GOTO 100,200
+100 END
+200 END'''
+list = '''10 ON X GOTO 100,200
+100 END
+200 END
+'''
+
+[[case]]
+name = "enc_functions"
+source = '''10 A$=CHR$(65):B=PEEK(100)
+20 END'''
+list = '''10 A$=CHR$(65):B=PEEK(100)
+20 END
+'''
+
+[[case]]
+name = "enc_func_stmt"
+source = '''10 TIME$="00:00:00"
+20 END'''
+list = '''10 TIME$="00:00:00"
+20 END
+'''
+
+[[case]]
+name = "enc_float_single"
+source = '''10 X=6.4:Y=3.14:Z=0.5
+20 END'''
+list = '''10 X=6.4:Y=3.14:Z=0.5
+20 END
+'''
+
+[[case]]
+name = "enc_float_double"
+source = '''10 A=123456789.5
+20 END'''
+list = '''10 A=123456789.5
+20 END
+'''
+
+[[case]]
+name = "enc_data"
+source = '''10 DATA 1,ABC,3.5
+20 END'''
+list = '''10 DATA 1,ABC,3.5
+20 END
+'''
+
+[[case]]
+name = "enc_apostrophe"
+source = '''10 PRINT "A":' NOTE HERE
+20 END'''
+run = '''A
+'''
+list = '''10 PRINT "A":' NOTE HERE
+20 END
+'''
+
+[[case]]
+name = "enc_tab"
+source = '''10 A=1:	PRINT A
+20 END'''
+run = ''' 1 
+'''
+list = '''10 A=1:	PRINT A
+20 END
+'''
+
+[[case]]
+name = "enc_label"
+source = '''10 GOSUB *SUB.1
+20 END
+30 *SUB.1: RETURN'''
+list = '''10 GOSUB *SUB.1
+20 END
+30 *SUB.1: RETURN
+'''
+

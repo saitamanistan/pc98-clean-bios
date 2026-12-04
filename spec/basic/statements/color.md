@@ -11,6 +11,10 @@
     5 cyan, 6 yellow, 7 white.
 - **Background / border / foreground:** palette numbers for the graphics
   background, the graphics border and the text/graphics foreground.
+- **Border encoding:** the 8-colour number uses bit 0 = blue, bit 1 = red
+  and bit 2 = green. The BIOS border UCW encodes those planes as
+  `0GRB0000b`, so BASIC palette number 5 (green + blue) is written as 50h.
+  The BIOS register contract is specified in [`../../bios/spec-18-44.md`](../../bios/spec-18-44.md).
 - **Palette mode:** selects 8- or 16-colour display; 16-colour display is a
   DISK-mode feature (chapter 1, §2).
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `〔1〕COLOR` entry,
@@ -24,5 +28,6 @@
   (normal, reverse, hidden, blinking).
 - In colour mode the function code selects the documented colour.
 - The foreground set here is used by drawing statements that omit a palette.
+- `COLOR ,,5` writes 50h to the BIOS border-colour port 6Ch.
 - UNVERIFIED: behaviour of a function code outside 0–7 and palette mode values
   on the ROM bank.

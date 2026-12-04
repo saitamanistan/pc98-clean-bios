@@ -47,6 +47,16 @@ fraction discarded; `MOD` returns the integer remainder. Manual examples:
 - A true comparison yields −1 and a false one 0 (the manual shows true as −1).
 - Accepted comparison spellings: `=`, `<`, `>`, `<>`, `><`, `<=`, `=<`, `>=`,
   `=>`.
+- Numeric relations are values in expressions, not only conditions of `IF`.
+- Logical operators convert operands to signed 16-bit two's-complement integers
+  in the range −32768…32767, then operate independently on all 16 bits.
+  A non-integer real operand is rounded to the nearest integer before the
+  range check.
+  `NOT` complements all 16 bits; `AND`, `OR`, and `XOR` are bitwise
+  conjunction, disjunction, and exclusive disjunction; `EQV` complements
+  `XOR`; `IMP` is `NOT left OR right`. An operand outside the range causes
+  overflow. For comparison results (−1 or 0), combining them with logical
+  operators therefore yields the expected compound-condition behavior.
 
 ### Functions
 
@@ -58,7 +68,7 @@ argument.
 
 - Associativity of equal-precedence operators, in particular `^` and the
   right-to-left order of the logical operators.
-- Numeric promotion in mixed-type expressions beyond the function rule above.
+- Tie behavior for negative half values and precise overflow recovery.
 - Rounding of negative operands in `\\` and `MOD`.
 - Exact ROM error codes and messages for division by zero and overflow, and
   the result value left behind.
@@ -67,22 +77,37 @@ argument.
 
 ## Current implementation gap
 
-The in-tree evaluator uses the compiler's 32-bit `float` for expressions and
-supports real `/` and integer powers. MBF literals are decoded for input, but
-arithmetic is not performed in MBF and double values are reduced to single
-precision. Exact ROM-compatible rounding, overflow, type-suffix behaviour and
-equal-precedence associativity remain UNVERIFIED.
+The in-tree evaluator uses the compiler's 32-bit `float` and supports numeric
+relations in expressions, 16-bit logical operators, real `/`, integer
+division, remainder and integer powers. Logical operands and the operands of
+`\\` and `MOD` are rounded to integers; negative half-value tie behavior for
+logical operations and negative operands for `\\`/`MOD` remain UNVERIFIED.
+MBF literals are decoded for input, but arithmetic is not performed in MBF and
+double values are reduced to single precision. Exact ROM-compatible rounding,
+overflow recovery, type-suffix behavior and equal-precedence associativity
+remain UNVERIFIED. Comparisons between two string literals are implemented for
+all documented relational spellings. String-valued variables/functions as
+comparison operands and string concatenation remain unimplemented.
 
 ## Tests
 
 - Each precedence rank is checked with a pair of expressions that differ only
   in the operator order, for example `2+3*4` versus `(2+3)*4`.
-- A comparison combined with logical operators evaluates the comparison first.
-- `NOT 1` is false and `NOT 0` is true under the −1/0 convention; the exact
-  numeric result of the logical operators is UNVERIFIED.
-- String comparison follows the character-code order and length rule.
+- Relation operators return −1 or 0 in ordinary expressions and bind more
+  tightly than `NOT`, `AND`, `OR`, `XOR`, `IMP`, and `EQV`.
+- Logical operators use 16-bit bitwise behavior and the precedence order in
+  the manual. Negative half-value ties and overflow recovery remain
+  unverified.
+- `string_relations` checks all documented relational spellings, character-code
+  ordering, shorter-string ordering, and significant trailing blanks for
+  literal operands. String variables, string functions, and concatenation are
+  not covered by runtime tests or implemented as expression operands.
 - `\\` and `MOD` follow the rounding rule for the manual's examples.
+- Integer-division and `MOD` precedence is checked against multiplication and
+  addition using the documented precedence table.
 
 ## Evidence
 
-NEC *N88-BASIC(86) Reference Manual*: §10.4–§10.6, printed pp. 18–19.
+NEC *N88-BASIC(86) Reference Manual*: §10.2–§10.6, printed pp. 21–25.
+Relation results and string comparison are in §10.2 and §10.5; logical
+16-bit conversion and bit operations are in §10.3; precedence is in §10.6.

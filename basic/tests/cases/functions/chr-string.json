@@ -1,9 +1,0 @@
-[
-  {
-    "name": "func_chr_ascii",
-    "source": "10 PRINT CHR$(65)\n20 END",
-    "run": "A\n",
-    "memory_only": true,
-    "expected_red": "CHR$ is specified by spec/basic/functions/chr-string.md but is not implemented in the ROM interpreter."
-  }
-]

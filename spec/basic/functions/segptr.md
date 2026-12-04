@@ -23,3 +23,9 @@
 - `DEF SEG = SEGPTR(2)` followed by `PEEK(0)` reads the machine-code area.
 - Values 1–5 return non-zero segment bases in the interpreter.
 - UNVERIFIED: the ROM bank's area addresses.
+
+## In-tree status
+
+`SEGPTR` is not present in the in-tree function-token table or evaluator. The
+manual's interpreter-area meanings are recorded above, but ROM BASIC segment
+addresses have not been established; do not substitute the MS-DOS values.

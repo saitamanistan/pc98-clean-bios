@@ -1,0 +1,8 @@
+[[case]]
+name = "func_mkd_cvd_round_trip"
+source = '''10 PRINT CVD(MKD$(2.25))
+20 END'''
+run = ''' 2.25 
+'''
+memory_only = true
+

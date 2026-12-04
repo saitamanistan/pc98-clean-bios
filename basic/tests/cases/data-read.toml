@@ -1,0 +1,46 @@
+[[case]]
+name = "read_crosses_data_lines_and_statements"
+source = '''10 DATA 11,22
+20 READ A
+30 DATA 33
+40 READ B,C
+50 PRINT A
+60 PRINT B
+70 PRINT C
+80 END'''
+run = ''' 11 
+ 22 
+ 33 
+'''
+
+[[case]]
+name = "restore_restarts_at_first_data_item"
+source = '''10 DATA 7,8
+20 READ A,B
+30 RESTORE
+40 READ C
+50 PRINT A
+60 PRINT B
+70 PRINT C
+80 END'''
+run = ''' 7 
+ 8 
+ 7 
+'''
+
+[[case]]
+name = "restore_line_starts_at_named_data_line"
+source = '''10 DATA 1
+20 DATA 2,3
+30 READ A
+40 RESTORE 20
+50 READ B,C
+60 PRINT A
+70 PRINT B
+80 PRINT C
+90 END'''
+run = ''' 1 
+ 2 
+ 3 
+'''
+

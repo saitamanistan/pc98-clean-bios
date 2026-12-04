@@ -22,3 +22,12 @@
 - A start point outside the window raises `Illegal function call`.
 - UNVERIFIED: behaviour on an open outline and fill of a region touching the
   viewport edge.
+
+## Verified subset for this implementation stage
+
+- PAINT fills a closed solid outline using an explicit fill and border palette.
+- A start point on the border is left unchanged.
+- The current scanline work stack is bounded; behavior when a highly fragmented
+  region exceeds that capacity is UNVERIFIED.
+- Tile fills and interactions with non-rectangular `VIEW` borders remain
+  unimplemented.

@@ -1,9 +1,0 @@
-[
-  {
-    "name": "func_hex_negative_word_length",
-    "source": "10 PRINT LEN(HEX$(-1))\n20 END",
-    "run": " 4 \n",
-    "memory_only": true,
-    "expected_red": "HEX$(-1) is specified as four hexadecimal digits by spec/basic/functions/hex-string.md but is not implemented."
-  }
-]
