@@ -3,7 +3,8 @@
 Inventory of the reserved words of N88-BASIC(86) (appendix E, printed
 pp. 279-280), with the reference page from the chapter 3 command index and
 the spec sheet that covers each entry. `none` means no contract sheet exists
-yet. ROM applicability is UNVERIFIED per entry.
+yet; `out of ROM scope` marks DISK-mode features, which this tree does not
+specify. ROM applicability is UNVERIFIED per entry until measured.
 
 | Reserved word | Kind | Manual page | Spec sheet |
 | --- | --- | --- | --- |
