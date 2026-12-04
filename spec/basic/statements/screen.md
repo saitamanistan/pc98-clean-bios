@@ -7,6 +7,8 @@
   640×200 (1 page), 2 high-resolution monochrome 640×400 (6 pages, 8 with the
   board), 3 high-resolution colour 640×400 (2 pages). Some machines halve the
   page counts, and 16-colour mode depends on the board.
+- **16-colour display and palette are DISK-mode features** (chapter 1, §2);
+  the ROM BASIC draws in the 8-colour palette.
 - **Switch:** 0 or 1 shows the graphics screen; 2 or 3 temporarily clears the
   displayed pattern.
 - **Active page:** the page written by graphics statements; the value range

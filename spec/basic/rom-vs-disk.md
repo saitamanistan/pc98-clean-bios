@@ -19,6 +19,11 @@ The product lineage is in [`product-family.md`](product-family.md).
 
 - The specification tree in this directory describes **ROM BASIC** (the ROM
   bank). Every contract here is meant to hold without a system disk.
+- The manual's feature list marks these explicitly as DISK mode only
+  (chapter 1, §2; PDF pp. 17–18): 16-colour display out of 4096 colours,
+  palette-based colour, `CHAIN` program linking, floppy/hard-disk access,
+  Japanese input by clause conversion, modem/NCU telephone control, and
+  double-precision mathematical functions.
 - Disk file operations — disk `OPEN`/`CLOSE`, `FIELD`, `GET`, `PUT`, disk
   `INPUT#`/`WRITE#`, program `LOAD`/`SAVE`/`MERGE`, `FILES`, `KILL`, `NAME`,
   and the directory commands — belong to DISK mode only. Their sheets are

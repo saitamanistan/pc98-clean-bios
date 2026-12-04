@@ -2,10 +2,10 @@
 
 ## Entry
 
-- Cold start with no resident program enters the command level with an
-  interactive prompt.
-- The prompt text is a project decision; the reference manual does not print
-  it. This implementation uses `Ok`.
+- On start-up BASIC asks `How many files (0-15)?`; the answer sets how many
+  files may be open at once, and a bare return accepts the default.
+- A message identifying the version follows, ending in the prompt `Ok`, which
+  marks the command level.
 
 ## Input handling
 
@@ -15,7 +15,8 @@
 
 ## Direct mode
 
-- A line without a line number is executed immediately when return is pressed.
+- A line without a line number is executed immediately when return is
+  pressed (chapter 1, §3; PDF pp. 17–18).
 - The statement may be any statement the interpreter accepts.
 - Results and error messages appear below the echoed line.
 
@@ -74,11 +75,11 @@ does not: `AUTO`, `CONT`, `DELETE`, `EDIT`, `LIST`, `LLIST`, `LOAD`, `MERGE`,
 
 ## Unverified
 
-- Prompt spelling other than the project choice above.
+- Line-editor details such as history, scrolling of long input, and the exact
+  behaviour of `CTRL+S` while reading a line.
 - `LIST .` and the meaning of the period as the current line.
 - Re-reading a displayed line by moving the cursor onto it and pressing
   return.
-- Line-editor details such as history, scrolling of long input, and the exact
-  behaviour of `CTRL+S` while reading a line.
+- The default file count accepted by a bare return to the start-up question.
 - Behaviour of a stored line entered with a number above the maximum line
   number.

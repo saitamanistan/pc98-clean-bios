@@ -33,13 +33,17 @@ belongs to the DISK overlay, and what both share.
 | Program storage, `LIST`, `RUN`, `NEW`, `RENUM`, `DELETE`, `AUTO`, `CONT` | ROM | interpreter commands |
 | `PRINT`, `INPUT`, `LINE INPUT`, `INPUT$`, `INKEY$`, `CLS`, `LOCATE`, `CONSOLE`, `COLOR`, `WIDTH`, `BEEP`, `KEY` | ROM | console statements |
 | Error handling (`ON ERROR GOTO`, `ERROR`, `RESUME`, `ERL`, `ERR`) | ROM | language core |
-| Graphics statements and their primitives (`SCREEN`, `LINE`, `PSET`, `PRESET`, `CIRCLE`, `PAINT`, `VIEW`, `WINDOW`, `POINT`, `GET@`, `PUT@`, `ROLL`) | ROM | documented in both modes |
+| Graphics statements and their primitives (`SCREEN`, `LINE`, `PSET`, `PRESET`, `CIRCLE`, `PAINT`, `VIEW`, `WINDOW`, `POINT`, `GET@`, `PUT@`, `ROLL`) | ROM, with 8-colour limits | documented in both modes; 16-colour display and palette are marked DISK only in chapter 1, §2 |
 | `DRAW` | ROM (UNVERIFIED) | secondary source classifies it as a DISK extension |
 | Disk file statements (`OPEN`/`CLOSE`/`FIELD`/`GET`/`PUT`/`INPUT#`/`WRITE#`), `FILES`, `KILL`, `NAME`, `MKDIR`/`CHDIR`/`RMDIR`, `SET`/`ATTR$` | DISK | manual: DISK-mode extensions |
 | Program file commands (`LOAD`/`SAVE`/`MERGE`/`CHAIN` to disk) | DISK | manual: DISK-mode extensions |
 | Kana-kanji conversion, dictionaries, Japanese input | DISK | manual and secondary source |
 | Double-precision elementary functions | DISK (UNVERIFIED) | manual note and secondary source |
 | Device-file I/O over cassette/RS-232C | UNVERIFIED | secondary source says ROM can do it |
+
+The manual's feature list (chapter 1, §2) also marks palette colour, `CHAIN`,
+floppy/hard-disk access, Japanese input, modem/N-CU telephone control and
+double-precision mathematical functions as DISK mode only.
 
 ## The shared interface
 
