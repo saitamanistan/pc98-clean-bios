@@ -30,8 +30,8 @@ basic.elf: $(OBJS) src/mdl_qemu.o bank.ld
 basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o bank.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o -lgcc -o $@
 
-basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o gfx_ext.ld
-	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map src/gfx_ext.o src/kwtab.o -lgcc -o $@
+basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o gfx_ext.ld
+	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map src/gfx_ext.o src/kwtab.o src/resident_table.o -lgcc -o $@
 
 %.bin: %.elf tools/fixbank.py
 	$(OBJCOPY) -O binary $< $@.raw

@@ -2,6 +2,7 @@
    SPDX-License-Identifier: GPL-2.0-or-later */
 /* BASIC's clipped graphics fallback, placed in the spare firmware bank. */
 #include <stdint.h>
+#include "mdl.h"
 
 #define ARRAY_SLOTS 24
 #define ARRAY_DIMS 64
@@ -227,6 +228,43 @@ mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
     bx = (uint16_t)(unsigned long)ucw;
     __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
                       : : "cc", "memory");
+}
+
+int __far __attribute__((section(".text.paint_engine"), used))
+mdl_paint_fill_ext(struct mdl_paint_request __far *r)
+{
+    uint16_t __far *stack_x = r->workspace;
+    uint16_t __far *stack_y = stack_x + 1024;
+    int target, sp = 0;
+    if (r->sx < r->left || r->sx > r->right ||
+        r->sy < r->top || r->sy > r->bottom) return 1;
+    target = r->read_pixel(r->sx, r->sy);
+    if (target == r->border || target == r->fill) return 0;
+    stack_x[sp] = (uint16_t)r->sx;
+    stack_y[sp++] = (uint16_t)r->sy;
+    while (sp) {
+        int px = stack_x[--sp], py = stack_y[sp];
+        int a, b, yy, xx;
+        if (r->read_pixel(px, py) != target) continue;
+        a = px; b = px;
+        while (a > r->left && r->read_pixel(a - 1, py) == target) a--;
+        while (b < r->right && r->read_pixel(b + 1, py) == target) b++;
+        for (xx = a; xx <= b; xx++) r->write_pixel(xx, py, r->fill);
+        for (yy = py - 1; yy <= py + 1; yy += 2) {
+            int in_run = 0;
+            if (yy < r->top || yy > r->bottom) continue;
+            for (xx = a; xx <= b; xx++) {
+                if (r->read_pixel(xx, yy) == target) {
+                    if (!in_run && sp < 1024) {
+                        stack_x[sp] = (uint16_t)xx;
+                        stack_y[sp++] = (uint16_t)yy;
+                    }
+                    in_run = 1;
+                } else in_run = 0;
+            }
+        }
+    }
+    return 0;
 }
 
 static void harness_pixel_write(int x, int y, int colour)

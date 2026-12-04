@@ -5,6 +5,21 @@
 #include "mdl.h"
 
 #define FAR_AT(seg, off, type) ((type __far *)(((uint32_t)(seg) << 16) | (off)))
+#define PAINT_TABLE_OFF 0x2d00
+static uint8_t paint_available;
+extern uint8_t __paint_workspace;
+
+static uint16_t current_cs(void)
+{
+    uint16_t cs;
+    __asm__ volatile ("mov %%cs,%0" : "=r" (cs));
+    return cs;
+}
+
+int __far __attribute__((used, noinline)) paint_read_callback(int x, int y)
+{ return mdl_gfx_read_pixel(x, y); }
+void __far __attribute__((used, noinline)) paint_write_callback(int x, int y, int colour)
+{ mdl_gfx_write_pixel(x, y, colour); }
 
 static volatile uint16_t __far *cursor_row(void)
 { return FAR_AT(0x0060, 0x1f00, volatile uint16_t); }
@@ -151,8 +166,36 @@ void mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour)
 
 void mdl_init(void)
 {
+    volatile uint8_t __far *table = FAR_AT(0xf000, PAINT_TABLE_OFF,
+                                            volatile uint8_t);
     *cursor_row() = 0;
     *cursor_col() = 0;
+    paint_available = table[0] == 'P' && table[1] == 'B' &&
+        table[2] == 'I' && table[3] == 'O' && table[4] == 1 &&
+        table[5] == 0 && table[6] >= 13;
+}
+
+int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
+                       int left, int right, int top, int bottom)
+{
+    typedef int __far (*paint_service_fn)(struct mdl_paint_request __far *);
+    struct mdl_paint_request request;
+    uint16_t cs = current_cs();
+    uint16_t read_off, write_off;
+    paint_service_fn service = (paint_service_fn)0xf0002d08UL;
+    __asm__ volatile ("mov $paint_read_callback,%0" : "=r" (read_off));
+    __asm__ volatile ("mov $paint_write_callback,%0" : "=r" (write_off));
+    if (!paint_available) return -2;
+    request.sx = (int16_t)sx; request.sy = (int16_t)sy;
+    request.fill = (uint16_t)fill; request.border = (uint16_t)border;
+    request.left = (int16_t)left; request.right = (int16_t)right;
+    request.top = (int16_t)top; request.bottom = (int16_t)bottom;
+    request.workspace = FAR_AT(0x0060,
+        (uint16_t)(unsigned long)&__paint_workspace, uint16_t);
+    request.read_pixel = (mdl_paint_read_fn)(((uint32_t)cs << 16) | read_off);
+    request.write_pixel = (mdl_paint_write_fn)(((uint32_t)cs << 16) | write_off);
+    return service(FAR_AT(0x0060, (uint16_t)(unsigned long)&request,
+                         struct mdl_paint_request));
 }
 
 void mdl_putc(int c)

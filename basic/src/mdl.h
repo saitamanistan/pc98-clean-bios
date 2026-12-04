@@ -9,6 +9,16 @@ struct mdl_gcircle {
     int16_t sx, sy, ex, ey;
     uint8_t fill_colour;
 };
+typedef int __far (*mdl_paint_read_fn)(int, int);
+typedef void __far (*mdl_paint_write_fn)(int, int, int);
+struct mdl_paint_request {
+    int16_t sx, sy;
+    uint16_t fill, border;
+    int16_t left, right, top, bottom;
+    uint16_t __far *workspace;
+    mdl_paint_read_fn read_pixel;
+    mdl_paint_write_fn write_pixel;
+};
 /* Machine-dependent layer: the ONLY code allowed to touch hardware
    (or, in the harness build, the stub surface).  See spec section 4. */
 void mdl_init(void);
@@ -16,6 +26,8 @@ void mdl_putc(int c);
 void mdl_cls(void);  /* clear the 80x25 text screen and home its cursor */
 void mdl_gfx_write_pixel(int x, int y, int colour);
 int  mdl_gfx_read_pixel(int x, int y);
+int  mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
+                        int left, int right, int top, int bottom);
 void mdl_gfx_draw(int x1, int y1, int x2, int y2, int colour,
                   int rectangle, unsigned int pattern,
                   int clip_x1, int clip_y1, int clip_x2, int clip_y2);
