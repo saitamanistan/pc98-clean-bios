@@ -133,6 +133,10 @@ sheets above.
 
 ## INT 19h — RS-232C
 
+Project subset: [int19-project.md](int19-project.md) specifies the current
+BASIC COM1 transmit path. It remains distinct from the genuine contracts
+below, which are UNVERIFIED.
+
 Not a printer service (a caller-context guess in early census work,
 corrected by the genuine dispatch). AH ≥ 07h returns at once with
 AH = 0. AH = 02h–06h are gated on the channel-open state recorded

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+   SPDX-License-Identifier: GPL-2.0-or-later */
 /* BASIC bank: 32 KiB flat image, loaded at segment E800 (offsets are
    CS-relative).  C data lives in segment 0060 (DS=SS): .rodata/.data
    have VMAs in DS space and LMAs in the ROM image; the cold start

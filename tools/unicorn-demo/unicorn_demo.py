@@ -51,7 +51,9 @@ Script steps (separated by ';', '\;' is a literal semicolon):
   sleep:SEC    let the guest run for SEC seconds
 """
 import argparse
+import json
 import os
+import socket
 import struct
 import sys
 import time
@@ -130,7 +132,7 @@ class Machine:
     for the int instruction itself); hardware IRQ1 for the
     keyboard is delivered by inject_irq1() between slices."""
 
-    def __init__(self, banks):
+    def __init__(self, banks, cmt_stream=b""):
         self.banks = banks
         self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
         uc = self.uc
@@ -140,6 +142,8 @@ class Machine:
         uc.mem_write(0xF8000, banks[4])
         self.fdc = FDStub()
         self.kbd_rx = bytearray()   # the 8251 receive queue
+        self.cmt_rx = bytearray(cmt_stream)
+        self.serial_tx = bytearray()
         self.errors = 0
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0,
@@ -163,6 +167,12 @@ class Machine:
             if self.kbd_rx:
                 val |= 0x02         # RXRDY
             return val
+        if port == 0x32:
+            return 0x01             # COM1 TxRDY
+        if port == 0x93:
+            return 0x01 | (0x02 if self.cmt_rx else 0)
+        if port == 0x91:
+            return self.cmt_rx.pop(0) if self.cmt_rx else 0
         if port == 0x41:
             return self.kbd_rx.pop(0) if self.kbd_rx else 0
         if port == 0x90:
@@ -189,6 +199,8 @@ class Machine:
         elif port == 0x94:
             if not (value & 0x80):
                 self.fdc.reset()
+        elif port == 0x30:
+            self.serial_tx.append(value & 0xFF)
 
     def _in_hook(self, uc, port, size, _ud):
         val = self.port_in(port)
@@ -686,6 +698,8 @@ def main():
                     help="save a PNG after the script completes")
     ap.add_argument("--wait-timeout", type=float, default=30.0,
                     help="per-step wait timeout in seconds")
+    ap.add_argument("--control-socket", default=None,
+                    help="accept JSON line submissions from a local UI")
     args = ap.parse_args()
 
     banks_dir = args.banks or os.path.join(repo_root(), "build", "banks")
@@ -712,6 +726,12 @@ def main():
     view = args.view
     page = max(0, min(args.page, VIEWS[view][1] - 1))
     type_queue = bytearray()
+    control_sock = None
+    control_buffer = bytearray()
+    if args.control_socket:
+        control_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        control_sock.connect(args.control_socket)
+        control_sock.setblocking(False)
     script = None
     if args.script is not None:
         script = Script(parse_script(args.script), args.wait_timeout)
@@ -746,6 +766,35 @@ def main():
     try:
         while running:
             now = time.time()
+            # Optional GTK front-end control channel. Each submit becomes
+            # ordinary guest keyboard input, including the Enter key.
+            if control_sock is not None:
+                try:
+                    incoming = control_sock.recv(4096)
+                    if not incoming:
+                        control_sock.close()
+                        control_sock = None
+                    else:
+                        control_buffer.extend(incoming)
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    control_sock.close()
+                    control_sock = None
+                while b"\n" in control_buffer:
+                    raw, _, tail = control_buffer.partition(b"\n")
+                    control_buffer[:] = tail
+                    try:
+                        message = json.loads(raw.decode("utf-8"))
+                        line = message.get("text", "")
+                        if message.get("op") == "submit" and \
+                                isinstance(line, str) and len(line) <= 128 and \
+                                all(" " <= ch <= "~" for ch in line):
+                            for ch in line:
+                                type_queue += bytes(key_bytes(ch))
+                            type_queue += bytes(key_bytes("\r"))
+                    except (UnicodeDecodeError, ValueError, AttributeError):
+                        pass
             # ---- host key events ----
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:

@@ -1,14 +1,15 @@
-# BASIC — specification pointer
+# N88-BASIC(86) specifications
 
-The BASIC is developed in-tree at the repository root under
-`basic/`; its specification lives with its code there (see
-`../../basic/README.md` and `../../basic/STATUS.md`).
+This directory is the canonical specification location for the in-tree BASIC. Each sheet records evidence and keeps ROM-specific unknowns explicit. Tests are traced from these contracts in [`../../basic/tests/README.md`](../../basic/tests/README.md).
 
-What the BASIC requires of the BIOS — the cold-start
-handover surface and its single BIOS call, INT 18h AH=00h —
-is specified in `../bios/minimal-boot.md`.
+- [`language.md`](language.md) — target/evidence rules, current language subset, program flow, LIST, REPL and references.
+- [`numeric-model.md`](numeric-model.md) — numeric types, literals, operators and arithmetic model.
+- [`expressions.md`](expressions.md) — arithmetic expression behavior, precedence, division and remainder.
+- [`print.md`](print.md) — console PRINT output for calculated numeric values.
+- [`cls.md`](cls.md) — text-screen clearing and cursor behavior for CLS.
+- [`serial-output.md`](serial-output.md) — COM1 OPEN, PRINT #, and CLOSE subset.
+- [`functions/README.md`](functions/README.md) — built-in function inventory and per-function sheets.
+- [`genuine-basic-bios-calls.md`](genuine-basic-bios-calls.md) — the genuine N88-BASIC(86) as a BIOS consumer: its measured interrupt, work-area and port surface, and the gap analysis against the minimal configuration.
+- BIOS handover: [`../bios/minimal-boot.md`](../bios/minimal-boot.md), [`../bios/boot-sequence.md`](../bios/boot-sequence.md).
 
-The genuine N88-BASIC(86) as a BIOS consumer — its measured
-interrupt, work-area and port surface, and the gap analysis
-against the minimal configuration — is recorded in
-[`genuine-basic-bios-calls.md`](genuine-basic-bios-calls.md).
+The NEC N88-BASIC(86) Reference Manual OCR supplied as a project reference is available at [Internet Archive](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt). Page-level rules remain labeled with their evidence and applicability; MS-DOS manual facts are not silently treated as ROM measurements.

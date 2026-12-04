@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Build the integration test FD (D88): track 0 holds one 1024-byte
 sector with the test IPL (which embeds the tokenized hello program)."""
-import os, struct, subprocess, sys
+import os, shutil, struct, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tokenize import tokenize
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,18 +14,24 @@ def main(out_path):
     os.makedirs(work, exist_ok=True)
     open(os.path.join(work, "program.bin"), "wb").write(tokenize(SRC))
     env = dict(os.environ)
-    ia16 = os.path.expanduser("~/tools/ia16/root/usr/bin")
-    env["LD_LIBRARY_PATH"] = os.path.expanduser(
-        "~/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib")
-    subprocess.run([os.path.join(ia16, "ia16-elf-as"),
+    def tool(env_name, command):
+        selected = os.environ.get(env_name) or shutil.which(command)
+        if not selected:
+            raise SystemExit("missing %s; put %s on PATH or set %s" %
+                             (command, command, env_name))
+        return selected
+    assembler = tool("IA16_AS", "ia16-elf-as")
+    linker = tool("IA16_LD", "ia16-elf-ld")
+    objcopy = tool("IA16_OBJCOPY", "ia16-elf-objcopy")
+    subprocess.run([assembler,
                     os.path.join(ROOT, "tools", "ipl.S"),
                     "-o", os.path.join(work, "ipl.o")],
                    check=True, env=env, cwd=work)
-    subprocess.run([os.path.join(ia16, "ia16-elf-ld"), "-Ttext=0x0",
+    subprocess.run([linker, "-Ttext=0x0",
                     os.path.join(work, "ipl.o"),
                     "-o", os.path.join(work, "ipl.elf")],
                    check=True, env=env, cwd=work)
-    subprocess.run([os.path.join(ia16, "ia16-elf-objcopy"), "-O", "binary",
+    subprocess.run([objcopy, "-O", "binary",
                     os.path.join(work, "ipl.elf"), os.path.join(work, "ipl.bin")],
                    check=True, env=env)
     ipl = open(os.path.join(work, "ipl.bin"), "rb").read()

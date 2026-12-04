@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Headless CPU+ROM harness (spec layer 0): Unicorn 16-bit, stubbed MDL.
 Cases are data (tests/cases.json): BASIC source -> project tokenizer ->
 tokenized image in RAM at segment 1000; entry at the harness LIST/RUN
@@ -30,6 +32,7 @@ KEY_PTR, KEY_BUF = 0x38000, 0x38010
 CMT_PTR = 0x3A000
 CMT_LEN = 0x3A002
 CMT_BUF = 0x3A010
+SER_LEN, SER_BUF = 0x3C000, 0x3C010
 
 
 def frame_cmt(files):
@@ -113,7 +116,8 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000):
         uc.hook_add(UC_HOOK_CODE, hook)
     uc.emu_start(0xE8000 + entry, 0xE8000 + syms["mdl_halt"], count=count)
     n = struct.unpack("<H", uc.mem_read(OUT_LEN, 2))[0]
-    return uc.mem_read(OUT_BUF, n), state
+    sn = struct.unpack("<H", uc.mem_read(SER_LEN, 2))[0]
+    return uc.mem_read(OUT_BUF, n), state, uc.mem_read(SER_BUF, sn)
 
 def _intr_hook(uc, intno, _):
     """Unicorn does not dispatch real-mode software interrupts (the
@@ -231,7 +235,7 @@ def main():
         # (e.g. a genuine specimen) and write the raw output bytes.
         path = args[args.index("--list-image") + 1]
         image = open(path, "rb").read()
-        out, _ = run_case(bank, syms, image, syms["harness_list"], count=200000000)
+        out, _, _ = run_case(bank, syms, image, syms["harness_list"], count=200000000)
         sys.stdout.buffer.write(out)
         return 0
     cases = json.load(open(os.path.join(ROOT, "tests", "cases.json")))
@@ -251,7 +255,7 @@ def main():
             total += 1
             entry = syms["harness_list" if mode == "list" else "harness_run"]
             bk = 0xE8000 + syms[break_label] if break_label else None
-            got, regs = run_case(bank, syms, image, entry, bk)
+            got, regs, serial = run_case(bank, syms, image, entry, bk)
             got = got.decode("ascii", "replace")
             ok = got == case[mode]
             passed += ok
@@ -260,6 +264,12 @@ def main():
             if not ok:
                 print("  expected: %r" % case[mode])
                 print("  got:      %r" % got)
+            if "serial" in case:
+                serial = serial.decode("ascii", "replace")
+                serial_ok = serial == case["serial"]
+                total += 1; passed += serial_ok
+                print("%s %s/serial" % ("PASS" if serial_ok else "FAIL", case["name"]))
+                if not serial_ok: print("  expected: %r\n  got:      %r" % (case["serial"], serial))
     print("%d/%d passed" % (passed, total))
     return 0 if passed == total else 1
 

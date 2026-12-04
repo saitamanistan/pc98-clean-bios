@@ -8,29 +8,39 @@ the [qemu-pc98 fork](https://github.com/saitamanistan/qemu-pc98).
 
 Boot through the BASIC handover and run small programs stored in
 the tokenized (intermediate-code) format of the PC-9801 ROM BASIC
-(N88-BASIC(86)). The first milestone is a compact subset —
-PRINT, GOTO, FOR/NEXT, IF/THEN, LET, END, REM, numeric variables,
-arithmetic and comparisons — enough for HELLO WORLD-class
-programs and for the loader-style programs that bootable software
+(N88-BASIC(86)). The current compact subset includes PRINT, GOTO,
+GOSUB/RETURN, FOR/NEXT, IF/THEN/ELSE, LET, END, REM, numeric variables,
+single-real arithmetic, selected numeric functions and comparisons — enough
+for HELLO WORLD-class programs and for the loader-style programs that bootable software
 of the era used (load binary code, POKE parameters, CALL it).
 
 ## Method (clean room)
 
-The specification is written from published manuals and from
-analysing user program files — their token format and the
-statements they actually use — never from the original
-interpreter's code. Program specimens used for analysis are not
-part of this repository and will not be committed; tests use
-synthetic token streams written from the specification.
+The language and numeric subset contract is in [`../spec/basic/README.md`](../spec/basic/README.md),
+with every harness case mapped to its contract in
+[`tests/README.md`](tests/README.md). The specification is based on
+published manuals and genuine program specimens, never on the original
+interpreter's code. Specimens and ROM images are local verification
+material and are not committed.
 
 ## Status
 
-Specification phase: the token format, the in-memory program
-layout, and the v1 language subset are being pinned down from
-specimens. No interpreter code yet. This is a long-term,
-step-by-step project.
+The interpreter and ROM cold-start path are implemented in small,
+specification-led milestones. `STATUS.md` records the current implementation
+and verification state; the specification defines expected behavior.
 
 ## Build and test
 
 See STATUS.md for the toolchain setup, the exact build/test
 commands, and the current milestone state.
+
+[`tools/test.sh`](tools/test.sh) runs the CPU harness and full-ROM Unicorn
+suite. The ROM suite loads each numbered execution case from virtual CAS2
+tape, routes PRINT output through COM1, and compares the captured text with
+the case expectation.
+To include the slower qemu-pc98 boot and numeric arithmetic demo, set
+`RUN_QEMU=1`, `QEMU_BIN` to the emulator executable, and `QEMU_ROM_DIR`
+to its ROM bundle directory. The build toolchain's `ia16-elf-as`,
+`ia16-elf-ld`, and `ia16-elf-objcopy` must be on `PATH` or selected
+through `IA16_AS`, `IA16_LD`, and `IA16_OBJCOPY`. QEMU is an external
+test runtime; its implementation code is not imported.

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+   SPDX-License-Identifier: GPL-2.0-or-later */
 /* Test IPL for the QEMU integration check (synthetic fixture).
    The BIOS loads this sector at 1FE0:0000.  It copies the tokenized
    program embedded below to segment 1000 and far-jumps to the BASIC

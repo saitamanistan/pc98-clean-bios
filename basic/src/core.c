@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+   SPDX-License-Identifier: GPL-2.0-or-later */
 /* Minimal N88-BASIC(86) interpreter core -- Phase 2 + control flow.
    Statements: PRINT, LIST (via core_list), LET/assignment, END, REM,
    GOTO, FOR/NEXT, IF/THEN (comparisons in the condition),
@@ -18,9 +20,14 @@ extern const unsigned char functab[]; /* packed function value->name table */
 unsigned int g_prog_seg;              /* set by the cold start / trampoline */
 
 #define MAXVAR 32
-static struct { char n0, n1; int v; } vars[MAXVAR];
+static struct { char n0, n1; float v; } vars[MAXVAR];
 static unsigned char __far *txt;      /* current position in token stream */
 static int err;
+static int col;
+static int print_com;
+static int com_open;
+static void print_putc(int c) { if (print_com) mdl_com_putc(c); else mdl_putc(c); }
+static void out_unum(unsigned int u);
 
 static unsigned char rd(void) { return *txt; }
 static unsigned char adv(void) { return *txt++; }
@@ -28,25 +35,66 @@ static unsigned char adv(void) { return *txt++; }
 static void out_str(const char *s) { while (*s) mdl_putc(*s++); }
 static void out_num(int v) {
     char buf[8]; int i = 0; unsigned int u;
-    if (v < 0) { mdl_putc('-'); u = (unsigned int)(-v); } else u = (unsigned int)v;
-    if (u == 0) { mdl_putc('0'); return; }
+    if (v < 0) { print_putc('-'); u = (unsigned int)(-v); } else u = (unsigned int)v;
+    if (u == 0) { print_putc('0'); return; }
     while (u) { buf[i++] = (char)('0' + (u % 10)); u /= 10; }
-    while (i) mdl_putc(buf[--i]);
+    while (i) print_putc(buf[--i]);
+}
+/* Console numeric output for the integer/single-real evaluator. Keep the
+   conversion freestanding: the ROM image has no C library. */
+static void out_real(float x) {
+    unsigned long sig, scale=100000UL;
+    char digs[6];
+    int neg=x<0.0f, exp10=0, i, n=6, point, width=0;
+    if (neg) x=-x;
+    if (x==0.0f) { if(neg) print_putc('-'); else print_putc(' '); print_putc('0'); print_putc(' '); col+=3; return; }
+    while (x>=10.0f) { x/=10.0f; exp10++; }
+    while (x<1.0f) { x*=10.0f; exp10--; }
+    sig=(unsigned long)(x*(float)scale+0.5f);
+    if (sig>=1000000UL) { sig/=10UL; exp10++; }
+    scale=100000UL;
+    for(i=0;i<6;i++) { digs[i]=(char)(sig/scale); sig%=scale; scale/=10UL; }
+    if (neg) print_putc('-'); else print_putc(' '); width++;
+    point=exp10+1;
+    if (exp10>=-4 && exp10<6) {
+        if (point<=0) {
+            print_putc('0'); print_putc('.'); width+=2;
+            for(i=0;i < -point;i++) { print_putc('0'); width++; }
+            while(n>1 && digs[n-1]==0) n--;
+            for(i=0;i<n;i++) { print_putc('0'+digs[i]); width++; }
+        } else {
+            for(i=0;i<point && i<6;i++) { print_putc('0'+digs[i]); width++; }
+            for(i=6;i<point;i++) { print_putc('0'); width++; }
+            n=6-point;
+            while(n>0 && digs[point+n-1]==0) n--;
+            if(n>0) { print_putc('.'); width++; for(i=0;i<n;i++) { print_putc('0'+digs[point+i]); width++; }
+            }
+        }
+    } else {
+        print_putc('0'+digs[0]); width++;
+        while(n>1 && digs[n-1]==0) n--;
+        if(n>1) { print_putc('.'); width++; for(i=1;i<n;i++) { print_putc('0'+digs[i]); width++; }
+        }
+        print_putc('e'); print_putc(exp10<0?'-':'+'); width+=2;
+        if(exp10<0) exp10=-exp10;
+        out_unum((unsigned int)exp10); width += exp10>=100?3:(exp10>=10?2:1);
+    }
+    print_putc(' '); col+=width+1;
 }
 static void out_unum(unsigned int u) {
     char buf[8]; int i = 0;
-    if (u == 0) { mdl_putc('0'); return; }
+    if (u == 0) { print_putc('0'); return; }
     while (u) { buf[i++] = (char)('0' + (u % 10)); u /= 10; }
-    while (i) mdl_putc(buf[--i]);
+    while (i) print_putc(buf[--i]);
 }
 static void out_hex(unsigned int v) {
     char buf[5]; int i = 0;
-    if (v == 0) { mdl_putc('0'); return; }
+    if (v == 0) { print_putc('0'); return; }
     while (v) { unsigned int d = v & 0xF; buf[i++] = (char)(d < 10 ? '0' + d : 'A' + d - 10); v >>= 4; }
-    while (i) mdl_putc(buf[--i]);
+    while (i) print_putc(buf[--i]);
 }
 
-static int __far *find_var(char a, char b) {
+static float __far *find_var(char a, char b) {
     int i;
     for (i = 0; i < MAXVAR; i++) {
         if (vars[i].n0 == a && vars[i].n1 == b) return &vars[i].v;
@@ -69,36 +117,175 @@ static void read_name(char *pa, char *pb) {
     if (rd() == '$' || rd() == '%' || rd() == '!' || rd() == '#') adv();
     *pa = a; *pb = b;
 }
+static float expr(void);
+
+/* Single-precision elementary functions. The ROM's elementary-function
+   ABI is not used here; these bounded series keep the implementation
+   freestanding and are refined against numeric regression cases. */
+static float absf(float x) { return x < 0.0f ? -x : x; }
+static float sqrtf_soft(float x) {
+    float y;
+    int i;
+    if (x < 0.0f) { err = 1; return 0.0f; }
+    if (x == 0.0f) return 0.0f;
+    y = x >= 1.0f ? x : 1.0f;
+    for (i = 0; i < 14; i++) y = (y + x / y) * 0.5f;
+    return y;
+}
+static float sinf_soft(float x) {
+    float x2, t, s;
+    while (x > 3.14159265f) x -= 6.28318530f;
+    while (x < -3.14159265f) x += 6.28318530f;
+    x2 = x*x; t=x; s=x;
+    t = -t*x2/6.0f; s += t;
+    t = -t*x2/20.0f; s += t;
+    t = -t*x2/42.0f; s += t;
+    t = -t*x2/72.0f; s += t;
+    t = -t*x2/110.0f; s += t;
+    return s;
+}
+static float cosf_soft(float x) { return sinf_soft(x + 1.57079632f); }
+static float atanf_soft(float x) {
+    float x2, t, s;
+    int neg = x < 0.0f;
+    if (neg) x = -x;
+    if (x > 1.0f) { float a = 1.57079632f - atanf_soft(1.0f/x); return neg ? -a : a; }
+    if (x > 0.5f) { float a = 0.78539816f + atanf_soft((x-1.0f)/(x+1.0f)); return neg ? -a : a; }
+    x2=x*x; t=x; s=x;
+    t *= -x2/3.0f; s += t;
+    t *= -x2*3.0f/5.0f; s += t;
+    t *= -x2*5.0f/7.0f; s += t;
+    t *= -x2*7.0f/9.0f; s += t;
+    t *= -x2*9.0f/11.0f; s += t;
+    t *= -x2*11.0f/13.0f; s += t;
+    return neg ? -s : s;
+}
+static float expf_soft(float x) {
+    float term=1.0f, sum=1.0f, r;
+    int i, n;
+    if (x > 88.0f) { err=1; return 0.0f; }
+    if (x < -87.0f) return 0.0f;
+    n=(int)(x/0.69314718f);
+    r=x-(float)n*0.69314718f;
+    for (i=1; i<=14; i++) { term *= r/(float)i; sum += term; }
+    if(n>0) while(n--) sum*=2.0f;
+    else while(n++) sum*=0.5f;
+    return sum;
+}
+static float logf_soft(float x) {
+    float z, z2, t, sum;
+    int e=0, i;
+    if (x <= 0.0f) { err=1; return 0.0f; }
+    while (x >= 2.0f) { x *= 0.5f; e++; }
+    while (x < 1.0f) { x *= 2.0f; e--; }
+    z=(x-1.0f)/(x+1.0f); z2=z*z; t=z; sum=z;
+    for (i=3; i<=21; i+=2) { t *= z2; sum += t/(float)i; }
+    return 2.0f*sum + (float)e*0.69314718f;
+}
+static float intf_soft(float x) {
+    long n=(long)x;
+    if ((float)n > x) n--;
+    return (float)n;
+}
+static float powf_soft(float x, float y) {
+    long n=(long)y; float r=1.0f; int neg=y<0.0f, k;
+    if (x==0.0f && neg) { err=2; return 0.0f; }
+    if ((float)n == y && n >= -127 && n <= 127) {
+        if (neg) n=-n;
+        for (k=0; k<(int)n; k++) r *= x;
+        return neg ? 1.0f/r : r;
+    }
+    if (x <= 0.0f) { err=1; return 0.0f; }
+    return expf_soft(y*logf_soft(x));
+}
+static float numeric_function(unsigned char fn) {
+    float x=expr();
+    skip_ws(); if (rd() == ')') adv(); else err=1;
+    if (err) return 0.0f;
+    switch (fn) {
+    case 0x10: return absf(x);                         /* ABS */
+    case 0x11: return atanf_soft(x);                   /* ATN */
+    case 0x15: { float r=x<0.0f ? -0.5f : 0.5f; long n=(long)(x+r); if(n < -32768L || n > 32767L) { err=1; return 0.0f; } return (float)n; } /* CINT */
+    case 0x16: return x;                               /* CSNG */
+    case 0x17: return x;                               /* CDBL projected to ROM single precision */
+    case 0x1B: return cosf_soft(x);                    /* COS */
+    case 0x20: return expf_soft(x);                    /* EXP */
+    case 0x22: return x < 0.0f ? (float)(long)(x) : (float)(long)x; /* FIX */
+    case 0x26: return intf_soft(x);                    /* INT */
+    case 0x2A: return logf_soft(x);                    /* LOG */
+    case 0x39: return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); /* SGN */
+    case 0x3A: return sqrtf_soft(x);                    /* SQR */
+    case 0x3B: return sinf_soft(x);                     /* SIN */
+    case 0x3F: { float c=cosf_soft(x); if (absf(c)<0.000001f) { err=1; return 0.0f; } return sinf_soft(x)/c; }
+    default: err=1; return 0.0f;
+    }
+}
 
 /* expression evaluator: operator tokens F3..F6 are + - * / */
-static int expr(void);
-static int factor(void) {
+static float primary(void) {
     unsigned char c;
-    int v;
+    float v;
     skip_ws();
     c = rd();
+    if (c == 0xFF && txt[1] >= 0x90 && txt[1] <= 0xBF) {
+        unsigned char fn; adv(); fn=(unsigned char)(adv()-0x80);
+        skip_ws(); if (rd() != '(') { err=1; return 0.0f; } adv();
+        return numeric_function(fn);
+    }
     if (c == '(') { adv(); v = expr(); skip_ws(); if (rd() == ')') adv(); return v; }
-    if (c == 0xF4) { adv(); return -factor(); }          /* unary - */
-    if (c == 0x0F) { adv(); return adv(); }              /* byte constant */
-    if (c >= 0x10 && c <= 0x1A) { adv(); return c - 0x10; }
-    if (c == 0x1C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (int)(short)lo; }
-    if (c == 0x0C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (int)lo; }
+    if (c == 0x0F) { adv(); return (float)adv(); }
+    if (c >= 0x10 && c <= 0x1A) { adv(); return (float)(c - 0x10); }
+    if (c == 0x1C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)(int)(short)lo; }
+    if (c == 0x0C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)lo; }
+    if (c == 0x1D) {
+        unsigned long m; int k; float x;
+        adv(); m = 0x800000UL | (unsigned long)adv();
+        m |= (unsigned long)adv() << 8; m |= (unsigned long)adv() << 16;
+        k = (int)adv() - 152; x = (float)m;
+        while (k > 0) { x *= 2.0f; k--; }
+        while (k < 0) { x /= 2.0f; k++; }
+        return x;
+    }
+    if (c == 0x1F) {
+        float f, place, x; int i, k;
+        adv();
+        f=0.0f; place=1.0f/128.0f;
+        for (i=6; i>=0; i--) { f+=(float)txt[i]*place; place/=256.0f; }
+        txt+=7;
+        k=(int)adv()-129; x=1.0f+f;
+        while (k>0) { x*=2.0f; k--; }
+        while (k<0) { x/=2.0f; k++; }
+        return x;
+    }
     if (c >= 'A' && c <= 'Z') { char a, b; read_name(&a, &b); return *find_var(a, b); }
     err = 1; return 0;
 }
-static int term(void) {
-    int v = factor();
+static float factor(void);
+static float power(void) {
+    float x=primary();
+    skip_ws();
+    if (rd() == 0xF7) { adv(); x=powf_soft(x,factor()); }
+    return x;
+}
+static float factor(void) {
+    skip_ws();
+    if (rd() == 0xF4) { adv(); return -factor(); }
+    if (rd() == 0xF3) { adv(); return factor(); }
+    return power();
+}
+static float term(void) {
+    float v = factor();
     for (;;) {
         unsigned char c;
         skip_ws();
         c = rd();
         if (c == 0xF5) { adv(); v = v * factor(); }
-        else if (c == 0xF6) { int d; adv(); d = factor(); if (d == 0) { err = 2; return 0; } v = v / d; }
+        else if (c == 0xF6) { float d; adv(); d = factor(); if (d == 0.0f) { err = 2; return 0; } v = v / d; }
         else return v;
     }
 }
-static int expr(void) {
-    int v = term();
+static float expr(void) {
+    float v = term();
     for (;;) {
         unsigned char c;
         skip_ws();
@@ -110,11 +297,19 @@ static int expr(void) {
 }
 
 /* PRINT: items separated by ';' (no space) or ',' (zone 14). */
-static int col;
 static void st_print(void) {
     int tail_sep = 0;
+    print_com = 0;
     skip_ws();
-    if (rd() == 0 || rd() == ':') { mdl_putc('\n'); return; }
+    if (rd() == '#') {
+        adv(); skip_ws();
+        if (rd() != 0x11) { out_str("?SN\n"); return; }
+        adv();
+        if (!com_open) { out_str("?SN\n"); return; }
+        print_com = 1; skip_ws();
+        if (rd() == ',') { adv(); skip_ws(); }
+    }
+    if (rd() == 0 || rd() == ':') { print_putc('\n'); col=0; print_com=0; return; }
     for (;;) {
         skip_ws();
         if (rd() == '"') {
@@ -122,32 +317,72 @@ static void st_print(void) {
             adv();
             while (rd() && (span || rd() != '"')) {
                 unsigned char c = adv();
-                mdl_putc(c); col++;
+                print_putc(c); col++;
                 if (c == 0x1B && rd() == 'K') span = 1;
                 else if (c == 0x1B && rd() == 'H') span = 0;
             }
             if (rd() == '"') adv();
             tail_sep = 0;
         } else {
-            int v = expr(); if (err) return;
-            { int u = v < 0 ? -v : v; if (v < 0) col++; if (u == 0) col++;
-              while (u) { col++; u /= 10; } out_num(v); }
+            float v = expr(); if (err) return;
+            out_real(v);
             tail_sep = 0;
         }
         skip_ws();
         if (rd() == ';') { adv(); tail_sep = 1; skip_ws(); if (rd() == 0 || rd() == ':') break; continue; }
         if (rd() == ',') {
             adv(); tail_sep = 1;
-            do { mdl_putc(' '); } while ((++col) % 14);
+            do { print_putc(' '); } while ((++col) % 14);
             skip_ws(); if (rd() == 0 || rd() == ':') break; continue;
         }
         break;
     }
-    if (!tail_sep) { mdl_putc('\n'); col = 0; }
+    if (!tail_sep) { print_putc('\n'); col = 0; }
+    print_com = 0;
+}
+
+static int st_open(void) {
+    int i; char name[6];
+    skip_ws();
+    if (rd() != '"') { out_str("?SN\n"); return 1; }
+    adv(); for (i=0; i<5 && rd() && rd()!='"'; i++) name[i]=(char)adv();
+    name[i]=0;
+    if (rd()!='"' || i!=5 || name[0]!='C' || name[1]!='O' || name[2]!='M' || name[3]!='1' || name[4]!=':') { out_str("?SN\n"); return 1; }
+    adv(); skip_ws();
+    if (rd()!='A' || txt[1]!=1 || txt[2]!='S') { out_str("?SN\n"); return 1; }
+    adv(); adv(); adv(); skip_ws();
+    if (rd()!='#') { out_str("?SN\n"); return 1; }
+    adv(); skip_ws(); if (rd()!=0x11) { out_str("?SN\n"); return 1; }
+    adv(); skip_ws(); if (rd()!=0 && rd()!=':') { out_str("?SN\n"); return 1; }
+    if (mdl_com_open()) { out_str("?SN\n"); return 1; }
+    com_open=1; return 0;
+}
+
+static int st_close(void) {
+    skip_ws(); if (rd()!='#') { out_str("?SN\n"); return 1; }
+    adv(); skip_ws(); if (rd()!=0x11) { out_str("?SN\n"); return 1; }
+    adv(); skip_ws(); if (rd()!=0 && rd()!=':') { out_str("?SN\n"); return 1; }
+    if (!com_open) { out_str("?SN\n"); return 1; }
+    mdl_com_close(); com_open=0; return 0;
+}
+
+/* Text-only CLS for this ROM milestone. The optional graphics clear modes
+   need graphics viewport state that this interpreter does not implement. */
+static int st_cls(void) {
+    float mode = 1.0f;
+    skip_ws();
+    if (rd() != 0 && rd() != ':') {
+        mode = expr();
+        if (err) return 1;
+    }
+    if (mode != 1.0f) { out_str("?SN\n"); return 1; }
+    mdl_cls();
+    col = 0;
+    return 0;
 }
 
 static void st_let(void) {   /* LET token already consumed, or bare assignment */
-    char a, b; int __far *vp;
+    char a, b; float __far *vp;
     skip_ws();
     read_name(&a, &b);
     vp = find_var(a, b);
@@ -175,8 +410,8 @@ static unsigned char __far *pend_txt;        /* consumed by core_run */
 /* FOR loop stack: fixed depth, work-area (BSS) resident. */
 #define MAXFOR 10
 static struct {
-    int __far *vp;                    /* loop variable cell */
-    int limit, step;
+    float __far *vp;                  /* loop variable cell */
+    float limit, step;
     const unsigned char __far *rec;   /* record holding the FOR */
     unsigned char __far *txt;         /* resume point just after FOR */
 } forstk[MAXFOR];
@@ -226,7 +461,7 @@ static int do_goto(unsigned int no) {   /* 0 = transfer set, 1 = halt */
    F2 '<', alone or paired in either order (<=, >=, <>).  A bare
    expression is true when nonzero. */
 static int cond(void) {
-    int l = expr(), r, op = 0;   /* op: 1 =  2 <  3 >  4 <=  5 >=  6 <> */
+    float l = expr(), r; int op = 0; /* op: 1 =  2 <  3 >  4 <=  5 >=  6 <> */
     unsigned char c;
     if (err) return 0;
     skip_ws();
@@ -291,8 +526,8 @@ static int st_return(void) {            /* RETURN token already consumed */
 
 static int st_for(void) {               /* FOR token already consumed */
     char a, b;
-    int __far *vp;
-    int init, limit, step = 1, i;
+    float __far *vp;
+    float init, limit, step = 1.0f; int i;
     skip_ws();
     read_name(&a, &b);
     vp = find_var(a, b);
@@ -329,7 +564,7 @@ static int st_next(void) {              /* NEXT token already consumed */
     skip_ws();
     if (rd() >= 'A' && rd() <= 'Z') {
         char a, b;
-        int __far *vp;
+        float __far *vp;
         read_name(&a, &b);
         vp = find_var(a, b);
         if (err) return 1;
@@ -355,20 +590,79 @@ static int st_next(void) {              /* NEXT token already consumed */
     return 2;
 }
 
+/* Find the ELSE belonging to the current IF. Token operands and quoted/raw
+   tails are skipped so payload bytes cannot masquerade as control tokens. */
+static unsigned char __far *find_if_else(unsigned char __far *from) {
+    unsigned int link = (unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8);
+    unsigned int end = link - 5;        /* body length excluding record header and NUL */
+    unsigned int i = (unsigned int)(from - (unsigned char __far *)(cur_rec + 4));
+    int nested = 0;
+    while (i < end) {
+        unsigned char c = cur_rec[4 + i];
+        if (c == 0) break;
+        if (c == '"') {
+            int span = 0;
+            i++;
+            while (i < end) {
+                c = cur_rec[4 + i++];
+                if (c == 0 && !span) break;
+                if (c == '"' && !span) break;
+                if (c == 0x1B && i < end) {
+                    c = cur_rec[4 + i];
+                    if (c == 'K') span = 1;
+                    else if (c == 'H') span = 0;
+                }
+            }
+            continue;
+        }
+        if (c == 0xFF) {
+            if (i + 1 < end && cur_rec[5 + i] >= 0x80 && cur_rec[5 + i] <= 0xCF) i += 2;
+            else break;                 /* REM owns the rest of the line */
+            continue;
+        }
+        if (c == 0x91) break;           /* DATA owns the rest of the line */
+        if (c == 0x0E || c == 0x0C || c == 0x1C) { i += 3; continue; }
+        if (c == 0x0F) { i += 2; continue; }
+        if (c == 0x1D) { i += 5; continue; }
+        if (c == 0x1F) { i += 9; continue; }
+        if (c >= 0x10 && c <= 0x1A) { i++; continue; }
+        if (c >= 'A' && c <= 'Z' && i + 1 < end) {
+            unsigned int n = cur_rec[5 + i];
+            i += 2 + n;
+            if (i < end && (cur_rec[4 + i] == '$' || cur_rec[4 + i] == '%' ||
+                            cur_rec[4 + i] == '!' || cur_rec[4 + i] == '#')) i++;
+            continue;
+        }
+        if (c == 0xA8) nested++;
+        else if (c == 0x99) {
+            if (nested == 0) return (unsigned char __far *)(cur_rec + 5 + i);
+            nested--;
+        }
+        i++;
+    }
+    return 0;
+}
+
 static int st_if(void) {                /* IF token already consumed */
     int c = cond();
     unsigned int no;
+    unsigned char __far *els;
     if (err) return 1;
     skip_ws();
     if (rd() == 0xD6) adv();            /* THEN */
     else { out_str("?SN\n"); return 1; }
     skip_ws();
-    if (!c) {                           /* false: skip the rest of the
-                                           line; an ELSE part, if any,
-                                           is skipped with it (ELSE
-                                           execution is deferred) */
-        while (rd()) adv();
-        return 2;
+    if (!c) {
+        els = find_if_else(txt);
+        if (!els) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 2; }
+        txt = els;
+        skip_ws();
+        if (rd() == 0x0E) {
+            if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
+            if (do_goto(no)) return 1;
+            return 2;
+        }
+        return 0;
     }
     if (rd() == 0x0E) {                 /* THEN <line> */
         if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
@@ -390,10 +684,14 @@ static int exec_line(void) {
             if (txt[1] >= 0x80 && txt[1] <= 0xCF) {             /* function-led */
                 out_str("?SN\n"); return 1;                     /* statement: v1 */
             }                                                   /* scope ends */
-            while (rd()) adv(); return 0;                       /* REM */
+            while (rd()) adv();
+            return 0;                                            /* REM */
         }
         if (c == 0x91) { while (rd()) adv(); return 0; }        /* DATA: inert */
         if (c == 0xC0) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
+        if (c == 0xBB) { adv(); if (st_open()) return 1; continue; } /* OPEN */
+        if (c == 0x86) { adv(); if (st_close()) return 1; continue; } /* CLOSE */
+        if (c == 0x8F) { int r; adv(); r = st_cls(); if (r) return 1; continue; } /* CLS */
         if (c == 0xAF) { adv(); st_let(); if (err) return 1; continue; }    /* LET */
         if (c == 0x9A) { return 1; }                                       /* END */
         if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
@@ -402,8 +700,7 @@ static int exec_line(void) {
         if (c == 0x9E) { int r; adv(); r = st_for(); if (r) return 1; continue; }        /* FOR */
         if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
         if (c == 0xA8) { int r; adv(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
-        if (c == 0x99) { while (rd()) adv(); return 0; }  /* ELSE reached
-                        after a THEN branch: skip the rest of the line */
+        if (c == 0x99) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 0; }
         if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
         out_str("?SN\n"); return 1;   /* unsupported statement in v1 */
     }

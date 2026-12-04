@@ -1,3 +1,5 @@
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 # N88-BASIC(86) token assignments (interoperability facts).
 # Source: genuine ROM keyword data table (bank 0x6922-0x6DE9), cross-checked
 # against the NEC Reference Manual keyword set and sajonaro/n88basic spec/.

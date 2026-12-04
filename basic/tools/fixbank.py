@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Pad a raw bank image to exactly 32 KiB and fix the byte sum to
 0 (mod 256) with the final byte.  Gate checks from spec section 6.5."""
 import sys

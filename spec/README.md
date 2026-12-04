@@ -26,5 +26,5 @@ and the working loop is spec, then tests, then implementation.
   sources and generation rules (`font/font.md`).
 - `sound-bios/` — the sound-board Sound BIOS. Not yet
   specified.
-- `basic/` — pointer only: the BASIC specification lives
-  with its code under `basic/` at the repository root.
+- `basic/` — N88-BASIC(86) language and numeric model, plus
+  per-function sheets under `basic/functions/`.

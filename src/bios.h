@@ -91,6 +91,7 @@ extern void bios_entry(void);    /* E800:0000, the POST entry */
 extern void int18_entry(void);   /* INT 18h */
 extern void int1b_entry(void);   /* INT 1Bh */
 extern void int1a_entry(void);   /* INT 1Ah */
+extern void int19_entry(void);   /* INT 19h RS-232C */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
 extern void iret_stub(void);     /* bare IRET for unserved vectors */
 

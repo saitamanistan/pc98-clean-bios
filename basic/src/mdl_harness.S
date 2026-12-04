@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+   SPDX-License-Identifier: GPL-2.0-or-later */
 /* MDL, harness stub: output captured to a RAM buffer.
    OUT_LEN word at linear 30000, OUT_BUF at linear 30010.
    Key input is scripted (spec 4.1): script bytes at linear 38010,
@@ -32,6 +34,14 @@ mdl_putc:
 	pop %es
 	pop %bx
 	pop %bp
+	ret
+	.globl mdl_cls
+mdl_cls:
+	push %es
+	mov $0x3000, %ax
+	mov %ax, %es
+	movw $0, %es:0
+	pop %es
 	ret
 	.globl mdl_getkey
 mdl_getkey:
@@ -82,6 +92,35 @@ mdl_cmt_getc:
 	ret
 	.globl mdl_cmt_close
 mdl_cmt_close:
+	ret
+	.globl mdl_com_open
+mdl_com_open:
+	push %es
+	mov $0x3c00, %ax
+	mov %ax, %es
+	movw $0, %es:0
+	pop %es
+	xor %ax, %ax
+	ret
+	.globl mdl_com_putc
+mdl_com_putc:
+	push %bp
+	mov %sp, %bp
+	push %bx
+	push %es
+	mov $0x3c00, %ax
+	mov %ax, %es
+	mov %es:0, %bx
+	mov 4(%bp), %ax
+	mov %al, %es:0x10(%bx)
+	inc %bx
+	mov %bx, %es:0
+	pop %es
+	pop %bx
+	pop %bp
+	ret
+	.globl mdl_com_close
+mdl_com_close:
 	ret
 	.globl mdl_halt
 mdl_halt:

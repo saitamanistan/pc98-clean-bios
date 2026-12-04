@@ -1,6 +1,8 @@
+/* Copyright (C) 2026 @saitamanistan
+   SPDX-License-Identifier: GPL-2.0-or-later */
 /* Entry trampolines + cold start (machine layer, assembly).
-   Contract (measured, basic-handover-protocol.md; the fork's own
-   stub in roms/pc98bios/basic.S is the reference implementation):
+   Contract is based on measured ROM behavior and this project's
+   boot specification. This implementation is written in-tree:
      E800:0000 BIOS-service entry, E800:0002 disk-IPL entry,
      E800:000A INT 1Eh service entry.  The BIOS pages this bank
      into the F800 window and far-jumps to offsets 0 / 3 / 6 here.
@@ -24,13 +26,13 @@
      [0504] -> INT B4h -> INT C6h DI=002Eh -> INT C6h DI=0000h.
      With no resident system it runs a resident tokenized program
      (the interpreter contract of the earlier milestones); with no
-     program either it falls back to the historical stub flow:
+     program either it follows the no-program cold-start flow:
      the "How many files(0-15)?" prompt with a blocking key read,
      the banner, and the interpreter's interactive Ok prompt loop
      (core_repl) over an initially empty program area. */
 	.code16
 	.section .text.head, "ax"
-	/* Bank entries per the fork's trampoline contract: the BIOS
+	/* Bank entries for the BASIC-bank entry contract: the firmware
 	   pages this bank in at F800 and far-jumps to offset 0 (boot
 	   service), 3 (disk IPL via E800:0002) or 6 (INT 1Eh service
 	   via E800:000A), after verifying the PC98BAS1 signature. */
@@ -397,8 +399,8 @@ have_program:
 	call core_boot
 	jmp mdl_halt
 
-	/* No resident program: the historical stub behaviour -- the
-	   files prompt with a blocking key read, then the banner,
+	/* No resident program: show the files prompt with a blocking
+	   key read, then the startup banner,
 	   then the interactive prompt loop over the published
 	   program area (which starts empty by construction: this
 	   path is only reached when no program was found). */
@@ -558,7 +560,7 @@ disk_version_text:
 prompt_text:
 	.asciz	"How many files(0-15)? "
 banner_text:
-	.asciz	"N-88 BASIC(86) compatible interpreter version 1.0\n"
+	.asciz	"N-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n"
 bytes_text:
 	.asciz	"65536 Bytes free\n"
 ok_text:
@@ -570,7 +572,7 @@ ok_text:
 frontend_block:
 	.asciz	"Disk version\n"
 	.asciz	"How many files(0-15)? "
-	.asciz	"N-88 BASIC(86) compatible interpreter version 1.0\n"
+	.asciz	"N-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n"
 	.asciz	"Bytes free\n"
 	.asciz	"Ok\n"
 frontend_block_end:

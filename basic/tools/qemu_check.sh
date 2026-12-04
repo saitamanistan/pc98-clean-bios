@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 # QEMU integration check (spec layer 2): install basic.bin as the
 # pc98basic bank in a scratch ROM dir, boot synthetic test FDs, and
 # verify the text screen.  Two boots: the Phase 2 hello program

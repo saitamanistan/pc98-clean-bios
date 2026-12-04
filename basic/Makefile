@@ -1,3 +1,5 @@
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 # pc98-basic-rom -- build with gcc-ia16 (see README/STATUS for setup).
 IA16BIN  := $(HOME)/tools/ia16/root/usr/bin
 IA16LIB  := $(HOME)/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
@@ -32,6 +34,8 @@ PYTHON   ?= $(HOME)/tools/venv-basic/bin/python
 
 test: basic_harness.bin
 	$(PYTHON) tools/harness.py
+	$(MAKE) -C ../src banks IA16_BIN=$(IA16BIN) IA16_LIB=$(IA16LIB)
+	$(PYTHON) tools/rom_test_suite.py
 
 clean:
 	rm -f src/*.o src/kwtab.c *.elf *.map *.bin *.raw

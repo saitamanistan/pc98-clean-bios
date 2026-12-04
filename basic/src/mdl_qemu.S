@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 @saitamanistan
+   SPDX-License-Identifier: GPL-2.0-or-later */
 /* MDL, QEMU/real path: text output straight to the PC-98 text VRAM.
    Character word (AH=0) at A000:cell*2, attribute byte at
    A000:2000+cell -- the measured compat-stub layout.  Cursor kept in
@@ -66,6 +68,28 @@ mdl_putc:
 	pop %bx
 	pop %bp
 	ret
+	.globl mdl_cls
+mdl_cls:
+	push %ax
+	push %cx
+	push %si
+	push %es
+	mov $0xa000, %ax
+	mov %ax, %es
+	xor %si, %si
+	mov $2000, %cx
+1:
+	movw $0x0020, %es:(%si)
+	movb $0xe1, %es:0x2000(%si)
+	add $2, %si
+	loop 1b
+	movw $0, 0x1f00
+	movw $0, 0x1f02
+	pop %es
+	pop %si
+	pop %cx
+	pop %ax
+	ret
 	.globl mdl_getkey
 mdl_getkey:
 	movb $0x00, %ah
@@ -97,6 +121,26 @@ mdl_cmt_getc:
 mdl_cmt_close:
 	movb $0x04, %ah
 	int $0x1a
+	ret
+	.globl mdl_com_open
+mdl_com_open:
+	movb $0x00, %ah
+	int $0x19
+	xorb %ah, %ah
+	ret
+	.globl mdl_com_putc
+mdl_com_putc:
+	push %bp
+	mov %sp, %bp
+	mov 4(%bp), %ax
+	movb $0x02, %ah
+	int $0x19
+	pop %bp
+	ret
+	.globl mdl_com_close
+mdl_com_close:
+	movb $0x01, %ah
+	int $0x19
 	ret
 	.globl mdl_halt
 mdl_halt:

@@ -1,5 +1,11 @@
 [
  {
+  "name": "serial_print_text_and_number",
+  "source": "10 OPEN \"COM1:\" AS #1\n20 PRINT #1,\"VALUE=\";2+3\n30 CLOSE #1\n40 END",
+  "serial": "VALUE= 5 \n",
+  "run": ""
+ },
+ {
   "name": "hello",
   "source": "10 PRINT \"HELLO, WORLD\"\n20 END",
   "run": "HELLO, WORLD\n",
@@ -8,12 +14,17 @@
  {
   "name": "arith_precedence",
   "source": "10 PRINT 2+3*4\n20 PRINT (2+3)*4\n30 END",
-  "run": "14\n20\n"
+  "run": " 14 \n 20 \n"
+ },
+ {
+  "name": "arith_unary",
+  "source": "10 PRINT -5+2\n20 PRINT -(2+3)\n30 PRINT 4*-2\n40 END",
+  "run": "-3 \n-5 \n-8 \n"
  },
  {
   "name": "var_assign",
   "source": "10 A=5\n20 B=A+2\n30 PRINT B\n40 END",
-  "run": "7\n"
+  "run": " 7 \n"
  },
  {
   "name": "print_separators",
@@ -23,7 +34,7 @@
  {
   "name": "print_zone",
   "source": "10 PRINT 1,2\n20 END",
-  "run": "1             2\n"
+  "run": " 1             2 \n"
  },
  {
   "name": "rem_and_colon",
@@ -35,7 +46,7 @@
   "name": "list_for",
   "source": "10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END",
   "list": "10 FOR I=1 TO 5\n20 PRINT I\n30 NEXT I\n40 END\n",
-  "run": "1\n2\n3\n4\n5\n"
+  "run": " 1 \n 2 \n 3 \n 4 \n 5 \n"
  },
  {
   "name": "list_if_goto",
@@ -46,42 +57,77 @@
  {
   "name": "int_division",
   "source": "10 PRINT 7/2\n20 END",
-  "run": "3\n"
+  "run": " 3.5 \n"
+ },
+ {
+  "name": "single_arithmetic",
+  "source": "10 PRINT 1.5+2.25\n20 PRINT 7/2\n30 END",
+  "run": " 3.75 \n 3.5 \n"
+ },
+ {
+  "name": "single_real_variable",
+  "source": "10 A=1.5\n20 B=A*3\n30 PRINT B\n40 END",
+  "run": " 4.5 \n"
+ },
+ {
+  "name": "single_power",
+  "source": "10 PRINT 2^3\n20 PRINT -2^2\n30 PRINT +2\n40 END",
+  "run": " 8 \n-4 \n 2 \n"
+ },
+ {
+  "name": "single_math_functions",
+  "source": "10 PRINT SIN(0)\n20 PRINT COS(0)\n30 PRINT SQR(4)\n40 PRINT ABS(-2)\n50 END",
+  "run": " 0 \n 1 \n 2 \n 2 \n"
+ },
+ {
+  "name": "single_math_function_edges",
+  "source": "10 PRINT ATN(1)\n20 PRINT EXP(1)\n30 PRINT LOG(2.718282)\n40 PRINT FIX(-1.9)\n50 PRINT INT(-1.9)\n60 PRINT TAN(0)\n70 PRINT SGN(-4)\n80 END",
+  "run": " 0.785398 \n 2.71828 \n 1 \n-1 \n-2 \n 0 \n-1 \n"
+ },
+ {
+  "name": "numeric_conversion_functions",
+  "source": "10 PRINT CINT(2.4)\n20 PRINT CSNG(2.5)\n30 PRINT CDBL(2.25)\n40 END",
+  "run": " 2 \n 2.5 \n 2.25 \n"
+ },
+ {
+  "name": "single_exponent_print",
+  "source": "10 PRINT 123456789.5\n20 PRINT 0.00001\n30 END",
+  "run": " 1.23457e+8 \n 1e-5 \n"
  },
  {
   "name": "enc_space_runs",
   "source": "10 PRINT  \"WIDE\"\n20 A=1:   PRINT A\n30 END",
-  "run": "WIDE\n1\n",
+  "run": "WIDE\n 1 \n",
   "list": "10 PRINT  \"WIDE\"\n20 A=1:   PRINT A\n30 END\n"
  },
  {
   "name": "enc_small_ints",
   "source": "10 A=0:B=7:C=10:D=200:E=3000\n20 PRINT A+B+C+D+E\n30 END",
-  "run": "3217\n",
+  "run": " 3217 \n",
   "list": "10 A=0:B=7:C=10:D=200:E=3000\n20 PRINT A+B+C+D+E\n30 END\n"
  },
  {
   "name": "enc_hex_const",
   "source": "10 A=&H1C00\n20 PRINT A\n30 END",
-  "run": "7168\n",
+  "run": " 7168 \n",
   "list": "10 A=&H1C00\n20 PRINT A\n30 END\n"
  },
  {
   "name": "enc_long_names",
   "source": "10 FACT1=3:HIGH=4\n20 PRINT FACT1+HIGH\n30 END",
-  "run": "7\n",
+  "run": " 7 \n",
   "list": "10 FACT1=3:HIGH=4\n20 PRINT FACT1+HIGH\n30 END\n"
  },
  {
   "name": "enc_dotted_name",
   "source": "10 COL.1=5\n20 PRINT COL.1\n30 END",
-  "run": "5\n",
+  "run": " 5 \n",
   "list": "10 COL.1=5\n20 PRINT COL.1\n30 END\n"
  },
  {
   "name": "enc_suffix_name",
   "source": "10 AB%=9\n20 PRINT AB%\n30 END",
-  "run": "9\n",
+  "run": " 9 \n",
   "list": "10 AB%=9\n20 PRINT AB%\n30 END\n"
  },
  {
@@ -128,7 +174,7 @@
  {
   "name": "enc_tab",
   "source": "10 A=1:\tPRINT A\n20 END",
-  "run": "1\n",
+  "run": " 1 \n",
   "list": "10 A=1:\tPRINT A\n20 END\n"
  },
  {
@@ -144,47 +190,52 @@
  {
   "name": "goto_backward_if",
   "source": "10 A=0\n20 A=A+1\n30 PRINT A\n40 IF A<3 THEN 20\n50 END",
-  "run": "1\n2\n3\n"
+  "run": " 1 \n 2 \n 3 \n"
  },
  {
   "name": "for_step",
   "source": "10 FOR I=0 TO 10 STEP 3\n20 PRINT I\n30 NEXT I\n40 END",
-  "run": "0\n3\n6\n9\n"
+  "run": " 0 \n 3 \n 6 \n 9 \n"
  },
  {
   "name": "for_negative_step",
   "source": "10 FOR I=5 TO 1 STEP -2\n20 PRINT I\n30 NEXT I\n40 END",
-  "run": "5\n3\n1\n"
+  "run": " 5 \n 3 \n 1 \n"
+ },
+ {
+  "name": "for_initial_outside_limit",
+  "source": "10 FOR I=5 TO 1\n20 PRINT I\n30 NEXT I\n40 END",
+  "run": " 5 \n"
  },
  {
   "name": "for_nested",
   "source": "10 FOR I=1 TO 2\n20 FOR J=1 TO 3\n30 PRINT I*10+J\n40 NEXT J\n50 NEXT I\n60 END",
-  "run": "11\n12\n13\n21\n22\n23\n"
+  "run": " 11 \n 12 \n 13 \n 21 \n 22 \n 23 \n"
  },
  {
   "name": "next_no_name",
   "source": "10 FOR I=1 TO 3\n20 PRINT I\n30 NEXT\n40 END",
-  "run": "1\n2\n3\n"
+  "run": " 1 \n 2 \n 3 \n"
  },
  {
   "name": "for_step0_breakout",
   "source": "10 FOR I=1 TO 100 STEP 0\n20 PRINT I\n30 I=I+1\n40 IF I>3 THEN 60\n50 NEXT I\n60 PRINT \"DONE\"\n70 END",
-  "run": "1\n2\n3\nDONE\n"
+  "run": " 1 \n 2 \n 3 \nDONE\n"
  },
  {
   "name": "if_then_stmt_true",
   "source": "10 A=5\n20 IF A=5 THEN B=1\n30 PRINT B\n40 END",
-  "run": "1\n"
+  "run": " 1 \n"
  },
  {
   "name": "if_then_stmt_false",
   "source": "10 A=4\n20 IF A=5 THEN B=1\n30 PRINT B\n40 END",
-  "run": "0\n"
+  "run": " 0 \n"
  },
  {
   "name": "if_then_stmts_colon",
   "source": "10 A=5\n20 IF A=5 THEN PRINT \"FIVE\": B=1\n30 PRINT B\n40 END",
-  "run": "FIVE\n1\n"
+  "run": "FIVE\n 1 \n"
  },
  {
   "name": "if_false_then_line",
@@ -195,6 +246,46 @@
   "name": "if_comparisons",
   "source": "10 A=3\n20 IF A>=3 THEN PRINT \"GE\"\n30 IF A<=2 THEN PRINT \"LE\"\n40 IF A<>3 THEN PRINT \"NE\"\n50 IF A>2 THEN PRINT \"GT\"\n60 END",
   "run": "GE\nGT\n"
+ },
+ {
+  "name": "if_bare_condition",
+  "source": "10 IF 0 THEN PRINT \"NO\"\n20 IF 1 THEN PRINT \"YES\"\n30 IF -1 THEN PRINT \"NEG\"\n40 END",
+  "run": "YES\nNEG\n"
+ },
+ {
+  "name": "if_else_true",
+  "source": "10 IF 1 THEN PRINT \"THEN\" ELSE PRINT \"ELSE\"\n20 END",
+  "run": "THEN\n"
+ },
+ {
+  "name": "if_else_false",
+  "source": "10 IF 0 THEN PRINT \"THEN\" ELSE PRINT \"ELSE\"\n20 END",
+  "run": "ELSE\n"
+ },
+ {
+  "name": "if_else_word_in_string",
+  "source": "10 IF 0 THEN PRINT \"ELSE is text\" ELSE PRINT \"BRANCH\"\n20 END",
+  "run": "BRANCH\n"
+ },
+ {
+  "name": "if_else_false_colon",
+  "source": "10 IF 0 THEN PRINT \"THEN1\":PRINT \"THEN2\" ELSE PRINT \"ELSE1\":PRINT \"ELSE2\"\n20 END",
+  "run": "ELSE1\nELSE2\n"
+ },
+ {
+  "name": "if_else_false_line",
+  "source": "10 IF 0 THEN 30 ELSE 40\n20 PRINT \"FALLTHROUGH\": END\n30 PRINT \"THEN-LINE\": END\n40 PRINT \"ELSE-LINE\": END",
+  "run": "ELSE-LINE\n"
+ },
+ {
+  "name": "if_else_nearest_nested",
+  "source": "10 IF 1 THEN IF 0 THEN PRINT \"INNER-THEN\" ELSE PRINT \"INNER-ELSE\" ELSE PRINT \"OUTER-ELSE\"\n20 END",
+  "run": "INNER-ELSE\n"
+ },
+ {
+  "name": "if_else_nested_false_outer",
+  "source": "10 IF 0 THEN IF 1 THEN PRINT \"INNER-THEN\" ELSE PRINT \"INNER-ELSE\" ELSE PRINT \"OUTER-ELSE\"\n20 END",
+  "run": "OUTER-ELSE\n"
  },
  {
   "name": "goto_undefined",
@@ -214,488 +305,482 @@
  {
   "name": "mult_table",
   "source": "10 FOR I=1 TO 3\n20 FOR J=1 TO 3\n30 PRINT I*J;\n40 NEXT J\n50 PRINT\n60 NEXT I\n70 END",
-  "run": "123\n246\n369\n"
+  "run": " 1  2  3 \n 2  4  6 \n 3  6  9 \n"
  },
  {
   "name": "fizzbuzz_lite",
   "source": "10 FOR I=1 TO 5\n20 IF I=3 THEN PRINT \"FIZZ\": GOTO 50\n30 IF I=5 THEN PRINT \"BUZZ\": GOTO 50\n40 PRINT I\n50 NEXT I\n60 END",
-  "run": "1\n2\nFIZZ\n4\nBUZZ\n"
+  "run": " 1 \n 2 \nFIZZ\n 4 \nBUZZ\n"
  },
  {
   "name": "for_final_value",
   "source": "10 FOR I=1 TO 3\n20 NEXT I\n30 PRINT I\n40 END",
-  "run": "4\n"
+  "run": " 4 \n"
  },
-{
- "name": "cold_handover",
- "cold": {
-  "entry": 3,
-  "seg0": {
-   "0500": 16,
-   "0501": 1
-  },
-  "resident": true,
-  "log": [
-   45,
-   46080,
-   46,
-   0
-  ],
-  "mem": [
-   [
-    1280,
-    1,
-    112
-   ],
-   [
-    1281,
-    1,
-    1
-   ],
-   [
-    2820,
-    1,
-    3
-   ],
-   [
-    6656,
-    2,
-    4096
-   ],
-   [
-    6672,
-    2,
-    5632
-   ],
-   [
-    6658,
-    2,
-    16384
-   ],
-   [
-    6660,
-    2,
-    16384
-   ],
-   [
-    6670,
-    2,
-    96
-   ],
-   [
-    6697,
-    1,
+ {
+  "name": "cold_handover",
+  "cold": {
+   "entry": 3,
+   "seg0": {
+    "0500": 16,
+    "0501": 1
+   },
+   "resident": true,
+   "log": [
+    45,
+    46080,
+    46,
     0
    ],
-   [
-    3234,
-    2,
-    9727
+   "mem": [
+    [
+     1280,
+     1,
+     112
+    ],
+    [
+     1281,
+     1,
+     1
+    ],
+    [
+     2820,
+     1,
+     3
+    ],
+    [
+     6656,
+     2,
+     4096
+    ],
+    [
+     6672,
+     2,
+     5632
+    ],
+    [
+     6658,
+     2,
+     16384
+    ],
+    [
+     6660,
+     2,
+     16384
+    ],
+    [
+     6670,
+     2,
+     96
+    ],
+    [
+     6697,
+     1,
+     0
+    ],
+    [
+     3234,
+     2,
+     9727
+    ],
+    [
+     3244,
+     2,
+     63998
+    ],
+    [
+     3242,
+     2,
+     63486
+    ],
+    [
+     3240,
+     2,
+     62462
+    ],
+    [
+     3236,
+     2,
+     7424
+    ],
+    [
+     6664,
+     2,
+     6912
+    ],
+    [
+     7086,
+     2,
+     6912
+    ],
+    [
+     6662,
+     2,
+     514
+    ],
+    [
+     7042,
+     2,
+     65520
+    ],
+    [
+     7040,
+     2,
+     63472
+    ],
+    [
+     3250,
+     2,
+     63472
+    ],
+    [
+     6666,
+     2,
+     "sym:int_default"
+    ],
+    [
+     6668,
+     2,
+     36864
+    ],
+    [
+     6828,
+     2,
+     9329
+    ],
+    [
+     7028,
+     2,
+     3840
+    ],
+    [
+     7030,
+     2,
+     4096
+    ],
+    [
+     6970,
+     2,
+     255
+    ],
+    [
+     6972,
+     2,
+     255
+    ],
+    [
+     6974,
+     2,
+     255
+    ],
+    [
+     6976,
+     2,
+     255
+    ],
+    [
+     6674,
+     2,
+     40960
+    ],
+    [
+     7038,
+     1,
+     0
+    ],
+    [
+     792,
+     2,
+     256
+    ],
+    [
+     794,
+     2,
+     4608
+    ],
+    [
+     720,
+     2,
+     256
+    ],
+    [
+     722,
+     2,
+     4096
+    ],
+    [
+     120,
+     2,
+     10
+    ],
+    [
+     122,
+     2,
+     59392
+    ],
+    [
+     1534,
+     2,
+     96
+    ]
    ],
-   [
-    3244,
-    2,
-    63998
+   "memstr": [
+    [
+     4276,
+     "Disk version\n"
+    ]
    ],
-   [
-    3242,
-    2,
-    63486
+   "out": "Disk version\nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n"
+  }
+ },
+ {
+  "name": "cold_noprogram",
+  "cold": {
+   "entry": 0,
+   "seg0": {
+    "0500": 64,
+    "0501": 0
+   },
+   "keys": "3\r",
+   "mem": [
+    [
+     1280,
+     1,
+     32
+    ],
+    [
+     6656,
+     2,
+     0
+    ],
+    [
+     6672,
+     2,
+     4096
+    ],
+    [
+     6658,
+     2,
+     8192
+    ],
+    [
+     6660,
+     2,
+     8192
+    ],
+    [
+     6697,
+     1,
+     0
+    ],
+    [
+     2820,
+     1,
+     0
+    ],
+    [
+     3234,
+     2,
+     6144
+    ],
+    [
+     7042,
+     2,
+     32768
+    ],
+    [
+     7040,
+     2,
+     30720
+    ],
+    [
+     3250,
+     2,
+     30720
+    ],
+    [
+     792,
+     2,
+     "sym:c6_default"
+    ],
+    [
+     794,
+     2,
+     36864
+    ],
+    [
+     720,
+     2,
+     "sym:int_default"
+    ],
+    [
+     722,
+     2,
+     36864
+    ]
    ],
-   [
-    3240,
-    2,
-    62462
+   "out": "Disk version\nHow many files(0-15)? 3\nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n"
+  }
+ },
+ {
+  "name": "cold_cells",
+  "cold": {
+   "entry": 0,
+   "seg0": {
+    "0500": 16,
+    "0501": 67
+   },
+   "keys": "\r",
+   "mem": [
+    [
+     1280,
+     1,
+     48
+    ],
+    [
+     1281,
+     1,
+     67
+    ],
+    [
+     6697,
+     1,
+     1
+    ],
+    [
+     6658,
+     2,
+     32768
+    ],
+    [
+     6660,
+     2,
+     32768
+    ],
+    [
+     3234,
+     2,
+     8191
+    ],
+    [
+     7042,
+     2,
+     65520
+    ],
+    [
+     7040,
+     2,
+     63472
+    ],
+    [
+     6672,
+     2,
+     4096
+    ],
+    [
+     6656,
+     2,
+     0
+    ]
    ],
-   [
-    3236,
-    2,
-    7424
+   "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n"
+  }
+ },
+ {
+  "name": "cold_fallthrough",
+  "cold": {
+   "entry": 3,
+   "seg0": {
+    "0500": 0,
+    "0501": 0
+   },
+   "source": "10 PRINT \"HELLO, WORLD\"\n20 END",
+   "mem": [
+    [
+     1280,
+     1,
+     96
+    ],
+    [
+     6656,
+     2,
+     4096
+    ],
+    [
+     6672,
+     2,
+     5632
+    ],
+    [
+     792,
+     2,
+     "sym:c6_default"
+    ],
+    [
+     794,
+     2,
+     36864
+    ]
    ],
-   [
-    6664,
-    2,
-    6912
-   ],
-   [
-    7086,
-    2,
-    6912
-   ],
-   [
-    6662,
-    2,
-    514
-   ],
-   [
-    7042,
-    2,
-    65520
-   ],
-   [
-    7040,
-    2,
-    63472
-   ],
-   [
-    3250,
-    2,
-    63472
-   ],
-   [
-    6666,
-    2,
-    "sym:int_default"
-   ],
-   [
-    6668,
-    2,
-    36864
-   ],
-   [
-    6828,
-    2,
-    9329
-   ],
-   [
-    7028,
-    2,
-    3840
-   ],
-   [
-    7030,
-    2,
-    4096
-   ],
-   [
-    6970,
-    2,
-    255
-   ],
-   [
-    6972,
-    2,
-    255
-   ],
-   [
-    6974,
-    2,
-    255
-   ],
-   [
-    6976,
-    2,
-    255
-   ],
-   [
-    6674,
-    2,
-    40960
-   ],
-   [
-    7038,
-    1,
-    0
-   ],
-   [
-    792,
-    2,
-    256
-   ],
-   [
-    794,
-    2,
-    4608
-   ],
-   [
-    720,
-    2,
-    256
-   ],
-   [
-    722,
-    2,
-    4096
-   ],
-   [
-    120,
-    2,
-    10
-   ],
-   [
-    122,
-    2,
-    59392
-   ],
-   [
-    1534,
-    2,
-    96
-   ]
-  ],
-  "memstr": [
-   [
-    4276,
-    "Disk version\n"
-   ]
-  ],
-  "out": "Disk version\nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n"
- }
-},
-{
- "name": "cold_noprogram",
- "cold": {
-  "entry": 0,
-  "seg0": {
-   "0500": 64,
-   "0501": 0
-  },
-  "keys": "3\r",
-  "mem": [
-   [
-    1280,
-    1,
-    32
-   ],
-   [
-    6656,
-    2,
-    0
-   ],
-   [
-    6672,
-    2,
-    4096
-   ],
-   [
-    6658,
-    2,
-    8192
-   ],
-   [
-    6660,
-    2,
-    8192
-   ],
-   [
-    6697,
-    1,
-    0
-   ],
-   [
-    2820,
-    1,
-    0
-   ],
-   [
-    3234,
-    2,
-    6144
-   ],
-   [
-    7042,
-    2,
-    32768
-   ],
-   [
-    7040,
-    2,
-    30720
-   ],
-   [
-    3250,
-    2,
-    30720
-   ],
-   [
-    792,
-    2,
-    "sym:c6_default"
-   ],
-   [
-    794,
-    2,
-    36864
-   ],
-   [
-    720,
-    2,
-    "sym:int_default"
-   ],
-   [
-    722,
-    2,
-    36864
-   ]
-  ],
-  "out": "Disk version\nHow many files(0-15)? 3\nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n"
- }
-},
-{
- "name": "cold_cells",
- "cold": {
-  "entry": 0,
-  "seg0": {
-   "0500": 16,
-   "0501": 67
-  },
-  "keys": "\r",
-  "mem": [
-   [
-    1280,
-    1,
-    48
-   ],
-   [
-    1281,
-    1,
-    67
-   ],
-   [
-    6697,
-    1,
-    1
-   ],
-   [
-    6658,
-    2,
-    32768
-   ],
-   [
-    6660,
-    2,
-    32768
-   ],
-   [
-    3234,
-    2,
-    8191
-   ],
-   [
-    7042,
-    2,
-    65520
-   ],
-   [
-    7040,
-    2,
-    63472
-   ],
-   [
-    6672,
-    2,
-    4096
-   ],
-   [
-    6656,
-    2,
-    0
-   ]
-  ],
-  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n"
- }
-},
-{
- "name": "cold_fallthrough",
- "cold": {
-  "entry": 3,
-  "seg0": {
-   "0500": 0,
-   "0501": 0
-  },
-  "source": "10 PRINT \"HELLO, WORLD\"\n20 END",
-  "mem": [
-   [
-    1280,
-    1,
-    96
-   ],
-   [
-    6656,
-    2,
-    4096
-   ],
-   [
-    6672,
-    2,
-    5632
-   ],
-   [
-    792,
-    2,
-    "sym:c6_default"
-   ],
-   [
-    794,
-    2,
-    36864
-   ]
-  ],
-  "out": "Disk version\n10 PRINT \"HELLO, WORLD\"\n20 END\nHELLO, WORLD\n"
- }
-},
-{
- "name": "repl_basic",
- "cold": {
-  "entry": 0,
-  "keys": "\r10 PRINT 1+2\rLIST\rRUN\rPRINT 3*4\r",
-  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n10 PRINT 1+2\nOk\nLIST\n10 PRINT 1+2\nOk\nRUN\n3\nOk\nPRINT 3*4\n12\nOk\n"
- }
-}
-,
-{
- "name": "repl_edit",
- "cold": {
-  "entry": 0,
-  "keys": "\r20 PRINT 7\r10 PRINT 9\r10 PRINT 5\rLIST\r10\rLIST\rRUN\r",
-  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n20 PRINT 7\nOk\n10 PRINT 9\nOk\n10 PRINT 5\nOk\nLIST\n10 PRINT 5\n20 PRINT 7\nOk\n10\nOk\nLIST\n20 PRINT 7\nOk\nRUN\n7\nOk\n"
- }
-}
-,
-{
- "name": "repl_bs",
- "cold": {
-  "entry": 0,
-  "keys": "\rPRINZ\bT 8\rprint 6\r",
-  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\nPRINZ\b \bT 8\n8\nOk\nprint 6\n6\nOk\n"
- }
-}
-,
-{
- "name": "repl_err",
- "cold": {
-  "entry": 0,
-  "keys": "\rPRINT 1/0\r10 GOTO 99\rRUN\r",
-  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\nPRINT 1/0\n?SN\nOk\n10 GOTO 99\nOk\nRUN\n?UL\nOk\n"
- }
-}
-,
-{
- "name": "repl_vars",
- "cold": {
-  "entry": 0,
-  "keys": "\rA=41\r10 PRINT A+1\rRUN\r",
-  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\nA=41\nOk\n10 PRINT A+1\nOk\nRUN\n42\nOk\n"
- }
-},
-{
- "name": "repl_str",
- "cold": {
-  "entry": 0,
-  "keys": "\r10 PRINT \"GOTO 100\"\rLIST\rRUN\r",
-  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n10 PRINT \"GOTO 100\"\nOk\nLIST\n10 PRINT \"GOTO 100\"\nOk\nRUN\nGOTO 100\nOk\n"
- }
-}
-,
-{
- "name": "repl_prog",
- "cold": {
-  "entry": 0,
-  "keys": "\r10 FOR I=1 TO 3\r20 PRINT I*I\r30 NEXT I\r40 REM GOTO 99\rRUN\r",
-  "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\n65536 Bytes free\nOk\n10 FOR I=1 TO 3\nOk\n20 PRINT I*I\nOk\n30 NEXT I\nOk\n40 REM GOTO 99\nOk\nRUN\n1\n4\n9\nOk\n"
- }
-}
-,
+   "out": "Disk version\n10 PRINT \"HELLO, WORLD\"\n20 END\nHELLO, WORLD\n"
+  }
+ },
+ {
+  "name": "repl_basic",
+  "cold": {
+   "entry": 0,
+   "keys": "\r10 PRINT 1+2\rLIST\rRUN\rPRINT 3*4\r",
+   "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT 1+2\nOk\nLIST\n10 PRINT 1+2\nOk\nRUN\n 3 \nOk\nPRINT 3*4\n 12 \nOk\n"
+  }
+ },
+ {
+  "name": "repl_edit",
+  "cold": {
+   "entry": 0,
+   "keys": "\r20 PRINT 7\r10 PRINT 9\r10 PRINT 5\rLIST\r10\rLIST\rRUN\r",
+   "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n20 PRINT 7\nOk\n10 PRINT 9\nOk\n10 PRINT 5\nOk\nLIST\n10 PRINT 5\n20 PRINT 7\nOk\n10\nOk\nLIST\n20 PRINT 7\nOk\nRUN\n 7 \nOk\n"
+  }
+ },
+ {
+  "name": "repl_bs",
+  "cold": {
+   "entry": 0,
+   "keys": "\rPRINZ\bT 8\rprint 6\r",
+   "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
+  }
+ },
+ {
+  "name": "repl_err",
+  "cold": {
+   "entry": 0,
+   "keys": "\rPRINT 1/0\r10 GOTO 99\rRUN\r",
+   "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 1/0\n?SN\nOk\n10 GOTO 99\nOk\nRUN\n?UL\nOk\n"
+  }
+ },
+ {
+  "name": "repl_vars",
+  "cold": {
+   "entry": 0,
+   "keys": "\rA=41\r10 PRINT A+1\rRUN\r",
+   "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nA=41\nOk\n10 PRINT A+1\nOk\nRUN\n 42 \nOk\n"
+  }
+ },
+ {
+  "name": "repl_str",
+  "cold": {
+   "entry": 0,
+   "keys": "\r10 PRINT \"GOTO 100\"\rLIST\rRUN\r",
+   "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"GOTO 100\"\nOk\nLIST\n10 PRINT \"GOTO 100\"\nOk\nRUN\nGOTO 100\nOk\n"
+  }
+ },
+ {
+  "name": "repl_prog",
+  "cold": {
+   "entry": 0,
+   "keys": "\r10 FOR I=1 TO 3\r20 PRINT I*I\r30 NEXT I\r40 REM GOTO 99\rRUN\r",
+   "out": "Disk version\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 FOR I=1 TO 3\nOk\n20 PRINT I*I\nOk\n30 NEXT I\nOk\n40 REM GOTO 99\nOk\nRUN\n 1 \n 4 \n 9 \nOk\n"
+  }
+ },
  {
   "name": "gosub_basic",
   "source": "10 GOSUB 100\n20 PRINT \"BACK\"\n30 END\n100 PRINT \"SUB\"\n110 RETURN",
@@ -705,7 +790,7 @@
  {
   "name": "gosub_midline_resume",
   "source": "10 A=1: GOSUB 100: PRINT \"AFTER\";A\n20 END\n100 A=A+10: RETURN",
-  "run": "AFTER11\n"
+  "run": "AFTER 11 \n"
  },
  {
   "name": "gosub_nested",
@@ -715,12 +800,12 @@
  {
   "name": "gosub_recursive",
   "source": "10 A=3: GOSUB 100: PRINT \"DONE\"\n20 END\n100 PRINT A: A=A-1: IF A>0 THEN GOSUB 100\n110 RETURN",
-  "run": "3\n2\n1\nDONE\n"
+  "run": " 3 \n 2 \n 1 \nDONE\n"
  },
  {
   "name": "gosub_in_for",
   "source": "10 FOR I=1 TO 3\n20 GOSUB 100\n30 NEXT I\n40 END\n100 PRINT I*10\n110 RETURN",
-  "run": "10\n20\n30\n"
+  "run": " 10 \n 20 \n 30 \n"
  },
  {
   "name": "gosub_undefined",
@@ -800,5 +885,15 @@
    ],
    "out_contains": "10 PRINT 6*7\nOk\nLOAD? \"CAS2:test\"\nBad\nOk\n"
   }
+ },
+ {
+  "name": "cls_text_default",
+  "source": "10 PRINT \"ERASED\":CLS:PRINT \"VISIBLE\"\n20 END",
+  "run": "VISIBLE\n"
+ },
+ {
+  "name": "cls_text_mode1",
+  "source": "10 PRINT \"ERASED\":CLS 1:PRINT \"VISIBLE\"\n20 END",
+  "run": "VISIBLE\n"
  }
 ]

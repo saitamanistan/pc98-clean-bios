@@ -1,0 +1,20 @@
+# INT 19h project serial output subset
+
+This sheet records the project-defined subset used by the in-tree BASIC
+COM1 text output. It is not a claim that these register contracts have been
+measured on a genuine BIOS. Genuine behavior for AH=00h–06h remains marked
+UNVERIFIED in the individual `spec-19-*.md` sheets.
+
+| AH | Project behavior | Inputs | Result |
+|---|---|---|---|
+| 00h | Initialize COM1 at 8N1, enable transmit and receive, mark channel open | none | AH=0; 0000:0556h = 0000:0001h |
+| 01h | Disable transmit and receive; mark channel closed | none | AH=0; 0000:0556h = 0000:0000h |
+| 02h | Wait for TxRDY, transmit one byte | AL = byte; channel must be open | AH=0 when open; AH=1 when closed |
+| 07h–FFh | Defined compatibility return | none | AH=0 |
+
+COM1 data is port 30h and status/command is port 32h. TxRDY is status bit
+0. The channel-open marker is the far pointer at 0000:0556h. The implementation
+uses the 8251 mode byte 4Eh (asynchronous, x16, 8-bit, no parity, one stop)
+and run command 15h. These values are project assignments for the current
+benchable BASIC path; they require genuine-ROM differential validation before
+being treated as target-ROM facts.

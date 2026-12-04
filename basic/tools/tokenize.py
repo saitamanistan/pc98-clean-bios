@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Tokenize BASIC source text into the genuine N88 tokenized image.
 
 Encodings (spec section 9; established from genuine program specimens):

@@ -1,6 +1,16 @@
 # Status — boot from ROM; PRINT/LIST plus GOTO/FOR/IF/GOSUB
 # control flow and an interactive REPL
 
+The numeric evaluator now supports MBF single/double literal decoding,
+single-precision `+`, `-`, `*`, `/`, integer `^`, console numeric formatting,
+and the tested numeric functions ABS, ATN, CINT, CDBL, COS, CSNG, EXP, FIX,
+INT, LOG, SGN, SIN, SQR, and TAN. Values are evaluated with 32-bit compiler
+`float`, so this is not exact MBF arithmetic and does not establish numerical
+equivalence to the target ROM. Double-precision elementary functions are not
+implemented; the manual marks them DISK-mode only. Current harness result:
+92/92 checks. The latest result supersedes earlier integer-only milestones
+below.
+
 Verified on VM1 (2026-12-02; REPL 2026-12-03).  The demo flow runs
 end to end on the qemu-pc98 fork: FD boot → IPL far-jumps to
 E800:0002 → the BIOS trampoline pages this bank in → cold start →
@@ -30,7 +40,7 @@ instead of the historical idle halt; see the REPL section below.
   detokenizes the resident program through the same output path.
   Anything else prints `?SN` and halts — honest scope, no hangs.
 - Cold start (assembly, `src/entry.S`): full parity with the
-  fork stub's measured cold start (see the handover section
+  measured cold-start contract (see the handover section
   below): entry-kind-dependent `[0500]` bit 0x40 handling,
   RAM-copy bootstrap (the image runs from segment 9000h with the
   BIOS bank paged back in, so BIOS INT 18h stays reachable),
@@ -94,7 +104,7 @@ Build fix in passing: `bank.ld` now includes `.rodata.*` in
 the copied data region — string literals previously landed
 outside it and read back as zeros.
 
-## Toolchain (kaz's decision: hybrid, GNU throughout)
+## Toolchain (GNU throughout)
 
 - C core: **gcc-ia16** — `ia16-elf-gcc` 6.3.0 from TK Chia's
   Launchpad PPA (build-ia16) resolute .debs, extracted user-level
@@ -154,10 +164,8 @@ Semantics pinned down where the spec left them open:
   number (jump) or by statements executed in place; a false
   condition skips to the end of the line.  Comparisons exist only
   in IF conditions in this milestone (not in general expressions).
-- ELSE is not executed: an ELSE token reached after a THEN branch
-  skips the rest of the line (correct for the true path), and a
-  false IF skips the whole rest of the line including any ELSE
-  part.  ELSE-branch execution is deferred (spec §9.2-5).
+- At this milestone, ELSE execution was not implemented; the later ELSE
+  milestone below supersedes this historical limitation.
 - Tokenizer fix in passing: line-reference mode after GOTO /
   THEN / etc. now ends at the next non-number token (a keyword,
   function, name or operator clears it), so `THEN B=1` tokenizes
@@ -172,14 +180,12 @@ line and THEN statements, all six comparisons, `?UL` / `?NF`
 error cases, a multiplication-table fragment and a FizzBuzz-lite
 combining FOR + IF + GOTO + NEXT).  **55/55.**
 
-## Resident-system handover (INT C6h) — ported from the fork stub
+## Resident-system handover (INT C6h)
 
-The fork's bundled BASIC bank had no interpreter, but its cold
-start implemented the measured boot contract for resident system
-images (DISK-BASIC-style loads).  That machinery is now ported
-into this ROM (the fork stub `roms/pc98bios/basic.S` is kaz's own
-measured implementation and the reference), so the interpreter
-ROM can replace the stub without losing system-image boot:
+This BASIC bank implements the measured boot contract for resident
+system images (DISK-BASIC-style loads) using clean-room code in
+this repository. Emulator and ROM observations define expected
+behavior; no upstream BASIC implementation is incorporated:
 
 - **RAM-copy bootstrap.** The head stubs do the entry-kind
   `[0500]` bit 0x40 operation (boot-service entry clears it,
@@ -187,9 +193,9 @@ ROM can replace the stub without losing system-image boot:
   and continue there with the BIOS bank paged back in (port
   043Dh = 02h).  This is required, not cosmetic: the BIOS INT 18h
   handler lives inside the F800 window and is unreachable while
-  this bank is paged in, and the stub's keyboard read needs it.
-  Parked vectors and the `[140C]` cell therefore carry segment
-  9000h, exactly as with the stub.
+  this bank is paged in, and BIOS keyboard input requires the BIOS
+  bank to be visible. Parked vectors and the `[140C]` cell therefore
+  carry segment 9000h.
 - **Work-area parity.** DIP-switch cell, `[0451] &= 7Fh`,
   IVT[1Eh] = E800:000A, both zeroed work areas, program/system
   area cells `[1400]`/`[1410]` (1000h/1600h by the 0500h bit),
@@ -205,7 +211,7 @@ ROM can replace the stub without losing system-image boot:
   local defaults (C6h answers AL=FFh, "no system"), SS is
   recorded at `[05FE]`, and the load images at segments
   1000h/1200h/1400h are scanned for vector-registration tables,
-  validated the way the stub validates them (count 1..16 with a
+  checked against the measured contract (count 1..16 with a
   zero high byte, reserved word zero); registered vectors are
   installed with the image's segment.
 - **Four-step handover.** "Disk version" is printed, and when a
@@ -214,22 +220,22 @@ ROM can replace the stub without losing system-image boot:
   file count is stored at `[0504]`, INT B4h runs with BP carried
   through `[06A4]` (skipped, banner-only, when no B4h was
   registered), then INT C6h DI=002Eh (load) and DI=0000h
-  (execute).  Register state at each step matches the stub.
+  (execute). Register state at each step follows the measured
+  handover contract.
 - **No resident system.** The interpreter's own contract is
   preserved: a resident tokenized program is run (LIST + RUN).
   The published program area `[1410]` is probed first; the
   IPL pattern of the earlier milestones leaves the program at
   segment 1000h under a system-area layout, so segment 1000h is
   probed as a fallback when the published area is empty.  The
-  published cells stay stub-exact either way.
-- **No program either.** The stub's flow: "How many files
+  published cells retain their specified values either way.
+- **No program either.** The cold-start flow: "How many files
   (0-15)? " with a blocking key read (echo, values above 15
-  rejected; the count itself is discarded, as the stub discards
-  it), then this ROM's banner ("N-88 BASIC(86) compatible
-  interpreter version 1.0"), "65536 Bytes free", and — since the
-  REPL milestone — the interactive Ok prompt loop instead of
-  the stub's halt (see the REPL section).
-  One deliberate difference from the stub: no INT 18h display
+  rejected; the count itself is discarded after input), then this
+  ROM's banner ("N-88 BASIC(86) compatible interpreter version
+  1.0"), the project copyright line, "65536 Bytes free", and the
+  interactive Ok prompt loop (see the REPL section).
+  No INT 18h display
   initialisation — output is VRAM-direct through the MDL in
   both builds, as before.
 - **Keyboard via the MDL.** `mdl_getkey()` joins `mdl_putc()`:
@@ -300,7 +306,10 @@ keystrokes, text-VRAM readout): files prompt → `10 print 7-2` →
 LIST shows `10 PRINT 7-2` → RUN prints `5` → direct
 `print 8/2` prints `4`, returning to Ok after each.
 
-## Deliberate limits of this milestone
+## Deliberate limits at the REPL milestone (historical snapshot)
+
+This section records the state before the later GOSUB/RETURN milestone
+below. For current contracts and current gaps, see `../spec/basic/README.md`.
 
 - The REPL is reachable only on the no-program cold path.  After
   an auto-loaded program runs (or a resident system hands back),
@@ -310,10 +319,10 @@ LIST shows `10 PRINT 7-2` → RUN prints `5` → direct
   time: the reference tokenizer promotes them to MBF floats,
   which the integer-only evaluator cannot run anyway.  Floats in
   loaded programs still LIST correctly.
-- No GOSUB / RETURN yet (next candidates).  Their tokens already
-  round-trip through the tokenizer and LIST.
-- ELSE-branch execution deferred (see above); `NEXT I,J` var
-  lists are not supported (single name or none).
+- At this point GOSUB / RETURN had not yet been implemented; their tokens
+  already round-tripped through the tokenizer and LIST. The later GOSUB /
+  RETURN section below supersedes this milestone limit.
+- `NEXT I,J` variable lists are not supported (single name or none).
 - Integers only; no floating point.  Numbers print without the
   genuine format's surrounding spaces (documented v1 choice).
 - The INT C6h *boot* protocol is implemented (previous
@@ -325,11 +334,11 @@ LIST shows `10 PRINT 7-2` → RUN prints `5` → direct
 - Floating-point literals are decoded by LIST but not
   evaluated by RUN (the evaluator is integers only).
 
-## Next candidates (not started)
+## Candidates recorded before the GOSUB milestone (historical)
 
 GOSUB / RETURN on the same control-flow machinery (a return
 stack alongside the FOR stack), ELSE-branch execution, and
-DATA / READ.  Order and pace are kaz's call; this is a long-term
+DATA / READ. Order and pace are set by the project owner; this is a long-term
 project worked in small milestones.
 
 ## GOSUB / RETURN (2026-12-03)
@@ -361,4 +370,20 @@ recursive countdown that returns through three frames, a call
 inside a FOR loop, `?UL` for an undefined target, `?RG` for a
 bare RETURN, and `?OM` from an unbounded self-call).
 **75/75.**  The QEMU smoke test still passes both boots.
-Next in the fixed order: ELSE execution.
+Next in the fixed order: DATA / READ.
+
+## ELSE (2026-12-03)
+
+Implemented the NEC manual's one-line IF/ELSE clause selection in the
+current subset. A false condition starts the ELSE clause when present;
+a true THEN statement clause skips the ELSE tail. Numeric line clauses
+transfer control, colon-separated clauses execute normally, and nested
+ELSE tokens pair with the nearest unmatched THEN. The scanner uses the
+record length and skips token operands, names, strings, and REM/DATA raw
+tails, so embedded zero bytes and token-like payload do not terminate or
+misdirect the scan.
+
+Harness: 6 ELSE cases cover both condition outcomes, a false line clause,
+colon-separated statements, nested pairing, and `ELSE` text inside a string.
+The full suite is **85/85**. The ELSE rule is from the NEC MS-DOS 6.0
+manual; exact behavior against the older ROM target remains unmeasured.

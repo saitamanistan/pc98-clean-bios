@@ -8,6 +8,11 @@ the bank set on the Unicorn Engine and shows the text and
 graphics screens in an SDL window. It is a debugging aid,
 not part of the build or the test suite; see its own README.
 
+The gnome-basic directory contains a GTK4 input panel for that
+emulator. Submitted BASIC lines go to the running guest as keyboard
+input; output remains in the SDL window rendered from guest VRAM.
+See its README for dependencies and launch options.
+
 ## cmt_wav.py
 
 Bench-side cassette WAV codec (not part of the ROM): it
