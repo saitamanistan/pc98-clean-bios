@@ -62,9 +62,9 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `EOF` | function | 104 | **none** |
 | `EQV` | operator |  | **none** |
 | `ERASE` | statement | 105 | [statements/erase.md](statements/erase.md) |
-| `ERL` | function | 105 | **none** |
-| `ERR` | function | 105 | **none** |
-| `ERROR` | statement | 106 | **none** |
+| `ERL` | function | 105 | [functions/erl.md](functions/erl.md) |
+| `ERR` | function | 105 | [functions/err.md](functions/err.md) |
+| `ERROR` | statement | 106 | [statements/error.md](statements/error.md) |
 | `EXP` | function | 106 | [functions/exp.md](functions/exp.md) |
 | `FIELD` | statement | 107 | **none** |
 | `FILES` | statement | 108 | **none** |
@@ -134,7 +134,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `NOT` | operator |  | **none** |
 | `OCT$` | function | 156 | [functions/oct-string.md](functions/oct-string.md) |
 | `OFF` | keyword |  | **none** |
-| `ON` | keyword |  | **none** |
+| `ON` | keyword |  | [statements/on-gosub.md](statements/on-gosub.md) |
 | `OPEN` | statement | 165 | **none** |
 | `OPTION` | keyword | 168 | [statements/option-base.md](statements/option-base.md) |
 | `OR` | operator |  | **none** |
@@ -163,7 +163,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `REN` | statement |  | **none** |
 | `RENUM` | statement | 203 | **none** |
 | `RESTORE` | statement | 204 | [statements/restore.md](statements/restore.md) |
-| `RESUME` | statement | 204 | **none** |
+| `RESUME` | statement | 204 | [statements/resume.md](statements/resume.md) |
 | `RETURN` | statement | 205 | [statements/return.md](statements/return.md) |
 | `RIGHT$` | statement | 205 | [functions/right-string.md](functions/right-string.md) |
 | `RMDIR` | statement | 206 | **none** |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 64 with a sheet, 142 without.
+Total: 206 reserved words, 69 with a sheet, 137 without.

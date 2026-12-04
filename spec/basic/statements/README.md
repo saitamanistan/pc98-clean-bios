@@ -27,6 +27,10 @@
 - [`erase.md`](erase.md) — `ERASE`
 - [`option-base.md`](option-base.md) — `OPTION BASE`
 - [`clear.md`](clear.md) — `CLEAR`
+- [`on-error-goto.md`](on-error-goto.md) — `ON ERROR GOTO`
+- [`error.md`](error.md) — `ERROR`
+- [`resume.md`](resume.md) — `RESUME`
+- [`on-gosub.md`](on-gosub.md) — `ON … GOSUB` / `ON … GOTO`
 - [`print.md`](print.md) — console `PRINT` of numeric values
 - [`print-using.md`](print-using.md) — `PRINT USING` format control
 - [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`

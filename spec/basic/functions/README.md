@@ -67,9 +67,9 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 - `POS`, `LPOS`, `TAB`, `SPC`
 - `INP`, `PEEK`, `POINT`, `PEN`, `STATUS`
 
-## Time and file state
+## Time, file and error state
 
-`DATE$`, `TIME$`, `EOF`, `LOC`, `LOF`, `DSKF`, `ERL`, `ERR`
+`DATE$`, `TIME$`, `EOF`, `LOC`, `LOF`, `DSKF`, [`ERL`](erl.md), [`ERR`](err.md)
 
 ## Notes
 
