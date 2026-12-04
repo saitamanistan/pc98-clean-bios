@@ -1087,11 +1087,15 @@ static int st_cls(void) {
         mdl_cls();
         col = 0;
     } else if (mode == 2.0f) {
-        mdl_gfx_clear_rect(view_x1, view_y1, view_x2, view_y2,
-                           view_border_enabled);
+        if (mdl_gfx_clear_rect(view_x1, view_y1, view_x2, view_y2,
+                               view_border_enabled) == -2) {
+            out_str("?DE\n"); return 1;
+        }
     } else if (mode == 3.0f) {
-        mdl_gfx_clear_rect(view_x1, view_y1, view_x2, view_y2,
-                           view_border_enabled);
+        if (mdl_gfx_clear_rect(view_x1, view_y1, view_x2, view_y2,
+                               view_border_enabled) == -2) {
+            out_str("?DE\n"); return 1;
+        }
         mdl_cls();
         col = 0;
     } else {
@@ -1168,10 +1172,13 @@ static int st_view(void)
     view_x1 = x1; view_y1 = y1; view_x2 = x2; view_y2 = y2;
     view_border_enabled = border >= 0;
     if (fill >= 0) {
+        int fill_result;
         if (border >= 0)
-            mdl_gfx_fill_rect(x1, y1, x2, y2, fill, view_x1, view_y1,
-                              view_x2, view_y2);
-        else mdl_gfx_fill_area(x1, y1, x2, y2, fill);
+            fill_result = mdl_gfx_fill_rect(x1, y1, x2, y2, fill,
+                                            view_x1, view_y1,
+                                            view_x2, view_y2);
+        else fill_result = mdl_gfx_fill_area(x1, y1, x2, y2, fill);
+        if (fill_result == -2) { out_str("?DE\n"); return 1; }
     }
     if (view_border_enabled) {
         mdl_gfx_draw(x1, y1, x2, y2, border, 1, 0xffff,
@@ -1765,9 +1772,11 @@ static int st_line(void)
                            gfx_map_point(x2, y2, &sx2, &sy2))) {
         mdl_gfx_draw(sx1, sy1, sx2, sy2, colour, rectangle, pattern,
                      view_x1, view_y1, view_x2, view_y2);
-        if (fill)
-            mdl_gfx_fill_rect(sx1, sy1, sx2, sy2, fill_colour, view_x1, view_y1,
-                              view_x2, view_y2);
+        if (fill && mdl_gfx_fill_rect(sx1, sy1, sx2, sy2, fill_colour,
+                                      view_x1, view_y1,
+                                      view_x2, view_y2) == -2) {
+            out_str("?DE\n"); return 1;
+        }
     }
     last_point_x = x2; last_point_y = y2;
     last_point_sx = sx2; last_point_sy = sy2;
@@ -1842,18 +1851,22 @@ static void draw_line_world(int x1, int y1, int x2, int y2, int colour,
                  view_x1, view_y1, view_x2, view_y2);
 }
 
-static void draw_rect_world(int x1, int y1, int x2, int y2, int fill)
+static int draw_rect_world(int x1, int y1, int x2, int y2, int fill)
 {
     int sx1, sy1, sx2, sy2;
     if (window_active) {
         if (!gfx_map_point(x1, y1, &sx1, &sy1) ||
-            !gfx_map_point(x2, y2, &sx2, &sy2)) return;
+            !gfx_map_point(x2, y2, &sx2, &sy2)) return 0;
     } else { sx1 = x1; sy1 = y1; sx2 = x2; sy2 = y2; }
     mdl_gfx_draw(sx1, sy1, sx2, sy2, draw_colour, 1, draw_pattern,
                  view_x1, view_y1, view_x2, view_y2);
-    if (fill)
-        mdl_gfx_fill_rect(sx1, sy1, sx2, sy2, draw_colour,
-                          view_x1, view_y1, view_x2, view_y2);
+    if (fill && mdl_gfx_fill_rect(sx1, sy1, sx2, sy2, draw_colour,
+                                  view_x1, view_y1,
+                                  view_x2, view_y2) == -2) {
+        out_str("?DE\n");
+        return 1;
+    }
+    return 0;
 }
 
 static void draw_rotate_vector(int *dx, int *dy)
@@ -1981,8 +1994,10 @@ static int st_draw(void)
             x2 = x1 + dx; y2 = y1 + dy;
         }
         if (!blank) {
-            if (command == 'Q' || command == 'T')
-                draw_rect_world(x1, y1, x2, y2, command == 'T');
+            if (command == 'Q' || command == 'T') {
+                if (draw_rect_world(x1, y1, x2, y2, command == 'T'))
+                    return 1;
+            }
             else draw_line_world(x1, y1, x2, y2, draw_colour, draw_pattern);
         }
         if (no_update) { last_point_x = 0; last_point_y = 0; }

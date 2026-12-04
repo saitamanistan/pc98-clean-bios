@@ -29,12 +29,18 @@ SECTIONS {
   .resident_table : { KEEP(*(.resident_table)) }
   . = 0x2e00;
   .paint_engine : { *(.text.paint_engine) }
+  . = 0x3000;
+  .fill_engine : { *(.text.fill_engine) }
+  . = 0x3200;
+  .clear_engine : { *(.text.clear_engine) }
   ASSERT(SIZEOF(.array_ref) <= 0x200, "array reference helper exceeds its slot")
   ASSERT(SIZEOF(.array_dim) <= 0x200, "array DIM helper exceeds its slot")
   ASSERT(SIZEOF(.kwtab) <= 0x300, "keyword table exceeds its BIOS-bank slot")
   ASSERT(ADDR(.functab) + SIZEOF(.functab) <= 0x8000,
          "function table exceeds BIOS bank 6")
-  ASSERT(SIZEOF(.resident_table) == 13, "resident library table size changed")
+  ASSERT(SIZEOF(.resident_table) == 28, "resident library table size changed")
+  ASSERT(SIZEOF(.fill_engine) <= 0x200, "fill services exceed their slot")
+  ASSERT(SIZEOF(.clear_engine) <= 0x200, "clear service exceeds its slot")
   ASSERT(SIZEOF(.paint_engine) <= 0x200, "PAINT service exceeds its slot")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }
