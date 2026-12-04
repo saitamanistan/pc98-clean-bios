@@ -6,6 +6,22 @@ lives in ROM is available to both while the 32 KiB ROM bank is the scarce
 resource. The boundary below therefore decides what must stay in ROM, what
 belongs to the DISK overlay, and what both share.
 
+## The boundary rule
+
+The boundary is exactly the set of features that the manual marks DISK mode
+only in chapter 1, §2 (PDF pp. 17–18):
+
+1. 16-colour display out of 4096 colours;
+2. palette-based colour;
+3. `CHAIN` program linking;
+4. floppy and hard-disk use (and therefore the disk file statements);
+5. Japanese input (clause conversion / single-clause conversion);
+6. modem and N-CU telephone control;
+7. double-precision mathematical functions.
+
+Everything else that the manual documents is ROM BASIC, drawn in the 8-colour
+palette.
+
 ## Principles
 
 1. **ROM holds the language core.** Tokenising, program storage, execution,
@@ -34,16 +50,22 @@ belongs to the DISK overlay, and what both share.
 | `PRINT`, `INPUT`, `LINE INPUT`, `INPUT$`, `INKEY$`, `CLS`, `LOCATE`, `CONSOLE`, `COLOR`, `WIDTH`, `BEEP`, `KEY` | ROM | console statements |
 | Error handling (`ON ERROR GOTO`, `ERROR`, `RESUME`, `ERL`, `ERR`) | ROM | language core |
 | Graphics statements and their primitives (`SCREEN`, `LINE`, `PSET`, `PRESET`, `CIRCLE`, `PAINT`, `VIEW`, `WINDOW`, `POINT`, `GET@`, `PUT@`, `ROLL`) | ROM, with 8-colour limits | documented in both modes; 16-colour display and palette are marked DISK only in chapter 1, §2 |
-| `DRAW` | ROM (UNVERIFIED) | secondary source classifies it as a DISK extension |
+| `DRAW` | ROM | documented in the command reference; not in the §2 DISK-only list |
 | Disk file statements (`OPEN`/`CLOSE`/`FIELD`/`GET`/`PUT`/`INPUT#`/`WRITE#`), `FILES`, `KILL`, `NAME`, `MKDIR`/`CHDIR`/`RMDIR`, `SET`/`ATTR$` | DISK | manual: DISK-mode extensions |
 | Program file commands (`LOAD`/`SAVE`/`MERGE`/`CHAIN` to disk) | DISK | manual: DISK-mode extensions |
 | Kana-kanji conversion, dictionaries, Japanese input | DISK | manual and secondary source |
-| Double-precision elementary functions | DISK (UNVERIFIED) | manual note and secondary source |
+| Double-precision elementary functions | DISK | chapter 1, §2 marker |
 | Device-file I/O over cassette/RS-232C | UNVERIFIED | secondary source says ROM can do it |
 
 The manual's feature list (chapter 1, §2) also marks palette colour, `CHAIN`,
 floppy/hard-disk access, Japanese input, modem/N-CU telephone control and
 double-precision mathematical functions as DISK mode only.
+
+A secondary source additionally names `DRAW`, extended graphics, the monitor
+function, extended hard copy and the mouse driver as DISK extensions. Those
+are not part of the boundary rule above: `DRAW` is placed in ROM because the
+command reference documents it for the language, and the remaining items are
+UNVERIFIED extras.
 
 ## The shared interface
 
