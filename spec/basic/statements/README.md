@@ -84,6 +84,11 @@ file commands and the directory commands are outside this tree.
 - [`poke.md`](poke.md) — `POKE`
 - [`out.md`](out.md) — `OUT`
 - [`wait.md`](wait.md) — `WAIT`
+- [`bload.md`](bload.md) — `BLOAD`
+- [`bsave.md`](bsave.md) — `BSAVE`
+- [`call.md`](call.md) — `CALL`
+- [`def-seg.md`](def-seg.md) — `DEF SEG`
+- [`def-usr.md`](def-usr.md) — `DEF USR`
 - [`print-at.md`](print-at.md) — `PRINT@` (GP-IB)
 
 ## Conventions

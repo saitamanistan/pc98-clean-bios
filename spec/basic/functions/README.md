@@ -61,6 +61,10 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 - [`POINT`](point.md)
 - `POS`, `LPOS`, `TAB`, `SPC`
 - `INP`, `PEEK`, `PEN`, `STATUS`
+- [`SEGPTR`](segptr.md)
+- [`VARPTR`](varptr.md)
+- [`USR`](usr.md)
+- [`SEARCH`](search.md)
 
 ## Time and error state
 

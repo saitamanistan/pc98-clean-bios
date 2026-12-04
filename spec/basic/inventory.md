@@ -17,9 +17,9 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `ATTR$` | function | 31 | out of ROM scope |
 | `AUTO` | statement | 32 | [statements/auto.md](statements/auto.md) |
 | `BEEP` | statement | 32 | [statements/beep.md](statements/beep.md) |
-| `BLOAD` | statement | 33 | **none** |
-| `BSAVE` | statement | 34 | **none** |
-| `CALL` | statement | 34 | **none** |
+| `BLOAD` | statement | 33 | [statements/bload.md](statements/bload.md) |
+| `BSAVE` | statement | 34 | [statements/bsave.md](statements/bsave.md) |
+| `CALL` | statement | 34 | [statements/call.md](statements/call.md) |
 | `CDBL` | function | 35 | [functions/cdbl.md](functions/cdbl.md) |
 | `CHAIN` | statement | 35 | out of ROM scope |
 | `CHDIR` | statement | 37 | out of ROM scope |
@@ -175,9 +175,9 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `SAVE` | statement | 209 | out of ROM scope |
 | `SCREEN` | statement | 210 | [statements/screen.md](statements/screen.md) |
 | `SCROLL` | statement |  | **none** |
-| `SEARCH` | statement | 215 | **none** |
+| `SEARCH` | statement | 215 | [functions/search.md](functions/search.md) |
 | `SEG` | keyword |  | **none** |
-| `SEGPTR` | statement | 215 | **none** |
+| `SEGPTR` | statement | 215 | [functions/segptr.md](functions/segptr.md) |
 | `SET` | statement | 217 | out of ROM scope |
 | `SGN` | function | 217 | [functions/sgn.md](functions/sgn.md) |
 | `SIN` | function | 218 | [functions/sin.md](functions/sin.md) |
@@ -201,9 +201,9 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `TROFF` | statement | 229 | [statements/tron.md](statements/tron.md) |
 | `TRON` | statement | 229 | [statements/tron.md](statements/tron.md) |
 | `USING` | keyword |  | [statements/print-using.md](statements/print-using.md) |
-| `USR` | statement | 230 | **none** |
+| `USR` | statement | 230 | [functions/usr.md](functions/usr.md) |
 | `VAL` | function | 230 | [functions/val.md](functions/val.md) |
-| `VARPTR` | function | 231 | **none** |
+| `VARPTR` | function | 231 | [functions/varptr.md](functions/varptr.md) |
 | `VIEW` | function | 232 | [statements/view.md](statements/view.md) |
 | `VOICE` | keyword | 234 | **none** |
 | `WAIT` | statement | 239 | [statements/wait.md](statements/wait.md) |
@@ -215,4 +215,4 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | [expressions.md](expressions.md) |
 
-Total: 206 reserved words, 142 with a sheet, 64 without.
+Total: 206 reserved words, 149 with a sheet, 57 without.
