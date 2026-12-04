@@ -2,9 +2,12 @@
 
 ## Contract
 
-- **Inventory:** `HEX$` is present in the specimen-derived ROM token catalog (`basic/tools/tokens.py`). This confirms token recognition only.
-- **Signature and behavior:** **UNVERIFIED** in this sheet. Review the corresponding entry in the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), then record argument form, result type, result rules, errors, and ROM/DISK mode availability with evidence. Do not use token spelling alone to define runtime behavior.
+- **Signature/result:** `HEX$(numeric-expression)` returns a string containing the hexadecimal representation of the expression (Reference Manual, printed p.79).
+- **Input domain:** The value must be in `-32768..32767` or `0..65535`. Negative values are represented in 16-bit two's-complement form (`-1` -> `FFFF`); nonnegative values use ordinary hexadecimal (`0`..`7FFF`, `8000`..`FFFF` across the signed/unsigned ranges). The manual does not state output padding or letter case.
+- **Errors:** Out-of-range behavior is not stated in this entry.
+- **Mode:** The entry has no DISK-only marker. Availability in the target ROM remains UNVERIFIED.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.79.
 
 ## Tests
 
-No runtime test is currently claimed by this sheet. Add syntax, result, boundary, error, and applicable mode cases after the contract is evidenced. LIST/token round-trip is not runtime coverage.
+Test representative signed and unsigned values after ROM behavior is measured; do not assume padding, case, or out-of-range errors.

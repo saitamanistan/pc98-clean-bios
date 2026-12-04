@@ -2,9 +2,12 @@
 
 ## Contract
 
-- **Inventory:** `CSRLIN` is present in the specimen-derived ROM token catalog (`basic/tools/tokens.py`). This confirms token recognition only.
-- **Signature and behavior:** **UNVERIFIED** in this sheet. Review the corresponding entry in the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), then record argument form, result type, result rules, errors, and ROM/DISK mode availability with evidence. Do not use token spelling alone to define runtime behavior.
+- **Form:** `CSRLIN` (no arguments).
+- **Result:** Current text cursor row in character coordinates. In 25-row mode the range is 0–24; in 20-row mode it is 0–19. The top row is 0.
+- **Errors:** None are described for this zero-argument function.
+- **Mode:** The function entry is not marked DISK-only. Target ROM mode and row-count behavior require direct confirmation.
+- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, CSRLIN entry, printed p. 57. [OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt).
 
 ## Tests
 
-No runtime test is currently claimed by this sheet. Add syntax, result, boundary, error, and applicable mode cases after the contract is evidenced. LIST/token round-trip is not runtime coverage.
+No runtime test is claimed. Test row 0 and the last row in each supported text mode against the reference ROM.

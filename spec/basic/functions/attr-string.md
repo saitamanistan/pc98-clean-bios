@@ -2,9 +2,13 @@
 
 ## Contract
 
-- **Inventory:** `ATTR$` is present in the specimen-derived ROM token catalog (`basic/tools/tokens.py`). This confirms token recognition only.
-- **Signature and behavior:** **UNVERIFIED** in this sheet. Review the corresponding entry in the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), then record argument form, result type, result rules, errors, and ROM/DISK mode availability with evidence. Do not use token spelling alone to define runtime behavior.
+- **Mode:** The manual marks `ATTR$` DISK mode only.
+- **Forms:** `ATTR$(drive-number)`, `ATTR$(#file-number)`, or `ATTR$(file-descriptor)`.
+- **Result:** Returns the current three-character attribute string for the specified drive or file. The documented flags are `R` (read-after-write comparison), `P` (write-protected), and `E` (saved with the `P` option); blank positions indicate unset attributes.
+- **Errors:** Invalid drive, file number, or descriptor behavior is not specified by this entry and remains UNVERIFIED.
+- **ROM status:** Not available according to the manual's DISK-only marker. This is a manual statement, not a direct ROM measurement.
+- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, ATTR$ entry, printed p. 39. [OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt).
 
 ## Tests
 
-No runtime test is currently claimed by this sheet. Add syntax, result, boundary, error, and applicable mode cases after the contract is evidenced. LIST/token round-trip is not runtime coverage.
+No runtime test is claimed. DISK-mode behavior and all invalid-argument cases remain untested.

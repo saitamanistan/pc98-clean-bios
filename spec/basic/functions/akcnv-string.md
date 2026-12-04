@@ -2,9 +2,13 @@
 
 ## Contract
 
-- **Inventory:** `AKCNV$` is present in the specimen-derived ROM token catalog (`basic/tools/tokens.py`). This confirms token recognition only.
-- **Signature and behavior:** **UNVERIFIED** in this sheet. Review the corresponding entry in the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), then record argument form, result type, result rules, errors, and ROM/DISK mode availability with evidence. Do not use token spelling alone to define runtime behavior.
+- **Form:** `AKCNV$(string-expression)`.
+- **Mode:** The manual marks this function DISK mode only.
+- **Result:** Returns a string in which one-byte alphanumeric and kana characters are converted to their corresponding two-byte full-width characters. Two-byte Japanese characters in the input are left unchanged.
+- **Errors:** Not specified in this entry; exact invalid-input and length behavior is UNVERIFIED.
+- **ROM status:** Not available according to the manual's DISK-only marker. This is a manual statement, not a direct ROM measurement.
+- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, AKCNV$ entry, printed p. 38. [OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt).
 
 ## Tests
 
-No runtime test is currently claimed by this sheet. Add syntax, result, boundary, error, and applicable mode cases after the contract is evidenced. LIST/token round-trip is not runtime coverage.
+No runtime test is claimed. ROM execution is not applicable per the manual's DISK-only designation. DISK-mode compatibility and boundary/error behavior remain untested.

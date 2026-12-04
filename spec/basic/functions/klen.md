@@ -2,9 +2,12 @@
 
 ## Contract
 
-- **Inventory:** `KLEN` is present in the specimen-derived ROM token catalog (`basic/tools/tokens.py`). This confirms token recognition only.
-- **Signature and behavior:** **UNVERIFIED** in this sheet. Review the corresponding entry in the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), then record argument form, result type, result rules, errors, and ROM/DISK mode availability with evidence. Do not use token spelling alone to define runtime behavior.
+- **Signature/result:** `KLEN(string[, kind])` returns the count of characters matching `kind` (Reference Manual, printed p.89). If omitted, `kind` defaults to 0.
+- **Kinds:** 0 total characters (Japanese characters and each KI/KO code count as one); 1 one-byte alphanumeric/kana; 2 two-byte Japanese characters excluding KI/KO; 3 two-byte fullwidth; 4 two-byte halfwidth; 5 KI/KO codes.
+- **Mode:** The entry is not marked DISK-only. Availability in the target ROM remains UNVERIFIED.
+- **Errors:** Invalid `kind` behavior is not specified.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed pp.89–90.
 
 ## Tests
 
-No runtime test is currently claimed by this sheet. Add syntax, result, boundary, error, and applicable mode cases after the contract is evidenced. LIST/token round-trip is not runtime coverage.
+ROM-specific support and invalid-kind behavior remain unverified.

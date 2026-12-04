@@ -2,9 +2,12 @@
 
 ## Contract
 
-- **Inventory:** `ASC` is present in the specimen-derived ROM token catalog (`basic/tools/tokens.py`). This confirms token recognition only.
-- **Signature and behavior:** **UNVERIFIED** in this sheet. Review the corresponding entry in the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), then record argument form, result type, result rules, errors, and ROM/DISK mode availability with evidence. Do not use token spelling alone to define runtime behavior.
+- **Form:** `ASC(string-expression)`.
+- **Result:** Returns the decimal character code of the first character in the string expression.
+- **Errors and empty input:** The entry does not describe an empty-string case or an error result; these details remain UNVERIFIED.
+- **Mode:** The function entry is not marked DISK-only, so the manual lists it as part of the shared ROM/DISK language reference. The target ROM's availability and character-code mapping still require direct confirmation.
+- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, ASC entry, printed p. 38. [OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt).
 
 ## Tests
 
-No runtime test is currently claimed by this sheet. Add syntax, result, boundary, error, and applicable mode cases after the contract is evidenced. LIST/token round-trip is not runtime coverage.
+No runtime test is claimed. Add first-character, empty-string, and character-set cases after recording reference-ROM results.

@@ -2,9 +2,12 @@
 
 ## Contract
 
-- **Inventory:** `KINSTR` is present in the specimen-derived ROM token catalog (`basic/tools/tokens.py`). This confirms token recognition only.
-- **Signature and behavior:** **UNVERIFIED** in this sheet. Review the corresponding entry in the [N88-BASIC(86) Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), then record argument form, result type, result rules, errors, and ROM/DISK mode availability with evidence. Do not use token spelling alone to define runtime behavior.
+- **Signature/result:** `KINSTR([start,] string1, string2)` searches a string that may contain two-byte Japanese characters and returns the position found, or `0` when absent (Reference Manual, printed p.89).
+- **Position units:** `start` is an integer character position. Two-byte Japanese characters count as one character; KI/KO control codes are included in the count. Omitted `start` defaults to 1. An empty `string2` returns `start`.
+- **Mode:** The manual marks this DISK mode. ROM support is therefore not specified by this entry.
+- **Errors:** Other invalid-start behavior is not stated.
+- **Evidence:** [Reference Manual OCR](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt), printed p.89.
 
 ## Tests
 
-No runtime test is currently claimed by this sheet. Add syntax, result, boundary, error, and applicable mode cases after the contract is evidenced. LIST/token round-trip is not runtime coverage.
+DISK-mode tests should cover mixed-width positions and KI/KO counting; ROM mode remains unsupported/unverified by this manual entry.
