@@ -11,6 +11,19 @@ struct mdl_gcircle {
 };
 typedef int __far (*mdl_paint_read_fn)(int, int);
 typedef void __far (*mdl_paint_write_fn)(int, int, int);
+/* Resident fill request (spec/bios/resident-library.md, entries 1-2):
+   corners, palette, inclusive clip bounds, and the write callback. */
+struct mdl_fill_request {
+    int16_t x1, y1, x2, y2;
+    uint16_t colour;
+    int16_t clip_left, clip_right, clip_top, clip_bottom;
+    mdl_paint_write_fn write_pixel;
+};
+/* Resident clear request (entry 3): corners and the inset flag. */
+struct mdl_clear_request {
+    int16_t x1, y1, x2, y2;
+    uint16_t inset_border;
+};
 struct mdl_paint_request {
     int16_t sx, sy;
     uint16_t fill, border;
@@ -31,10 +44,13 @@ int  mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
 void mdl_gfx_draw(int x1, int y1, int x2, int y2, int colour,
                   int rectangle, unsigned int pattern,
                   int clip_x1, int clip_y1, int clip_x2, int clip_y2);
-void mdl_gfx_fill_rect(int x1, int y1, int x2, int y2, int colour,
-                       int clip_x1, int clip_y1, int clip_x2, int clip_y2);
-void mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour);
-void mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border);
+/* The fill/clear group calls the BIOS resident library
+   (spec/bios/resident-library.md); each returns 0, or -2 when the
+   resident table did not validate at cold start. */
+int mdl_gfx_fill_rect(int x1, int y1, int x2, int y2, int colour,
+                      int clip_x1, int clip_y1, int clip_x2, int clip_y2);
+int mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour);
+int mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border);
 void mdl_gfx_set_mode(int mode, int display_switch);
 void mdl_gfx_set_border(int colour);
 int  mdl_com_open(void);

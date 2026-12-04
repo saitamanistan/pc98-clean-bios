@@ -267,6 +267,64 @@ mdl_paint_fill_ext(struct mdl_paint_request __far *r)
     return 0;
 }
 
+int __far __attribute__((section(".text.fill_engine"), used))
+mdl_fill_rect_ext(struct mdl_fill_request __far *r)
+{
+    int x, y, left = r->x1 < r->x2 ? r->x1 : r->x2,
+        right = r->x1 > r->x2 ? r->x1 : r->x2;
+    int top = r->y1 < r->y2 ? r->y1 : r->y2,
+        bottom = r->y1 > r->y2 ? r->y1 : r->y2;
+    left++; right--; top++; bottom--;
+    if (left < r->clip_left) left = r->clip_left;
+    if (right > r->clip_right) right = r->clip_right;
+    if (top < r->clip_top) top = r->clip_top;
+    if (bottom > r->clip_bottom) bottom = r->clip_bottom;
+    for (y = top; y <= bottom; y++)
+        for (x = left; x <= right; x++)
+            r->write_pixel(x, y, (int)r->colour);
+    return 0;
+}
+
+int __far __attribute__((section(".text.fill_engine"), used))
+mdl_fill_area_ext(struct mdl_fill_request __far *r)
+{
+    int x, y, left = r->x1 < r->x2 ? r->x1 : r->x2,
+        right = r->x1 > r->x2 ? r->x1 : r->x2;
+    int top = r->y1 < r->y2 ? r->y1 : r->y2,
+        bottom = r->y1 > r->y2 ? r->y1 : r->y2;
+    for (y = top; y <= bottom; y++)
+        for (x = left; x <= right; x++)
+            r->write_pixel(x, y, (int)r->colour);
+    return 0;
+}
+
+int __far __attribute__((section(".text.clear_engine"), used))
+mdl_clear_rect_ext(struct mdl_clear_request __far *r)
+{
+    int plane, y, b, first, last;
+    int x1 = r->x1, y1 = r->y1, x2 = r->x2, y2 = r->y2;
+    if (r->inset_border) { x1++; y1++; x2--; y2--; }
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
+    if (x2 > 639) x2 = 639;
+    if (y2 > 399) y2 = 399;
+    if (x1 > x2 || y1 > y2) return 0;
+    first = x1 >> 3; last = x2 >> 3;
+    for (plane = 0; plane < 3; plane++) {
+        uint16_t seg = (uint16_t)(0xa800 + plane * 0x800);
+        for (y = y1; y <= y2; y++)
+            for (b = first; b <= last; b++) {
+                uint8_t mask = 0xff;
+                volatile uint8_t __far *p = (volatile uint8_t __far *)
+                    (((uint32_t)seg << 16) | (uint16_t)(y * 80 + b));
+                if (b == first) mask &= (uint8_t)(0xffU >> (x1 & 7));
+                if (b == last) mask &= (uint8_t)(0xffU << (7 - (x2 & 7)));
+                *p &= (uint8_t)~mask;
+            }
+    }
+    return 0;
+}
+
 static void harness_pixel_write(int x, int y, int colour)
 {
     int plane;
