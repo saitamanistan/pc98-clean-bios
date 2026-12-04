@@ -36,8 +36,8 @@ does not: `AUTO`, `CONT`, `DELETE`, `EDIT`, `LIST`, `LLIST`, `LOAD`, `MERGE`,
 - `LIST` displays the resident program; `RUN` starts it and returns to command
   level when it ends.
 - `LIST` accepts a start line, a `-end` form, a `start-end` range, or no
-  argument for the whole program; `LIST .` shows the current line
-  (p. 138). `LLIST` sends the same selection to the printer.
+  argument for the whole program (p. 138); `LLIST` sends the same selection to
+  the printer.
 - `NEW` erases the program, initialises all variables and closes open files
   (p. 156).
 - `CONT` resumes a program stopped by BREAK, `CTRL+C` or `STOP` (see
@@ -59,9 +59,8 @@ does not: `AUTO`, `CONT`, `DELETE`, `EDIT`, `LIST`, `LLIST`, `LOAD`, `MERGE`,
   executes it.
 - Re-entering a number replaces the old line; entering a number alone deletes
   it.
-- Moving the cursor onto a displayed line and pressing return re-reads it.
 - `LIST` with a start line, an end line, a range and without arguments each
-  list the documented selection; `LIST .` lists the current line.
+  list the documented selection.
 - `NEW` removes the program and clears variables.
 - A direct-mode error prints the message without a line number; a program-mode
   error adds the executing line number.
@@ -71,11 +70,14 @@ does not: `AUTO`, `CONT`, `DELETE`, `EDIT`, `LIST`, `LLIST`, `LOAD`, `MERGE`,
 
 - NEC *N88-BASIC(86) Reference Manual*: direct execution of unnumbered lines
   p. 4; error output format p. 23; `NEW` p. 156; `AUTO` line handling p. 32;
-  `CONT` p. 87; `RUN` p. 208.
+  `CONT` p. 87; `RUN` p. 208; `LIST/LLIST` p. 138.
 
 ## Unverified
 
 - Prompt spelling other than the project choice above.
+- `LIST .` and the meaning of the period as the current line.
+- Re-reading a displayed line by moving the cursor onto it and pressing
+  return.
 - Line-editor details such as history, scrolling of long input, and the exact
   behaviour of `CTRL+S` while reading a line.
 - Behaviour of a stored line entered with a number above the maximum line
