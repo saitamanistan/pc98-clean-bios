@@ -1,0 +1,57 @@
+# ROM/DISK boundary
+
+The ROM BASIC and the bundled DISK-BASIC share one language. DISK-BASIC is
+loaded from the system disk and calls back into the ROM BASIC, so code that
+lives in ROM is available to both while the 32 KiB ROM bank is the scarce
+resource. The boundary below therefore decides what must stay in ROM, what
+belongs to the DISK overlay, and what both share.
+
+## Principles
+
+1. **ROM holds the language core.** Tokenising, program storage, execution,
+   expression evaluation, numeric formatting and the error table must run
+   without a disk.
+2. **ROM holds the console and graphics primitives** that the language
+   statements need on screen: character output, cursor and scroll handling,
+   keyboard reading, and the graphics primitives behind the drawing
+   statements.
+3. **DISK owns what it alone needs.** Disk device control, the disk file
+   statements, the directory commands, kana-kanji conversion and its
+   dictionaries, and the disk-only utility programs stay out of the ROM bank.
+4. **Shared services are the contract.** A DISK overlay may call ROM routines;
+   those entry points belong to the ROM contract even when the ROM itself has
+   no statement that uses them.
+5. **No feature is duplicated.** Implementing a DISK feature in ROM only to
+   reuse it later is not allowed while the bank is full; the feature is either
+   needed by a ROM statement or left to the overlay.
+
+## Classification
+
+| Area | Side | Basis |
+| --- | --- | --- |
+| Tokeniser, executor, expression evaluation, numeric model | ROM | language core |
+| Program storage, `LIST`, `RUN`, `NEW`, `RENUM`, `DELETE`, `AUTO`, `CONT` | ROM | interpreter commands |
+| `PRINT`, `INPUT`, `LINE INPUT`, `INPUT$`, `INKEY$`, `CLS`, `LOCATE`, `CONSOLE`, `COLOR`, `WIDTH`, `BEEP`, `KEY` | ROM | console statements |
+| Error handling (`ON ERROR GOTO`, `ERROR`, `RESUME`, `ERL`, `ERR`) | ROM | language core |
+| Graphics statements and their primitives (`SCREEN`, `LINE`, `PSET`, `PRESET`, `CIRCLE`, `PAINT`, `VIEW`, `WINDOW`, `POINT`, `GET@`, `PUT@`, `ROLL`) | ROM | documented in both modes |
+| `DRAW` | ROM (UNVERIFIED) | secondary source classifies it as a DISK extension |
+| Disk file statements (`OPEN`/`CLOSE`/`FIELD`/`GET`/`PUT`/`INPUT#`/`WRITE#`), `FILES`, `KILL`, `NAME`, `MKDIR`/`CHDIR`/`RMDIR`, `SET`/`ATTR$` | DISK | manual: DISK-mode extensions |
+| Program file commands (`LOAD`/`SAVE`/`MERGE`/`CHAIN` to disk) | DISK | manual: DISK-mode extensions |
+| Kana-kanji conversion, dictionaries, Japanese input | DISK | manual and secondary source |
+| Double-precision elementary functions | DISK (UNVERIFIED) | manual note and secondary source |
+| Device-file I/O over cassette/RS-232C | UNVERIFIED | secondary source says ROM can do it |
+
+## The shared interface
+
+The overlay needs ROM routines for output, input, error reporting and the
+language core. The exact entry vectors, calling convention and work-area
+layout belong to the ROM contract once measured; until then they are
+UNVERIFIED and no sheet defines them.
+
+## Tests
+
+- A ROM image boots and runs a program using only the ROM-side statements with
+  no system disk.
+- A DISK-only statement in ROM mode fails; the exact error is UNVERIFIED.
+- Adding a DISK feature must not change ROM behaviour, and the ROM image must
+  stay within the 32 KiB bank.

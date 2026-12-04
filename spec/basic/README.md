@@ -15,6 +15,7 @@ measurement source, and not reproduced here): *N88-BASIC(86) 補足情報*
 (radioc.dat), <https://radioc.web.fc2.com/column/pc98bas/n8886column.htm>.
 
 - [`rom-vs-disk.md`](rom-vs-disk.md) — ROM mode v. DISK mode, and the scope of this tree.
+- [`rom-boundary.md`](rom-boundary.md) — what stays in the ROM bank, what the DISK overlay owns, and the shared-services contract.
 - [`product-family.md`](product-family.md) — the N88-BASIC product genealogy and which member this tree specifies.
 
 - [`language.md`](language.md) — target/evidence rules, current language subset, program flow, LIST, REPL and references.

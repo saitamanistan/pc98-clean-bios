@@ -30,6 +30,9 @@ The product lineage is in [`product-family.md`](product-family.md).
 - Screen, keyboard and printer output are part of ROM mode; the exact printer
   surface of a ROM revision is UNVERIFIED.
 - Installing a floppy drive does not add the disk commands to ROM mode.
+- Because the bundled DISK-BASIC calls back into ROM BASIC, the split between
+  the two images is fixed by [`rom-boundary.md`](rom-boundary.md); code that
+  both images need stays in ROM, disk-only code stays in the overlay.
 
 ## Features DISK mode adds
 
