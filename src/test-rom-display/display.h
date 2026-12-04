@@ -1,12 +1,12 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later */
-/* spike-display -- shared declarations for the M0 code-size spike.
+/* test-rom-display -- shared declarations for the M0 size measurement.
  *
  * The saved-register frame layout matches the push order of the
  * INT 18h entry stub in int18.c (ES lowest, AX highest).
  */
-#ifndef SPIKE_DISPLAY_H
-#define SPIKE_DISPLAY_H
+#ifndef TEST_ROM_DISPLAY_H
+#define TEST_ROM_DISPLAY_H
 
 #include <stdint.h>
 

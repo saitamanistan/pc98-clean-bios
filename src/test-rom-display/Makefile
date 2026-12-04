@@ -1,6 +1,6 @@
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
-# spike-display -- build with gcc-ia16, project flags as in
+# test-rom-display -- build with gcc-ia16, project flags as in
 # basic/Makefile (-march=i8086 -Os -ffreestanding -nostdlib
 # -fno-jump-tables).
 IA16BIN  := $(HOME)/tools/ia16/root/usr/bin
@@ -11,19 +11,19 @@ OBJCOPY  := $(IA16BIN)/ia16-elf-objcopy
 NM       := $(IA16BIN)/ia16-elf-nm
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
-all: spike.bin
+all: test_rom.bin
 
-spike.elf: display.o int18.o spike.ld
-	$(CC) $(CFLAGS) -T spike.ld -Wl,-Map=spike.map display.o int18.o -lgcc -o $@
+test_rom.elf: display.o int18.o test_rom.ld
+	$(CC) $(CFLAGS) -T test_rom.ld -Wl,-Map=test_rom.map display.o int18.o -lgcc -o $@
 
-spike.bin: spike.elf
+test_rom.bin: test_rom.elf
 	$(OBJCOPY) -O binary $< $@
 
 %.o: %.c display.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
-sizes: spike.elf
-	$(NM) -S --size-sort spike.elf
+sizes: test_rom.elf
+	$(NM) -S --size-sort test_rom.elf
 
 clean:
 	rm -f *.o *.elf *.bin *.map

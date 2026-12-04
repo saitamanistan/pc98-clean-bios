@@ -1,6 +1,6 @@
-# src/spike-display — M0 code-size spike (measurement artifact)
+# src/test-rom-display — display test-ROM measurement
 
-**This is a throwaway measurement artifact, not BIOS code.**
+**This is standalone test-ROM code for measurement, not part of the production BIOS image.**
 It exists to answer the M0 gate question of
 `spec/bios/minimal-boot.md` §8: how large is a faithful C
 implementation of the INT 18h display subset when compiled

@@ -11,7 +11,7 @@
  * tables in the image are reached through far pointers
  * formed from the executing code segment, so no handler
  * depends on the caller's DS (the pattern established by
- * src/spike-display/).
+ * src/test-rom-display/).
  */
 #ifndef BIOS_H
 #define BIOS_H

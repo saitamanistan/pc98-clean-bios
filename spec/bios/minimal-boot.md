@@ -252,8 +252,8 @@ Constraints and inherited uncertainty:
 - The 96 KiB window is the binding size constraint, and on
   the later generations it is shared with the ITF region
   (F8000h–FFFFFh, `../models.md` §3). How the minimal image
-  splits the window is an implementation decision the size
-  spike (§8) informs.
+  splits the window is an implementation decision informed
+  by the size measurement (§8).
 - **The original generation's own ROM geometry is
   UNVERIFIED** (`../models.md` §1 and §6: "the
   original-generation firmware is future work"). The
@@ -264,7 +264,7 @@ Constraints and inherited uncertainty:
   deliberate, recorded substitution, not a finding about
   the 1982 machine.
 
-## 8. The C code-size spike (M0 gate)
+## 8. The C code-size measurement (M0 gate)
 
 The plan's M0 gate (launch plan §4): C code is bulkier than
 assembly, so density is measured before the project commits
@@ -282,7 +282,7 @@ to the full implementation, on a representative module.
   (b) the full genuine INT 18h (34 functions, census §2.1)
   plus the INT 1Bh router, against the 96 KiB window of §7.
 - **Recorded:** both numbers and the breakdown are appended
-  to this sheet as the spike result; M0's go/no-go is judged
+  to this sheet as the test-ROM measurement result; M0's go/no-go is judged
   on them (launch plan §4). If the extrapolation does not
   fit, the response is more inline asm in the largest
   modules — the main language stays C (kaz's decision,
@@ -295,10 +295,10 @@ to the full implementation, on a representative module.
   BIOS's fixed-entry ABI makes its numbers non-transferable
   except as an order of magnitude.
 
-### Spike result (measured 2026-12-03)
+### Test-ROM measurement result (measured 2026-12-03)
 
-The spike (`src/spike-display/`, a throwaway measurement
-artifact) implements the §8 module — the ten display handlers
+The standalone test-ROM module (`src/test-rom-display/`, a
+measurement artifact) implements the §8 module — the ten display handlers
 AH=0Ah, 0Bh, 0Ch, 0Dh, 0Eh, 10h–13h, 16h — in C with
 gcc-ia16 under the project flags (`-march=i8086 -Os
 -ffreestanding -nostdlib -fno-jump-tables`), against the
@@ -332,7 +332,7 @@ overhead (entry stub + top dispatch) is ~60 bytes, plus
 ~18 bytes per case in the `-fno-jump-tables` switch chain.
 
 **Extrapolation (a) — the whole minimal set of this sheet.**
-Each unmeasured part is estimated from the spike's
+Each unmeasured part is estimated from the test-ROM module's
 per-function density for port/state logic of the same shape,
 with the basis stated:
 
@@ -341,7 +341,7 @@ with the basis stated:
 | Display module (§8 module, above) | 1,020 (measured) | — |
 | Keyboard subset (§5: AH=00h/01h/02h/03h/04h/05h, IRQ handler + ring buffer) | 700–1,000 | AH=00h ≈ a mode-set-class orchestrator over the dequeue core; IRQ core ≈ entry stub + port read + enqueue + EOI |
 | Minimal POST (§2: entry, sizing, IVT install, work-area init, init sequencing) | 400–600 | Table-driven IVT install (data + loop); the rest is field stores and calls into the two modules above |
-| INT 1Bh router (registration-table walk + far call) | 150–250 | Dispatcher-class code, cf. the spike's dispatchers |
+| INT 1Bh router (registration-table walk + far call) | 150–250 | Dispatcher-class code, cf. the test-ROM dispatchers |
 | FD IPL entry (§6: µPD765 phase engine, DMA setup, INITIALIZE/RECALIBRATE/SEEK/READ, load + hand-off) | 800–1,200 | The densest remaining piece: one shared phase engine (≈ 2–3× the GDC helper set) + per-command issue + DMA + the measured entry-state hand-off |
 | BASIC handover surface (§§1, 6: trampoline, [0500h] bit, IVT[1Eh], bank-in + far jump) | 80–150 | A handful of stores and one far jump |
 | **Minimal set total** | **≈ 3,200–4,300 (≈ 3.6 KiB mid)** | **≈ 4% of the 96 KiB window** |

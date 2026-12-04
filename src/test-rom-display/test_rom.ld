@@ -1,6 +1,6 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later */
-/* spike-display: flat image linked at offset 0 of the BIOS ROM
+/* test-rom-display: flat image linked at offset 0 of the BIOS ROM
    window (banks 5-7).  .rodata and .data follow .text in the same
    flat image, as in basic/bank.ld.  Module state lives in .data
    and is counted in the image size. */

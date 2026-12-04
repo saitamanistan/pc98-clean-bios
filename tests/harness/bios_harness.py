@@ -525,7 +525,7 @@ def case_kbd_read(banks):
 def case_disp_mode(banks):
     """AH=0Ah stores AL at [053Ch]; AH=0Bh returns the stored
     byte in AL (the data-book contract the display module is
-    built against; see src/spike-display/)."""
+    built against; see src/test-rom-display/)."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -567,7 +567,7 @@ def _assert_curs(m, addr, who):
 def case_disp_cursor(banks):
     """AH=13h programs the GDC CURS command with the cursor
     address; AH=11h re-issues it (the data-book CURS parameter
-    format; see src/spike-display/: the command byte first,
+    format; see src/test-rom-display/: the command byte first,
     then the address in character units and the dot address).
     AH=13h takes the byte address in DX."""
     err = need_banks(banks)

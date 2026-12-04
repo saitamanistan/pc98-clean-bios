@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later */
-/* spike-display -- INT 18h text-display subset, implemented in C
- * for the M0 code-size spike (spec/bios/minimal-boot.md sections 4
+/* test-rom-display -- INT 18h text-display subset, implemented in C
+ * for the M0 size measurement (spec/bios/minimal-boot.md sections 4
  * and 8).
  *
  * Contracts implemented (NEC PC-9800 Technical Data Book, BIOS
@@ -92,7 +92,7 @@
 
 /* Module state.  In the real BIOS these bytes live in the work
  * area / copied data segment; here they are image data so the
- * spike counts them. */
+ * test-ROM measurement counts them. */
 struct disp_state {
     uint16_t cursor_addr;  /* text-VRAM byte address (AH=13h form) */
     uint8_t  cursor_on;

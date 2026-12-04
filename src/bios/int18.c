@@ -4,7 +4,7 @@
  * int18.c -- INT 18h entry and dispatch.
  *
  * The entry stub is inline asm because the interrupt ABI
- * fixes its shape (the pattern of src/spike-display/): it
+ * fixes its shape (the pattern of src/test-rom-display/): it
  * saves every register, builds a far pointer to the saved
  * frame, and calls the C dispatcher; documented outputs are
  * written back through the frame.

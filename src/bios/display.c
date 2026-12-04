@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * display.c -- INT 18h text-display subset (spec/bios/
- * minimal-boot.md section 4), grown from the code-size
- * spike (src/spike-display/) with the module state moved
+ * minimal-boot.md section 4), grown from the standalone
+ * test-ROM module (src/test-rom-display/) with state moved
  * from image data into the CRT work-area block: the ROM is
  * not writable on the target, so the work area carries the
  * area start (CRT_W_VRAMADR [0548h]), the lines-per-cell
