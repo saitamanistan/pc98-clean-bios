@@ -144,6 +144,7 @@ class Machine:
         self.kbd_rx = bytearray()   # the 8251 receive queue
         self.cmt_rx = bytearray(cmt_stream)
         self.serial_tx = bytearray()
+        self.port_log = []
         self.errors = 0
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0,
@@ -186,6 +187,7 @@ class Machine:
         return 0xFF
 
     def port_out(self, port, value):
+        self.port_log.append((port, value & 0xFF))
         if port == 0x43D:
             if value in (0x02, 0x12):
                 self._set_window(7)

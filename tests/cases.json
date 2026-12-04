@@ -7,7 +7,7 @@
      "expect": "pass"
     }
    },
-   "spec": "basic/tests/cases.json",
+   "spec": "basic/tests/README.md",
    "title": "In-tree BASIC harness suite"
   },
   {

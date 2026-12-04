@@ -23,8 +23,9 @@ Layers:
           Unicorn Engine, stubbed port I/O)
   fork-free   the qemu-pc98 fork with its bundled free BIOS (E3)
   fork-new    the qemu-pc98 fork with this repo's bank set (E4)
-  oracle  reference environments (E1/E2); milestone runs only,
-          never part of the default run (--oracle)
+  oracle  QEMU with a genuine ROM (E2); milestone runs only,
+          never part of the default run (--oracle). NP21Kai (E1)
+          is documented but is not launched by this runner.
 
 A layer whose environment is missing (no fork binary, no genuine
 ROM set, no Unicorn binding) is SKIPPED, never failed.  A result
@@ -38,12 +39,20 @@ Exit status is 0 iff every executed case matched its expectation.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CASES_FILE = os.path.join(ROOT, "tests", "cases.json")
 LAYERS = ["basic", "core", "fork-free", "fork-new", "oracle"]
+LAYER_LABELS = {
+    "basic": "Unicorn BASIC",
+    "core": "Unicorn BIOS",
+    "fork-free": "QEMU free BIOS",
+    "fork-new": "QEMU project ROM",
+    "oracle": "QEMU genuine ROM",
+}
 
 
 def find_unicorn_python():
@@ -64,17 +73,49 @@ def find_unicorn_python():
 
 
 def run_basic_layer():
-    """Return (status, detail): status in pass/fail/skip."""
+    """Return (status, detail, categories): status in pass/fail/skip."""
     proc = subprocess.run(["make", "-C", os.path.join(ROOT, "basic"),
                            "test"], stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
-    tail = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-    detail = tail[-1] if tail else "(no output)"
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    summary = None
+    for line in reversed(lines):
+        summary = re.fullmatch(r"(PASS|FAIL) \((\d+)/(\d+) failed\)", line)
+        if summary:
+            break
+    detail = ("%s(%s/%s)" % summary.groups() if summary else
+              (lines[-1] if lines else "(no output)"))
+    categories = parse_basic_categories(proc.stdout)
     if proc.returncode == 0:
-        return "pass", detail
+        return "pass", detail, categories
     if "No such file or directory" in proc.stdout and "python" in proc.stdout:
-        return "skip", "BASIC harness interpreter not installed"
-    return "fail", detail
+        return "skip", "BASIC harness interpreter not installed", categories
+    return "fail", detail, categories
+
+
+def parse_basic_categories(output):
+    """Count CPU-mock and full BIOS-ROM cases under category headings."""
+    categories = {}
+    current = None
+    phase = "BASIC CPU"
+    for line in output.splitlines():
+        if "tools/rom_test_suite.py" in line:
+            phase = "BASIC + BIOS ROM"
+            current = None
+            continue
+        heading = re.fullmatch(r"\[([^]]+)\]", line.strip())
+        if heading:
+            current = "%s / %s" % (phase, heading.group(1))
+            categories.setdefault(current, [0, 0])
+            continue
+        if current is None:
+            continue
+        result = re.match(r"^(PASS|FAIL) \S+/(?:cold|run|list|serial)$",
+                          line.strip())
+        if result:
+            categories[current][1] += 1
+            categories[current][0] += result.group(1) == "PASS"
+    return {name: tuple(counts) for name, counts in categories.items()}
 
 
 def run_core_layer(case_ids, python):
@@ -152,6 +193,7 @@ def main():
 
     # ---- execute per layer --------------------------------------------
     actual = {}  # (case_id, layer) -> (status, detail)
+    basic_categories = {}
 
     def wanted(layer):
         # Deferred cases are out of the milestone's scope:
@@ -164,7 +206,7 @@ def main():
     if "basic" in active:
         ids = wanted("basic")
         if ids:
-            status, detail = run_basic_layer()
+            status, detail, basic_categories = run_basic_layer()
             for cid in ids:
                 actual[(cid, "basic")] = (status, detail)
     if "core" in active and "core" not in layer_skip:
@@ -194,25 +236,53 @@ def main():
             actual.update({(cid, "oracle"): res[cid] for cid in mb_ids})
 
     # ---- matrix ---------------------------------------------------------
-    print("case x layer matrix (expectation vs actual)")
-    header = "%-18s" % "case" + "".join("%-12s" % l for l in active)
-    print(header)
+    print("case x test-system matrix (expectation vs actual)")
+    case_labels = {
+        case["id"]: "%s: %s" % (case["id"], case.get("title", case["id"]))
+        for case in cases
+    }
+    case_width = max(18, max(map(len, case_labels.values())))
+    widths = {layer: max(14, len(LAYER_LABELS[layer]) + 2) for layer in active}
+    if "basic" in widths and basic_categories:
+        # Category summaries are longer than the BASIC column heading.
+        # Keep them from running into the next layer's column.
+        widths["basic"] = max(
+            widths["basic"],
+            max(len("%s (%d/%d failed)" % (
+                "FAIL", total - passed, total)) + 2
+                for passed, total in basic_categories.values()),
+        )
+    print("test".ljust(case_width) + "".join(
+        LAYER_LABELS[layer].ljust(widths[layer]) for layer in active))
     failures = 0
     for case in cases:
-        row = "%-18s" % case["id"]
+        if case["id"] == "BASIC" and basic_categories:
+            for group, (passed, total) in basic_categories.items():
+                failed = total - passed
+                label = "%s (%d/%d failed)" % (
+                    "PASS" if failed == 0 else "FAIL", failed, total)
+                if failed:
+                    failures += 1
+                row = ("  " + group).ljust(case_width)
+                for layer in active:
+                    row += (label if layer == "basic" else "-").ljust(
+                        widths[layer])
+                print(row)
+            continue
+        row = case_labels[case["id"]].ljust(case_width)
         for layer in active:
             exp = case.get("layers", {}).get(layer)
             if exp is None:
-                row += "%-12s" % "-"
+                row += "-".ljust(widths[layer])
                 continue
             if layer in layer_skip:
-                row += "%-12s" % "SKIP"
+                row += "SKIP".ljust(widths[layer])
                 continue
             status, detail = actual.get((case["id"], layer),
                                         ("fail", "not executed"))
             want = exp["expect"]
             if want == "deferred":
-                row += "%-12s" % "deferred"
+                row += "deferred".ljust(widths[layer])
                 continue
             if want == "pass":
                 ok = status == "pass"
@@ -237,9 +307,11 @@ def main():
             else:
                 label = "FAIL"
                 failures += 1
+                if layer == "basic" and status == "fail":
+                    label = detail
                 print("  !! %s on %s: expected %s, got %s - %s"
                       % (case["id"], layer, want, status, detail))
-            row += "%-12s" % label
+            row += label.ljust(widths[layer])
         print(row)
     print("red* = expected-red (reason in tests/cases.json); "
           "SKIP = environment not available; "

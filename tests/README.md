@@ -45,13 +45,13 @@ available is SKIPPED, never failed.
 
 | Layer | What runs | Where |
 |---|---|---|
-| `basic` | the in-tree BASIC harness suite | `basic/tools/harness.py`, via basic's own make target |
+| `basic` | the in-tree BASIC harness suite, running on Unicorn | `basic/tools/harness.py`, via basic's own make target |
 | `core` | BIOS function-contract cases on a bare CPU core | `tests/harness/bios_harness.py` |
 | `fork-free` | boot/integration cases (MB-*) on the qemu-pc98 fork with its bundled free BIOS (environment E3) | `tests/mb/run_mb.py` |
 | `fork-new` | the same MB cases with this repository's bank set (E4) | `tests/mb/run_mb.py` |
-| `oracle` | reference environments (E1/E2) | milestone runs only, `--oracle`; never in the default run |
+| `oracle` | QEMU with a genuine ROM (E2); NP21Kai (E1) is not launched by this runner | milestone runs only, `--oracle`; never in the default run |
 
-The bare CPU-core layer uses the **Unicorn Engine** (the
+The `basic` and `core` layers use the **Unicorn Engine** (the
 Python binding, 16-bit mode), with the bank container and
 the devices the BIOS touches modelled as stubbed port I/O.
 It is the same approach and style as the BASIC harness
@@ -62,6 +62,11 @@ cases that genuinely need devices and a boot. The fork leg
 polls guest memory for its assertions and stops each VM as
 soon as its case is decided — no fixed sleeps, no
 screenshots.
+
+The printed matrix names the execution systems directly. The two QEMU
+columns use qemu-pc98 with different BIOS sets; the optional `oracle` layer
+currently runs E2 (QEMU with a genuine ROM). NP21Kai (E1) is documented as a
+reference environment but is not launched by this runner.
 
 ### Environment variables
 
