@@ -21,6 +21,8 @@ specify `PRINT USING`, file/printer output, `TAB`, or `SPC`.
   up to 16 digits can be shown without loss. Other values use exponent form.
 - If the value cannot fit in the remaining line width, output starts on the
   next line.
+- `?` may be used as a short form of `PRINT`; when such a line is later shown
+  by `LIST` it appears as `PRINT`.
 
 The manual does not make exact exponent thresholds or all rounding cases
 clear in its OCR text. Exact formatting, zone behavior on the target ROM,

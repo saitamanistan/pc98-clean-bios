@@ -23,6 +23,9 @@
 - [`input-string.md`](input-string.md) — `INPUT$`
 - [`line-input.md`](line-input.md) — `LINE INPUT`
 - [`print.md`](print.md) — console `PRINT` of numeric values
+- [`print-using.md`](print-using.md) — `PRINT USING` format control
+- [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`
+- [`print-at.md`](print-at.md) — GP-IB output with `PRINT@`
 - [`cls.md`](cls.md) — `CLS`
 - [`serial-output.md`](serial-output.md) — COM1 `OPEN`, `PRINT #`, `CLOSE`
 - [`cassette-load.md`](cassette-load.md) — cassette `LOAD` path

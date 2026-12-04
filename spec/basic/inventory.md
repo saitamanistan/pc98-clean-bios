@@ -14,8 +14,8 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `ASC` | function | 30 | [functions/asc.md](functions/asc.md) |
 | `ATN` | function | 31 | [functions/atn.md](functions/atn.md) |
 | `ATTR$` | function | 31 | **none** |
-| `AUTO` | statement | 32 | **none** |
-| `BEEP` | statement | 32 | **none** |
+| `AUTO` | statement | 32 | [statements/auto.md](statements/auto.md) |
+| `BEEP` | statement | 32 | [statements/beep.md](statements/beep.md) |
 | `BLOAD` | statement | 33 | **none** |
 | `BSAVE` | statement | 34 | **none** |
 | `CALL` | statement | 34 | **none** |
@@ -94,7 +94,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `KACNV$` | function | 126 | **none** |
 | `KANJI` | statement |  | **none** |
 | `KEXT$` | function | 126 | **none** |
-| `KEY` | statement | 127 | **none** |
+| `KEY` | statement | 127 | [statements/key.md](statements/key.md) |
 | `KILL` | statement | 128 | **none** |
 | `KINPUT` | statement | 129 | **none** |
 | `KINSTR` | function | 129 | **none** |
@@ -112,7 +112,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `LLIST` | statement | 138 | **none** |
 | `LOAD` | statement | 139 | **none** |
 | `LOC` | function | 140 | **none** |
-| `LOCATE` | statement | 140 | **none** |
+| `LOCATE` | statement | 140 | [statements/locate.md](statements/locate.md) |
 | `LOF` | function | 141 | **none** |
 | `LOG` | function | 141 | [functions/log.md](functions/log.md) |
 | `LPOS` | function | 142 | **none** |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 53 with a sheet, 153 without.
+Total: 206 reserved words, 57 with a sheet, 149 without.
