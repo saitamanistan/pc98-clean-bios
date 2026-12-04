@@ -58,9 +58,15 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 ## Screen, keyboard and device state
 
 - [`CSRLIN`](csrlin.md)
+- [`POS`](pos.md)
+- [`LPOS`](lpos.md)
+- [`TAB`](tab.md)
+- [`SPC`](spc.md)
+- [`INKEY$`](inkey-string.md)
 - [`POINT`](point.md)
-- `POS`, `LPOS`, `TAB`, `SPC`
-- `INP`, `PEEK`, `PEN`, `STATUS`
+- [`MAP`](map.md)
+- [`FRE`](fre.md)
+- `INP`, `PEEK`, `PEN`
 - [`SEGPTR`](segptr.md)
 - [`VARPTR`](varptr.md)
 - [`USR`](usr.md)
