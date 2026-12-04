@@ -19,8 +19,8 @@
 
 ## Tests
 
-- Variables defined before `RUN` are reset; a test reads them after the run to
-  observe the reset.
-- Open files are closed by `RUN`; a test confirms the file is no longer open.
+- Variables defined before `RUN` are reset; values read after the run reflect
+  the reset.
+- Open files are closed by `RUN`; the file is no longer open after the run.
 - Starting at a line skips earlier statements.
 - UNVERIFIED: `,R` behaviour and the exact handling of a missing file.

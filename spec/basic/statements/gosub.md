@@ -23,6 +23,6 @@
   or a printed value after the call.
 - Nested calls (two or three levels) return in reverse order.
 - Deep recursion eventually reports "Out of memory"; the exact depth is
-  UNVERIFIED and must be measured, not assumed.
+  UNVERIFIED.
 - UNVERIFIED: behaviour of falling through into a subroutine without `GOSUB`
   (see `return.md`).

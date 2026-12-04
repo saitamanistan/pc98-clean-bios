@@ -12,8 +12,8 @@
 - **Spacing:** `GO` followed by two or more spaces is *not* interpreted as
   `GOTO`.
 - **Interaction with loops:** jumping into or out of a `WHILE … WEND` loop is
-  documented as unsupported (see `while-wend.md`); a test may assert control
-  transfer, not the loop state afterwards.
+  documented as unsupported (see `while-wend.md`); the loop state after such a
+  jump is unspecified.
 - **Errors:** the manual does not state the message for a missing line or
   label. UNVERIFIED.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `GOTO/GO TO` entry,

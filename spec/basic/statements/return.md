@@ -21,9 +21,8 @@
 
 ## Tests
 
-- Return resumes exactly after the calling `GOSUB`; a statement between the
-  call and the next line must run in the documented order.
-- An interrupt handler is written to end with `RETURN` (`spec/basic/statements/README.md`
-  does not define interrupt entry rules here; see the `ON … GOSUB` sheets when
-  added).
+- Return resumes exactly after the calling `GOSUB`; statements between the
+  call and the following line run in the documented order.
+- A subroutine called by an interrupt ends with `RETURN` and resumes the
+  interrupted instruction.
 - `RETURN` executed at the top level reports "RETURN without GOSUB".

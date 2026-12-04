@@ -1,14 +1,11 @@
 # ROM BASIC inventory
 
-Inventory of every reserved word in the N88-BASIC(86) Reference Manual
-(Appendix E, printed pp. 279-280), with the reference page from the
-command index (Chapter 3) and the spec sheet that currently covers it.
+# ROM BASIC inventory
 
-The manual in hand is the MS-DOS-edition reference. It documents ROM-mode
-and DISK-mode features together; which entries the ROM bank actually
-provides is **UNVERIFIED** per entry until measured against the target
-ROM. `none` means no sheet exists yet: the contract has to be written
-from the manual entry and then verified against the target ROM.
+Inventory of the reserved words of N88-BASIC(86) (appendix E, printed
+pp. 279-280), with the reference page from the chapter 3 command index and
+the spec sheet that covers each entry. `none` means no contract sheet exists
+yet. ROM applicability is UNVERIFIED per entry.
 
 | Reserved word | Kind | Manual page | Spec sheet |
 | --- | --- | --- | --- |
