@@ -24,7 +24,7 @@
   syntax through the reference's file-descriptor section).
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `OPEN` entry, printed
   pp. 165–168.
-- **ROM applicability:** manual contract; ROM measurement pending. Disk,
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
   printer and RS-232C targets are DISK-mode features.
 
 ## Tests

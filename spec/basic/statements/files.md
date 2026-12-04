@@ -10,7 +10,7 @@
   selects matching entries; a leading `\` selects an absolute path.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `FILES/LFILES` entry,
   printed pp. 108–109.
-- **ROM applicability:** manual contract; ROM measurement pending; DISK-only.
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
 
 ## Tests
 

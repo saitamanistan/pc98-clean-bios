@@ -16,7 +16,7 @@
 - **Limitation:** the screen file (`SCRN:`) cannot output Japanese data.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `PRINT#` entry, printed
   pp. 192–194; `PRINT# USING` p. 197.
-- **ROM applicability:** manual contract; ROM measurement pending; the
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
   sequential-file forms belong to the DISK layer.
 
 ## Tests

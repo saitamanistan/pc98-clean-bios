@@ -15,7 +15,7 @@
   buffer.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `FIELD` entry, printed
   p. 107.
-- **ROM applicability:** manual contract; ROM measurement pending; random
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
   files are a DISK-mode feature.
 
 ## Tests

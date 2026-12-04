@@ -12,7 +12,7 @@
 - **End of record:** a carriage return (`CHR$(13)`) follows the values.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `WRITE#` entry, printed
   p. 244.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
 
 ## Tests
 

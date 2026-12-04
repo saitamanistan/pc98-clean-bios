@@ -13,7 +13,7 @@
 - **Compiler:** unavailable.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `SAVE` entry, printed
   pp. 209–210.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
 
 ## Tests
 

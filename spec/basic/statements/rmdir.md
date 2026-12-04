@@ -8,7 +8,7 @@
   directory that appears in the absolute path of the current directory.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `RMDIR` entry, printed
   p. 206.
-- **ROM applicability:** manual contract; ROM measurement pending; DISK-only.
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
 
 ## Tests
 

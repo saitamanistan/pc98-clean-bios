@@ -26,3 +26,11 @@ and the other names of those modes are therefore outside the scope of this
 specification tree and absent from [`reserved-words.md`](reserved-words.md).
 If a specific ROM turns out to provide one of them, it enters the tree only
 through a measured contract.
+
+## Language surface of the ROM bank
+
+Sheets marked "DISK-mode edition" describe the MS-DOS-edition file system:
+program files, sequential and random files, device files, and the directory
+commands. The ROM BASIC language surface has no file operations; those sheets
+are therefore informational for DISK-mode conformance and do not define
+required behaviour of the ROM bank.

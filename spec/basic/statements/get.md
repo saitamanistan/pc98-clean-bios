@@ -12,7 +12,7 @@
   from the buffer.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `GET` entry, printed
   pp. 112–113.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
 
 ## Tests
 

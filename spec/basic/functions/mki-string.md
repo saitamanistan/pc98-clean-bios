@@ -13,7 +13,7 @@
 - **Difference from STR$:** this is a binary packing, not a decimal rendering.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `MKI$/MKS$/MKD$` entry,
   printed p. 147.
-- **ROM applicability:** manual contract; ROM measurement pending; the packed
+- **ROM applicability:** none - file and disk operations belong to the DISK-mode edition, not to the ROM BASIC language surface.
   formats belong to the file layer.
 
 ## Tests
