@@ -55,7 +55,13 @@ them for both modes.
 
 ## The reference manual itself
 
-The reference in hand is the MS-DOS edition. Beyond the ROM/DISK split it
+The reference volume covers both modes: it explains the ROM/DISK split in
+chapter 1 and then documents the language with the DISK-mode extensions
+identified inside the entries (file operations, double-precision elementary
+functions and so on). A sheet in this tree therefore takes an entry as
+applying to the ROM BASIC unless the entry itself is a DISK-mode feature.
+
+The edition in hand is the MS-DOS edition. Beyond the ROM/DISK split it
 records further differences of that edition, which do not apply to the ROM
 bank as such: MS-DOS disk format instead of BASIC format, S-code/KO-code
 handling, a different memory layout, no terminal mode, monitor mode, cassette
