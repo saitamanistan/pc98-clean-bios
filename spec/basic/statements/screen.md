@@ -11,6 +11,20 @@
   4096-colour palette selection and 16-colour display belong to later
   generations and are marked DISK mode only in chapter 1, §2. The ROM BASIC
   baseline of this tree is therefore 8 colours.
+- **Pages per generation** (secondary source, see `../README.md` references):
+  the number of graphics pages depends on the model. For the original PC-9801
+  and the PC-9801F the counts are:
+
+  | Screen mode | PC-9801 | PC-9801F |
+  | --- | --- | --- |
+  | 640×200 monochrome | 6 | 12 |
+  | 640×400 monochrome | 3 | 6 |
+  | 640×200 colour (8 colours) | 2 | 4 |
+  | 640×400 colour (8 colours) | 1 | 2 |
+
+  16-colour display requires the optional 16-colour graphics board (except on
+  the 9821 series). Later models (U, VM, VX, Af, Xv) add further modes and
+  page counts; those are generation deltas, not part of this baseline.
 - **Switch:** 0 or 1 shows the graphics screen; 2 or 3 temporarily clears the
   displayed pattern.
 - **Active page:** the page written by graphics statements; the value range

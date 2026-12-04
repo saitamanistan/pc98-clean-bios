@@ -11,6 +11,8 @@ This directory is the canonical specification location for the in-tree BASIC. Ea
 Secondary reference used for product-line and mode differences (not a
 measurement source, and not reproduced here): *N88-BASIC(86) 補足情報*
 (radioc.dat), <https://radioc.web.fc2.com/column/pc98bas/n8886column.htm>.
+Display-mode and page-count reference: *PC-98標準の表示機構*,
+<https://radioc.web.fc2.com/column/pc98bas/pc98dispcfg.htm>.
 
 - [`rom-vs-disk.md`](rom-vs-disk.md) — ROM mode v. DISK mode, and the scope of this tree.
 - [`rom-boundary.md`](rom-boundary.md) — what stays in the ROM bank, what the DISK overlay owns, and the shared-services contract.
