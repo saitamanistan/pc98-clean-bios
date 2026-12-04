@@ -49,12 +49,12 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `DEFINT` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
 | `DEFSNG` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
 | `DEFSTR` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
-| `DELETE` | statement | 95 | **none** |
+| `DELETE` | statement | 95 | [statements/delete.md](statements/delete.md) |
 | `DELIM` | keyword |  | **none** |
 | `DIM` | statement | 95 | [statements/dim.md](statements/dim.md) |
 | `DRAW` | statement | 96 | [statements/draw.md](statements/draw.md) |
 | `DSKF` | function | 100 | **none** |
-| `EDIT` | statement | 101 | **none** |
+| `EDIT` | statement | 101 | [statements/edit.md](statements/edit.md) |
 | `ELSE` | keyword |  | [statements/if.md](statements/if.md) |
 | `END` | statement | 101 | [statements/end.md](statements/end.md) |
 | `ENVIRON` | statement | 102 | **none** |
@@ -110,7 +110,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `LINE` | statement | 135 | [statements/line.md](statements/line.md) |
 | `LIST` | statement | 138 | **none** |
 | `LLIST` | statement | 138 | **none** |
-| `LOAD` | statement | 139 | **none** |
+| `LOAD` | statement | 139 | [statements/load.md](statements/load.md) |
 | `LOC` | function | 140 | [functions/loc.md](functions/loc.md) |
 | `LOCATE` | statement | 140 | [statements/locate.md](statements/locate.md) |
 | `LOF` | function | 141 | [functions/lof.md](functions/lof.md) |
@@ -120,7 +120,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `LSET` | statement | 143 | **none** |
 | `MAIL` | statement |  | **none** |
 | `MAP` | function | 143 | **none** |
-| `MERGE` | statement | 144 | **none** |
+| `MERGE` | statement | 144 | [statements/merge.md](statements/merge.md) |
 | `MID$` | function | 145 | **none** |
 | `MKD$` | function | 147 | **none** |
 | `MKDIR` | statement | 146 | **none** |
@@ -130,7 +130,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `MOUSE` | statement | 148 | **none** |
 | `NAME` | statement | 155 | **none** |
 | `NEXT` | statement | 156 | [statements/for-next.md](statements/for-next.md) |
-| `NEW` | statement | 156 | **none** |
+| `NEW` | statement | 156 | [statements/new.md](statements/new.md) |
 | `NOT` | operator |  | **none** |
 | `OCT$` | function | 156 | [functions/oct-string.md](functions/oct-string.md) |
 | `OFF` | keyword |  | **none** |
@@ -161,7 +161,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `READ` | statement | 202 | [statements/read.md](statements/read.md) |
 | `REM` | statement | 202 | [statements/rem.md](statements/rem.md) |
 | `REN` | statement |  | **none** |
-| `RENUM` | statement | 203 | **none** |
+| `RENUM` | statement | 203 | [statements/renum.md](statements/renum.md) |
 | `RESTORE` | statement | 204 | [statements/restore.md](statements/restore.md) |
 | `RESUME` | statement | 204 | [statements/resume.md](statements/resume.md) |
 | `RETURN` | statement | 205 | [statements/return.md](statements/return.md) |
@@ -171,7 +171,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `ROLL` | statement | 208 | **none** |
 | `RSET` | statement | 143 | **none** |
 | `RUN` | statement | 208 | [statements/run.md](statements/run.md) |
-| `SAVE` | statement | 209 | **none** |
+| `SAVE` | statement | 209 | [statements/save.md](statements/save.md) |
 | `SCREEN` | statement | 210 | [statements/screen.md](statements/screen.md) |
 | `SCROLL` | statement |  | **none** |
 | `SEARCH` | statement | 215 | **none** |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | [statements/write-file.md](statements/write-file.md) |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 96 with a sheet, 110 without.
+Total: 206 reserved words, 103 with a sheet, 103 without.

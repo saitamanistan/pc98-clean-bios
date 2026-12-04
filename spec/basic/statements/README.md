@@ -52,6 +52,13 @@
 - [`poke.md`](poke.md) — `POKE`
 - [`out.md`](out.md) — `OUT`
 - [`wait.md`](wait.md) — `WAIT`
+- [`delete.md`](delete.md) — `DELETE`
+- [`renum.md`](renum.md) — `RENUM`
+- [`edit.md`](edit.md) — `EDIT`
+- [`new.md`](new.md) — `NEW`
+- [`merge.md`](merge.md) — `MERGE`
+- [`save.md`](save.md) — `SAVE`
+- [`load.md`](load.md) — `LOAD`
 - [`print.md`](print.md) — console `PRINT` of numeric values
 - [`print-using.md`](print-using.md) — `PRINT USING` format control
 - [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`
