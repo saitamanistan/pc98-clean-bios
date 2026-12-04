@@ -27,7 +27,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `CINT` | function | 41 | [functions/cint.md](functions/cint.md) |
 | `CIRCLE` | statement | 42 | **none** |
 | `CLEAR` | statement | 43 | [statements/clear.md](statements/clear.md) |
-| `CLOSE` | statement | 47 | **none** |
+| `CLOSE` | statement | 47 | [statements/close.md](statements/close.md) |
 | `CLS` | statement | 48 | [statements/cls.md](statements/cls.md) |
 | `CMD` | statement |  | **none** |
 | `COLOR` | statement | 79 | **none** |
@@ -59,20 +59,20 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `END` | statement | 101 | [statements/end.md](statements/end.md) |
 | `ENVIRON` | statement | 102 | **none** |
 | `ENVIRON$` | function | 104 | **none** |
-| `EOF` | function | 104 | **none** |
+| `EOF` | function | 104 | [functions/eof.md](functions/eof.md) |
 | `EQV` | operator |  | **none** |
 | `ERASE` | statement | 105 | [statements/erase.md](statements/erase.md) |
 | `ERL` | function | 105 | [functions/erl.md](functions/erl.md) |
 | `ERR` | function | 105 | [functions/err.md](functions/err.md) |
 | `ERROR` | statement | 106 | [statements/error.md](statements/error.md) |
 | `EXP` | function | 106 | [functions/exp.md](functions/exp.md) |
-| `FIELD` | statement | 107 | **none** |
+| `FIELD` | statement | 107 | [statements/field.md](statements/field.md) |
 | `FILES` | statement | 108 | **none** |
 | `FIX` | statement | 109 | [functions/fix.md](functions/fix.md) |
 | `FN` | keyword |  | **none** |
 | `FOR` | statement |  | [statements/for-next.md](statements/for-next.md) |
 | `FRE` | function | 111 | **none** |
-| `GET` | statement | 112 | **none** |
+| `GET` | statement | 112 | [statements/get.md](statements/get.md) |
 | `GOSUB` | statement | 114 | [statements/gosub.md](statements/gosub.md) |
 | `GOTO` | statement | 115 | [statements/goto.md](statements/goto.md) |
 | `GO TO` | keyword |  | [statements/goto.md](statements/goto.md) |
@@ -111,9 +111,9 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `LIST` | statement | 138 | **none** |
 | `LLIST` | statement | 138 | **none** |
 | `LOAD` | statement | 139 | **none** |
-| `LOC` | function | 140 | **none** |
+| `LOC` | function | 140 | [functions/loc.md](functions/loc.md) |
 | `LOCATE` | statement | 140 | [statements/locate.md](statements/locate.md) |
-| `LOF` | function | 141 | **none** |
+| `LOF` | function | 141 | [functions/lof.md](functions/lof.md) |
 | `LOG` | function | 141 | [functions/log.md](functions/log.md) |
 | `LPOS` | function | 142 | **none** |
 | `LPRINT` | statement | 142 | **none** |
@@ -135,7 +135,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `OCT$` | function | 156 | [functions/oct-string.md](functions/oct-string.md) |
 | `OFF` | keyword |  | **none** |
 | `ON` | keyword |  | [statements/on-gosub.md](statements/on-gosub.md) |
-| `OPEN` | statement | 165 | **none** |
+| `OPEN` | statement | 165 | [statements/open.md](statements/open.md) |
 | `OPTION` | keyword | 168 | [statements/option-base.md](statements/option-base.md) |
 | `OR` | operator |  | **none** |
 | `OUT` | statement | 169 | **none** |
@@ -155,7 +155,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `PRESET` | statement | 191 | **none** |
 | `PRINT` | statement | 191 | [statements/print.md](statements/print.md) |
 | `PSET` | statement | 198 | **none** |
-| `PUT` | statement | 198 | **none** |
+| `PUT` | statement | 198 | [statements/put.md](statements/put.md) |
 | `RANDOMIZE` | statement | 201 | **none** |
 | `RBYTE` | statement | 201 | **none** |
 | `READ` | statement | 202 | [statements/read.md](statements/read.md) |
@@ -211,7 +211,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WHILE` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WIDTH` | statement | 241 | **none** |
 | `WINDOW` | function | 242 | **none** |
-| `WRITE` | statement | 244 | **none** |
+| `WRITE` | statement | 244 | [statements/write-file.md](statements/write-file.md) |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 69 with a sheet, 137 without.
+Total: 206 reserved words, 78 with a sheet, 128 without.

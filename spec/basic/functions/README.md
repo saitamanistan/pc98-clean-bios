@@ -69,7 +69,7 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 ## Time, file and error state
 
-`DATE$`, `TIME$`, `EOF`, `LOC`, `LOF`, `DSKF`, [`ERL`](erl.md), [`ERR`](err.md)
+`DATE$`, `TIME$`, [`EOF`](eof.md), [`LOC`](loc.md), [`LOF`](lof.md), `DSKF`, [`ERL`](erl.md), [`ERR`](err.md)
 
 ## Notes
 

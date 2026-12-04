@@ -31,6 +31,13 @@
 - [`error.md`](error.md) — `ERROR`
 - [`resume.md`](resume.md) — `RESUME`
 - [`on-gosub.md`](on-gosub.md) — `ON … GOSUB` / `ON … GOTO`
+- [`open.md`](open.md) — `OPEN`
+- [`close.md`](close.md) — `CLOSE`
+- [`field.md`](field.md) — `FIELD`
+- [`get.md`](get.md) — `GET`
+- [`put.md`](put.md) — `PUT`
+- [`input-file.md`](input-file.md) — `INPUT#`
+- [`write-file.md`](write-file.md) — `WRITE#`
 - [`print.md`](print.md) — console `PRINT` of numeric values
 - [`print-using.md`](print-using.md) — `PRINT USING` format control
 - [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`
