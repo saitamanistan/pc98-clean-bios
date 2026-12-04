@@ -13,7 +13,10 @@
   mode; start-up is Japanese mode. Japanese characters cannot be displayed or
   printed in graphic-character mode.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `CONSOLE` entry, printed
-  p. 87.
+  p. 87. The N88-日本語BASIC(86) Ver. 6.2 reference (NEC, 1991), quoted by a
+  secondary source (see `../README.md` references), documents the same form
+  with the first four parameters only and the same start-up defaults; the fifth
+  parameter is specific to the edition in hand.
 - **ROM applicability:** manual contract; ROM measurement pending.
 
 ## Tests

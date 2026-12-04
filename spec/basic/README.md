@@ -37,10 +37,11 @@ The NEC N88-BASIC(86) Reference Manual OCR supplied as a project reference is av
 
 ## Coverage gaps
 
-`SCROLL` appears only in the appendix E reserved-word list. The reference has
-no entry for it, and an independent N88-BASIC(86) command list contains no such
-command; the scrolling command of the language is `ROLL`. It is therefore
-recorded as a reserved word without a command, and its meaning is UNVERIFIED.
+`SCROLL` appears only in the appendix E reserved-word list of this reference.
+Its contract here comes from the graphics-screen section of another PC-9800
+BASIC manual, which documents `SCROLL` as the statement selecting the graphics
+memory row shown at the top of the display. One independent command list omits
+it, so that list is incomplete rather than the command absent.
 
 The reference is the MS-DOS edition and states that it does not provide
 terminal mode, monitor mode, cassette tape input/output commands or
