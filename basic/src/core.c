@@ -1461,6 +1461,18 @@ static struct {
 } gosubstk[MAXGOSUB];
 static int gosub_sp;
 
+/* WHILE frames retain the condition entry and its paired WEND.  The
+   implementation limit is deliberately bounded like the existing FOR stack. */
+#define MAXWHILE 10
+static struct {
+    const unsigned char __far *cond_rec;
+    unsigned char __far *while_txt;
+    unsigned char __far *cond_txt;
+    const unsigned char __far *wend_rec;
+    unsigned char __far *wend_txt;
+} whilestk[MAXWHILE];
+static int while_sp;
+
 static const unsigned char __far *find_line(unsigned int no) {
     const unsigned char __far *p = basic_prog_base();
     for (;;) {
@@ -1588,6 +1600,113 @@ static int st_next(void) {              /* NEXT token already consumed */
     for_sp = idx + 1;
     jump_rec = forstk[idx].rec;
     jump_txt = forstk[idx].txt;
+    return 2;
+}
+
+static unsigned char __far *find_matching_wend(
+    const unsigned char __far *start_rec, unsigned char __far *start_txt,
+    const unsigned char __far **wend_rec)
+{
+    const unsigned char __far *rec = start_rec;
+    unsigned int nested = 0;
+    for (;;) {
+        unsigned int link = (unsigned int)rec[0] | ((unsigned int)rec[1] << 8);
+        unsigned char __far *p;
+        unsigned char __far *end;
+        if (!link || ((link & 0xff) == 0x1a && rec[2] == 0 && rec[3] == 0))
+            return 0;
+        p = (unsigned char __far *)(rec == start_rec ? start_txt : rec + 4);
+        end = (unsigned char __far *)(rec + link - 1);
+        while (p < end) {
+            unsigned char c = *p;
+            if (!c) break;
+            if (c == '"') {
+                int span = 0;
+                p++;
+                while (p < end) {
+                    c = *p++;
+                    if (c == '"' && !span) break;
+                    if (c == 0x1b && p < end) {
+                        if (*p == 'K') span = 1;
+                        else if (*p == 'H') span = 0;
+                        p++;
+                    }
+                }
+                continue;
+            }
+            if (c == 0xff) {
+                if (p + 1 < end && p[1] >= 0x80 && p[1] <= 0xcf) p += 2;
+                else break;
+                continue;
+            }
+            if (c == 0x91) break;
+            if (c == 0xe0) { nested++; p++; continue; }
+            if (c == 0xe1) {
+                if (!nested) { *wend_rec = rec; return p + 1; }
+                nested--; p++; continue;
+            }
+            if (c == 0x0e || c == 0x0c || c == 0x1c) { p += 3; continue; }
+            if (c == 0x0f) { p += 2; continue; }
+            if (c == 0x1d) { p += 5; continue; }
+            if (c == 0x1f) { p += 9; continue; }
+            if (c >= 0x10 && c <= 0x1a) { p++; continue; }
+            if (c >= 'A' && c <= 'Z' && p + 1 < end) {
+                unsigned int n = p[1];
+                p += 2 + n;
+                if (p < end && (*p == '$' || *p == '%' || *p == '!' || *p == '#')) p++;
+                continue;
+            }
+            p++;
+        }
+        rec += link;
+    }
+}
+
+/* WHILE token already consumed.  The false path skips through the WEND paired
+   with this condition; WEND transfers back here for re-evaluation. */
+static int st_while(unsigned char __far *while_txt)
+{
+    const unsigned char __far *end_rec = 0;
+    unsigned char __far *end_txt;
+    unsigned char __far *condition_txt = txt;
+    int frame = -1, i, truth;
+    if (while_sp && whilestk[while_sp - 1].cond_rec == cur_rec &&
+        whilestk[while_sp - 1].while_txt == while_txt) frame = while_sp - 1;
+    if (frame >= 0) {
+        end_rec = whilestk[frame].wend_rec;
+        end_txt = whilestk[frame].wend_txt;
+    } else {
+        end_txt = find_matching_wend(cur_rec, txt, &end_rec);
+        if (!end_txt) { err = 1; return 1; }
+    }
+    truth = cond();
+    if (err) return 1;
+    if (truth) {
+        if (frame < 0) {
+            if (while_sp >= MAXWHILE) { err = 1; return 1; }
+            i = while_sp++;
+            whilestk[i].cond_rec = cur_rec;
+            whilestk[i].while_txt = while_txt;
+            whilestk[i].cond_txt = condition_txt;
+            whilestk[i].wend_rec = end_rec;
+            whilestk[i].wend_txt = end_txt;
+        }
+        return 0;
+    }
+    if (frame >= 0) while_sp = frame;
+    if (end_rec == cur_rec) { txt = end_txt; return 0; }
+    jump_rec = end_rec; jump_txt = end_txt;
+    return 2;
+}
+
+/* WEND token already consumed. */
+static int st_wend(void)
+{
+    if (!while_sp) { err = 1; return 1; }
+    if (whilestk[while_sp - 1].wend_rec != cur_rec ||
+        whilestk[while_sp - 1].wend_txt != txt) { err = 1; return 1; }
+    jump_rec = whilestk[while_sp - 1].cond_rec;
+    jump_txt = whilestk[while_sp - 1].while_txt;
     return 2;
 }
 
@@ -2283,6 +2402,8 @@ static int exec_line(void) {
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         if (c == 0x9E) { int r; adv(); r = st_for(); if (r) return 1; continue; }        /* FOR */
         if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
+        if (c == 0xE0) { int r; unsigned char __far *w = txt; adv(); r = st_while(w); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WHILE */
+        if (c == 0xE1) { int r; adv(); r = st_wend(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WEND */
         if (c == 0xA8) { int r; adv(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
         if (c == 0x99) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 0; }
         if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
@@ -2294,7 +2415,7 @@ static int exec_line(void) {
    Shared by core_run (the stored program) and the REPL's direct
    mode (a scratch record holding one typed line). */
 static void run_records(const unsigned char __far *p) {
-    err = 0; col = 0; for_sp = 0; gosub_sp = 0; pend_txt = 0;
+    err = 0; col = 0; for_sp = 0; gosub_sp = 0; while_sp = 0; pend_txt = 0;
     data_rec = basic_prog_base(); data_pos = 0;
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);

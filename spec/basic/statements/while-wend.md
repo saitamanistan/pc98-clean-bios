@@ -10,6 +10,9 @@
   zero times.
 - **Nesting:** `WHILE … WEND` nests like `FOR … NEXT`; each `WEND` matches the
   nearest preceding `WHILE`.
+- **Implementation limit:** this interpreter supports at most 10 active
+  `WHILE` loops. Deeper nesting is not covered by the reference measurement
+  and remains UNVERIFIED.
 - **Balance:** `WHILE` and `WEND` must be paired one-to-one and `WEND` may not
   be omitted.
 - **Control transfer:** entering or leaving the loop with `GOTO` or a similar
@@ -24,4 +27,6 @@
   the documented number of iterations.
 - False at entry: zero iterations, and control lands after `WEND`.
 - Nested loops terminate independently.
+- A false outer condition skips over a nested `WHILE … WEND` block.
+- `WHILE`, its body, and `WEND` may share a line when separated by colons.
 - UNVERIFIED: behaviour of unmatched `WHILE`/`WEND` and of a jump into the body.
