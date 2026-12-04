@@ -10,6 +10,10 @@ product line.
 
 This directory is the canonical specification location for the in-tree BASIC. Each sheet records evidence and keeps ROM-specific unknowns explicit. Tests are traced from these contracts in [`../../basic/tests/README.md`](../../basic/tests/README.md).
 
+Secondary reference used for product-line and mode differences (not a
+measurement source, and not reproduced here): *N88-BASIC(86) 補足情報*
+(radioc.dat), <https://radioc.web.fc2.com/column/pc98bas/n8886column.htm>.
+
 - [`rom-vs-disk.md`](rom-vs-disk.md) — ROM mode v. DISK mode, and the scope of this tree.
 - [`product-family.md`](product-family.md) — the N88-BASIC product genealogy and which member this tree specifies.
 

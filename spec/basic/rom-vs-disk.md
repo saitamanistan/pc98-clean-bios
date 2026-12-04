@@ -19,13 +19,39 @@ The product lineage is in [`product-family.md`](product-family.md).
 
 - The specification tree in this directory describes **ROM BASIC** (the ROM
   bank). Every contract here is meant to hold without a system disk.
-- File operations — `OPEN`, `CLOSE`, `FIELD`, `GET`, `PUT`, `INPUT#`,
-  `WRITE#`, program `LOAD`/`SAVE`/`MERGE`, `FILES`, `KILL`, `NAME`, and the
-  directory commands — belong to DISK mode only. Their sheets are provided for
-  DISK-mode reference and are not requirements of the ROM bank.
+- Disk file operations — disk `OPEN`/`CLOSE`, `FIELD`, `GET`, `PUT`, disk
+  `INPUT#`/`WRITE#`, program `LOAD`/`SAVE`/`MERGE`, `FILES`, `KILL`, `NAME`,
+  and the directory commands — belong to DISK mode only. Their sheets are
+  provided for DISK-mode reference and are not requirements of the ROM bank.
+- Device files are a separate question: a secondary source records that ROM
+  BASIC cannot handle disk devices but can perform file input/output through
+  the cassette interface and RS-232C. Which device files a given ROM revision
+  accepts is UNVERIFIED.
 - Screen, keyboard and printer output are part of ROM mode; the exact printer
   surface of a ROM revision is UNVERIFIED.
-- Installing a floppy drive does not add the file commands to ROM mode.
+- Installing a floppy drive does not add the disk commands to ROM mode.
+
+## Features DISK mode adds
+
+A secondary source (an N88-BASIC(86) column, see `../README.md` references)
+lists the extensions DISK mode provides over ROM mode. It is consistent with
+the manual where the two overlap (for example double-precision elementary
+functions being DISK-only), and is recorded here as project reference, not as
+measured ROM behaviour:
+
+- control of disk devices;
+- double-precision numeric functions (`SIN`, `COS`, `TAN`, …);
+- Japanese string manipulation commands and functions;
+- the `DRAW` command;
+- extended graphics (intermediate colours);
+- telephone control;
+- monitor function;
+- extended screen hard copy;
+- use of the mouse driver.
+
+ROM applicability of each item is decided per sheet; `DRAW` and the graphics
+sheets in this tree are written for the ROM BASIC where the manual documents
+them for both modes.
 
 ## The reference manual itself
 
