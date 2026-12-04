@@ -50,6 +50,9 @@ file commands and the directory commands are outside this tree.
 - [`beep.md`](beep.md) — `BEEP`
 - [`list.md`](list.md) — `LIST`
 - [`tron.md`](tron.md) — `TRON` / `TROFF`
+- [`write.md`](write.md) — `WRITE`
+- [`com.md`](com.md) — `COM ON/OFF/STOP`
+- [`help.md`](help.md) — `HELP ON/OFF/STOP`
 
 ## Errors
 
@@ -77,6 +80,16 @@ file commands and the directory commands are outside this tree.
 - [`view.md`](view.md) — `VIEW`
 - [`window.md`](window.md) — `WINDOW`
 - [`point.md`](point.md) — `POINT` (LP statement)
+- [`roll.md`](roll.md) — `ROLL`
+
+## Sound
+
+- [`play.md`](play.md) — `PLAY` and `PLAY ALLOC`
+- [`voice.md`](voice.md) — `VOICE`
+
+## Output devices
+
+- [`copy.md`](copy.md) — `COPY` (screen hard copy)
 
 ## Machine access
 

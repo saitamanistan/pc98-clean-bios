@@ -37,6 +37,9 @@ The NEC N88-BASIC(86) Reference Manual OCR supplied as a project reference is av
 
 ## Coverage gaps
 
+`SCROLL` appears only in the appendix E reserved-word list; the reference has
+no entry for it, so no contract is written and its meaning is UNVERIFIED.
+
 The reference is the MS-DOS edition and states that it does not provide
 terminal mode, monitor mode, cassette tape input/output commands or
 light-pen control commands. The PC-9800 series BASIC line in general also

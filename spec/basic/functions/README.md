@@ -27,22 +27,22 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 ## String
 
-- `AKCNV$`
+- [`AKCNV$`](akcnv-string.md)
 - [`ASC`](asc.md)
 - [`CHR$`](chr-string.md)
 - `ENVIRON$`
 - [`HEX$`](hex-string.md)
-- `INKEY$`
-- `INPUT$`
+- [`INKEY$`](inkey-string.md)
+- [`INPUT$`](input-string.md)
 - [`INSTR`](instr.md)
-- `JIS$`
-- `KACNV$`
-- `KEXT$`
-- `KINSTR`
-- `KLEN`
-- `KMID$`
-- `KNJ$`
-- `KTYPE`
+- [`JIS$`](jis-string.md)
+- [`KACNV$`](kacnv-string.md)
+- [`KEXT$`](kext-string.md)
+- [`KINSTR`](kinstr.md)
+- [`KLEN`](klen.md)
+- [`KMID$`](kmid-string.md)
+- [`KNJ$`](knj-string.md)
+- [`KTYPE`](ktype.md)
 - [`LEFT$`](left-string.md)
 - [`LEN`](len.md)
 - [`MID$`](mid-string.md)
