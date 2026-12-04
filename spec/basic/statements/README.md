@@ -43,8 +43,13 @@ file commands and the directory commands are outside this tree.
 - [`print-using.md`](print-using.md) — `PRINT USING`
 - [`cls.md`](cls.md) — `CLS`
 - [`locate.md`](locate.md) — `LOCATE`
+- [`color.md`](color.md) — `COLOR`
+- [`console.md`](console.md) — `CONSOLE`
+- [`width.md`](width.md) — `WIDTH`
 - [`key.md`](key.md) — `KEY`
 - [`beep.md`](beep.md) — `BEEP`
+- [`list.md`](list.md) — `LIST`
+- [`tron.md`](tron.md) — `TRON` / `TROFF`
 
 ## Errors
 

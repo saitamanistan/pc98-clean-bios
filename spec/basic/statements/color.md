@@ -1,0 +1,28 @@
+# COLOR
+
+## Contract
+
+- **Form:** `COLOR [<function code>][, <background>][, <border>][, <foreground>][, <palette mode>]`.
+- **Text function code** (no palette number meaning; it does not change with the
+  palette):
+  - monochrome text (`CONSOLE ,,0`): 0 normal, 1 secret, 2 blink, 3 secret,
+    4 reverse, 5 reverse secret, 6 reverse blink, 7 reverse secret;
+  - colour text (`CONSOLE ,,1`): 0 black, 1 blue, 2 red, 3 purple, 4 green,
+    5 cyan, 6 yellow, 7 white.
+- **Background / border / foreground:** palette numbers for the graphics
+  background, the graphics border and the text/graphics foreground.
+- **Palette mode:** selects 8- or 16-colour display; 16-colour display is a
+  DISK-mode feature (chapter 1, §2).
+- **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `〔1〕COLOR` entry,
+  printed pp. 79–83.
+- **ROM applicability:** manual contract; ROM measurement pending; the ROM
+  baseline is 8 colours.
+
+## Tests
+
+- Setting a function code changes the treatment of subsequently printed text
+  (normal, reverse, hidden, blinking).
+- In colour mode the function code selects the documented colour.
+- The foreground set here is used by drawing statements that omit a palette.
+- UNVERIFIED: behaviour of a function code outside 0–7 and palette mode values
+  on the ROM bank.

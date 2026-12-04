@@ -11,7 +11,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `ABS` | function | 30 | [functions/abs.md](functions/abs.md) |
 | `AKCNV$` | function | 30 | **none** |
 | `ALLOC` | keyword |  | **none** |
-| `AND` | operator |  | **none** |
+| `AND` | operator |  | [expressions.md](expressions.md) |
 | `ASC` | function | 30 | [functions/asc.md](functions/asc.md) |
 | `ATN` | function | 31 | [functions/atn.md](functions/atn.md) |
 | `ATTR$` | function | 31 | out of ROM scope |
@@ -31,10 +31,10 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `CLOSE` | statement | 47 | out of ROM scope |
 | `CLS` | statement | 48 | [statements/cls.md](statements/cls.md) |
 | `CMD` | statement |  | out of ROM scope |
-| `COLOR` | statement | 79 | **none** |
+| `COLOR` | statement | 79 | [statements/color.md](statements/color.md) |
 | `COM` | statement |  | **none** |
 | `COMMON` | statement | 85 | out of ROM scope |
-| `CONSOLE` | statement | 87 | **none** |
+| `CONSOLE` | statement | 87 | [statements/console.md](statements/console.md) |
 | `CONT` | statement | 87 | [statements/cont.md](statements/cont.md) |
 | `COPY` | statement | 88 | **none** |
 | `COS` | function | 89 | [functions/cos.md](functions/cos.md) |
@@ -45,7 +45,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `CVS` | function | 90 | out of ROM scope |
 | `DATA` | statement | 91 | [statements/data.md](statements/data.md) |
 | `DATE$` | function | 91 | [functions/date-string.md](functions/date-string.md) |
-| `DEF` | keyword |  | **none** |
+| `DEF` | keyword |  | [statements/def-fn.md](statements/def-fn.md) |
 | `DEFDBL` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
 | `DEFINT` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
 | `DEFSNG` | statement | 93 | [statements/def-type.md](statements/def-type.md) |
@@ -61,7 +61,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `ENVIRON` | statement | 102 | **none** |
 | `ENVIRON$` | function | 104 | **none** |
 | `EOF` | function | 104 | out of ROM scope |
-| `EQV` | operator |  | **none** |
+| `EQV` | operator |  | [expressions.md](expressions.md) |
 | `ERASE` | statement | 105 | [statements/erase.md](statements/erase.md) |
 | `ERL` | function | 105 | [functions/erl.md](functions/erl.md) |
 | `ERR` | function | 105 | [functions/err.md](functions/err.md) |
@@ -70,7 +70,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `FIELD` | statement | 107 | out of ROM scope |
 | `FILES` | statement | 108 | out of ROM scope |
 | `FIX` | statement | 109 | [functions/fix.md](functions/fix.md) |
-| `FN` | keyword |  | **none** |
+| `FN` | keyword |  | [statements/def-fn.md](statements/def-fn.md) |
 | `FOR` | statement |  | [statements/for-next.md](statements/for-next.md) |
 | `FRE` | function | 111 | **none** |
 | `GET` | statement | 112 | out of ROM scope |
@@ -82,7 +82,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `IEEE` | statement | 116 | **none** |
 | `IF` | statement |  | [statements/if.md](statements/if.md) |
 | `IFC` | keyword |  | **none** |
-| `IMP` | operator |  | **none** |
+| `IMP` | operator |  | [expressions.md](expressions.md) |
 | `INKEY$` | function | 118 | **none** |
 | `INP` | function | 119 | [functions/inp.md](functions/inp.md) |
 | `INPUT` | statement | 119 | [statements/input.md](statements/input.md) |
@@ -109,7 +109,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `LET` | statement | 134 | [statements/let.md](statements/let.md) |
 | `LFILES` | statement |  | out of ROM scope |
 | `LINE` | statement | 135 | [statements/line.md](statements/line.md) |
-| `LIST` | statement | 138 | **none** |
+| `LIST` | statement | 138 | [statements/list.md](statements/list.md) |
 | `LLIST` | statement | 138 | out of ROM scope |
 | `LOAD` | statement | 139 | out of ROM scope |
 | `LOC` | function | 140 | out of ROM scope |
@@ -127,18 +127,18 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `MKDIR` | statement | 146 | out of ROM scope |
 | `MKI$` | function | 147 | out of ROM scope |
 | `MKS$` | function | 147 | out of ROM scope |
-| `MOD` | operator |  | **none** |
+| `MOD` | operator |  | [expressions.md](expressions.md) |
 | `MOUSE` | statement | 148 | **none** |
 | `NAME` | statement | 155 | out of ROM scope |
 | `NEXT` | statement | 156 | [statements/for-next.md](statements/for-next.md) |
 | `NEW` | statement | 156 | [statements/new.md](statements/new.md) |
-| `NOT` | operator |  | **none** |
+| `NOT` | operator |  | [expressions.md](expressions.md) |
 | `OCT$` | function | 156 | [functions/oct-string.md](functions/oct-string.md) |
 | `OFF` | keyword |  | **none** |
 | `ON` | keyword |  | [statements/on-gosub.md](statements/on-gosub.md) |
 | `OPEN` | statement | 165 | out of ROM scope |
 | `OPTION` | keyword | 168 | [statements/option-base.md](statements/option-base.md) |
-| `OR` | operator |  | **none** |
+| `OR` | operator |  | [expressions.md](expressions.md) |
 | `OUT` | statement | 169 | [statements/out.md](statements/out.md) |
 | `PAINT` | statement | 169 | [statements/paint.md](statements/paint.md) |
 | `PEEK` | function | 177 | [functions/peek.md](functions/peek.md) |
@@ -186,7 +186,7 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `SQR` | function | 219 | [functions/sqr.md](functions/sqr.md) |
 | `SRQ` | statement |  | **none** |
 | `STATUS` | function | 220 | **none** |
-| `STEP` | keyword |  | **none** |
+| `STEP` | keyword |  | [statements/for-next.md](statements/for-next.md) |
 | `STOP` | statement | 224 | [statements/stop.md](statements/stop.md) |
 | `STR$` | function | 226 | [functions/str-string.md](functions/str-string.md) |
 | `STRING$` | function | 226 | [functions/string-string.md](functions/string-string.md) |
@@ -194,13 +194,13 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `SYSTEM` | statement | 227 | **none** |
 | `TAB` | function | 227 | **none** |
 | `TAN` | statement | 228 | [functions/tan.md](functions/tan.md) |
-| `THEN` | keyword |  | **none** |
+| `THEN` | keyword |  | [statements/if.md](statements/if.md) |
 | `TIME$` | function | 228 | [functions/time-string.md](functions/time-string.md) |
 | `TIMEOUT` | keyword |  | **none** |
-| `TO` | keyword |  | **none** |
-| `TROFF` | statement | 229 | **none** |
-| `TRON` | statement | 229 | **none** |
-| `USING` | keyword |  | **none** |
+| `TO` | keyword |  | [statements/for-next.md](statements/for-next.md) |
+| `TROFF` | statement | 229 | [statements/tron.md](statements/tron.md) |
+| `TRON` | statement | 229 | [statements/tron.md](statements/tron.md) |
+| `USING` | keyword |  | [statements/print-using.md](statements/print-using.md) |
 | `USR` | statement | 230 | **none** |
 | `VAL` | function | 230 | [functions/val.md](functions/val.md) |
 | `VARPTR` | function | 231 | **none** |
@@ -210,9 +210,9 @@ specify. ROM applicability is UNVERIFIED per entry until measured.
 | `WBYTE` | statement | 239 | **none** |
 | `WEND` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WHILE` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
-| `WIDTH` | statement | 241 | **none** |
+| `WIDTH` | statement | 241 | [statements/width.md](statements/width.md) |
 | `WINDOW` | function | 242 | [statements/window.md](statements/window.md) |
 | `WRITE` | statement | 244 | **none** |
-| `XOR` | operator |  | **none** |
+| `XOR` | operator |  | [expressions.md](expressions.md) |
 
-Total: 206 reserved words, 123 with a sheet, 83 without.
+Total: 206 reserved words, 142 with a sheet, 64 without.
