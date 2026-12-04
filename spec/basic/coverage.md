@@ -72,7 +72,7 @@ they were separate words.
 | Numeric conversions | Type-suffix storage and conversion precision/range; double-precision arithmetic and full `MKD$`/`CVD` precision |
 | Numeric functions | ROM differential accuracy, domains, boundaries and errors; exact `RND` sequence; `POS` in 40-column mode |
 | Other functions | Full boundaries and errors, string-variable support, `PEEK` ROM map and `DEF SEG` defaults, `TIME$`, and remaining ROM functions |
-| Graphics | `COLOR` text/background, tiled fills, remaining `DRAW` forms, `SCREEN` active/display pages, `WINDOW` edge clipping/non-integral mapping, and remaining clipping/state behavior |
+| Graphics | `COLOR` text/background, tiled fills, `DRAW` (temporarily shelved at build time via `BASIC_ENABLE_DRAW=0` to free 32 KiB BASIC bank capacity; restore with `BASIC_ENABLE_DRAW=1` and un-defer `basic/tests/cases/graphics/draw.toml`), `SCREEN` active/display pages, `WINDOW` edge clipping/non-integral mapping, and remaining clipping/state behavior |
 
 The broad phrases “remaining ROM functions” and “remaining graphics
 clipping/state behavior” are not yet decomposed into testable requirements.

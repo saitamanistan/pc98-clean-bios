@@ -8,12 +8,13 @@ NOT, AND, OR, XOR, IMP, and EQV use the specified 16-bit bitwise model. Values
 are evaluated with 32-bit compiler
 `float`, so this is not exact MBF arithmetic and does not establish numerical
 equivalence to the target ROM. Double-precision elementary functions are not
-implemented; the manual marks them DISK-mode only. DRAW now implements the
-literal-string D/E/F/G/H/L/R/U straight-move subset with B/N modifiers; see
-`spec/basic/statements/draw.md`. Its subset also supports M/W moves, integer
-S scale, C palette, Y line style, Q/T rectangles, and palette-based P/Z fill.
-Numeric variable parameters in the `=<variable>;` form are supported.
-The A0–A3 states rotate relative direction moves in quarter turns. Unsuffixed
+implemented; the manual marks them DISK-mode only. `DRAW` (the literal-string
+D/E/F/G/H/L/R/U straight-move subset, M/W, S/C/Y/Q/T/P/Z/A0–A3, and
+`=<variable>;` parameters; see `spec/basic/statements/draw.md`) is temporarily
+shelved at build time (`BASIC_ENABLE_DRAW ?= 0` in `basic/Makefile`) to free
+space in the 32 KiB BASIC ROM bank; executing `DRAW` while shelved reports
+`?SN`, and `DRAW` can be restored by building with `BASIC_ENABLE_DRAW=1` and
+un-deferring `basic/tests/cases/graphics/draw.toml`. Unsuffixed
 numeric scalar variables now support SWAP; string-variable SWAP, distinct
 numeric suffix types, and type-mismatch handling remain unimplemented because
 variables do not retain type data.

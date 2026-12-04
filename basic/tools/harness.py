@@ -329,13 +329,18 @@ def main():
         sys.stdout.buffer.write(out)
         return 0
     cases = load_cases(os.path.join(ROOT, "tests", "cases"))
-    total = passed = 0
+    total = passed = skipped = 0
     active_category = None
     for case in cases:
         category = case.get("category", "other")
         if category != active_category:
             active_category = category
             print("\n[%s]" % category.replace("-", " ").title())
+        if case.get("deferred") or case.get("skip"):
+            skipped += 1
+            reason = case.get("deferred_reason", "deferred")
+            print("SKIP %s (%s)" % (case["name"], reason))
+            continue
         if "cold" in case:
             total += 1
             problems = check_cold(case, bank, syms)
@@ -368,7 +373,10 @@ def main():
                 print("%s %s/serial" % ("PASS" if serial_ok else "FAIL", case["name"]))
                 if not serial_ok: print("  expected: %r\n  got:      %r" % (case["serial"], serial))
     failed = total - passed
-    print("%s (%d/%d failed)" % ("FAIL" if failed else "PASS", failed, total))
+    if skipped:
+        print("%s (%d/%d failed, %d skipped)" % ("FAIL" if failed else "PASS", failed, total, skipped))
+    else:
+        print("%s (%d/%d failed)" % ("FAIL" if failed else "PASS", failed, total))
     return 0 if passed == total else 1
 
 if __name__ == "__main__":

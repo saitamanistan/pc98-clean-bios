@@ -1,5 +1,14 @@
 [[case]]
+name = "gfx_draw_shelved_reports_sn"
+source = '''10 DRAW "R4"
+20 END'''
+run = '''?SN
+'''
+
+[[case]]
 name = "gfx_draw_directions_and_lp"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 DRAW "R4D3L2U1H2"
 20 PRINT POINT(0)
 30 PRINT POINT(1)
@@ -18,6 +27,8 @@ run = ''' 4
 
 [[case]]
 name = "gfx_draw_blank_and_no_update_modifiers"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 DRAW "R3"
 20 DRAW "BR4"
 30 PRINT POINT(4,0)
@@ -43,6 +54,8 @@ run = ''' 0
 
 [[case]]
 name = "gfx_draw_absolute_relative_scaled_and_colour"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 DRAW "S2C3W2,1"
 20 PRINT POINT(0)
 30 PRINT POINT(1)
@@ -60,6 +73,8 @@ run = ''' 4
 
 [[case]]
 name = "gfx_draw_y_line_style"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 DRAW "C3Y&H8000;R4"
 20 PRINT POINT(0,0)
 30 PRINT POINT(1,0)
@@ -74,6 +89,8 @@ run = ''' 3
 
 [[case]]
 name = "gfx_draw_diagonal_directions"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 POINT (10,10)
 20 DRAW "E2F2G2H2"
 30 PRINT POINT(12,8)
@@ -93,6 +110,8 @@ run = ''' 7
 
 [[case]]
 name = "gfx_draw_relative_outline_and_filled_rectangle"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 POINT (2,2)
 20 DRAW "Q4,4"
 30 PRINT POINT(2,2)
@@ -112,6 +131,8 @@ run = ''' 7
 
 [[case]]
 name = "gfx_draw_palette_fill_respects_boundary_and_lp"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 LINE (10,10)-(20,20),3,B
 20 POINT (15,15)
 30 DRAW "C4Z2P3"
@@ -130,6 +151,8 @@ run = ''' 2
 
 [[case]]
 name = "gfx_draw_numeric_variable_parameters"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 AB=4:CD=3
 20 DRAW "R=AB;D=CD;"
 30 PRINT POINT(5,0)
@@ -147,6 +170,8 @@ run = ''' 0
 
 [[case]]
 name = "gfx_draw_rotation_quadrants"
+deferred = true
+deferred_reason = "DRAW shelved at build time (BASIC_ENABLE_DRAW=0)"
 source = '''10 DRAW "A1;R2"
 20 PRINT POINT(0,2)
 30 PRINT POINT(2,0)
