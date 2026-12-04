@@ -8,6 +8,7 @@ see [`rom-vs-disk.md`](rom-vs-disk.md) for the split.
 This directory is the canonical specification location for the in-tree BASIC. Each sheet records evidence and keeps ROM-specific unknowns explicit. Tests are traced from these contracts in [`../../basic/tests/README.md`](../../basic/tests/README.md).
 
 - [`rom-vs-disk.md`](rom-vs-disk.md) — ROM mode v. DISK mode, and the scope of this tree.
+- [`product-family.md`](product-family.md) — the N88-BASIC product genealogy and which member this tree specifies.
 
 - [`language.md`](language.md) — target/evidence rules, current language subset, program flow, LIST, REPL and references.
 - [`inventory.md`](inventory.md) — every reserved word with manual page and the sheet that covers it (the list of contracts still to write).

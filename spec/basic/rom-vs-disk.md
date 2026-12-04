@@ -1,6 +1,7 @@
 # ROM BASIC and DISK BASIC
 
 N88-BASIC(86) exists in two modes (chapter 1, §1 of the reference; PDF page 17).
+The product lineage is in [`product-family.md`](product-family.md).
 
 ## ROM mode
 
