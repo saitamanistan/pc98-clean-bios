@@ -68,8 +68,8 @@ contain a reserved word are allowed.
 
 ## Notes
 
-- Entries follow the printed pages; the OCR text of this appendix is not
-  reliable where columns run together.
+- The transcription is from the scanned pages; a few entries differ between
+  OCR and the image, and the image was taken as authoritative.
 - The manual does not split the list into statements and functions;
   `inventory.md` assigns the kind used by this specification tree.
 - `FN` and `DEF` appear both alone and as `DEF FN` in the command reference;

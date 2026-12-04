@@ -1,7 +1,5 @@
 # ROM BASIC inventory
 
-# ROM BASIC inventory
-
 Inventory of the reserved words of N88-BASIC(86) (appendix E, printed
 pp. 279-280), with the reference page from the chapter 3 command index and
 the spec sheet that covers each entry. `none` means no contract sheet exists
@@ -9,24 +7,24 @@ yet. ROM applicability is UNVERIFIED per entry.
 
 | Reserved word | Kind | Manual page | Spec sheet |
 | --- | --- | --- | --- |
-| `ABS` | function | 30 | [functions/abs.md](functions/abs.md) |
-| `AKCNV$` | function | 30 | [functions/akcnv-string.md](functions/akcnv-string.md) |
+| `ABS` | function | 30 | **none** |
+| `AKCNV$` | function | 30 | **none** |
 | `ALLOC` | keyword |  | **none** |
 | `AND` | operator |  | **none** |
-| `ASC` | function | 30 | [functions/asc.md](functions/asc.md) |
-| `ATN` | function | 31 | [functions/atn.md](functions/atn.md) |
-| `ATTR$` | function | 31 | [functions/attr-string.md](functions/attr-string.md) |
+| `ASC` | function | 30 | **none** |
+| `ATN` | function | 31 | **none** |
+| `ATTR$` | function | 31 | **none** |
 | `AUTO` | statement | 32 | **none** |
 | `BEEP` | statement | 32 | **none** |
 | `BLOAD` | statement | 33 | **none** |
 | `BSAVE` | statement | 34 | **none** |
 | `CALL` | statement | 34 | **none** |
-| `CDBL` | function | 35 | [functions/cdbl.md](functions/cdbl.md) |
+| `CDBL` | function | 35 | **none** |
 | `CHAIN` | statement | 35 | **none** |
 | `CHDIR` | statement | 37 | **none** |
 | `CHILD` | statement | 38 | **none** |
-| `CHR$` | function | 41 | [functions/chr-string.md](functions/chr-string.md) |
-| `CINT` | function | 41 | [functions/cint.md](functions/cint.md) |
+| `CHR$` | function | 41 | **none** |
+| `CINT` | function | 41 | **none** |
 | `CIRCLE` | statement | 42 | **none** |
 | `CLEAR` | statement | 43 | **none** |
 | `CLOSE` | statement | 47 | **none** |
@@ -36,16 +34,16 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `COM` | statement |  | **none** |
 | `COMMON` | statement | 85 | **none** |
 | `CONSOLE` | statement | 87 | **none** |
-| `CONT` | statement | 87 | **none** |
+| `CONT` | statement | 87 | [statements/cont.md](statements/cont.md) |
 | `COPY` | statement | 88 | **none** |
-| `COS` | function | 89 | [functions/cos.md](functions/cos.md) |
-| `CSNG` | function | 90 | [functions/csng.md](functions/csng.md) |
-| `CSRLIN` | function | 90 | [functions/csrlin.md](functions/csrlin.md) |
-| `CVD` | function | 90 | [functions/cvd.md](functions/cvd.md) |
-| `CVI` | function | 90 | [functions/cvi.md](functions/cvi.md) |
-| `CVS` | function | 90 | [functions/cvs.md](functions/cvs.md) |
+| `COS` | function | 89 | **none** |
+| `CSNG` | function | 90 | **none** |
+| `CSRLIN` | function | 90 | **none** |
+| `CVD` | function | 90 | **none** |
+| `CVI` | function | 90 | **none** |
+| `CVS` | function | 90 | **none** |
 | `DATA` | statement | 91 | **none** |
-| `DATE$` | function | 91 | [functions/date-string.md](functions/date-string.md) |
+| `DATE$` | function | 91 | **none** |
 | `DEF` | keyword |  | **none** |
 | `DEFDBL` | statement | 93 | **none** |
 | `DEFINT` | statement | 93 | **none** |
@@ -55,86 +53,86 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `DELIM` | keyword |  | **none** |
 | `DIM` | statement | 95 | **none** |
 | `DRAW` | statement | 96 | **none** |
-| `DSKF` | function | 100 | [functions/dskf.md](functions/dskf.md) |
+| `DSKF` | function | 100 | **none** |
 | `EDIT` | statement | 101 | **none** |
-| `ELSE` | keyword |  | **none** |
-| `END` | statement | 101 | **none** |
+| `ELSE` | keyword |  | [statements/if.md](statements/if.md) |
+| `END` | statement | 101 | [statements/end.md](statements/end.md) |
 | `ENVIRON` | statement | 102 | **none** |
 | `ENVIRON$` | function | 104 | **none** |
-| `EOF` | function | 104 | [functions/eof.md](functions/eof.md) |
+| `EOF` | function | 104 | **none** |
 | `EQV` | operator |  | **none** |
 | `ERASE` | statement | 105 | **none** |
-| `ERL` | function | 105 | [functions/erl.md](functions/erl.md) |
-| `ERR` | function | 105 | [functions/err.md](functions/err.md) |
+| `ERL` | function | 105 | **none** |
+| `ERR` | function | 105 | **none** |
 | `ERROR` | statement | 106 | **none** |
-| `EXP` | function | 106 | [functions/exp.md](functions/exp.md) |
+| `EXP` | function | 106 | **none** |
 | `FIELD` | statement | 107 | **none** |
 | `FILES` | statement | 108 | **none** |
-| `FIX` | statement | 109 | [functions/fix.md](functions/fix.md) |
+| `FIX` | statement | 109 | **none** |
 | `FN` | keyword |  | **none** |
-| `FOR` | statement |  | **none** |
-| `FRE` | function | 111 | [functions/fre.md](functions/fre.md) |
+| `FOR` | statement |  | [statements/for-next.md](statements/for-next.md) |
+| `FRE` | function | 111 | **none** |
 | `GET` | statement | 112 | **none** |
-| `GOSUB` | statement | 114 | **none** |
-| `GOTO` | statement | 115 | **none** |
-| `GO TO` | keyword |  | **none** |
+| `GOSUB` | statement | 114 | [statements/gosub.md](statements/gosub.md) |
+| `GOTO` | statement | 115 | [statements/goto.md](statements/goto.md) |
+| `GO TO` | keyword |  | [statements/goto.md](statements/goto.md) |
 | `HELP` | statement | 115 | **none** |
-| `HEX$` | function | 116 | [functions/hex-string.md](functions/hex-string.md) |
-| `IEEE` | statement | 116 | [functions/ieee.md](functions/ieee.md) |
-| `IF` | statement |  | **none** |
+| `HEX$` | function | 116 | **none** |
+| `IEEE` | statement | 116 | **none** |
+| `IF` | statement |  | [statements/if.md](statements/if.md) |
 | `IFC` | keyword |  | **none** |
 | `IMP` | operator |  | **none** |
-| `INKEY$` | function | 118 | [functions/inkey-string.md](functions/inkey-string.md) |
-| `INP` | function | 119 | [functions/inp.md](functions/inp.md) |
+| `INKEY$` | function | 118 | **none** |
+| `INP` | function | 119 | **none** |
 | `INPUT` | statement | 119 | **none** |
-| `INPUT$` | function | 121 | [functions/input-string.md](functions/input-string.md) |
-| `INSTR` | function | 123 | [functions/instr.md](functions/instr.md) |
-| `INT` | function | 123 | [functions/int.md](functions/int.md) |
+| `INPUT$` | function | 121 | **none** |
+| `INSTR` | function | 123 | **none** |
+| `INT` | function | 123 | **none** |
 | `IRESET` | statement | 124 | **none** |
 | `ISET` | statement | 124 | **none** |
-| `JIS$` | function | 125 | [functions/jis-string.md](functions/jis-string.md) |
-| `KACNV$` | function | 126 | [functions/kacnv-string.md](functions/kacnv-string.md) |
+| `JIS$` | function | 125 | **none** |
+| `KACNV$` | function | 126 | **none** |
 | `KANJI` | statement |  | **none** |
 | `KEXT$` | function | 126 | **none** |
 | `KEY` | statement | 127 | **none** |
 | `KILL` | statement | 128 | **none** |
 | `KINPUT` | statement | 129 | **none** |
-| `KINSTR` | function | 129 | [functions/kinstr.md](functions/kinstr.md) |
-| `KLEN` | function | 130 | [functions/klen.md](functions/klen.md) |
-| `KMID$` | function | 131 | [functions/kmid-string.md](functions/kmid-string.md) |
-| `KNJ$` | function | 131 | [functions/knj-string.md](functions/knj-string.md) |
+| `KINSTR` | function | 129 | **none** |
+| `KLEN` | function | 130 | **none** |
+| `KMID$` | function | 131 | **none** |
+| `KNJ$` | function | 131 | **none** |
 | `KPLOAD` | statement | 132 | **none** |
-| `KTYPE` | function | 133 | [functions/ktype.md](functions/ktype.md) |
-| `LEFT$` | function | 133 | [functions/left-string.md](functions/left-string.md) |
-| `LEN` | function | 134 | [functions/len.md](functions/len.md) |
+| `KTYPE` | function | 133 | **none** |
+| `LEFT$` | function | 133 | **none** |
+| `LEN` | function | 134 | **none** |
 | `LET` | statement | 134 | **none** |
 | `LFILES` | statement |  | **none** |
 | `LINE` | statement | 135 | **none** |
 | `LIST` | statement | 138 | **none** |
 | `LLIST` | statement | 138 | **none** |
 | `LOAD` | statement | 139 | **none** |
-| `LOC` | function | 140 | [functions/loc.md](functions/loc.md) |
+| `LOC` | function | 140 | **none** |
 | `LOCATE` | statement | 140 | **none** |
-| `LOF` | function | 141 | [functions/lof.md](functions/lof.md) |
-| `LOG` | function | 141 | [functions/log.md](functions/log.md) |
-| `LPOS` | function | 142 | [functions/lpos.md](functions/lpos.md) |
+| `LOF` | function | 141 | **none** |
+| `LOG` | function | 141 | **none** |
+| `LPOS` | function | 142 | **none** |
 | `LPRINT` | statement | 142 | **none** |
 | `LSET` | statement | 143 | **none** |
 | `MAIL` | statement |  | **none** |
 | `MAP` | function | 143 | **none** |
 | `MERGE` | statement | 144 | **none** |
-| `MID$` | function | 145 | [functions/mid-string.md](functions/mid-string.md) |
-| `MKD$` | function | 147 | [functions/mkd-string.md](functions/mkd-string.md) |
+| `MID$` | function | 145 | **none** |
+| `MKD$` | function | 147 | **none** |
 | `MKDIR` | statement | 146 | **none** |
-| `MKI$` | function | 147 | [functions/mki-string.md](functions/mki-string.md) |
-| `MKS$` | function | 147 | [functions/mks-string.md](functions/mks-string.md) |
+| `MKI$` | function | 147 | **none** |
+| `MKS$` | function | 147 | **none** |
 | `MOD` | operator |  | **none** |
 | `MOUSE` | statement | 148 | **none** |
 | `NAME` | statement | 155 | **none** |
-| `NEXT` | statement | 156 | **none** |
+| `NEXT` | statement | 156 | [statements/for-next.md](statements/for-next.md) |
 | `NEW` | statement | 156 | **none** |
 | `NOT` | operator |  | **none** |
-| `OCT$` | function | 156 | [functions/oct-string.md](functions/oct-string.md) |
+| `OCT$` | function | 156 | **none** |
 | `OFF` | keyword |  | **none** |
 | `ON` | keyword |  | **none** |
 | `OPEN` | statement | 165 | **none** |
@@ -142,16 +140,16 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `OR` | operator |  | **none** |
 | `OUT` | statement | 169 | **none** |
 | `PAINT` | statement | 169 | **none** |
-| `PEEK` | function | 177 | [functions/peek.md](functions/peek.md) |
+| `PEEK` | function | 177 | **none** |
 | `PCAL$` | function | 172 | **none** |
 | `PCHK` | function | 173 | **none** |
 | `PCNV` | function | 174 | **none** |
 | `PCNV$` | function | 175 | **none** |
 | `PLAY` | statement | 177 | **none** |
-| `POINT` | function | 187 | [functions/point.md](functions/point.md) |
+| `POINT` | function | 187 | **none** |
 | `POKE` | statement | 188 | **none** |
 | `POLL` | statement | 189 | **none** |
-| `POS` | function | 190 | [functions/pos.md](functions/pos.md) |
+| `POS` | function | 190 | **none** |
 | `PPOLL` | statement | 190 | **none** |
 | `PPR` | statement |  | **none** |
 | `PRESET` | statement | 191 | **none** |
@@ -161,59 +159,59 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `RANDOMIZE` | statement | 201 | **none** |
 | `RBYTE` | statement | 201 | **none** |
 | `READ` | statement | 202 | **none** |
-| `REM` | statement | 202 | **none** |
+| `REM` | statement | 202 | [statements/rem.md](statements/rem.md) |
 | `REN` | statement |  | **none** |
 | `RENUM` | statement | 203 | **none** |
 | `RESTORE` | statement | 204 | **none** |
 | `RESUME` | statement | 204 | **none** |
-| `RETURN` | statement | 205 | **none** |
-| `RIGHT$` | statement | 205 | [functions/right-string.md](functions/right-string.md) |
+| `RETURN` | statement | 205 | [statements/return.md](statements/return.md) |
+| `RIGHT$` | statement | 205 | **none** |
 | `RMDIR` | statement | 206 | **none** |
-| `RND` | function | 207 | [functions/rnd.md](functions/rnd.md) |
+| `RND` | function | 207 | **none** |
 | `ROLL` | statement | 208 | **none** |
 | `RSET` | statement | 143 | **none** |
-| `RUN` | statement | 208 | **none** |
+| `RUN` | statement | 208 | [statements/run.md](statements/run.md) |
 | `SAVE` | statement | 209 | **none** |
 | `SCREEN` | statement | 210 | **none** |
 | `SCROLL` | statement |  | **none** |
-| `SEARCH` | statement | 215 | [functions/search.md](functions/search.md) |
+| `SEARCH` | statement | 215 | **none** |
 | `SEG` | keyword |  | **none** |
 | `SEGPTR` | statement | 215 | **none** |
 | `SET` | statement | 217 | **none** |
-| `SGN` | function | 217 | [functions/sgn.md](functions/sgn.md) |
-| `SIN` | function | 218 | [functions/sin.md](functions/sin.md) |
-| `SPACE$` | function | 218 | [functions/space-string.md](functions/space-string.md) |
-| `SPC` | function | 218 | [functions/spc.md](functions/spc.md) |
-| `SQR` | function | 219 | [functions/sqr.md](functions/sqr.md) |
+| `SGN` | function | 217 | **none** |
+| `SIN` | function | 218 | **none** |
+| `SPACE$` | function | 218 | **none** |
+| `SPC` | function | 218 | **none** |
+| `SQR` | function | 219 | **none** |
 | `SRQ` | statement |  | **none** |
-| `STATUS` | function | 220 | [functions/status.md](functions/status.md) |
+| `STATUS` | function | 220 | **none** |
 | `STEP` | keyword |  | **none** |
-| `STOP` | statement | 224 | **none** |
-| `STR$` | function | 226 | [functions/str-string.md](functions/str-string.md) |
-| `STRING$` | function | 226 | [functions/string-string.md](functions/string-string.md) |
+| `STOP` | statement | 224 | [statements/stop.md](statements/stop.md) |
+| `STR$` | function | 226 | **none** |
+| `STRING$` | function | 226 | **none** |
 | `SWAP` | statement | 227 | **none** |
 | `SYSTEM` | statement | 227 | **none** |
-| `TAB` | function | 227 | [functions/tab.md](functions/tab.md) |
-| `TAN` | statement | 228 | [functions/tan.md](functions/tan.md) |
+| `TAB` | function | 227 | **none** |
+| `TAN` | statement | 228 | **none** |
 | `THEN` | keyword |  | **none** |
-| `TIME$` | function | 228 | [functions/time-string.md](functions/time-string.md) |
+| `TIME$` | function | 228 | **none** |
 | `TIMEOUT` | keyword |  | **none** |
 | `TO` | keyword |  | **none** |
 | `TROFF` | statement | 229 | **none** |
 | `TRON` | statement | 229 | **none** |
 | `USING` | keyword |  | **none** |
 | `USR` | statement | 230 | **none** |
-| `VAL` | function | 230 | [functions/val.md](functions/val.md) |
-| `VARPTR` | function | 231 | [functions/varptr.md](functions/varptr.md) |
-| `VIEW` | function | 232 | [functions/view.md](functions/view.md) |
+| `VAL` | function | 230 | **none** |
+| `VARPTR` | function | 231 | **none** |
+| `VIEW` | function | 232 | **none** |
 | `VOICE` | keyword | 234 | **none** |
 | `WAIT` | statement | 239 | **none** |
 | `WBYTE` | statement | 239 | **none** |
-| `WEND` | statement | 240 | **none** |
-| `WHILE` | statement | 240 | **none** |
+| `WEND` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
+| `WHILE` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WIDTH` | statement | 241 | **none** |
-| `WINDOW` | function | 242 | [functions/window.md](functions/window.md) |
+| `WINDOW` | function | 242 | **none** |
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 70 with a sheet, 136 without.
+Total: 206 reserved words, 17 with a sheet, 189 without.

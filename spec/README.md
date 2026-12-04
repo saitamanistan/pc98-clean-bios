@@ -26,5 +26,6 @@ and the working loop is spec, then tests, then implementation.
   sources and generation rules (`font/font.md`).
 - `sound-bios/` — the sound-board Sound BIOS. Not yet
   specified.
-- `basic/` — N88-BASIC(86) language and numeric model, plus
-  per-function sheets under `basic/functions/`.
+- `basic/` — N88-BASIC(86) language and numeric model, with the
+  contract index in `basic/inventory.md` and statement sheets under
+  `basic/statements/`.

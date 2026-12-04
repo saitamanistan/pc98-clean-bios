@@ -11,7 +11,6 @@ This directory is the canonical specification location for the in-tree BASIC. Ea
 - [`print.md`](print.md) — console PRINT output for calculated numeric values.
 - [`cls.md`](cls.md) — text-screen clearing and cursor behavior for CLS.
 - [`serial-output.md`](serial-output.md) — COM1 OPEN, PRINT #, and CLOSE subset.
-- [`functions/README.md`](functions/README.md) — built-in function inventory and per-function sheets.
 - [`genuine-basic-bios-calls.md`](genuine-basic-bios-calls.md) — the genuine N88-BASIC(86) as a BIOS consumer: its measured interrupt, work-area and port surface, and the gap analysis against the minimal configuration.
 - BIOS handover: [`../bios/minimal-boot.md`](../bios/minimal-boot.md), [`../bios/boot-sequence.md`](../bios/boot-sequence.md).
 
