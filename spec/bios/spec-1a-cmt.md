@@ -8,7 +8,7 @@ This item has two layers, and they must not be confused:
   equivalent cassette reading for the original PC-9801 generation:
   the INT 1Ah cassette functions' contracts (this sheet) and the
   BASIC-side LOAD behaviour that consumes them
-  ([../basic/statements/cassette-load.md](../basic/statements/cassette-load.md)). A
+  ([../basic/rom-vs-disk.md](../basic/rom-vs-disk.md)). A
   program loaded this way arrives through the same route as on
   the genuine machine.
 - **Layer B — test bench (facilities, NOT shipped).** The
@@ -242,7 +242,7 @@ file, or a WAV it decodes) to the cassette port stub; the
 running BASIC issues LOAD "CAS1:name" (or CAS2:); the loader
 consumes the stream through the Layer A receive path and
 installs the program
-([../basic/statements/cassette-load.md](../basic/statements/cassette-load.md));
+([../basic/rom-vs-disk.md](../basic/rom-vs-disk.md));
 RUN executes it. Programs whose strings carry kanji codes
 arrive as data and never pass through the keyboard — the
 motivating use of the whole item.
