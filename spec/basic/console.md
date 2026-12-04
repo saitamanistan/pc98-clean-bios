@@ -12,6 +12,26 @@
 - `CONSOLE` defines the scroll window (start row and height); clearing and
   scrolling act on that window.
 
+## Screen editing
+
+- The cursor can be moved to any position on the screen with the arrow keys.
+- HOME (with CLR) moves the cursor to the upper-left home position.
+- Moving the cursor onto an existing line and editing the text changes that
+  line; pressing return re-reads the line, so a program line is replaced and a
+  direct command is executed again.
+- `INS` toggles insert mode; `DEL` and BS delete characters. The control-code
+  table lists `CTRL+R` as the insert-mode toggle.
+
+## Scrolling
+
+- ROLL UP and ROLL DOWN scroll the display (a program listing or screen output)
+  up and down.
+- Long output from `LIST` or `PRINT` can be paused with STOP or `CTRL+S` and
+  resumed with any key or `CTRL+Q`.
+- The scroll region is the window set by `CONSOLE` (start row and height).
+- The control-code table equates STOP with `CTRL+C` (break) and `CTRL+S` with
+  pausing; whether STOP pauses output before interrupting is UNVERIFIED.
+
 ## Cursor shape
 
 - The cursor shape shows the current input state: overwrite mode uses a block

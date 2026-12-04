@@ -35,6 +35,9 @@ does not: `AUTO`, `CONT`, `DELETE`, `EDIT`, `LIST`, `LLIST`, `LOAD`, `MERGE`,
 
 - `LIST` displays the resident program; `RUN` starts it and returns to command
   level when it ends.
+- `LIST` accepts a start line, a `-end` form, a `start-end` range, or no
+  argument for the whole program; `LIST .` shows the current line
+  (p. 138). `LLIST` sends the same selection to the printer.
 - `NEW` erases the program, initialises all variables and closes open files
   (p. 156).
 - `CONT` resumes a program stopped by BREAK, `CTRL+C` or `STOP` (see
@@ -56,6 +59,9 @@ does not: `AUTO`, `CONT`, `DELETE`, `EDIT`, `LIST`, `LLIST`, `LOAD`, `MERGE`,
   executes it.
 - Re-entering a number replaces the old line; entering a number alone deletes
   it.
+- Moving the cursor onto a displayed line and pressing return re-reads it.
+- `LIST` with a start line, an end line, a range and without arguments each
+  list the documented selection; `LIST .` lists the current line.
 - `NEW` removes the program and clears variables.
 - A direct-mode error prints the message without a line number; a program-mode
   error adds the executing line number.
