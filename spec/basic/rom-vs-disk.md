@@ -83,6 +83,10 @@ decimal-arithmetic functions. The compiler differences it lists (no `AUTO`,
 `CONT`, `DELETE`, `EDIT`, `LIST`, `LLIST`, `LOAD`, `MERGE`, `NEW`, `RENUM`,
 `SAVE`; types fixed at compile time) also do not apply to the interpreter.
 
+A ROM-era reference (PC-9801UX BASIC reference manual) confirms the split: it
+documents `MON` as a DISK-mode command, and marks 16-colour display and
+double-precision numeric functions as DISK mode only.
+
 ## Tests
 
 - A ROM-mode program that uses only language statements runs without a system

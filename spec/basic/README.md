@@ -51,6 +51,11 @@ specification tree and absent from [`reserved-words.md`](reserved-words.md).
 If a specific ROM turns out to provide one of them, it enters the tree only
 through a measured contract.
 
+A ROM-era reference (the PC-9801UX BASIC reference manual, OCR of the scan)
+agrees: it documents `MON` as a DISK-mode command, marks 16-colour display and
+double-precision numeric functions as DISK mode only, and contains no GP-IB or
+`SCROLL` entry.
+
 ## Language surface of the ROM bank
 
 Sheets marked "DISK-mode edition" describe the MS-DOS-edition file system:
