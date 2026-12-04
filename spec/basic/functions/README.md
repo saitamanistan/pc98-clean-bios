@@ -33,7 +33,7 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 - `ENVIRON$`
 - [`HEX$`](hex-string.md)
 - [`INKEY$`](inkey-string.md)
-- [`INPUT$`](input-string.md)
+- [`INPUT$`](../statements/input-string.md)
 - [`INSTR`](instr.md)
 - [`JIS$`](jis-string.md)
 - [`KACNV$`](kacnv-string.md)
