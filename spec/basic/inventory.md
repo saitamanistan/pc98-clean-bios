@@ -19,12 +19,12 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `BLOAD` | statement | 33 | **none** |
 | `BSAVE` | statement | 34 | **none** |
 | `CALL` | statement | 34 | **none** |
-| `CDBL` | function | 35 | **none** |
+| `CDBL` | function | 35 | [functions/cdbl.md](functions/cdbl.md) |
 | `CHAIN` | statement | 35 | **none** |
 | `CHDIR` | statement | 37 | **none** |
 | `CHILD` | statement | 38 | **none** |
-| `CHR$` | function | 41 | **none** |
-| `CINT` | function | 41 | **none** |
+| `CHR$` | function | 41 | [functions/chr-string.md](functions/chr-string.md) |
+| `CINT` | function | 41 | [functions/cint.md](functions/cint.md) |
 | `CIRCLE` | statement | 42 | **none** |
 | `CLEAR` | statement | 43 | **none** |
 | `CLOSE` | statement | 47 | **none** |
@@ -77,7 +77,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `GOTO` | statement | 115 | [statements/goto.md](statements/goto.md) |
 | `GO TO` | keyword |  | [statements/goto.md](statements/goto.md) |
 | `HELP` | statement | 115 | **none** |
-| `HEX$` | function | 116 | **none** |
+| `HEX$` | function | 116 | [functions/hex-string.md](functions/hex-string.md) |
 | `IEEE` | statement | 116 | **none** |
 | `IF` | statement |  | [statements/if.md](statements/if.md) |
 | `IFC` | keyword |  | **none** |
@@ -103,8 +103,8 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `KNJ$` | function | 131 | **none** |
 | `KPLOAD` | statement | 132 | **none** |
 | `KTYPE` | function | 133 | **none** |
-| `LEFT$` | function | 133 | **none** |
-| `LEN` | function | 134 | **none** |
+| `LEFT$` | function | 133 | [functions/left-string.md](functions/left-string.md) |
+| `LEN` | function | 134 | [functions/len.md](functions/len.md) |
 | `LET` | statement | 134 | **none** |
 | `LFILES` | statement |  | **none** |
 | `LINE` | statement | 135 | **none** |
@@ -132,7 +132,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `NEXT` | statement | 156 | [statements/for-next.md](statements/for-next.md) |
 | `NEW` | statement | 156 | **none** |
 | `NOT` | operator |  | **none** |
-| `OCT$` | function | 156 | **none** |
+| `OCT$` | function | 156 | [functions/oct-string.md](functions/oct-string.md) |
 | `OFF` | keyword |  | **none** |
 | `ON` | keyword |  | **none** |
 | `OPEN` | statement | 165 | **none** |
@@ -165,7 +165,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `RESTORE` | statement | 204 | **none** |
 | `RESUME` | statement | 204 | **none** |
 | `RETURN` | statement | 205 | [statements/return.md](statements/return.md) |
-| `RIGHT$` | statement | 205 | **none** |
+| `RIGHT$` | statement | 205 | [functions/right-string.md](functions/right-string.md) |
 | `RMDIR` | statement | 206 | **none** |
 | `RND` | function | 207 | [functions/rnd.md](functions/rnd.md) |
 | `ROLL` | statement | 208 | **none** |
@@ -187,8 +187,8 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `STATUS` | function | 220 | **none** |
 | `STEP` | keyword |  | **none** |
 | `STOP` | statement | 224 | [statements/stop.md](statements/stop.md) |
-| `STR$` | function | 226 | **none** |
-| `STRING$` | function | 226 | **none** |
+| `STR$` | function | 226 | [functions/str-string.md](functions/str-string.md) |
+| `STRING$` | function | 226 | [functions/string-string.md](functions/string-string.md) |
 | `SWAP` | statement | 227 | **none** |
 | `SYSTEM` | statement | 227 | **none** |
 | `TAB` | function | 227 | **none** |
@@ -201,7 +201,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `TRON` | statement | 229 | **none** |
 | `USING` | keyword |  | **none** |
 | `USR` | statement | 230 | **none** |
-| `VAL` | function | 230 | **none** |
+| `VAL` | function | 230 | [functions/val.md](functions/val.md) |
 | `VARPTR` | function | 231 | **none** |
 | `VIEW` | function | 232 | **none** |
 | `VOICE` | keyword | 234 | **none** |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 34 with a sheet, 172 without.
+Total: 206 reserved words, 45 with a sheet, 161 without.

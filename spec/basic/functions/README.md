@@ -10,8 +10,8 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 - [`ABS`](abs.md)
 - [`ATN`](atn.md)
-- `CDBL`
-- `CINT`
+- [`CDBL`](cdbl.md)
+- [`CINT`](cint.md)
 - [`COS`](cos.md)
 - [`CSNG`](csng.md)
 - [`EXP`](exp.md)
@@ -29,9 +29,9 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 - `AKCNV$`
 - [`ASC`](asc.md)
-- `CHR$`
+- [`CHR$`](chr-string.md)
 - `ENVIRON$`
-- `HEX$`
+- [`HEX$`](hex-string.md)
 - `INKEY$`
 - `INPUT$`
 - [`INSTR`](instr.md)
@@ -43,24 +43,23 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 - `KMID$`
 - `KNJ$`
 - `KTYPE`
-- `LEFT$`
-- `LEN`
-- `MID$`
-- `MKD$`
-- `MKI$`
-- `MKS$`
-- `OCT$`
+- [`LEFT$`](left-string.md)
+- [`LEN`](len.md)
+- [`MID$`](mid-string.md)
+- [`MKI$ / MKS$ / MKD$`](mki-string.md)
+- [`OCT$`](oct-string.md)
 - `PCAL$`
 - `PCNV$`
-- `RIGHT$`
+- [`RIGHT$`](right-string.md)
 - [`SPACE$`](space-string.md)
-- `STR$`
-- `STRING$`
-- `VAL`
+- [`STR$`](str-string.md)
+- [`STRING$`](string-string.md)
+- [`VAL`](val.md)
 
 ## Packed-number conversion
 
-`CVD`, `CVI`, `CVS` and the `MK*$` packers.
+- [`CVI / CVS / CVD`](cvi.md)
+- [`MKI$ / MKS$ / MKD$`](mki-string.md)
 
 ## Screen, keyboard and device state
 
