@@ -5,7 +5,7 @@ A clean-room implementation of the PC-98 BIOS, written in C
 hardware ABI fixes the code shape (entry points, bank switching,
 interrupt prologues).
 
-Copyright (C) 2026 Kazuhiko Hotta
+Copyright (C) 2026 Kazuhiko Hotta (@saitamanistan)
 SPDX-License-Identifier: GPL-2.0-or-later
 
 ## Principle

@@ -1,5 +1,8 @@
 # pc98-basic-rom
 
+Copyright (C) 2026 Kazuhiko Hotta (@saitamanistan)
+SPDX-License-Identifier: GPL-2.0-or-later
+
 A clean-room, minimal BASIC interpreter that runs from a ROM bank
 on the PC-98 architecture, developed for the 32 KiB BASIC bank of
 the [qemu-pc98 fork](https://github.com/saitamanistan/qemu-pc98).
