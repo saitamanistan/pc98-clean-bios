@@ -81,7 +81,6 @@ file commands and the directory commands are outside this tree.
 - [`window.md`](window.md) — `WINDOW`
 - [`point.md`](point.md) — `POINT` (LP statement)
 - [`roll.md`](roll.md) — `ROLL`
-- [`scroll.md`](scroll.md) — `SCROLL` (graphics display start row)
 
 ## Sound
 
