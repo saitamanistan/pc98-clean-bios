@@ -177,7 +177,7 @@ measured.
 | `RUN` | ROM | statement | 208 | [statements/run.md](statements/run.md) |
 | `SAVE` | DISK-BASIC | statement | 209 | out of ROM scope |
 | `SCREEN` | ROM | statement | 210 | [statements/screen.md](statements/screen.md) |
-| `SCROLL` | ROM | statement |  | **none** |
+| `SCROLL` | ROM | statement |  | reserved word only |
 | `SEARCH` | ROM | statement | 215 | [functions/search.md](functions/search.md) |
 | `SEG` | ROM | keyword |  | [statements/def-seg.md](statements/def-seg.md) |
 | `SEGPTR` | ROM | statement | 215 | [functions/segptr.md](functions/segptr.md) |
@@ -218,4 +218,4 @@ measured.
 | `WRITE` | ROM | statement | 244 | [statements/write.md](statements/write.md) |
 | `XOR` | ROM | operator |  | [expressions.md](expressions.md) |
 
-Total: 206 reserved words, 205 with a sheet, 1 without.
+Total: 206 reserved words, 206 with a sheet, 0 without.
