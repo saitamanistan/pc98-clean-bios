@@ -40,8 +40,9 @@ means zero. A runtime result that is an IEEE infinity or NaN bit
 pattern is therefore by construction not a BASIC value; wherever the
 current libgcc-based build produces one (for example `1/0` evaluating
 to IEEE +Inf inside the evaluator), that is a deviation from this
-contract, to be closed when the corresponding genuine error behaviour
-below is measured.
+contract: the genuine behaviour is measured below (warning plus
+saturation), and the deviation is to be closed by the runtime
+replacement.
 
 ## Operations the interpreter requires
 
@@ -83,8 +84,17 @@ exact implementation of the operation the C code requests):
 No double-precision helpers are linked today: the evaluator reduces
 double values to single precision ([`numeric-model.md`](numeric-model.md),
 ROM implementation status). Whether the runtime must grow double
-operations depends on the UNVERIFIED promotion rules below; it is an
-open question, not a requirement of this sheet.
+operations was left open pending the promotion rules below; those
+are now MEASURED, and the genuine evaluator additionally preserves
+double precision inside expression evaluation (genuine numeric
+measurement note, 2026-12-05): a double literal assigned to a single
+variable is stored rounded to single (B=1.23456789D0 prints
+1.23457), yet the comparison B=1.23456789 is false, because the
+multi-digit literal is a double constant carrying more precision
+than the stored single, and a double variable keeps its precision
+(A#=1.000000000000001# compares greater than 1). Double operations
+are therefore a genuine requirement of the runtime; the in-tree
+reduction to single is an implementation gap, not the contract.
 
 ## Conversion rules
 
@@ -102,14 +112,19 @@ open question, not a requirement of this sheet.
   outside raises `Overflow`; [`expressions.md`](expressions.md):
   logical operands outside the range cause overflow).
 - **Integer→real**: integers with magnitude up to 2^24 are exact
-  (follows from the 24-bit mantissa). Beyond that the value rounds;
-  the rounding mode is UNVERIFIED (part of the in-operation rounding
-  question below). Plan: genuine probe of `PRINT (2^24+1)-2^24` and
-  `PRINT (2^25+1)-2^25` style identities.
+  (follows from the 24-bit mantissa). Beyond that the value rounds to
+  nearest, halves away from zero. MEASURED on the genuine ROM via
+  single operands: with single variables A=16777216 and B=1,
+  (A+B)−A = 2, i.e. the 25-bit result at the 2^24 boundary rounded
+  to 16777218 (genuine numeric measurement note, 2026-12-05). The
+  same identity written with literals evaluates at double precision
+  and yields the exact value, so it does not test this conversion.
 - **Double→single** on assignment rounds to 7 significant digits.
-  MANUAL ([`numeric-model.md`](numeric-model.md)). Double→integer is
-  UNVERIFIED (plan: genuine `A%=1.5D0`-form assignment and `CINT` of
-  a double literal near the range edge).
+  MANUAL ([`numeric-model.md`](numeric-model.md)). **Double→integer**
+  uses the same runtime conversion as single→integer. MEASURED on
+  the genuine ROM: A%=1.5D0 stores 2, CINT(32767.4D0) = 32767, and
+  CINT(32767.6D0) raises `Overflow` (genuine numeric measurement
+  note, 2026-12-05).
 - `INT` (floor) and `FIX` (truncate toward zero) are language
   functions with their own sheets ([`functions/int.md`](functions/int.md),
   [`functions/fix.md`](functions/fix.md), both MANUAL); they are not
@@ -118,34 +133,71 @@ open question, not a requirement of this sheet.
 
 ## Arithmetic edge behaviour
 
-- **Real division by zero is a runtime error.** MANUAL: the manual
-  documents division by zero and numeric overflow as runtime errors
-  with recovery/saturation behaviour ([`numeric-model.md`](numeric-model.md)).
-  The exact ROM error code, displayed text, the value left behind,
-  and the continuation behaviour are UNVERIFIED. Plan: on the genuine
-  ROM, run `PRINT 1/0`, `PRINT 0/0`, and `A=1/0` followed by
-  `PRINT A`, in direct mode and in a program; record text, the
-  `in <line>` form, and the leftover value. Until measured, the
-  runtime must not substitute the IEEE result (+Inf).
-- **`\` and `MOD` by zero** (after operand rounding): UNVERIFIED.
-  Plan: genuine `PRINT 5\0` and `PRINT 5 MOD 0`.
-- **Single-precision overflow** (result beyond ±1.70141E+38): an
-  error per the manual statement above; exact text and whether any
-  saturated value is left are UNVERIFIED. Plan: genuine
-  `PRINT 1E38*10` and `PRINT 1E38+1E38`, direct and in a program.
-- **Underflow** (result below the smallest positive MBF value):
-  UNVERIFIED — flush to zero, a subnormal-style gradual result, and
-  an error are all open. Plan: genuine `PRINT 1E-38/10` and repeated
-  halving of the smallest printable magnitude.
-- **Integer-typed overflow at the language level** (`32767+1`):
-  whether the result promotes to single precision is part of the
-  expression promotion rules, UNVERIFIED ([`numeric-model.md`](numeric-model.md)).
-  Plan: genuine `PRINT 32767+1`, `PRINT -32768-1`, and
-  `PRINT 32767*2`, checking both value and type-visible behaviour
-  (for example assignment of the result to an integer variable).
-- **Power** `^`: negative base with a fractional exponent, and
-  `0^0`: UNVERIFIED. Plan: genuine `PRINT (-8)^(1/3)`,
-  `PRINT 0^0`, `PRINT 0^-1`.
+- **Real division by zero is not a halting error.** MEASURED on the
+  genuine ROM (genuine numeric measurement note, 2026-12-05):
+  `PRINT 1/0` and `PRINT 0/0` print the warning `/0` on its own
+  line, the result saturates to the maximum single value (displayed
+  ` 1.70141E+38`), and execution continues; in a program there is
+  no `in <line>` form and the run does not stop. An assignment of
+  such a result completes with the saturated value (A=5 followed by
+  A=1/0 leaves A at the maximum). The runtime must not substitute
+  the IEEE result (+Inf). **DISPUTED**: this sheet previously
+  classified the behaviour as a runtime error on MANUAL grounds
+  (the manual documents division by zero and numeric overflow as
+  runtime errors with recovery/saturation behaviour,
+  [`numeric-model.md`](numeric-model.md)); the measurement
+  contradicts the error classification — the manual's
+  recovery/saturation description is the part that matches. The
+  sign of the saturated result for a negative dividend is
+  UNVERIFIED (only the positive case was measured).
+- **`\` and `MOD` by zero** (after operand rounding) raise
+  `Division by Zero` in direct mode and `Division by Zero in
+  <line>` in a program, which then stops. MEASURED on the genuine
+  ROM (`PRINT 5\0`, `PRINT 5 MOD 0`, direct and in a program;
+  genuine numeric measurement note, 2026-12-05). Note the capital
+  Z, and the asymmetry with real division above.
+- **Single-precision overflow** (result beyond ±1.70141E+38) is
+  not a halting error. MEASURED on the genuine ROM: `PRINT 1E38*10`
+  and `PRINT 1E38+1E38` print the warning `OV` on its own line, the
+  result saturates to the maximum single value (displayed
+  ` 1.70141E+38`), and execution continues, in a program as in
+  direct mode. **DISPUTED**: as with division by zero above, the
+  earlier expectation of a halting error came from the MANUAL
+  statement; the measured behaviour is warning plus saturation.
+  Only conversion overflow (to integer) is a halting `Overflow`
+  error. The sign of the saturated result for a negative overflow
+  is UNVERIFIED (only the positive case was measured).
+- **Underflow** flushes silently to zero: no error and no warning.
+  MEASURED on the genuine ROM: `PRINT 1E-38/10` and `PRINT 1E-39`
+  both give 0. The smallest positive magnitude that can be stored
+  lies in the 3–5E-39 decade (5E-39 stores and prints; 2.9E-39 is
+  zero; the literal 3E-39 also reads as zero, a parser-boundary
+  effect next to the format floor 2^-128 ≈ 2.94E-39). Division
+  flushes earlier than storage: 1E-38/2 is 0 although the
+  mathematical result 5E-39 is storable, and repeated halving of a
+  variable reaches 0 without error. No gradual underflow was
+  observed in arithmetic. Still UNVERIFIED: whether add/subtract/
+  multiply flush at the same point as division near the floor (only
+  division was probed at the boundary), and the exact parser flush
+  position inside the 3–5E-39 decade.
+- **Integer-typed overflow at the language level promotes to
+  single precision.** MEASURED on the genuine ROM: `32767+1` →
+  32768, `-32768-1` → −32769, `32767*2` → 65534, and the promoted
+  result compares as a real ((32767+1)>32767 is true). Converting
+  the promoted result back into an integer variable is an ordinary
+  conversion: A%=A%+1 with A%=32767 raises `Overflow` and leaves
+  A% unchanged (genuine numeric measurement note, 2026-12-05).
+  The conversion-overflow form and leftover rule: a conversion
+  whose rounded result is outside −32768…32767 raises `Overflow`
+  in direct mode and `Overflow in <line>` in a program, which then
+  stops, and a failed conversion assignment leaves the target
+  variable unchanged — MEASURED in the same session (CINT(40000),
+  32768 AND 1, A%=1E10 after A%=42).
+- **Power** `^`: MEASURED on the genuine ROM — a negative base
+  with a fractional exponent raises `Illegal function call`
+  (`PRINT (-8)^(1/3)`); `0^0` evaluates to 1; `0^-1` takes the
+  division-by-zero path (warning `/0`, result saturated to
+  ` 1.70141E+38`).
 
 ## Rounding inside operations
 
@@ -155,18 +207,23 @@ open question, not a requirement of this sheet.
   is an implementation fact about this tree's literal/output
   encoding, not a genuine-ROM measurement, and it does not settle
   arithmetic rounding.
-- **UNVERIFIED**: whether genuine MBF arithmetic rounds to nearest,
-  truncates, or mixes by operation, and how guard bits are handled.
-  Plan: differential probes on the genuine ROM whose exact results
-  sit on a half-ulp boundary — `PRINT (0.1+0.2)=0.3`,
-  `PRINT (16777216+1)-16777216`, `PRINT (1/3)*3=1` — compared against
-  candidate rounding modes computed offline; a small set of such
-  identities separates round-to-nearest-even, round-half-away, and
-  truncation.
+- **Single-precision arithmetic rounds to nearest, halves away
+  from zero.** MEASURED on the genuine ROM with single variables:
+  (16777216+1)−16777216 = 2 and (8388608+0.5)−8388608 = 1 — both
+  exact half-ulp ties resolving away from zero (the lower neighbour
+  has the even mantissa in both cases), which excludes truncation
+  and round-to-nearest-even, and shows the half-ulp information is
+  not dropped. The rule is the same as the conversion rounding
+  above. Literal expressions do not probe this: multi-digit
+  literals are double constants and evaluate at double precision
+  ((16777216+1)−16777216 with literals is exactly 1, and
+  (1/3)*3=1 is true), so single rounding is observable only through
+  single-typed operands.
 - **Comparisons are exact**: no epsilon comparison is documented in
   the manual, so relations compare the runtime values exactly.
-  Working rule from MANUAL silence; the `0.1+0.2` probe above also
-  tests this against the genuine ROM.
+  Corroborated by MEASUREMENT on the genuine ROM: (0.1+0.2)=0.3 is
+  true both with literals and with single variables G=0.1, H=0.2,
+  and the stored single sum I=G+H equals the single literal 0.3.
 
 ## Output conversion (boundary of this contract)
 
@@ -198,7 +255,7 @@ cases identically):
 | --- | --- | --- | --- |
 | `runtime_assignment_conversion_halves` | `3 4 5 -3 -4 -5 4 -4` (MEASURED) | `2.5 3.5 4.5 -2.5 -3.5 -4.5 3.7 -3.7` | The integer-array store performs no conversion at all: elements are plain float storage, so the measured genuine conversion is absent from the store path, not merely rounded differently. |
 | `runtime_scalar_int_assignment_halves` | `3 -3 5` (MEASURED) | `2.5 -2.5 4.5` | Same absence for scalar `%` variables: the in-tree variable model ignores the type suffix for storage and keeps every scalar as float. |
-| `runtime_cint_overflow` | `Overflow in 10` (MANUAL error name; display form pending measurement) | *(no output)* | `CINT` detects the range error internally (err flag) but the program-run path reports nothing: the run ends silently instead of printing the error. |
+| `runtime_cint_overflow` | `Overflow in 10` (MANUAL error name; display form measured 2026-12-05 and matching, genuine numeric measurement note) | *(no output)* | `CINT` detects the range error internally (err flag) but the program-run path reports nothing: the run ends silently instead of printing the error. |
 | `runtime_logical_operand_overflow` | `Overflow in 10` (MANUAL) | *(no output)* | Same silent exit for the logical-operand range error. |
 
 Passing as specified on the current build: `CINT` itself implements
@@ -216,6 +273,30 @@ with libgcc: two of the four deviations would be invisible to a
 libgcc differential test, because libgcc is not involved in either
 path.
 
+A second batch was recorded 2026-12-05, after the genuine numeric
+measurements closed the UNVERIFIED items above: the cases pinning
+the measured behaviours were activated, run against the current
+build, and — where the build deviates — deferred again with the
+deviation recorded in the case file.
+
+| Case | Spec-expected (source) | Current build | Reading |
+| --- | --- | --- | --- |
+| `runtime_division_by_zero_real` | `/0` warning, then ` 1.70141E+38 ` (MEASURED) | *(no output)* | 1/0 evaluates to IEEE +Inf inside the evaluator and the run ends silently; the genuine warning-plus-saturation path does not exist in the runtime. |
+| `runtime_intdiv_by_zero` | `Division by Zero in 10` (MEASURED) | *(no output)* | Same silent exit for the integer zero divisor. |
+| `runtime_mod_by_zero` | `Division by Zero in 10` (MEASURED) | *(no output)* | Same silent exit. |
+| `runtime_single_overflow` | `OV` warning, then ` 1.70141E+38 ` (MEASURED) | *(no output)* | The overflowing product becomes IEEE +Inf and the run ends silently; no warning/saturation path. |
+| `runtime_half_ulp_tie_probe` | ` 1 ` (MEASURED) | ` 0 ` | The in-tree evaluator computes the literal expression in single precision; the genuine evaluator evaluates multi-digit literals at double precision. |
+| `runtime_double_precision_evaluation` | `-1 ` (MEASURED) | ` 0 ` | The in-tree evaluator reduces double to single on store; the genuine evaluator preserves double precision. |
+| `runtime_underflow_probe` | ` 0 ` (MEASURED) | ` 1e-39 ` | The in-tree arithmetic keeps a subnormal-scale result instead of flushing underflow to zero. |
+
+Passing as specified in this batch: integer promotion
+(`runtime_integer_overflow_promotion`) and the exact-comparison
+probe (`runtime_mbf_rounding_probe`). The pattern across both
+batches is the same: the deviations sit in the evaluator's
+precision model and in the missing warning/saturation and
+error-reporting paths, not in the arithmetic the float helpers
+perform.
+
 
 ## Tests
 
@@ -225,9 +306,12 @@ cases (±2.5, ±3.5, ±4.5 and the measured 3.7/−3.7) through integer
 array assignment, scalar integer assignment and `CINT`; logical
 operand conversion and its range rule; 24-bit mantissa
 representability identities that hold under any rounding mode.
-Cases that pin UNVERIFIED behaviour (division by zero, overflow,
-promotion, MBF rounding probes, double evaluation) are present but
-deferred, each with its measurement plan in the reason.
+The behaviours that were UNVERIFIED when this sheet was written
+(division by zero, overflow, promotion, MBF rounding, double
+evaluation, underflow, power edges) were measured on the genuine
+ROM on 2026-12-05; their cases are active where the current build
+conforms (promotion, the (0.1+0.2)=0.3 comparison probe) and
+deferred as recorded deviations where it does not.
 
 ## Evidence
 
@@ -238,5 +322,10 @@ deferred, each with its measurement plan in the reason.
   fractional→integer assignment conversion (halves away from zero),
   scalar/array identity — the DIM/array measurement note kept with
   the project notes.
+- Genuine ROM measurement, NP2kai VX configuration, 2026-12-05:
+  numeric edge behaviour — real and integer division by zero,
+  conversion and arithmetic overflow forms, integer promotion, MBF
+  rounding ties, double evaluation, underflow, power edges — the
+  genuine numeric measurement note kept with the project notes.
 - Current-build link map (`basic/basic.map`) for the operation
   inventory above.

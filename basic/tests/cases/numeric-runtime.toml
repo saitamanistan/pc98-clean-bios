@@ -1,9 +1,9 @@
 # Numeric runtime contract cases — spec/basic/numeric-runtime.md
 # Active cases pin MEASURED (genuine ROM) or MANUAL (reference manual)
-# rules. Cases pinning UNVERIFIED behaviour are deferred, each with
-# its genuine-measurement plan in the reason; cases the current
-# libgcc-based build deviates on are deferred with the deviation
-# recorded here and in the spec sheet.
+# rules. The formerly UNVERIFIED behaviours were measured on the
+# genuine ROM on 2026-12-05 (genuine numeric measurement note); cases
+# the current libgcc-based build deviates on are deferred with the
+# deviation recorded here and in the spec sheet.
 
 [[case]]
 name = "runtime_assignment_conversion_halves"
@@ -92,7 +92,7 @@ run = ''' 13
 [[case]]
 name = "runtime_logical_operand_overflow"
 deferred = true
-deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the run produces no output at all — the conversion error exits silently in the program-run path — instead of the spec text Overflow in 10 (MANUAL: expressions.md range rule and cint.md name the error Overflow; the genuine in-program display form is itself part of the pending Overflow measurement, spec/basic/numeric-runtime.md). Un-defer when the error is reported with its text."
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the run produces no output at all — the conversion error exits silently in the program-run path — instead of the spec text Overflow in 10 (MANUAL: expressions.md range rule and cint.md name the error Overflow; the genuine in-program display form was measured 2026-12-05 and matches this text (genuine numeric measurement note)). Un-defer when the error is reported with its text."
 source = '''10 PRINT 32768 AND 1
 20 END'''
 run = '''Overflow in 10
@@ -101,7 +101,7 @@ run = '''Overflow in 10
 [[case]]
 name = "runtime_cint_overflow"
 deferred = true
-deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the run produces no output at all — the conversion error exits silently in the program-run path — instead of the spec text Overflow in 10 (MANUAL: cint.md, result outside -32768..32767 raises Overflow; the genuine in-program display form is part of the pending Overflow measurement, spec/basic/numeric-runtime.md). Un-defer when the error is reported with its text."
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the run produces no output at all — the conversion error exits silently in the program-run path — instead of the spec text Overflow in 10 (MANUAL: cint.md, result outside -32768..32767 raises Overflow; the genuine in-program display form was measured 2026-12-05 and matches this text (genuine numeric measurement note)). Un-defer when the error is reported with its text."
 source = '''10 PRINT CINT(40000)
 20 END'''
 run = '''Overflow in 10
@@ -110,34 +110,33 @@ run = '''Overflow in 10
 [[case]]
 name = "runtime_division_by_zero_real"
 deferred = true
-deferred_reason = "UNVERIFIED on the genuine ROM: division by zero is a runtime error per the manual, but the exact text, the in-line form and the leftover value are unmeasured. Plan: genuine PRINT 1/0, PRINT 0/0 and A=1/0 then PRINT A, direct and in a program (NP2kai VX). The run text below is the manual-family candidate, not a measurement. Spec: spec/basic/numeric-runtime.md"
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the run produces no output at all — 1/0 evaluates to IEEE +Inf inside the evaluator and the run ends silently — instead of the measured genuine behaviour: warning /0 on its own line, the result saturated to the maximum single value 1.70141E+38, execution continues (MEASURED on the genuine ROM, 2026-12-05, genuine numeric measurement note). Un-defer when the runtime implements the measured warning-plus-saturation behaviour."
 source = '''10 PRINT 1/0
 20 END'''
-run = '''Division by zero in 10
+run = '''/0
+ 1.70141E+38 
 '''
 
 [[case]]
 name = "runtime_intdiv_by_zero"
 deferred = true
-deferred_reason = "UNVERIFIED on the genuine ROM: integer division by zero after operand rounding. Plan: genuine PRINT 5\\0 (NP2kai VX). Spec: spec/basic/numeric-runtime.md"
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the run produces no output at all — the zero-divisor error exits silently in the program-run path — instead of the measured genuine text Division by Zero in 10 (MEASURED on the genuine ROM, 2026-12-05, genuine numeric measurement note). Un-defer when the error is reported with its text."
 source = '''10 PRINT 5\0
 20 END'''
-run = '''Division by zero in 10
+run = '''Division by Zero in 10
 '''
 
 [[case]]
 name = "runtime_mod_by_zero"
 deferred = true
-deferred_reason = "UNVERIFIED on the genuine ROM: MOD by zero after operand rounding. Plan: genuine PRINT 5 MOD 0 (NP2kai VX). Spec: spec/basic/numeric-runtime.md"
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the run produces no output at all — the zero-divisor error exits silently in the program-run path — instead of the measured genuine text Division by Zero in 10 (MEASURED on the genuine ROM, 2026-12-05, genuine numeric measurement note). Un-defer when the error is reported with its text."
 source = '''10 PRINT 5 MOD 0
 20 END'''
-run = '''Division by zero in 10
+run = '''Division by Zero in 10
 '''
 
 [[case]]
 name = "runtime_integer_overflow_promotion"
-deferred = true
-deferred_reason = "UNVERIFIED on the genuine ROM: expression promotion rules (numeric-model.md) — whether 32767+1 promotes to single precision or errors. Plan: genuine PRINT 32767+1, PRINT -32768-1, PRINT 32767*2 plus an integer-assignment type check (NP2kai VX). The run text below is the promotion candidate, not a measurement. Spec: spec/basic/numeric-runtime.md"
 source = '''10 PRINT 32767+1
 20 END'''
 run = ''' 32768 
@@ -145,26 +144,24 @@ run = ''' 32768
 
 [[case]]
 name = "runtime_mbf_rounding_probe"
-deferred = true
-deferred_reason = "UNVERIFIED on the genuine ROM: MBF arithmetic rounding mode (round vs truncate, guard handling) and exactness of comparison. Plan: genuine PRINT (0.1+0.2)=0.3 with the (2^24+1) tie probe and (1/3)*3=1, compared offline against candidate rounding modes (NP2kai VX). Spec: spec/basic/numeric-runtime.md"
 source = '''10 PRINT (0.1+0.2)=0.3
 20 END'''
-run = ''' 0 
+run = '''-1 
 '''
 
 [[case]]
 name = "runtime_half_ulp_tie_probe"
 deferred = true
-deferred_reason = "UNVERIFIED on the genuine ROM: 16777217 is exactly half an ulp above 2^24, so the result separates round-to-nearest-even, round-half-away and truncation. Plan: genuine PRINT (16777216+1)-16777216 (NP2kai VX). Spec: spec/basic/numeric-runtime.md"
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the program prints 0 — the in-tree evaluator computes the literal expression in single precision, so 16777217 rounds to 16777216 — instead of the measured genuine 1: on the genuine ROM, multi-digit literals are double constants and this expression evaluates at double precision (MEASURED on the genuine ROM, 2026-12-05, genuine numeric measurement note). The single-precision rounding rule itself (nearest, halves away from zero) is pinned by the same note's variable-operand probes. Un-defer when literal evaluation preserves double precision."
 source = '''10 PRINT (16777216+1)-16777216
 20 END'''
-run = ''' 0 
+run = ''' 1 
 '''
 
 [[case]]
 name = "runtime_double_precision_evaluation"
 deferred = true
-deferred_reason = "UNVERIFIED for the ROM target: double-precision evaluation and promotion rules (numeric-model.md); the manual gives double 16 significant digits, but ROM behaviour is unmeasured and the in-tree evaluator reduces double to single. Plan: genuine double-literal comparisons and arithmetic near the single-precision limit (NP2kai VX). Spec: spec/basic/numeric-runtime.md"
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the program prints 0 — the in-tree evaluator reduces double values to single precision, so A#=1.000000000000001# is stored as 1 — instead of the measured genuine -1: double precision is preserved inside expression evaluation (MEASURED on the genuine ROM, 2026-12-05, genuine numeric measurement note). Un-defer when the evaluator keeps double precision."
 source = '''10 A#=1.000000000000001#
 20 PRINT A#>1
 30 END'''
@@ -174,16 +171,17 @@ run = '''-1
 [[case]]
 name = "runtime_single_overflow"
 deferred = true
-deferred_reason = "UNVERIFIED on the genuine ROM: single-precision overflow is an error per the manual, but the exact text and any saturated leftover value are unmeasured. Plan: genuine PRINT 1E38*10 and PRINT 1E38+1E38, direct and in a program (NP2kai VX). Spec: spec/basic/numeric-runtime.md"
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the run produces no output at all — the overflowing product evaluates to IEEE +Inf and the run ends silently — instead of the measured genuine behaviour: warning OV on its own line, the result saturated to the maximum single value 1.70141E+38, execution continues (MEASURED on the genuine ROM, 2026-12-05, genuine numeric measurement note). Un-defer when the runtime implements the measured warning-plus-saturation behaviour."
 source = '''10 PRINT 1E38*10
 20 END'''
-run = '''Overflow in 10
+run = '''OV
+ 1.70141E+38 
 '''
 
 [[case]]
 name = "runtime_underflow_probe"
 deferred = true
-deferred_reason = "UNVERIFIED on the genuine ROM: underflow behaviour (flush to zero vs gradual vs error). Plan: genuine PRINT 1E-38/10 and repeated halving of the smallest printable magnitude (NP2kai VX). Spec: spec/basic/numeric-runtime.md"
+deferred_reason = "DEVIATION (current build, recorded in spec/basic/numeric-runtime.md): the program prints 1e-39 — the in-tree arithmetic keeps a subnormal-scale result — instead of the measured genuine 0: underflow flushes silently to zero (MEASURED on the genuine ROM, 2026-12-05, genuine numeric measurement note). Un-defer when the runtime flushes underflow to zero."
 source = '''10 PRINT 1E-38/10
 20 END'''
 run = ''' 0 
