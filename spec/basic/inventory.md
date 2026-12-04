@@ -13,15 +13,15 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `AND` | operator |  | **none** |
 | `ASC` | function | 30 | [functions/asc.md](functions/asc.md) |
 | `ATN` | function | 31 | [functions/atn.md](functions/atn.md) |
-| `ATTR$` | function | 31 | **none** |
+| `ATTR$` | function | 31 | [functions/attr-string.md](functions/attr-string.md) |
 | `AUTO` | statement | 32 | [statements/auto.md](statements/auto.md) |
 | `BEEP` | statement | 32 | [statements/beep.md](statements/beep.md) |
 | `BLOAD` | statement | 33 | **none** |
 | `BSAVE` | statement | 34 | **none** |
 | `CALL` | statement | 34 | **none** |
 | `CDBL` | function | 35 | [functions/cdbl.md](functions/cdbl.md) |
-| `CHAIN` | statement | 35 | **none** |
-| `CHDIR` | statement | 37 | **none** |
+| `CHAIN` | statement | 35 | [statements/chain.md](statements/chain.md) |
+| `CHDIR` | statement | 37 | [statements/chdir.md](statements/chdir.md) |
 | `CHILD` | statement | 38 | **none** |
 | `CHR$` | function | 41 | [functions/chr-string.md](functions/chr-string.md) |
 | `CINT` | function | 41 | [functions/cint.md](functions/cint.md) |
@@ -32,7 +32,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `CMD` | statement |  | **none** |
 | `COLOR` | statement | 79 | **none** |
 | `COM` | statement |  | **none** |
-| `COMMON` | statement | 85 | **none** |
+| `COMMON` | statement | 85 | [statements/common.md](statements/common.md) |
 | `CONSOLE` | statement | 87 | **none** |
 | `CONT` | statement | 87 | [statements/cont.md](statements/cont.md) |
 | `COPY` | statement | 88 | **none** |
@@ -67,7 +67,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `ERROR` | statement | 106 | [statements/error.md](statements/error.md) |
 | `EXP` | function | 106 | [functions/exp.md](functions/exp.md) |
 | `FIELD` | statement | 107 | [statements/field.md](statements/field.md) |
-| `FILES` | statement | 108 | **none** |
+| `FILES` | statement | 108 | [statements/files.md](statements/files.md) |
 | `FIX` | statement | 109 | [functions/fix.md](functions/fix.md) |
 | `FN` | keyword |  | **none** |
 | `FOR` | statement |  | [statements/for-next.md](statements/for-next.md) |
@@ -95,7 +95,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `KANJI` | statement |  | **none** |
 | `KEXT$` | function | 126 | **none** |
 | `KEY` | statement | 127 | [statements/key.md](statements/key.md) |
-| `KILL` | statement | 128 | **none** |
+| `KILL` | statement | 128 | [statements/kill.md](statements/kill.md) |
 | `KINPUT` | statement | 129 | **none** |
 | `KINSTR` | function | 129 | **none** |
 | `KLEN` | function | 130 | **none** |
@@ -106,7 +106,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `LEFT$` | function | 133 | [functions/left-string.md](functions/left-string.md) |
 | `LEN` | function | 134 | [functions/len.md](functions/len.md) |
 | `LET` | statement | 134 | [statements/let.md](statements/let.md) |
-| `LFILES` | statement |  | **none** |
+| `LFILES` | statement |  | [statements/files.md](statements/files.md) |
 | `LINE` | statement | 135 | [statements/line.md](statements/line.md) |
 | `LIST` | statement | 138 | **none** |
 | `LLIST` | statement | 138 | **none** |
@@ -123,12 +123,12 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `MERGE` | statement | 144 | [statements/merge.md](statements/merge.md) |
 | `MID$` | function | 145 | **none** |
 | `MKD$` | function | 147 | **none** |
-| `MKDIR` | statement | 146 | **none** |
+| `MKDIR` | statement | 146 | [statements/mkdir.md](statements/mkdir.md) |
 | `MKI$` | function | 147 | **none** |
 | `MKS$` | function | 147 | **none** |
 | `MOD` | operator |  | **none** |
 | `MOUSE` | statement | 148 | **none** |
-| `NAME` | statement | 155 | **none** |
+| `NAME` | statement | 155 | [statements/name.md](statements/name.md) |
 | `NEXT` | statement | 156 | [statements/for-next.md](statements/for-next.md) |
 | `NEW` | statement | 156 | [statements/new.md](statements/new.md) |
 | `NOT` | operator |  | **none** |
@@ -166,7 +166,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `RESUME` | statement | 204 | [statements/resume.md](statements/resume.md) |
 | `RETURN` | statement | 205 | [statements/return.md](statements/return.md) |
 | `RIGHT$` | statement | 205 | [functions/right-string.md](functions/right-string.md) |
-| `RMDIR` | statement | 206 | **none** |
+| `RMDIR` | statement | 206 | [statements/rmdir.md](statements/rmdir.md) |
 | `RND` | function | 207 | [functions/rnd.md](functions/rnd.md) |
 | `ROLL` | statement | 208 | **none** |
 | `RSET` | statement | 143 | **none** |
@@ -177,7 +177,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `SEARCH` | statement | 215 | **none** |
 | `SEG` | keyword |  | **none** |
 | `SEGPTR` | statement | 215 | **none** |
-| `SET` | statement | 217 | **none** |
+| `SET` | statement | 217 | [statements/set.md](statements/set.md) |
 | `SGN` | function | 217 | [functions/sgn.md](functions/sgn.md) |
 | `SIN` | function | 218 | [functions/sin.md](functions/sin.md) |
 | `SPACE$` | function | 218 | [functions/space-string.md](functions/space-string.md) |
@@ -214,4 +214,4 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WRITE` | statement | 244 | [statements/write-file.md](statements/write-file.md) |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 103 with a sheet, 103 without.
+Total: 206 reserved words, 114 with a sheet, 92 without.

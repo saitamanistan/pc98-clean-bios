@@ -59,6 +59,15 @@
 - [`merge.md`](merge.md) — `MERGE`
 - [`save.md`](save.md) — `SAVE`
 - [`load.md`](load.md) — `LOAD`
+- [`files.md`](files.md) — `FILES` / `LFILES`
+- [`kill.md`](kill.md) — `KILL`
+- [`name.md`](name.md) — `NAME`
+- [`mkdir.md`](mkdir.md) — `MKDIR`
+- [`chdir.md`](chdir.md) — `CHDIR`
+- [`rmdir.md`](rmdir.md) — `RMDIR`
+- [`set.md`](set.md) — `SET`
+- [`chain.md`](chain.md) — `CHAIN`
+- [`common.md`](common.md) — `COMMON`
 - [`print.md`](print.md) — console `PRINT` of numeric values
 - [`print-using.md`](print-using.md) — `PRINT USING` format control
 - [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`

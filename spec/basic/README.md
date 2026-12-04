@@ -15,3 +15,14 @@ This directory is the canonical specification location for the in-tree BASIC. Ea
 - BIOS handover: [`../bios/minimal-boot.md`](../bios/minimal-boot.md), [`../bios/boot-sequence.md`](../bios/boot-sequence.md).
 
 The NEC N88-BASIC(86) Reference Manual OCR supplied as a project reference is available at [Internet Archive](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt). Page-level rules remain labeled with their evidence and applicability; MS-DOS manual facts are not silently treated as ROM measurements. Details the manual leaves open are marked UNVERIFIED and stay that way until a reference ROM is measured (for example under NP21W).
+
+## Coverage gaps (ROM features absent from this manual)
+
+The reference is the MS-DOS edition. It states that the following features of the ROM BASIC are not provided in that edition, so they have no entry here and no contract yet (UNVERIFIED until measured on a reference ROM):
+
+- terminal mode;
+- monitor mode (`MON` and the monitor commands);
+- cassette tape input/output commands;
+- light-pen control commands.
+
+The reserved-word list in [`reserved-words.md`](reserved-words.md) therefore does not contain `MON` or the other names of those modes.

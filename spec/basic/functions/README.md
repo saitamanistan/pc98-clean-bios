@@ -29,6 +29,7 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 - `AKCNV$`
 - [`ASC`](asc.md)
+- [`ATTR$`](attr-string.md)
 - [`CHR$`](chr-string.md)
 - `ENVIRON$`
 - [`HEX$`](hex-string.md)
