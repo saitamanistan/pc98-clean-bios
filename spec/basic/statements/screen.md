@@ -3,12 +3,14 @@
 ## Contract
 
 - **Form:** `SCREEN [<mode>][, <switch>][, <active page>][, <display page>]`.
-- **Modes:** 0 colour 640×200 (4 pages, 16-colour board: 16), 1 monochrome
-  640×200 (1 page), 2 high-resolution monochrome 640×400 (6 pages, 8 with the
-  board), 3 high-resolution colour 640×400 (2 pages). Some machines halve the
-  page counts, and 16-colour mode depends on the board.
-- **16-colour display and palette are DISK-mode features** (chapter 1, §2);
-  the ROM BASIC draws in the 8-colour palette.
+- **Modes:** 0 colour 640×200, 1 monochrome 640×200, 2 high-resolution
+  monochrome 640×400, 3 high-resolution colour 640×400. Page counts per mode
+  depend on the generation and on whether the extended graphics board is
+  present.
+- **Colour depth:** the original PC-9801 draws 8 colours in digital RGB;
+  4096-colour palette selection and 16-colour display belong to later
+  generations and are marked DISK mode only in chapter 1, §2. The ROM BASIC
+  baseline of this tree is therefore 8 colours.
 - **Switch:** 0 or 1 shows the graphics screen; 2 or 3 temporarily clears the
   displayed pattern.
 - **Active page:** the page written by graphics statements; the value range

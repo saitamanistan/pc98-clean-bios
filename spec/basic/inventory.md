@@ -13,26 +13,26 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `AND` | operator |  | **none** |
 | `ASC` | function | 30 | [functions/asc.md](functions/asc.md) |
 | `ATN` | function | 31 | [functions/atn.md](functions/atn.md) |
-| `ATTR$` | function | 31 | [functions/attr-string.md](functions/attr-string.md) |
+| `ATTR$` | function | 31 | **none** |
 | `AUTO` | statement | 32 | [statements/auto.md](statements/auto.md) |
 | `BEEP` | statement | 32 | [statements/beep.md](statements/beep.md) |
 | `BLOAD` | statement | 33 | **none** |
 | `BSAVE` | statement | 34 | **none** |
 | `CALL` | statement | 34 | **none** |
 | `CDBL` | function | 35 | [functions/cdbl.md](functions/cdbl.md) |
-| `CHAIN` | statement | 35 | [statements/chain.md](statements/chain.md) |
-| `CHDIR` | statement | 37 | [statements/chdir.md](statements/chdir.md) |
+| `CHAIN` | statement | 35 | **none** |
+| `CHDIR` | statement | 37 | **none** |
 | `CHILD` | statement | 38 | **none** |
 | `CHR$` | function | 41 | [functions/chr-string.md](functions/chr-string.md) |
 | `CINT` | function | 41 | [functions/cint.md](functions/cint.md) |
 | `CIRCLE` | statement | 42 | [statements/circle.md](statements/circle.md) |
 | `CLEAR` | statement | 43 | [statements/clear.md](statements/clear.md) |
-| `CLOSE` | statement | 47 | [statements/close.md](statements/close.md) |
+| `CLOSE` | statement | 47 | **none** |
 | `CLS` | statement | 48 | [statements/cls.md](statements/cls.md) |
 | `CMD` | statement |  | **none** |
 | `COLOR` | statement | 79 | **none** |
 | `COM` | statement |  | **none** |
-| `COMMON` | statement | 85 | [statements/common.md](statements/common.md) |
+| `COMMON` | statement | 85 | **none** |
 | `CONSOLE` | statement | 87 | **none** |
 | `CONT` | statement | 87 | [statements/cont.md](statements/cont.md) |
 | `COPY` | statement | 88 | **none** |
@@ -59,20 +59,20 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `END` | statement | 101 | [statements/end.md](statements/end.md) |
 | `ENVIRON` | statement | 102 | **none** |
 | `ENVIRON$` | function | 104 | **none** |
-| `EOF` | function | 104 | [functions/eof.md](functions/eof.md) |
+| `EOF` | function | 104 | **none** |
 | `EQV` | operator |  | **none** |
 | `ERASE` | statement | 105 | [statements/erase.md](statements/erase.md) |
 | `ERL` | function | 105 | [functions/erl.md](functions/erl.md) |
 | `ERR` | function | 105 | [functions/err.md](functions/err.md) |
 | `ERROR` | statement | 106 | [statements/error.md](statements/error.md) |
 | `EXP` | function | 106 | [functions/exp.md](functions/exp.md) |
-| `FIELD` | statement | 107 | [statements/field.md](statements/field.md) |
-| `FILES` | statement | 108 | [statements/files.md](statements/files.md) |
+| `FIELD` | statement | 107 | **none** |
+| `FILES` | statement | 108 | **none** |
 | `FIX` | statement | 109 | [functions/fix.md](functions/fix.md) |
 | `FN` | keyword |  | **none** |
 | `FOR` | statement |  | [statements/for-next.md](statements/for-next.md) |
 | `FRE` | function | 111 | **none** |
-| `GET` | statement | 112 | [statements/get.md](statements/get.md) |
+| `GET` | statement | 112 | **none** |
 | `GOSUB` | statement | 114 | [statements/gosub.md](statements/gosub.md) |
 | `GOTO` | statement | 115 | [statements/goto.md](statements/goto.md) |
 | `GO TO` | keyword |  | [statements/goto.md](statements/goto.md) |
@@ -95,7 +95,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `KANJI` | statement |  | **none** |
 | `KEXT$` | function | 126 | **none** |
 | `KEY` | statement | 127 | [statements/key.md](statements/key.md) |
-| `KILL` | statement | 128 | [statements/kill.md](statements/kill.md) |
+| `KILL` | statement | 128 | **none** |
 | `KINPUT` | statement | 129 | **none** |
 | `KINSTR` | function | 129 | **none** |
 | `KLEN` | function | 130 | **none** |
@@ -106,36 +106,36 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `LEFT$` | function | 133 | [functions/left-string.md](functions/left-string.md) |
 | `LEN` | function | 134 | [functions/len.md](functions/len.md) |
 | `LET` | statement | 134 | [statements/let.md](statements/let.md) |
-| `LFILES` | statement |  | [statements/files.md](statements/files.md) |
+| `LFILES` | statement |  | **none** |
 | `LINE` | statement | 135 | [statements/line.md](statements/line.md) |
 | `LIST` | statement | 138 | **none** |
 | `LLIST` | statement | 138 | **none** |
-| `LOAD` | statement | 139 | [statements/load.md](statements/load.md) |
-| `LOC` | function | 140 | [functions/loc.md](functions/loc.md) |
+| `LOAD` | statement | 139 | **none** |
+| `LOC` | function | 140 | **none** |
 | `LOCATE` | statement | 140 | [statements/locate.md](statements/locate.md) |
-| `LOF` | function | 141 | [functions/lof.md](functions/lof.md) |
+| `LOF` | function | 141 | **none** |
 | `LOG` | function | 141 | [functions/log.md](functions/log.md) |
 | `LPOS` | function | 142 | **none** |
 | `LPRINT` | statement | 142 | **none** |
 | `LSET` | statement | 143 | **none** |
 | `MAIL` | statement |  | **none** |
 | `MAP` | function | 143 | **none** |
-| `MERGE` | statement | 144 | [statements/merge.md](statements/merge.md) |
+| `MERGE` | statement | 144 | **none** |
 | `MID$` | function | 145 | **none** |
 | `MKD$` | function | 147 | **none** |
-| `MKDIR` | statement | 146 | [statements/mkdir.md](statements/mkdir.md) |
+| `MKDIR` | statement | 146 | **none** |
 | `MKI$` | function | 147 | **none** |
 | `MKS$` | function | 147 | **none** |
 | `MOD` | operator |  | **none** |
 | `MOUSE` | statement | 148 | **none** |
-| `NAME` | statement | 155 | [statements/name.md](statements/name.md) |
+| `NAME` | statement | 155 | **none** |
 | `NEXT` | statement | 156 | [statements/for-next.md](statements/for-next.md) |
 | `NEW` | statement | 156 | [statements/new.md](statements/new.md) |
 | `NOT` | operator |  | **none** |
 | `OCT$` | function | 156 | [functions/oct-string.md](functions/oct-string.md) |
 | `OFF` | keyword |  | **none** |
 | `ON` | keyword |  | [statements/on-gosub.md](statements/on-gosub.md) |
-| `OPEN` | statement | 165 | [statements/open.md](statements/open.md) |
+| `OPEN` | statement | 165 | **none** |
 | `OPTION` | keyword | 168 | [statements/option-base.md](statements/option-base.md) |
 | `OR` | operator |  | **none** |
 | `OUT` | statement | 169 | [statements/out.md](statements/out.md) |
@@ -155,7 +155,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `PRESET` | statement | 191 | [statements/preset.md](statements/preset.md) |
 | `PRINT` | statement | 191 | [statements/print.md](statements/print.md) |
 | `PSET` | statement | 198 | [statements/pset.md](statements/pset.md) |
-| `PUT` | statement | 198 | [statements/put.md](statements/put.md) |
+| `PUT` | statement | 198 | **none** |
 | `RANDOMIZE` | statement | 201 | [statements/randomize.md](statements/randomize.md) |
 | `RBYTE` | statement | 201 | **none** |
 | `READ` | statement | 202 | [statements/read.md](statements/read.md) |
@@ -166,18 +166,18 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `RESUME` | statement | 204 | [statements/resume.md](statements/resume.md) |
 | `RETURN` | statement | 205 | [statements/return.md](statements/return.md) |
 | `RIGHT$` | statement | 205 | [functions/right-string.md](functions/right-string.md) |
-| `RMDIR` | statement | 206 | [statements/rmdir.md](statements/rmdir.md) |
+| `RMDIR` | statement | 206 | **none** |
 | `RND` | function | 207 | [functions/rnd.md](functions/rnd.md) |
 | `ROLL` | statement | 208 | **none** |
 | `RSET` | statement | 143 | **none** |
 | `RUN` | statement | 208 | [statements/run.md](statements/run.md) |
-| `SAVE` | statement | 209 | [statements/save.md](statements/save.md) |
+| `SAVE` | statement | 209 | **none** |
 | `SCREEN` | statement | 210 | [statements/screen.md](statements/screen.md) |
 | `SCROLL` | statement |  | **none** |
 | `SEARCH` | statement | 215 | **none** |
 | `SEG` | keyword |  | **none** |
 | `SEGPTR` | statement | 215 | **none** |
-| `SET` | statement | 217 | [statements/set.md](statements/set.md) |
+| `SET` | statement | 217 | **none** |
 | `SGN` | function | 217 | [functions/sgn.md](functions/sgn.md) |
 | `SIN` | function | 218 | [functions/sin.md](functions/sin.md) |
 | `SPACE$` | function | 218 | [functions/space-string.md](functions/space-string.md) |
@@ -211,7 +211,7 @@ yet. ROM applicability is UNVERIFIED per entry.
 | `WHILE` | statement | 240 | [statements/while-wend.md](statements/while-wend.md) |
 | `WIDTH` | statement | 241 | **none** |
 | `WINDOW` | function | 242 | [statements/window.md](statements/window.md) |
-| `WRITE` | statement | 244 | [statements/write-file.md](statements/write-file.md) |
+| `WRITE` | statement | 244 | **none** |
 | `XOR` | operator |  | **none** |
 
-Total: 206 reserved words, 114 with a sheet, 92 without.
+Total: 206 reserved words, 91 with a sheet, 115 without.

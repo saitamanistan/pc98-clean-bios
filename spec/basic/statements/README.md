@@ -1,6 +1,11 @@
-# Statement specifications
+# Statement specifications (ROM BASIC)
 
-## Sheets
+Only statements that belong to the ROM BASIC language surface are listed. The
+boundary is set by the manual's DISK-only markers (see
+[`../rom-boundary.md`](../rom-boundary.md)); disk file statements, program
+file commands and the directory commands are outside this tree.
+
+## Control flow
 
 - [`goto.md`](goto.md) — `GOTO` / `GO TO`
 - [`gosub.md`](gosub.md) — `GOSUB`
@@ -8,36 +13,55 @@
 - [`if.md`](if.md) — `IF … THEN … ELSE` / `IF … GOTO … ELSE`
 - [`for-next.md`](for-next.md) — `FOR … TO … STEP` … `NEXT`
 - [`while-wend.md`](while-wend.md) — `WHILE` … `WEND`
+- [`on-gosub.md`](on-gosub.md) — `ON … GOSUB` / `ON … GOTO`
 - [`end.md`](end.md) — `END`
 - [`stop.md`](stop.md) — `STOP`
 - [`run.md`](run.md) — `RUN`
 - [`cont.md`](cont.md) — `CONT`
 - [`rem.md`](rem.md) — `REM`
+
+## Data and declarations
+
 - [`let.md`](let.md) — `LET` / bare assignment
 - [`dim.md`](dim.md) — `DIM`
 - [`data.md`](data.md) — `DATA`
 - [`read.md`](read.md) — `READ`
 - [`restore.md`](restore.md) — `RESTORE`
 - [`swap.md`](swap.md) — `SWAP`
-- [`input.md`](input.md) — `INPUT`
-- [`input-string.md`](input-string.md) — `INPUT$`
-- [`line-input.md`](line-input.md) — `LINE INPUT`
 - [`def-fn.md`](def-fn.md) — `DEF FN`
 - [`def-type.md`](def-type.md) — `DEFINT` / `DEFSNG` / `DEFDBL` / `DEFSTR`
 - [`erase.md`](erase.md) — `ERASE`
 - [`option-base.md`](option-base.md) — `OPTION BASE`
 - [`clear.md`](clear.md) — `CLEAR`
+
+## Console input and output
+
+- [`input.md`](input.md) — `INPUT`
+- [`input-string.md`](input-string.md) — `INPUT$`
+- [`line-input.md`](line-input.md) — `LINE INPUT`
+- [`print.md`](print.md) — console `PRINT`
+- [`print-using.md`](print-using.md) — `PRINT USING`
+- [`cls.md`](cls.md) — `CLS`
+- [`locate.md`](locate.md) — `LOCATE`
+- [`key.md`](key.md) — `KEY`
+- [`beep.md`](beep.md) — `BEEP`
+
+## Errors
+
 - [`on-error-goto.md`](on-error-goto.md) — `ON ERROR GOTO`
 - [`error.md`](error.md) — `ERROR`
 - [`resume.md`](resume.md) — `RESUME`
-- [`on-gosub.md`](on-gosub.md) — `ON … GOSUB` / `ON … GOTO`
-- [`open.md`](open.md) — `OPEN`
-- [`close.md`](close.md) — `CLOSE`
-- [`field.md`](field.md) — `FIELD`
-- [`get.md`](get.md) — `GET`
-- [`put.md`](put.md) — `PUT`
-- [`input-file.md`](input-file.md) — `INPUT#`
-- [`write-file.md`](write-file.md) — `WRITE#`
+
+## Program editing
+
+- [`delete.md`](delete.md) — `DELETE`
+- [`renum.md`](renum.md) — `RENUM`
+- [`edit.md`](edit.md) — `EDIT`
+- [`new.md`](new.md) — `NEW`
+- [`auto.md`](auto.md) — `AUTO`
+
+## Graphics
+
 - [`screen.md`](screen.md) — `SCREEN`
 - [`line.md`](line.md) — `LINE`
 - [`pset.md`](pset.md) — `PSET`
@@ -48,33 +72,14 @@
 - [`view.md`](view.md) — `VIEW`
 - [`window.md`](window.md) — `WINDOW`
 - [`point.md`](point.md) — `POINT` (LP statement)
+
+## Machine access
+
 - [`randomize.md`](randomize.md) — `RANDOMIZE`
 - [`poke.md`](poke.md) — `POKE`
 - [`out.md`](out.md) — `OUT`
 - [`wait.md`](wait.md) — `WAIT`
-- [`delete.md`](delete.md) — `DELETE`
-- [`renum.md`](renum.md) — `RENUM`
-- [`edit.md`](edit.md) — `EDIT`
-- [`new.md`](new.md) — `NEW`
-- [`merge.md`](merge.md) — `MERGE`
-- [`save.md`](save.md) — `SAVE`
-- [`load.md`](load.md) — `LOAD`
-- [`files.md`](files.md) — `FILES` / `LFILES`
-- [`kill.md`](kill.md) — `KILL`
-- [`name.md`](name.md) — `NAME`
-- [`mkdir.md`](mkdir.md) — `MKDIR`
-- [`chdir.md`](chdir.md) — `CHDIR`
-- [`rmdir.md`](rmdir.md) — `RMDIR`
-- [`set.md`](set.md) — `SET`
-- [`chain.md`](chain.md) — `CHAIN`
-- [`common.md`](common.md) — `COMMON`
-- [`print.md`](print.md) — console `PRINT` of numeric values
-- [`print-using.md`](print-using.md) — `PRINT USING` format control
-- [`print-file.md`](print-file.md) — `PRINT#` and `PRINT# USING`
-- [`print-at.md`](print-at.md) — GP-IB output with `PRINT@`
-- [`cls.md`](cls.md) — `CLS`
-- [`serial-output.md`](serial-output.md) — COM1 `OPEN`, `PRINT #`, `CLOSE`
-- [`cassette-load.md`](cassette-load.md) — cassette `LOAD` path
+- [`print-at.md`](print-at.md) — `PRINT@` (GP-IB)
 
 ## Conventions
 

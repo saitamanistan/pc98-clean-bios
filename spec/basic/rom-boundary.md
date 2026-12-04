@@ -49,7 +49,7 @@ palette.
 | Program storage, `LIST`, `RUN`, `NEW`, `RENUM`, `DELETE`, `AUTO`, `CONT` | ROM | interpreter commands |
 | `PRINT`, `INPUT`, `LINE INPUT`, `INPUT$`, `INKEY$`, `CLS`, `LOCATE`, `CONSOLE`, `COLOR`, `WIDTH`, `BEEP`, `KEY` | ROM | console statements |
 | Error handling (`ON ERROR GOTO`, `ERROR`, `RESUME`, `ERL`, `ERR`) | ROM | language core |
-| Graphics statements and their primitives (`SCREEN`, `LINE`, `PSET`, `PRESET`, `CIRCLE`, `PAINT`, `VIEW`, `WINDOW`, `POINT`, `GET@`, `PUT@`, `ROLL`) | ROM, with 8-colour limits | documented in both modes; 16-colour display and palette are marked DISK only in chapter 1, §2 |
+| Graphics statements and their primitives (`SCREEN`, `LINE`, `PSET`, `PRESET`, `CIRCLE`, `PAINT`, `VIEW`, `WINDOW`, `POINT`, `GET@`, `PUT@`, `ROLL`) | ROM, with 8-colour limits | documented in both modes; the original PC-9801 is 8-colour digital, and 16-colour/palette display is DISK mode on later generations |
 | `DRAW` | ROM | documented in the command reference; not in the §2 DISK-only list |
 | Disk file statements (`OPEN`/`CLOSE`/`FIELD`/`GET`/`PUT`/`INPUT#`/`WRITE#`), `FILES`, `KILL`, `NAME`, `MKDIR`/`CHDIR`/`RMDIR`, `SET`/`ATTR$` | DISK | manual: DISK-mode extensions |
 | Program file commands (`LOAD`/`SAVE`/`MERGE`/`CHAIN` to disk) | DISK | manual: DISK-mode extensions |

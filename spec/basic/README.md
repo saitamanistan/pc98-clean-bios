@@ -2,11 +2,9 @@
 
 This directory specifies **N88-BASIC(86)** — the standard ROM BASIC of the
 PC-98 series, the ROM-resident interpreter that runs without a system disk.
-Sheets that describe DISK mode (file and disk operations) are reference
-material and are not requirements of the ROM BASIC; see
-[`rom-vs-disk.md`](rom-vs-disk.md) for the split and
-[`product-family.md`](product-family.md) for where this member sits in the
-product line.
+Only the ROM BASIC surface is specified here; DISK-mode features are named in
+[`rom-vs-disk.md`](rom-vs-disk.md) and [`rom-boundary.md`](rom-boundary.md)
+as the boundary but have no sheets.
 
 This directory is the canonical specification location for the in-tree BASIC. Each sheet records evidence and keeps ROM-specific unknowns explicit. Tests are traced from these contracts in [`../../basic/tests/README.md`](../../basic/tests/README.md).
 

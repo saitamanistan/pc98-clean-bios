@@ -1,8 +1,8 @@
-# Built-in functions
+# Built-in functions (ROM BASIC)
 
-Function contracts live here, one sheet per function. Statement contracts are
-in [`../statements/`](../statements/); the coverage list (which names exist and
-which sheets are written) is [`../inventory.md`](../inventory.md).
+Function contracts for the ROM BASIC surface, one sheet per function. The
+coverage list is [`../inventory.md`](../inventory.md); file-state functions
+belong to DISK mode and are outside this tree (see `../rom-boundary.md`).
 
 Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
@@ -29,7 +29,6 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 
 - `AKCNV$`
 - [`ASC`](asc.md)
-- [`ATTR$`](attr-string.md)
 - [`CHR$`](chr-string.md)
 - `ENVIRON$`
 - [`HEX$`](hex-string.md)
@@ -47,7 +46,6 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 - [`LEFT$`](left-string.md)
 - [`LEN`](len.md)
 - [`MID$`](mid-string.md)
-- [`MKI$ / MKS$ / MKD$`](mki-string.md)
 - [`OCT$`](oct-string.md)
 - `PCAL$`
 - `PCNV$`
@@ -57,29 +55,24 @@ Names without a link have no contract sheet yet; their behaviour is UNVERIFIED.
 - [`STRING$`](string-string.md)
 - [`VAL`](val.md)
 
-## Packed-number conversion
-
-- [`CVI / CVS / CVD`](cvi.md)
-- [`MKI$ / MKS$ / MKD$`](mki-string.md)
-
 ## Screen, keyboard and device state
 
 - [`CSRLIN`](csrlin.md)
+- [`POINT`](point.md)
 - `POS`, `LPOS`, `TAB`, `SPC`
-- `INP`, `PEEK`, [`POINT`](point.md), `PEN`, `STATUS`
+- `INP`, `PEEK`, `PEN`, `STATUS`
 
-## Time, file and error state
+## Time and error state
 
-[`DATE$`](date-string.md), [`TIME$`](time-string.md), [`EOF`](eof.md), [`LOC`](loc.md), [`LOF`](lof.md), `DSKF`, [`ERL`](erl.md), [`ERR`](err.md)
-
-## Machine access
-
-[`PEEK`](peek.md), [`INP`](inp.md)
+- [`DATE$`](date-string.md)
+- [`TIME$`](time-string.md)
+- [`ERL`](erl.md)
+- [`ERR`](err.md)
 
 ## Notes
 
 - Kind assignment (statement v. function) follows the command reference; a few
   names appear in both roles and get separate sheets when the manual documents
   both forms.
-- ROM applicability is recorded per sheet; the manual is the MS-DOS edition and
-  documents DISK-mode functions alongside ROM-mode ones.
+- ROM applicability is recorded per sheet. The manual is the MS-DOS edition,
+  so an entry is treated as ROM BASIC unless the manual marks it DISK only.

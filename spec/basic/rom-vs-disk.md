@@ -24,10 +24,15 @@ The product lineage is in [`product-family.md`](product-family.md).
   palette-based colour, `CHAIN` program linking, floppy/hard-disk access,
   Japanese input by clause conversion, modem/NCU telephone control, and
   double-precision mathematical functions.
+- The 16-colour marker is generation-dependent: the original PC-9801 graphics
+  is 8-colour digital, and extended palette/16-colour display belongs to later
+  generations (and to DISK mode there). This tree starts from the original
+  PC-9801, so the ROM BASIC baseline is 8 colours; later generations enter as
+  explicit deltas.
 - Disk file operations — disk `OPEN`/`CLOSE`, `FIELD`, `GET`, `PUT`, disk
   `INPUT#`/`WRITE#`, program `LOAD`/`SAVE`/`MERGE`, `FILES`, `KILL`, `NAME`,
-  and the directory commands — belong to DISK mode only. Their sheets are
-  provided for DISK-mode reference and are not requirements of the ROM bank.
+  and the directory commands — belong to DISK mode only and have no sheets in
+  this tree.
 - Device files are a separate question: a secondary source records that ROM
   BASIC cannot handle disk devices but can perform file input/output through
   the cassette interface and RS-232C. Which device files a given ROM revision
