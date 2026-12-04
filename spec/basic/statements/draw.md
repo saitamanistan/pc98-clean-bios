@@ -1,5 +1,11 @@
 # DRAW
 
+> **Status: Temporarily shelved (build-time excluded) — 2026-12-04**
+>
+> - **Reason:** Free space in the 32 KiB BASIC ROM bank (`basic.bin`) while keeping all source code and test cases intact.
+> - **Current runtime behavior:** `DRAW` is excluded at build time (`BASIC_ENABLE_DRAW ?= 0` in `basic/Makefile`). Executing `DRAW` falls through to the interpreter's unsupported-statement error (`?SN`). Tokenization and `LIST` remain intact.
+> - **How to restore:** Build with `BASIC_ENABLE_DRAW=1` (or change `BASIC_ENABLE_DRAW ?= 0` to `BASIC_ENABLE_DRAW ?= 1` in `basic/Makefile`), and remove `deferred = true` from `basic/tests/cases/graphics/draw.toml` (and remove/defer the shelved `?SN` check).
+
 ## Contract
 
 - **Form:** `DRAW <string expression>`.

@@ -1,5 +1,9 @@
 /* Copyright (C) 2026 @saitamanistan
    SPDX-License-Identifier: GPL-2.0-or-later */
+
+#ifndef BASIC_ENABLE_DRAW
+#define BASIC_ENABLE_DRAW 0
+#endif
 /* Minimal N88-BASIC(86) interpreter core -- Phase 2 + control flow.
    Statements: PRINT, LIST (via core_list), LET/assignment, END, REM,
    GOTO, FOR/NEXT, IF/THEN (comparisons in the condition),
@@ -45,11 +49,13 @@ static int last_point_x, last_point_y;
 static int last_point_sx, last_point_sy;
 static int graphics_foreground = 7;
 static int graphics_mode = 3;
+#if BASIC_ENABLE_DRAW
 static int draw_colour = 7, draw_scale = 1;
 static int draw_angle;
 static int draw_fill_colour = 7;
 static int draw_fill_explicit;
 static unsigned int draw_pattern = 0xffff;
+#endif
 static int view_x1, view_y1, view_x2 = 639, view_y2 = 399;
 static int view_border_enabled;
 static int window_active, window_x1, window_y1, window_x2, window_y2;
@@ -1783,6 +1789,7 @@ static int st_line(void)
     return 0;
 }
 
+#if BASIC_ENABLE_DRAW
 static int draw_number(const unsigned char *s, unsigned int len,
                        unsigned int *pos, int *value)
 {
@@ -2011,6 +2018,7 @@ static int st_draw(void)
     }
     return 0;
 }
+#endif /* BASIC_ENABLE_DRAW */
 
 static int circle_round(float value)
 {
@@ -2192,7 +2200,9 @@ static int exec_line(void) {
         if (c == 0xC3) { adv(); if (st_pset(0)) return 1; continue; } /* PSET */
         if (c == 0xC4) { adv(); if (st_pset(1)) return 1; continue; } /* PRESET */
         if (c == 0xB0) { adv(); if (st_line()) return 1; continue; } /* LINE */
+#if BASIC_ENABLE_DRAW
         if (c == 0xA2) { adv(); if (st_draw()) return 1; continue; } /* DRAW */
+#endif
         if (c == 0x8D) { adv(); if (st_circle()) return 1; continue; } /* CIRCLE */
         if (c == 0xC5) { adv(); if (st_paint()) return 1; continue; } /* PAINT */
         if (c == 0x8E) { adv(); if (st_color()) return 1; continue; } /* COLOR */

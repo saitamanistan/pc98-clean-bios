@@ -22,7 +22,7 @@ def main():
     cases = load_cases(os.path.join(ROOT, "basic", "tests", "cases"))
     banks = load_banks(args.banks)
     os.makedirs(args.output_dir, exist_ok=True)
-    total = passed = 0
+    total = passed = skipped = 0
     active_category = None
     for case in cases:
         if "source" not in case:
@@ -35,6 +35,11 @@ def main():
         if category != active_category:
             active_category = category
             print("\n[%s]" % category.replace("-", " ").title())
+        if case.get("deferred") or case.get("skip"):
+            skipped += 1
+            reason = case.get("deferred_reason", "deferred")
+            print("SKIP %s (%s)" % (case["name"], reason))
+            continue
         if "run" in case:
             total += 1
             source = case["source"]
@@ -87,8 +92,12 @@ def main():
                 print("  expected rows: %r" % expected_rows)
                 print("  screen:\n%s" % screen)
     failed = total - passed
-    print("%s (%d/%d failed); byte captures: %s"
-          % ("FAIL" if failed else "PASS", failed, total, args.output_dir))
+    if skipped:
+        print("%s (%d/%d failed, %d skipped); byte captures: %s"
+              % ("FAIL" if failed else "PASS", failed, total, skipped, args.output_dir))
+    else:
+        print("%s (%d/%d failed); byte captures: %s"
+              % ("FAIL" if failed else "PASS", failed, total, args.output_dir))
     return 0 if passed == total else 1
 
 
