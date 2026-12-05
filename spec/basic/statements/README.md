@@ -52,6 +52,7 @@ file commands and the directory commands are outside this tree.
 - [`tron.md`](tron.md) — `TRON` / `TROFF`
 - [`write.md`](write.md) — `WRITE`
 - [`com.md`](com.md) — `COM ON/OFF/STOP`
+- [`serial-output.md`](serial-output.md) — COM1: serial output (project record)
 - [`help.md`](help.md) — `HELP ON/OFF/STOP`
 
 ## Errors

@@ -13,8 +13,10 @@ implementation against the spec by running the test. Test-first:
 the tests are written from the spec, never from the current
 implementation's behaviour, and the implementation comes later.
 
-Nothing here is committed anywhere yet; this directory is the
-hand-off copy.
+The hand-off material is committed in this repository (the
+sheets and tests live here); the fork-baseline run record at
+the end of this index is the historical baseline, and the
+clean-suite coverage audit below is the current state.
 
 ## Companion spec documents
 
@@ -26,6 +28,12 @@ hand-off copy.
   service. Not a pair document — its test side is the boot
   regression gate — and its UNVERIFIED items are listed where
   they stand.
+- `spec-fd-ipl.md` — the FD IPL stage sheet for the FDD
+  generation delta: the IPL load and entry contract, the
+  boot-device publication, the fall-through, the INT 1Bh
+  surface the stage registers, and the scope boundary that
+  keeps fixed-disk boot with the separate ROM banks. Its
+  test side is the deferred MB-3/MB-4 and CORE-FD-* cases.
 
 ## Pair format
 
@@ -117,6 +125,39 @@ VERIFY flag forms and the 97h alias get their own sheets as
 listed). Test units written in this batch: 5 files covering
 units #1–#10, #12, #16, #17 (the INT 19h set is one file; the
 buzzer pair is one file).
+
+## Clean-suite coverage audit (2026-12-05)
+
+The unit list above records each pair's status against the
+**fork baseline** (1ef291a74a): the `tests/test-*.c` files
+assert the contracts against the fork's bundled BIOS inside
+the fork's qtest harness, and they are not wired into this
+repository's own runner. This audit records, for every
+census sheet, whether an executable test runs against
+**this** BIOS in the clean suite (`tests/cases.json`, core
+layer unless noted), so the coverage state is explicit
+rather than implied by the pair list.
+
+| Sheet(s) | Clean-suite test | State |
+|---|---|---|
+| spec-18-17.md + spec-18-18.md (buzzer pair) | CORE-BUZZER | expected-red: not implemented; fails on the missing port-37h BSR writes, the value the census predicts |
+| spec-18-0f.md | CORE-DISP-AREA-MULT | expected-red: not implemented; the four parameter cells keep their sentinels |
+| spec-18-1b.md | CORE-KCG-MODE | expected-red: not implemented; CRT_MODE bit 3 and port 68h never change |
+| spec-19-00.md … spec-19-06.md (vector set) | CORE-RS232C-SET | expected-red on AH=03h–06h only (deviation D1, `../basic/statements/serial-output.md`); AH=07h and the gated AH=02h already match; AH=00h/01h returns recorded (UNVERIFIED) |
+| spec-1b-01.md, spec-1b-21.md, spec-1b-31.md (VERIFY) | CORE-FD-VERIFY | deferred with the FD stage (`spec-fd-ipl.md`): the FD class registration lands there; the case function is written and fails on CF today |
+| spec-1b-52.md (diagnostic READ) | CORE-FD-DIAGREAD | deferred with the FD stage, as CORE-FD-VERIFY |
+| spec-1f-cd.md (CF-contract item) | CORE-INT1F-NOOP | expected-red: INT 1Fh is a bare IRET stub, so CF comes back as entered instead of forced to 0 |
+| spec-18-4a.md | CORE-GFX-MODE | **pass** (settled state contract; also part of the graphics group below) |
+| spec-1a-cmt.md (cassette group) | CORE-CMT-OPEN / -RECV / -XMIT / -LOAD (+ -LOAD-TRUNC, -LOAD-BIG) | **pass** (project assignments, original generation) |
+| spec-1a-17.md, spec-1a-97.md | — | no test: the nibble-7 device semantics are UNVERIFIED (which device, its parameters, outputs and side effects — the sheets' UNVERIFIED sections). A device-absent assertion becomes writable once an implementer confirms which installed-device state the test machine presents |
+| spec-1a-19.md, spec-1a-1a.md | — | no test: the nibble-9 / nibble-A device semantics are UNVERIFIED (census phase-3 §4) |
+| spec-1a-f0.md, spec-1a-f1.md | — | no test: only the routing is settled (the calls land on the banked nibble-0 / nibble-1 handlers); those handlers' contracts are settled in no sheet, so no assertion can be written |
+
+Graphics group: the "no test pairs yet" note in the next
+section predates the core layer. AH=40h–49h and AH=4Ah are
+covered by the CORE-GFX-* cases and pass. AH=4Dh
+(spec-18-4d.md, 9821 generation) has no case; it belongs to
+that generation's delta.
 
 ## Graphics (LIO) sheets — spec only, no test pairs yet
 

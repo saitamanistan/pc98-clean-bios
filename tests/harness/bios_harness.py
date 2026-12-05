@@ -712,6 +712,295 @@ def case_ipl_handoff(banks):
 
 
 
+# ---------------------------------------------------------------- census pairs
+# Core-layer forms of the census pair units (spec/bios/INDEX.md).
+# The fork-qtest C files in tests/test-*.c assert the same
+# contracts against the fork's bundled BIOS at its baseline; the
+# cases below assert them against this repository's banks on the
+# bare core.  Assertions encode the spec sheets only; values a
+# sheet marks UNVERIFIED are recorded, never asserted.
+
+
+def _census_machine(banks):
+    err = need_banks(banks)
+    if err:
+        return None, err
+    m = Machine(banks, media=None)
+    run_post(m)
+    del m.port_log[:]
+    return m, None
+
+
+def _call_int(m, vector, regs):
+    """Invoke the IVT handler for vector with the given entry
+    registers; return the exit register set by name."""
+    seg, off = ivt(m, vector)
+    m.invoke(seg, off, regs=regs)
+    return {name: m.uc.reg_read(reg) for reg, name in _GFX_REGS}
+
+
+def case_kcg_mode(banks):
+    """INT 18h AH=1Bh (spec/bios/spec-18-1b.md): AL=0 clears
+    CRT_MODE (0053Ch) bit 3 and writes 0Ah to the KCG mode port
+    68h; AL=1 sets the bit and writes 0Bh; any other AL changes
+    nothing; AX is preserved throughout."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    m.uc.mem_write(0x53C, bytes([m.byte(0x53C) | 0x08]))
+    del m.port_log[:]
+    out = _call_int(m, 0x18, {UC_X86_REG_AX: 0x1B00})
+    if m.byte(0x53C) & 0x08:
+        problems.append("AL=0: CRT_MODE bit 3 still set")
+    if (0x68, 0x0A) not in _gfx_outs(m, {0x68}):
+        problems.append("AL=0: port 68h never received 0Ah")
+    if out["AX"] != 0x1B00:
+        problems.append("AL=0: AX=%04x, want preserved 1b00" % out["AX"])
+    m.uc.mem_write(0x53C, bytes([m.byte(0x53C) & 0xF7]))
+    del m.port_log[:]
+    out = _call_int(m, 0x18, {UC_X86_REG_AX: 0x1B01})
+    if not (m.byte(0x53C) & 0x08):
+        problems.append("AL=1: CRT_MODE bit 3 not set")
+    if (0x68, 0x0B) not in _gfx_outs(m, {0x68}):
+        problems.append("AL=1: port 68h never received 0Bh")
+    if out["AX"] != 0x1B01:
+        problems.append("AL=1: AX=%04x, want preserved 1b01" % out["AX"])
+    before = m.byte(0x53C)
+    del m.port_log[:]
+    _call_int(m, 0x18, {UC_X86_REG_AX: 0x1B02})
+    if m.byte(0x53C) != before or _gfx_outs(m, {0x68}):
+        problems.append("AL=2: state changed (must be a no-action value)")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AL=0/1 switch CRT_MODE bit 3 and port 68h; AL=2 inert; AX preserved"
+
+
+def case_buzzer(banks):
+    """INT 18h AH=17h/18h (spec/bios/spec-18-17.md,
+    spec-18-18.md): AH=17h writes the fixed BSR value 06h to
+    the system-PPI control port 37h (port C bit 3 cleared, the
+    active-low buzzer gate opens); AH=18h writes 07h (bit set,
+    gate closes).  AL is ignored and all registers are
+    preserved."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    out = _call_int(m, 0x18, {UC_X86_REG_AX: 0x175A})
+    if (0x37, 0x06) not in _gfx_outs(m, {0x37}):
+        problems.append("AH=17h: port 37h never received 06h")
+    if out["AX"] != 0x175A:
+        problems.append("AH=17h: AX=%04x, want preserved 175a" % out["AX"])
+    del m.port_log[:]
+    out = _call_int(m, 0x18, {UC_X86_REG_AX: 0x185A})
+    if (0x37, 0x07) not in _gfx_outs(m, {0x37}):
+        problems.append("AH=18h: port 37h never received 07h")
+    if out["AX"] != 0x185A:
+        problems.append("AH=18h: AX=%04x, want preserved 185a" % out["AX"])
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AH=17h/18h write BSR 06h/07h to port 37h; registers preserved"
+
+
+def case_disp_area_mult(banks):
+    """INT 18h AH=0Fh (spec/bios/spec-18-0f.md): the call
+    publishes its parameters into the work area before
+    processing the table: 0053Eh <- CX (table offset),
+    00540h <- BX (table segment), 00547h <- DH (partition
+    number), 0053Dh <- DL (entry count).  The carry convention
+    is UNVERIFIED and is not asserted."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(0x53D, b"\xee")
+    m.uc.mem_write(0x547, b"\xee")
+    m.uc.mem_write(0x53E, struct.pack("<H", 0x1111))
+    m.uc.mem_write(0x540, struct.pack("<H", 0x2222))
+    table = struct.pack("<HHHH", 0x0000, 25, 0x0640, 25)
+    m.uc.mem_write(0x2000 * 16 + 0x0100, table)
+    _call_int(m, 0x18, {UC_X86_REG_AX: 0x0F00,
+                        UC_X86_REG_BX: 0x2000,
+                        UC_X86_REG_CX: 0x0100,
+                        UC_X86_REG_DX: (2 << 8) | 3,
+                        UC_X86_REG_DS: 0x0000,
+                        UC_X86_REG_ES: 0x0000})
+    problems = []
+    if m.word(0x53E) != 0x0100:
+        problems.append("[053e]=%04x want 0100 (CX)" % m.word(0x53E))
+    if m.word(0x540) != 0x2000:
+        problems.append("[0540]=%04x want 2000 (BX)" % m.word(0x540))
+    if m.byte(0x547) != 2:
+        problems.append("[0547]=%02x want 02 (DH)" % m.byte(0x547))
+    if m.byte(0x53D) != 3:
+        problems.append("[053d]=%02x want 03 (DL)" % m.byte(0x53D))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AH=0Fh published CX/BX/DH/DL to 0053Eh/00540h/00547h/0053Dh"
+
+
+def case_rs232c_set(banks):
+    """INT 19h vector set (spec/bios/spec-19-00.md ..
+    spec-19-06.md): with the channel closed (the 00556h
+    open-channel far pointer is zero after POST), AH=02h..06h
+    return AH=01h at once, and AH=07h -- outside the provided
+    set -- returns AH=00h at once.  The AH=00h/01h returns are
+    recorded, not asserted: the shared routine's exact return
+    values are UNVERIFIED in the sheets."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    if m.word(0x0556) != 0 or m.word(0x0558) != 0:
+        return "fail", "channel not closed after POST ([0556]=%04x:%04x)" \
+            % (m.word(0x0558), m.word(0x0556))
+    got = {}
+    for ah in (0x07, 0x02, 0x03, 0x04, 0x05, 0x06, 0x00, 0x01):
+        out = _call_int(m, 0x19, {UC_X86_REG_AX: ah << 8})
+        got[ah] = out["AX"] >> 8
+    problems = []
+    if got[0x07] != 0x00:
+        problems.append("AH=07h returned AH=%02x, want 00" % got[0x07])
+    for ah in (0x02, 0x03, 0x04, 0x05, 0x06):
+        if got[ah] != 0x01:
+            problems.append("AH=%02xh returned AH=%02x, want 01 "
+                            "(channel closed)" % (ah, got[ah]))
+    detail = "recorded (UNVERIFIED, not asserted): AH=00h -> %02x, AH=01h -> %02x" \
+        % (got[0x00], got[0x01])
+    if problems:
+        return "fail", "; ".join(problems) + " | " + detail
+    return "pass", "closed-channel gated set returns AH=01h; AH=07h returns 00h | " + detail
+
+
+def _fd_machine(banks):
+    err = need_banks(banks)
+    if err:
+        return None, err
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    return m, None
+
+
+def _fd_call(m, ah):
+    out = _call_int(m, 0x1B, {UC_X86_REG_AX: (ah << 8) | 0x90,
+                              UC_X86_REG_BX: 1024,
+                              UC_X86_REG_CX: (3 << 8) | 0,
+                              UC_X86_REG_DX: 1,
+                              UC_X86_REG_BP: 0,
+                              UC_X86_REG_DS: 0x0000,
+                              UC_X86_REG_ES: 0x3000})
+    cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
+    return out["AX"] >> 8, cf
+
+
+def case_fd_verify(banks):
+    """INT 1Bh floppy VERIFY, plain and flag forms
+    (spec/bios/spec-1b-01.md, spec-1b-21.md, spec-1b-31.md):
+    on readable media AH=01h/21h/31h succeed with AH=00h,
+    CF=0.  Whether VERIFY touches the ES:BP buffer is
+    UNVERIFIED and is not asserted.  Deferred with the FD
+    stage: the FD class registration this needs lands with
+    spec/bios/spec-fd-ipl.md."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah in (0x01, 0x21, 0x31):
+        got_ah, cf = _fd_call(m, ah)
+        if got_ah != 0x00 or cf != 0:
+            problems.append("AH=%02xh: AH=%02x CF=%d, want AH=00 CF=0"
+                            % (ah, got_ah, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "VERIFY forms 01h/21h/31h return AH=00h, CF=0 on readable media"
+
+
+def case_fd_diagread(banks):
+    """INT 1Bh floppy diagnostic READ, plain and caller flag
+    forms (spec/bios/spec-1b-52.md): AH=02h and AH=52h succeed
+    with AH=00h, CF=0 on a known-good sector.  The delivered
+    bytes are recorded, not asserted: how they differ from a
+    plain READ is UNVERIFIED.  Deferred with the FD stage
+    (see case_fd_verify)."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    first = None
+    for ah in (0x02, 0x52):
+        got_ah, cf = _fd_call(m, ah)
+        if got_ah != 0x00 or cf != 0:
+            problems.append("AH=%02xh: AH=%02x CF=%d, want AH=00 CF=0"
+                            % (ah, got_ah, cf))
+        if first is None:
+            first = m.uc.mem_read(0x3000 * 16, 4).hex()
+    detail = "recorded first delivered bytes (UNVERIFIED): %s" % first
+    if problems:
+        return "fail", "; ".join(problems) + " | " + detail
+    return "pass", "diagnostic READ forms 02h/52h return AH=00h, CF=0 | " + detail
+
+
+def case_int1f_noop(banks):
+    """INT 1Fh AH=CDh (spec/bios/spec-1f-cd.md): for AH values
+    outside the provided set {90h, 91h, 93h, CEh} the
+    function's whole contract is a no-op return with CF
+    forced to 0.  The probe enters with CF set and checks it
+    after the call."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    seg, off = 0x0800, 0x0100
+    code = bytes([0xB4, 0xCD,        # mov ah, 0cdh
+                  0xF9,              # stc
+                  0xCD, 0x1F,        # int 1fh
+                  0xF4])             # hlt
+    m.uc.mem_write(seg * 16 + off, code)
+    m.stop_addrs = {seg * 16 + off + len(code) - 1}
+    m.run(seg, off)
+    m.stop_addrs = set()
+    if m.stopped is None:
+        return "fail", "probe did not reach the halt after INT 1Fh"
+    cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
+    if cf:
+        return "fail", "CF still set after INT 1Fh AH=CDh, want forced to 0"
+    return "pass", "INT 1Fh AH=CDh returned with CF=0 (entered with CF set)"
+
+
+def case_fd_ipl_snapshot(banks):
+    """Record-only companion to CORE-IPL-HANDOFF
+    (spec/bios/spec-fd-ipl.md): the same probe IPL, reporting
+    the full entry state -- including the class-dependent
+    leftovers the asserted case must not assert -- and
+    comparing it against nothing."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    probe = build_probe_ipl()
+    if probe is None:
+        return "skip", "gcc-ia16 toolchain not available for the probe"
+    sector = probe + bytes(1024 - len(probe))
+    sector = sector[:510] + b"\x5a" + sector[511:]
+    sector = sector[:1022] + b"\xa5" + sector[1023:]
+    media = {"n": 3, "sectors": {(0, 0, 1): sector}}
+    m = Machine(banks, media=media)
+    m.stop_on_magic = True
+    m.run(0xF800, 0x7FF0)
+    blk = m.uc.mem_read(RESULT_PHYS, 64)
+    if struct.unpack_from("<H", blk, 0)[0] != 0xD00D:
+        return "fail", "probe IPL never ran (no result magic)"
+    words = struct.unpack_from("<13H", blk, 2)
+    names = ["AX", "BX", "CX", "DX", "SI", "DI", "BP", "SP", "SS",
+             "DS", "ES", "CS", "FLAGS"]
+    st = dict(zip(names, words))
+    return "record", ("CS:IP=%04x:0000 DS=%04x ES=%04x SS:SP=%04x:%04x "
+                      "AX=%04x BX=%04x CX=%04x DX=%04x SI=%04x DI=%04x "
+                      "BP=%04x IF=%d [0584]=%02x"
+                      % (st["CS"], st["DS"], st["ES"], st["SS"], st["SP"],
+                         st["AX"], st["BX"], st["CX"], st["DX"], st["SI"],
+                         st["DI"], st["BP"], 1 if st["FLAGS"] & 0x200 else 0,
+                         blk[0x1C]))
+
+
 # ---------------------------------------------------------------- graphics
 # INT 18h AH=40h-4Ah (spec/bios/spec-18-40.md .. spec-18-4a.md;
 # contracts settled 2026-12-04).  The UCW sits at DS:BX in caller
@@ -1663,6 +1952,14 @@ CASE_FUNCS = {
     "CORE-KBD-BLOCK": case_kbd_block,
     "CORE-KBD-DEQUEUE": case_kbd_dequeue,
     "CORE-IPL-HANDOFF": case_ipl_handoff,
+    "CORE-KCG-MODE": case_kcg_mode,
+    "CORE-BUZZER": case_buzzer,
+    "CORE-DISP-AREA-MULT": case_disp_area_mult,
+    "CORE-RS232C-SET": case_rs232c_set,
+    "CORE-FD-VERIFY": case_fd_verify,
+    "CORE-FD-DIAGREAD": case_fd_diagread,
+    "CORE-INT1F-NOOP": case_int1f_noop,
+    "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,
     "CORE-GFX-STOP": case_gfx_stop,
     "CORE-GFX-AREA": case_gfx_area,
