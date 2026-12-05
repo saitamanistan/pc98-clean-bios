@@ -10,7 +10,10 @@
 struct BasicNumericVariable {
     char n0, n1, type;
     float v;
-    double double_value;
+    union {
+        double double_value;
+        short int_value;
+    };
 };
 
 /* Kanji K-function / DATA-item resident service (extension

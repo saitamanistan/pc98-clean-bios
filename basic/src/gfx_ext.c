@@ -31,8 +31,8 @@ static float float_next_down(float value)
     return bits.f;
 }
 
-float __far __attribute__((section(".numeric_runtime"), used))
-mdl_numeric_operation_ext(float left, float right, unsigned char op)
+static float __attribute__((section(".numeric_slow"), noinline))
+numeric_round_operation(float left, float right, unsigned char op)
 {
     double exact;
     float rounded, lower, upper;
@@ -55,6 +55,53 @@ mdl_numeric_operation_ext(float left, float right, unsigned char op)
     if (exact - (double)lower == (double)upper - exact)
         return exact < 0.0 ? lower : upper;
     return rounded;
+}
+
+/* Return the exponent of an exact integer below 2^23 in magnitude.
+   Also decode the signed word when the magnitude is below 32768. */
+static int __attribute__((section(".numeric_slow"), noinline))
+exact_integer(float value, int *word)
+{
+    union { float f; uint32_t u; } bits;
+    int exponent, shift;
+    uint32_t fraction;
+    bits.f = value;
+    exponent = (int)((bits.u >> 23) & 0xff) - 127;
+    if (exponent < 0 || exponent > 22)
+        return -1;
+    shift = 23 - exponent;
+    fraction = bits.u & 0x007fffffUL;
+    if (fraction & ((1UL << shift) - 1))
+        return -1;
+    if (exponent <= 14) {
+        int magnitude = (int)((fraction | 0x00800000UL) >> shift);
+        *word = (bits.u & 0x80000000UL) ? -magnitude : magnitude;
+    }
+    return exponent;
+}
+
+float __far __attribute__((section(".numeric_runtime"), used))
+mdl_numeric_operation_ext(float left, float right, unsigned char op)
+{
+    if (op == 0xF3 || op == 0xF4 || op == 0xF5) {
+        int x, y;
+        int a = exact_integer(left, &x);
+        if (a >= 0) {
+            int b = exact_integer(right, &y);
+            if (b >= 0) {
+                /* Every integer below 2^24 is exact in binary32. */
+                if (a <= 14 && b <= 14) {
+                    if (op == 0xF3) return (float)((long)x + y);
+                    if (op == 0xF4) return (float)((long)x - y);
+                    if (a + b <= 22) return (float)((long)x * y);
+                }
+                if (op == 0xF3) return left + right;
+                if (op == 0xF4) return left - right;
+                if (a + b <= 22) return left * right;
+            }
+        }
+    }
+    return numeric_round_operation(left, right, op);
 }
 
 void *__attribute__((section(".numeric_memcpy"), used))
@@ -255,7 +302,7 @@ mdl_numeric_format_ext(const float __far *value,
     }
     length = numeric_format_put(buffer, length, neg ? '-' : ' ');
     point = exp10 + 1;
-    if (exp10 >= -4 && exp10 < 6) {
+    if (exp10 >= (is_double == 2 ? -7 : -4) && exp10 < 6) {
         if (point <= 0) {
             length = numeric_format_put(buffer, length, '.');
             for (i = 0; i < -point; i++) length = numeric_format_put(buffer, length, '0');
@@ -706,6 +753,137 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
     *single_result = (float)result;
     *consumed = (unsigned int)(parser.p - tokens);
     return 1;
+}
+
+static unsigned char __far * __attribute__((section(".control_wend"), noinline))
+find_matching_wend(
+    const unsigned char __far *start_rec, unsigned char __far *start_txt,
+    const unsigned char __far **wend_rec)
+{
+    const unsigned char __far *rec = start_rec;
+    unsigned int nested = 0;
+    for (;;) {
+        unsigned int link = (unsigned int)rec[0] | ((unsigned int)rec[1] << 8);
+        unsigned char __far *p;
+        unsigned char __far *end;
+        if (!link || ((link & 0xff) == 0x1a && rec[2] == 0 && rec[3] == 0))
+            return 0;
+        p = (unsigned char __far *)(rec == start_rec ? start_txt : rec + 4);
+        end = (unsigned char __far *)(rec + link - 1);
+        while (p < end) {
+            unsigned char c = *p;
+            if (!c) break;
+            if (c == '"') {
+                int span = 0;
+                p++;
+                while (p < end) {
+                    c = *p++;
+                    if (c == '"' && !span) break;
+                    if (c == 0x1b && p < end) {
+                        if (*p == 'K') span = 1;
+                        else if (*p == 'H') span = 0;
+                        p++;
+                    }
+                }
+                continue;
+            }
+            if (c == 0xff) {
+                if (p + 1 < end && p[1] >= 0x80 && p[1] <= 0xcf) p += 2;
+                else break;
+                continue;
+            }
+            if (c == 0x91) break;
+            if (c == 0xe0) { nested++; p++; continue; }
+            if (c == 0xe1) {
+                if (!nested) { *wend_rec = rec; return p + 1; }
+                nested--; p++; continue;
+            }
+            if (c == 0x0e || c == 0x0c || c == 0x1c) { p += 3; continue; }
+            if (c == 0x0f) { p += 2; continue; }
+            if (c == 0x1d) { p += 5; continue; }
+            if (c == 0x1f) { p += 9; continue; }
+            if (c >= 0x10 && c <= 0x1a) { p++; continue; }
+            if (c >= 'A' && c <= 'Z' && p + 1 < end) {
+                unsigned int n = p[1];
+                p += 2 + n;
+                if (p < end && (*p == '$' || *p == '%' || *p == '!' || *p == '#')) p++;
+                continue;
+            }
+            p++;
+        }
+        rec += link;
+    }
+}
+
+/* Find the ELSE belonging to the current IF. Token operands and quoted/raw
+   tails are skipped so payload bytes cannot masquerade as control tokens. */
+static unsigned char __far * __attribute__((section(".control_else"), noinline))
+find_if_else(
+    const unsigned char __far *cur_rec, unsigned char __far *from)
+{
+    unsigned int link = (unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8);
+    unsigned int end = link - 5;        /* body length excluding record header and NUL */
+    unsigned int i = (unsigned int)(from - (unsigned char __far *)(cur_rec + 4));
+    int nested = 0;
+    while (i < end) {
+        unsigned char c = cur_rec[4 + i];
+        if (c == 0) break;
+        if (c == '"') {
+            int span = 0;
+            i++;
+            while (i < end) {
+                c = cur_rec[4 + i++];
+                if (c == 0 && !span) break;
+                if (c == '"' && !span) break;
+                if (c == 0x1B && i < end) {
+                    c = cur_rec[4 + i];
+                    if (c == 'K') span = 1;
+                    else if (c == 'H') span = 0;
+                }
+            }
+            continue;
+        }
+        if (c == 0xFF) {
+            if (i + 1 < end && cur_rec[5 + i] >= 0x80 && cur_rec[5 + i] <= 0xCF) i += 2;
+            else break;                 /* REM owns the rest of the line */
+            continue;
+        }
+        if (c == 0x91) break;           /* DATA owns the rest of the line */
+        if (c == 0x0E || c == 0x0C || c == 0x1C) { i += 3; continue; }
+        if (c == 0x0F) { i += 2; continue; }
+        if (c == 0x1D) { i += 5; continue; }
+        if (c == 0x1F) { i += 9; continue; }
+        if (c >= 0x10 && c <= 0x1A) { i++; continue; }
+        if (c >= 'A' && c <= 'Z' && i + 1 < end) {
+            unsigned int n = cur_rec[5 + i];
+            i += 2 + n;
+            if (i < end && (cur_rec[4 + i] == '$' || cur_rec[4 + i] == '%' ||
+                            cur_rec[4 + i] == '!' || cur_rec[4 + i] == '#')) i++;
+            continue;
+        }
+        if (c == 0xA8) nested++;
+        else if (c == 0x99) {
+            if (nested == 0) return (unsigned char __far *)(cur_rec + 5 + i);
+            nested--;
+        }
+        i++;
+    }
+    return 0;
+}
+
+
+/* These scans do not execute statements. The main bank calls this
+   gate to skip an IF branch or locate the WEND for a new frame. */
+typedef unsigned char __far *basic_control_token_ptr;
+
+basic_control_token_ptr __far __attribute__((section(".control_scan"), used))
+mdl_basic_control_scan(const unsigned char __far *rec,
+                      unsigned char __far *from,
+                      const unsigned char __far **wend_rec)
+{
+    if (wend_rec)
+        return find_matching_wend(rec, from, wend_rec);
+    return find_if_else(rec, from);
 }
 
 struct BasicArrayMeta {
@@ -1451,6 +1629,43 @@ data_service(struct BasicDataRequest __far *r)
         r->rec = rec; r->pos = q; r->status = 1;
         return 0;
     }
+}
+
+int __far __attribute__((section(".text.input_parse"), used))
+mdl_parse_input_values_ext(const unsigned char __far *input_text,
+                           unsigned int length, float __far *values,
+                           unsigned int count)
+{
+    unsigned int pos = 0, item;
+    for (item = 0; item < count; item++) {
+        unsigned int start, end, n = 0;
+        int sign = 1, digits = 0;
+        while (pos < length &&
+               (input_text[pos] == ' ' || input_text[pos] == '\t')) pos++;
+        start = pos;
+        while (pos < length && input_text[pos] != ',') pos++;
+        end = pos;
+        while (end > start &&
+               (input_text[end - 1] == ' ' || input_text[end - 1] == '\t')) end--;
+        if (start == end) values[item] = 0.0f;
+        else {
+            if (input_text[start] == '+' || input_text[start] == '-') {
+                if (input_text[start++] == '-') sign = -1;
+            }
+            while (start < end && input_text[start] >= '0' &&
+                   input_text[start] <= '9') {
+                n = n * 10U + (unsigned int)(input_text[start++] - '0');
+                digits++;
+            }
+            if (!digits || start != end) return -1;
+            values[item] = (float)(sign * (int)n);
+        }
+        if (item + 1 < count) {
+            if (pos >= length || input_text[pos] != ',') return -1;
+            pos++;
+        } else if (pos < length) return -1;
+    }
+    return 0;
 }
 
 int __far __attribute__((section(".text.kanji_gate"), used))

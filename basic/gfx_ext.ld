@@ -6,21 +6,28 @@ SECTIONS {
   . = 0x02c2;
   .numeric_math_entry : { *(.numeric_math_entry) }
   .numeric_math_body : { *(.numeric_math_body) }
+  . = 0x0c00;
+  .numeric_slow : { *(.numeric_slow) }
   . = 0x4000;
   .text : { *(.text) }
   .rodata : { *(.rodata*) }
   .data : { *(.data*) }
+  . = 0x6452;
   .double_api : { *(.double_api) }
   .double_eval : { *(.double_eval) }
   .numeric_format_helpers : { *(.numeric_format_helpers) }
   . = 0x1000;
   .harness_entry : { *(.text.harness_entry) }
+  . = 0x1220;
+  .input_parse : { *(.text.input_parse) }
   . = 0x1400;
   .rnd_entry : { *(.text.rnd_entry) }
   . = 0x1500;
   .strcmp_entry : { *(.text.strcmp_entry) }
   . = 0x1700;
   .relop_entry : { *(.text.relop_entry) }
+  . = 0x1800;
+  .numeric_shift : { *(.text.rint_ashlsi3) *(.text.rint_lshrsi3) }
   . = 0x1a00;
   .kwtab : { *(.kwtab) }
   . = 0x1d00;
@@ -29,10 +36,12 @@ SECTIONS {
   .array_ref : { *(.text.array_ref) }
   . = 0x2200;
   .array_dim : { *(.text.array_dim) }
+  . = 0x2300;
+  .control_else : { *(.control_else) }
   . = 0x2600;
   .dim_statement : { *(.text.dim_statement) }
   . = 0x2a00;
-  .input_parse : { *(.text.input_parse) }
+  .control_scan : { *(.control_scan) *(.control_wend) }
   . = 0x2d00;
   .resident_table : { KEEP(*(.resident_table)) }
   . = 0x2e00;
@@ -53,6 +62,11 @@ SECTIONS {
   .kanji_ext : { *(.text.kanji_gate) *(.text.kanji_ext) }
   ASSERT(SIZEOF(.array_ref) <= 0x200, "array reference helper exceeds its slot")
   ASSERT(SIZEOF(.array_dim) <= 0x200, "array DIM helper exceeds its slot")
+  ASSERT(ADDR(.control_else) + SIZEOF(.control_else) <= 0x2600,
+         "ELSE scan exceeds its slot")
+  ASSERT(mdl_basic_control_scan == 0x2a00 &&
+         ADDR(.control_scan) + SIZEOF(.control_scan) <= 0x2d00,
+         "control scan exceeds its slot")
   ASSERT(SIZEOF(.kwtab) <= 0x300, "keyword table exceeds its BIOS-bank slot")
   ASSERT(ADDR(.functab) + SIZEOF(.functab) <= 0x8000,
          "function table exceeds BIOS bank 6")
@@ -60,6 +74,12 @@ SECTIONS {
   ASSERT(SIZEOF(.fill_engine) <= 0x200, "fill services exceed their slot")
   ASSERT(SIZEOF(.clear_engine) <= 0x200, "clear service exceeds its slot")
   ASSERT(SIZEOF(.numeric_runtime) <= 0x400, "numeric runtime exceeds its slot")
+  ASSERT(ADDR(.numeric_shift) + SIZEOF(.numeric_shift) <= 0x1a00,
+         "numeric shift exceeds its slot")
+  ASSERT(ADDR(.numeric_slow) + SIZEOF(.numeric_slow) <= 0x1000,
+         "numeric rounding exceeds its slot")
+  ASSERT(ADDR(.input_parse) + SIZEOF(.input_parse) <= 0x1400,
+         "input parse exceeds its slot")
   ASSERT(SIZEOF(.numeric_store) <= 0x100, "numeric store exceeds its slot")
   ASSERT(SIZEOF(.numeric_format) <= 0x600, "numeric formatter exceeds its slot")
   ASSERT(SIZEOF(.numeric_format_helpers) <= 0x0500,

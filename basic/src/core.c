@@ -84,7 +84,12 @@ static void numeric_error_output(unsigned int line)
 
 static float single_saturate(float value)
 {
+    union { float f; uint32_t u; } bits;
+    unsigned int exp;
     const float max_single = 1.7014117e38f;
+    bits.f = value;
+    exp = (unsigned int)(bits.u >> 23) & 0xff;
+    if (exp >= 1 && exp <= 253) return value;
     if (value > max_single) { print_putc('O'); print_putc('V'); print_putc('\n'); return max_single; }
     if (value != 0.0f && value < 2.94e-39f && value > -2.94e-39f)
         return 0.0f;
@@ -131,13 +136,30 @@ static struct BasicStringVariable string_vars[MAXVAR];
 
 #define EXPR_CACHE_SLOTS 32
 static unsigned int expr_cache[EXPR_CACHE_SLOTS];
-#define VAR_CACHE_SLOTS 16
+#define VAR_CACHE_SLOTS 64
 static struct VarCache {
     unsigned int offset;
-    unsigned int end_offset;
-    char type;
-    float __far *cell;
+    unsigned char len;
+    unsigned char var_idx;
 } var_cache[VAR_CACHE_SLOTS];
+static struct {
+    unsigned char __far *while_token;
+    const unsigned char __far *wend_rec;
+    unsigned char __far *wend_txt;
+} while_pair;
+static struct {
+    unsigned char __far *if_txt;
+    unsigned char __far *else_txt;
+} else_pair;
+
+static void clear_caches(void)
+{
+    int i;
+    for (i = 0; i < EXPR_CACHE_SLOTS; i++) expr_cache[i] = 0;
+    for (i = 0; i < VAR_CACHE_SLOTS; i++) var_cache[i].offset = 0;
+    while_pair.while_token = 0;
+    else_pair.if_txt = 0;
+}
 static unsigned char numeric_format_buffer[32];
 static float numeric_format_value;
 static unsigned int string_used;
@@ -146,8 +168,7 @@ void basic_clear_vars(void)
 {
     int i;
     for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
-    for (i = 0; i < EXPR_CACHE_SLOTS; i++) expr_cache[i] = 0;
-    for (i = 0; i < VAR_CACHE_SLOTS; i++) var_cache[i].offset = 0;
+    clear_caches();
     for (i = 0; i < MAXVAR; i++) string_vars[i].n0 = 0;
     for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
     array_used = 0;
@@ -204,11 +225,20 @@ static char normalized_type(char type)
 
 static long rounded_integer_operand(float value);
 
+static void __attribute__((noinline)) store_int_cell(float __far *target, short n)
+{
+    unsigned int off = (unsigned int)(unsigned long)target - (unsigned int)(unsigned long)vars;
+    *target = (float)n;
+    if (off < sizeof(vars)) {
+        vars[off / sizeof(vars[0])].int_value = n;
+    }
+}
+
 static void store_numeric(float __far *target, char type, float value)
 {
     if (type == '%') {
         long n = rounded_integer_operand(value);
-        if (!err) *target = (float)n;
+        if (!err) store_int_cell(target, (short)n);
     } else if (type == '#') {
         basic_numeric_store_double_ext_fn store =
             (basic_numeric_store_double_ext_fn)0xf0003800UL;
@@ -260,6 +290,7 @@ static struct BasicStringVariable *find_string_var(char a, char b, int create)
 static void skip_ws(void) { while ((unsigned char)(*txt - 1) < 0x0A) txt++; }
 static float expr_single(void);
 static float expr(void);
+static int __attribute__((noinline)) try_int_expr(long *out);
 
 /* counted name: first char, count byte, that many chars, optional
    type suffix; variable identity is the first two chars (v1 scope) */
@@ -273,18 +304,47 @@ static void read_name(char *pa, char *pb, char *ptype) {
     *pa = a; *pb = b;
     *ptype = type;
 }
-static float __far *variable_pointer(void) {
-    char a, b, type;
+static struct BasicNumericVariable *lookup_scalar_cached(void)
+{
     unsigned long location = (unsigned long)txt;
     unsigned int offset = (unsigned int)location;
     struct VarCache *vc =
         ((unsigned int)(location >> 16) == g_prog_seg && offset)
-        ? &var_cache[offset & (VAR_CACHE_SLOTS - 1)]
+        ? &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)]
         : 0;
     if (vc && vc->offset == offset) {
-        txt = (unsigned char __far *)((location & 0xFFFF0000UL) | vc->end_offset);
-        variable_type = vc->type;
-        return vc->cell;
+        txt += vc->len;
+        return &vars[vc->var_idx];
+    }
+    return 0;
+}
+
+static struct BasicNumericVariable *cache_scalar(unsigned long location,
+                                                 float __far *cell)
+{
+    unsigned int offset = (unsigned int)location;
+    unsigned char idx = (unsigned char)(((unsigned int)(unsigned long)cell -
+                         (unsigned int)(unsigned long)vars) / sizeof(vars[0]));
+    if (!err && (unsigned int)(location >> 16) == g_prog_seg && offset) {
+        unsigned int len = (unsigned int)(unsigned long)txt - offset;
+        if (len < 255) {
+            struct VarCache *vc =
+                &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
+            vc->offset = offset;
+            vc->len = (unsigned char)len;
+            vc->var_idx = idx;
+        }
+    }
+    return &vars[idx];
+}
+
+static float __far *variable_pointer(void) {
+    char a, b, type;
+    unsigned long location = (unsigned long)txt;
+    struct BasicNumericVariable *slot = lookup_scalar_cached();
+    if (slot) {
+        variable_type = slot->type;
+        return &slot->v;
     }
     read_name(&a, &b, &type);
     variable_type = normalized_type(type);
@@ -293,11 +353,17 @@ static float __far *variable_pointer(void) {
         unsigned int indices[MAXDIMS], rank = 0;
         adv();
         for (;;) {
-            float sub = expr();
+            long iv;
+            if (try_int_expr(&iv)) {
+                if ((unsigned long)iv > 32767UL || rank == MAXDIMS) { err = 1; return &vars[0].v; }
+                indices[rank++] = (unsigned int)iv;
+            } else {
+                float sub = expr();
+                if (sub < 0.0f || sub > 32767.0f || sub != (float)(int)sub ||
+                    rank == MAXDIMS) { err = 1; return &vars[0].v; }
+                indices[rank++] = (unsigned int)sub;
+            }
             skip_ws();
-            if (sub < 0.0f || sub > 32767.0f || sub != (float)(int)sub ||
-                rank == MAXDIMS) { err = 1; return &vars[0].v; }
-            indices[rank++] = (unsigned int)sub;
             if (rd() == ')') { adv(); break; }
             if (rd() != ',') { err = 1; return &vars[0].v; }
             adv();
@@ -312,53 +378,21 @@ static float __far *variable_pointer(void) {
             return v;
         }
     }
-    {
-        float __far *cell = find_var(a, b, variable_type);
-        if (vc) {
-            vc->offset = offset;
-            vc->end_offset = (unsigned int)(unsigned long)txt;
-            vc->type = variable_type;
-            vc->cell = cell;
-        }
-        return cell;
-    }
+    return &cache_scalar(location, find_var(a, b, variable_type))->v;
 }
 static struct BasicString string_value(void);
 static struct BasicString string_literal(void);
 
+typedef int __far (*basic_input_parse_ext_fn)(const unsigned char __far *,
+                                              unsigned int, float __far *,
+                                              unsigned int);
+
 static int parse_input_values(unsigned int length, float *values,
                               unsigned int count)
 {
-    unsigned int pos = 0, item;
-    for (item = 0; item < count; item++) {
-        unsigned int start, end, n = 0;
-        int sign = 1, digits = 0;
-        while (pos < length &&
-               (input_text[pos] == ' ' || input_text[pos] == '\t')) pos++;
-        start = pos;
-        while (pos < length && input_text[pos] != ',') pos++;
-        end = pos;
-        while (end > start &&
-               (input_text[end - 1] == ' ' || input_text[end - 1] == '\t')) end--;
-        if (start == end) values[item] = 0.0f;
-        else {
-            if (input_text[start] == '+' || input_text[start] == '-') {
-                if (input_text[start++] == '-') sign = -1;
-            }
-            while (start < end && input_text[start] >= '0' &&
-                   input_text[start] <= '9') {
-                n = n * 10U + (unsigned int)(input_text[start++] - '0');
-                digits++;
-            }
-            if (!digits || start != end) return -1;
-            values[item] = (float)(sign * (int)n);
-        }
-        if (item + 1 < count) {
-            if (pos >= length || input_text[pos] != ',') return -1;
-            pos++;
-        } else if (pos < length) return -1;
-    }
-    return 0;
+    basic_input_parse_ext_fn parse = (basic_input_parse_ext_fn)0xf0001220UL;
+    return parse((const unsigned char __far *)basic_near_far(input_text),
+                 length, (float __far *)basic_near_far(values), count);
 }
 
 static unsigned int read_serial_record(void)
@@ -600,58 +634,15 @@ static struct BasicString string_literal(void) {
 
 static struct BasicString make_number_string(float x) {
     struct BasicString s;
-    unsigned char tmp[32];
-    unsigned long sig, scale = 100000UL;
-    int n = 6, exp10 = 0, i, point, len = 0, neg = x < 0.0f;
-    unsigned char digits[6];
-    if (neg) x = -x;
-    if (x == 0.0f) {
-        tmp[len++] = neg ? '-' : ' ';
-        tmp[len++] = '0';
-    } else {
-        while (x >= 10.0f) { x /= 10.0f; exp10++; }
-        while (x < 1.0f) { x *= 10.0f; exp10--; }
-        sig = (unsigned long)(x * (float)scale + 0.5f);
-        if (sig >= 1000000UL) { sig /= 10UL; exp10++; }
-        for (i = 0; i < 6; i++) {
-            digits[i] = (unsigned char)(sig / scale);
-            sig %= scale; scale /= 10UL;
-        }
-        tmp[len++] = neg ? '-' : ' ';
-        point = exp10 + 1;
-        if (exp10 >= -7 && exp10 < 6) {
-            if (point <= 0) {
-                tmp[len++] = '.';
-                for (i = 0; i < -point; i++) tmp[len++] = '0';
-                while (n > 1 && digits[n - 1] == 0) n--;
-                for (i = 0; i < n; i++) tmp[len++] = (unsigned char)('0' + digits[i]);
-            } else {
-                for (i = 0; i < point && i < 6; i++) tmp[len++] = (unsigned char)('0' + digits[i]);
-                for (i = 6; i < point; i++) tmp[len++] = '0';
-                n = 6 - point;
-                while (n > 0 && digits[point + n - 1] == 0) n--;
-                if (n > 0) {
-                    tmp[len++] = '.';
-                    for (i = 0; i < n; i++) tmp[len++] = (unsigned char)('0' + digits[point + i]);
-                }
-            }
-        } else {
-            tmp[len++] = (unsigned char)('0' + digits[0]);
-            while (n > 1 && digits[n - 1] == 0) n--;
-            if (n > 1) {
-                tmp[len++] = '.';
-                for (i = 1; i < n; i++) tmp[len++] = (unsigned char)('0' + digits[i]);
-            }
-            tmp[len++] = 'E'; tmp[len++] = exp10 < 0 ? '-' : '+';
-            if (exp10 < 0) exp10 = -exp10;
-            if (exp10 >= 100) tmp[len++] = (unsigned char)('0' + exp10 / 100);
-            if (exp10 >= 10) tmp[len++] = (unsigned char)('0' + (exp10 / 10) % 10);
-            else tmp[len++] = '0';
-            tmp[len++] = (unsigned char)('0' + exp10 % 10);
-        }
-    }
-    s = alloc_string((unsigned int)len);
-    for (i = 0; i < len; i++) s.data[i] = tmp[i];
+    unsigned int i, length;
+    basic_numeric_format_ext_fn format =
+        (basic_numeric_format_ext_fn)0xf0003a00UL;
+    numeric_format_value = x;
+    length = format((const float __far *)basic_near_far(&numeric_format_value),
+        0, 2, (unsigned char __far *)basic_near_far(numeric_format_buffer));
+    if (length && numeric_format_buffer[length - 1] == ' ') length--;
+    s = alloc_string(length);
+    for (i = 0; i < length; i++) s.data[i] = numeric_format_buffer[i];
     return s;
 }
 
@@ -961,12 +952,26 @@ static int is_string_variable_token(void)
 }
 
 static int relation_operator(void) {
-    unsigned int consumed = 0;
-    basic_relop_ext_fn parse = (basic_relop_ext_fn)0xf0001700UL;
-    int relation = parse(txt, &consumed);
-    txt += consumed;
-    if (relation < 0) err = 1;
-    return relation;
+    unsigned char first = adv(), second;
+    skip_ws();
+    second = rd();
+    if (first == 0xF1) {
+        if (second == 0xF2) { adv(); return 4; }
+        if (second == 0xF0) { adv(); return 5; }
+        return 1;
+    }
+    if (first == 0xF2) {
+        if (second == 0xF1) { adv(); return 4; }
+        if (second == 0xF0) { adv(); return 6; }
+        return 2;
+    }
+    if (first == 0xF0) {
+        if (second == 0xF1) { adv(); return 5; }
+        if (second == 0xF2) { adv(); return 6; }
+        return 3;
+    }
+    err = 1;
+    return 0;
 }
 
 static int try_string_relation(float *value) {
@@ -1340,6 +1345,13 @@ static int __attribute__((noinline)) logical_integer(float value)
     return (short)(value < 0.0f ? value - 0.5f : value + 0.5f);
 }
 
+static const unsigned char rel_mask[7] = { 0, 2, 1, 4, 3, 6, 5 };
+
+static int __attribute__((noinline)) apply_rel(int rel, int sign)
+{
+    return (rel_mask[rel] & (1 << (sign + 1))) ? -1 : 0;
+}
+
 static float expr_precedence(int min_precedence)
 {
     float v;
@@ -1362,12 +1374,7 @@ static float expr_precedence(int min_precedence)
             if (7 < min_precedence) return v;
             relation = relation_operator();
             right = additive_expr();
-            if (relation == 1) v = v == right ? -1.0f : 0.0f;
-            else if (relation == 2) v = v < right ? -1.0f : 0.0f;
-            else if (relation == 3) v = v > right ? -1.0f : 0.0f;
-            else if (relation == 4) v = v <= right ? -1.0f : 0.0f;
-            else if (relation == 5) v = v >= right ? -1.0f : 0.0f;
-            else v = v != right ? -1.0f : 0.0f;
+            v = (float)apply_rel(relation, v < right ? -1 : (v > right ? 1 : 0));
             continue;
         }
         if (op == 0xF8) precedence = 5;
@@ -1394,18 +1401,164 @@ static float expr_precedence(int min_precedence)
 
 static float expr_single(void) { return expr_precedence(1); }
 
+static int try_int_add(long *out, unsigned char *next);
+
+static int decode_exact_float_long(float v, long *out)
+{
+    union { float f; uint32_t u; } b;
+    unsigned int exp;
+    uint32_t m;
+    b.f = v;
+    if ((b.u & 0x7fffffffUL) == 0) { *out = 0; return 1; }
+    exp = (unsigned int)(b.u >> 23) & 0xff;
+    if (exp < 127 || exp > 150) return 0;
+    m = (b.u & 0x007fffffUL) | 0x00800000UL;
+    if (exp < 150) {
+        unsigned int sh = 150 - exp;
+        if (m & ((1UL << sh) - 1)) return 0;
+        m >>= sh;
+    }
+    *out = (b.u & 0x80000000UL) ? -(long)m : (long)m;
+    return 1;
+}
+
+static struct BasicNumericVariable * __attribute__((noinline)) try_scalar_var(void)
+{
+    unsigned long location = (unsigned long)txt;
+    struct BasicNumericVariable *slot = lookup_scalar_cached();
+    if (slot) return slot;
+    {
+        char a, b, type;
+        read_name(&a, &b, &type);
+        type = normalized_type(type);
+        if (type != '#') {
+            skip_ws();
+            if (rd() != '(') {
+                float __far *cell = find_var(a, b, type);
+                if (!err) return cache_scalar(location, cell);
+            }
+        }
+        txt = (unsigned char __far *)location;
+        return 0;
+    }
+}
+
+static int try_int_atom(long *out, unsigned char *next)
+{
+    unsigned char c;
+    skip_ws();
+    c = rd();
+    if (c == 0xF4) {
+        adv();
+        if (!try_int_atom(out, next)) return 0;
+        *out = -*out;
+        return 1;
+    }
+    if (c == '(') {
+        adv();
+        if (!try_int_add(out, next) || *next != ')') return 0;
+        adv();
+    } else if (c >= 0x10 && c <= 0x1A) {
+        adv(); *out = c - 0x10;
+    } else if (c == 0x1C) {
+        *out = (short)(txt[1] | ((unsigned int)txt[2] << 8)); txt += 3;
+    } else if (c >= 'A' && c <= 'Z') {
+        struct BasicNumericVariable *slot = try_scalar_var();
+        if (slot) {
+            if (slot->type == '%') *out = slot->int_value;
+            else if (slot->type != '!' || !decode_exact_float_long(slot->v, out)) return 0;
+        } else if (txt[2 + txt[1]] == '%') {
+            float __far *vp = variable_pointer();
+            if (err) return 0;
+            *out = (long)(short)*vp;
+        } else {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    skip_ws();
+    *next = rd();
+    return *next != 0xF7;
+}
+
+static int try_int_mul(long *out, unsigned char *next)
+{
+    long r;
+    if (!try_int_atom(out, next)) return 0;
+    while (*next == 0xF5) {
+        adv();
+        if (!try_int_atom(&r, next)) return 0;
+        if (((unsigned long)(*out + 4095L) | (unsigned long)(r + 4095L)) > 8190UL) return 0;
+        *out = (long)(int)*out * (int)r;
+    }
+    return *next != 0xF6;
+}
+
+static int try_int_idiv(long *out, unsigned char *next)
+{
+    long r;
+    if (!try_int_mul(out, next)) return 0;
+    while (*next == 0xFE) {
+        adv();
+        if (!try_int_mul(&r, next)) return 0;
+        if (!r || (((unsigned long)(*out + 32768L) | (unsigned long)(r + 32768L)) > 65535UL))
+            return 0;
+        *out = (int)*out / (int)r;
+    }
+    return *next != 0xFD;
+}
+
+static int try_int_add(long *out, unsigned char *next)
+{
+    long r;
+    if (!try_int_idiv(out, next)) return 0;
+    while (*next == 0xF3 || *next == 0xF4) {
+        unsigned char op = *next;
+        adv();
+        if (!try_int_idiv(&r, next)) return 0;
+        *out = (op == 0xF3) ? (*out + r) : (*out - r);
+        if ((unsigned long)(*out + 16777215L) > 33554430UL) return 0;
+    }
+    return 1;
+}
+
+static int __attribute__((noinline)) try_int_expr(long *out)
+{
+    unsigned char __far *saved = txt;
+    unsigned char c;
+    if (!try_int_add(out, &c)) goto fail;
+    if (c >= 0xF0 && c <= 0xF2) {
+        int rel = relation_operator();
+        long r;
+        if (!try_int_add(&r, &c) || (c >= 0xF0 && c <= 0xFE)) goto fail;
+        *out = apply_rel(rel, (*out < r) ? -1 : (*out > r ? 1 : 0));
+        return 1;
+    }
+    if (c >= 0xF8 && c <= 0xFC) goto fail;
+    return 1;
+fail:
+    txt = saved;
+    return 0;
+}
+
 static float expr(void)
 {
     basic_numeric_eval_ext_fn evaluate =
         (basic_numeric_eval_ext_fn)0xf0006452UL;
     unsigned int consumed = 0;
     int result;
+    long iv;
     unsigned long location = (unsigned long)txt;
     unsigned int offset = (unsigned int)location;
     unsigned int *cached =
         ((unsigned int)(location >> 16) == g_prog_seg && offset)
-        ? &expr_cache[offset & (EXPR_CACHE_SLOTS - 1)]
+        ? &expr_cache[(offset ^ (offset >> 6)) & (EXPR_CACHE_SLOTS - 1)]
         : 0;
+    if (try_int_expr(&iv)) {
+        last_expr_is_double = 0;
+        return (float)iv;
+    }
     if (cached && *cached == offset) {
         last_expr_is_double = 0;
         return expr_single();
@@ -1674,6 +1827,7 @@ static int st_poke(void)
     p = (volatile uint8_t __far *)(((uint32_t)def_segment << 16) |
                                     (unsigned int)(int)address);
     *p = (uint8_t)(int)(value + 0.5f);
+    clear_caches();
     return 0;
 }
 
@@ -1701,35 +1855,50 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
     float __far *vp;
     float value;
     char type;
-    unsigned char __far *saved = txt;
     skip_ws();
-    if (rd() >= 'A' && rd() <= 'Z') {
+    if (rd() >= 'A' && rd() <= 'Z' && txt[2 + txt[1]] == '$') {
         char a, b, source_type;
+        struct BasicString s;
+        struct BasicStringVariable *target;
         read_name(&a, &b, &source_type);
-        if (source_type == '$') {
-            struct BasicString s;
-            struct BasicStringVariable *target;
-            skip_ws();
-            if (rd() == 0xF1 || rd() == '=') adv();
-            else { err = 1; return; }
-            s = string_value();
-            if (err || s.len > sizeof(string_vars[0].data)) { err = 1; return; }
-            target = find_string_var(a, b, 1);
-            target->len = (unsigned char)s.len;
-            while (s.len) {
-                target->data[target->len - s.len] = *s.data++;
-                s.len--;
+        skip_ws();
+        if (rd() == 0xF1 || rd() == '=') adv();
+        else { err = 1; return; }
+        s = string_value();
+        if (err || s.len > sizeof(string_vars[0].data)) { err = 1; return; }
+        target = find_string_var(a, b, 1);
+        target->len = (unsigned char)s.len;
+        while (s.len) {
+            target->data[target->len - s.len] = *s.data++;
+            s.len--;
+        }
+        return;
+    }
+    {
+        struct BasicNumericVariable *slot = lookup_scalar_cached();
+        if (slot) {
+            vp = &slot->v;
+            type = slot->type;
+        } else {
+            vp = variable_pointer();
+            type = variable_type;
+        }
+        skip_ws();
+        if (rd() == 0xF1 || rd() == '=') adv();
+        if (type == '%') {
+            long iv;
+            if (try_int_expr(&iv)) {
+                if ((unsigned long)(iv + 32768L) > 65535UL) { err = ERR_OVERFLOW; return; }
+                if (slot) {
+                    slot->int_value = (short)iv;
+                    slot->v = (float)(short)iv;
+                } else {
+                    store_int_cell(vp, (short)iv);
+                }
+                return;
             }
-            return;
         }
     }
-    txt = saved;
-    skip_ws();
-    vp = variable_pointer();
-    type = variable_type;
-    skip_ws();
-    if (rd() == 0xF1) adv();                     /* '=' token */
-    else if (rd() == '=') adv();
     value = expr();
     if (!err) {
         if (type == '#' && last_expr_is_double)
@@ -1769,7 +1938,7 @@ const unsigned char __far *basic_prog_base(void) {
    undefined line, ?NF for NEXT without a matching FOR, ?OM when the
    fixed FOR stack overflows.  All halt the program. */
 
-static const unsigned char __far *cur_rec;   /* record being executed */
+const unsigned char __far *cur_rec;          /* record being executed */
 static const unsigned char __far *jump_rec;  /* transfer target record */
 static unsigned char __far *jump_txt;        /* resume point in jump_rec
                                                 (0 = its body start) */
@@ -1901,6 +2070,10 @@ static int while_sp;
 
 static const unsigned char __far *find_line(unsigned int no) {
     const unsigned char __far *p = basic_prog_base();
+    if (cur_rec && (unsigned int)((unsigned long)cur_rec >> 16) == g_prog_seg) {
+        unsigned int cur_no = (unsigned int)cur_rec[2] | ((unsigned int)cur_rec[3] << 8);
+        if (no >= cur_no) p = cur_rec;
+    }
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
         unsigned int ln = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
@@ -1932,6 +2105,8 @@ static int do_goto(unsigned int no) {   /* 0 = transfer set, 1 = halt */
    F2 '<', alone or paired in either order (<=, >=, <>).  A bare
    expression is true when nonzero. */
 static int cond(void) {
+    long iv;
+    if (try_int_expr(&iv)) return iv != 0;
     float value = expr();
     return err ? 0 : value != 0.0f;
 }
@@ -2077,81 +2252,40 @@ static int st_next(void) {              /* NEXT token already consumed */
     return 2;
 }
 
-static unsigned char __far *find_matching_wend(
-    const unsigned char __far *start_rec, unsigned char __far *start_txt,
-    const unsigned char __far **wend_rec)
+typedef unsigned char __far *basic_control_token_ptr;
+typedef basic_control_token_ptr __far (*basic_control_scan_ext_fn)(
+    const unsigned char __far *, unsigned char __far *,
+    const unsigned char __far **);
+
+static unsigned char __far *scan_control(unsigned char __far *from,
+                                         const unsigned char __far **wend_rec)
 {
-    const unsigned char __far *rec = start_rec;
-    unsigned int nested = 0;
-    for (;;) {
-        unsigned int link = (unsigned int)rec[0] | ((unsigned int)rec[1] << 8);
-        unsigned char __far *p;
-        unsigned char __far *end;
-        if (!link || ((link & 0xff) == 0x1a && rec[2] == 0 && rec[3] == 0))
-            return 0;
-        p = (unsigned char __far *)(rec == start_rec ? start_txt : rec + 4);
-        end = (unsigned char __far *)(rec + link - 1);
-        while (p < end) {
-            unsigned char c = *p;
-            if (!c) break;
-            if (c == '"') {
-                int span = 0;
-                p++;
-                while (p < end) {
-                    c = *p++;
-                    if (c == '"' && !span) break;
-                    if (c == 0x1b && p < end) {
-                        if (*p == 'K') span = 1;
-                        else if (*p == 'H') span = 0;
-                        p++;
-                    }
-                }
-                continue;
-            }
-            if (c == 0xff) {
-                if (p + 1 < end && p[1] >= 0x80 && p[1] <= 0xcf) p += 2;
-                else break;
-                continue;
-            }
-            if (c == 0x91) break;
-            if (c == 0xe0) { nested++; p++; continue; }
-            if (c == 0xe1) {
-                if (!nested) { *wend_rec = rec; return p + 1; }
-                nested--; p++; continue;
-            }
-            if (c == 0x0e || c == 0x0c || c == 0x1c) { p += 3; continue; }
-            if (c == 0x0f) { p += 2; continue; }
-            if (c == 0x1d) { p += 5; continue; }
-            if (c == 0x1f) { p += 9; continue; }
-            if (c >= 0x10 && c <= 0x1a) { p++; continue; }
-            if (c >= 'A' && c <= 'Z' && p + 1 < end) {
-                unsigned int n = p[1];
-                p += 2 + n;
-                if (p < end && (*p == '$' || *p == '%' || *p == '!' || *p == '#')) p++;
-                continue;
-            }
-            p++;
-        }
-        rec += link;
-    }
+    basic_control_scan_ext_fn scan =
+        (basic_control_scan_ext_fn)0xf0002a00UL;
+    return scan(cur_rec, from, wend_rec);
 }
 
 /* WHILE token already consumed.  The false path skips through the WEND paired
-   with this condition; WEND transfers back here for re-evaluation. */
+   with this condition; WEND re-evaluates the condition directly. */
 static int st_while(unsigned char __far *while_txt)
 {
     const unsigned char __far *end_rec = 0;
     unsigned char __far *end_txt;
     unsigned char __far *condition_txt = txt;
     int frame = -1, i, truth;
-    if (while_sp && whilestk[while_sp - 1].cond_rec == cur_rec &&
-        whilestk[while_sp - 1].while_txt == while_txt) frame = while_sp - 1;
+    if (while_sp && whilestk[while_sp - 1].cond_txt == condition_txt) frame = while_sp - 1;
     if (frame >= 0) {
         end_rec = whilestk[frame].wend_rec;
         end_txt = whilestk[frame].wend_txt;
+    } else if (while_pair.while_token == while_txt) {
+        end_rec = while_pair.wend_rec;
+        end_txt = while_pair.wend_txt;
     } else {
-        end_txt = find_matching_wend(cur_rec, txt, &end_rec);
+        end_txt = scan_control(txt, &end_rec);
         if (!end_txt) { err = 1; return 1; }
+        while_pair.while_token = while_txt;
+        while_pair.wend_rec = end_rec;
+        while_pair.wend_txt = end_txt;
     }
     truth = cond();
     if (err) return 1;
@@ -2159,8 +2293,15 @@ static int st_while(unsigned char __far *while_txt)
         if (frame < 0) {
             if (while_sp >= MAXWHILE) { err = 1; return 1; }
             i = while_sp++;
-            whilestk[i].cond_rec = cur_rec;
-            whilestk[i].while_txt = while_txt;
+            skip_ws();
+            if (!rd()) {
+                unsigned int link = (unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8);
+                whilestk[i].cond_rec = cur_rec + link;
+                whilestk[i].while_txt = (unsigned char __far *)(cur_rec + link + 4);
+            } else {
+                whilestk[i].cond_rec = cur_rec;
+                whilestk[i].while_txt = txt;
+            }
             whilestk[i].cond_txt = condition_txt;
             whilestk[i].wend_rec = end_rec;
             whilestk[i].wend_txt = end_txt;
@@ -2176,65 +2317,26 @@ static int st_while(unsigned char __far *while_txt)
 /* WEND token already consumed. */
 static int st_wend(void)
 {
+    unsigned char __far *wend_after = txt;
+    int truth;
     if (!while_sp) { err = 1; return 1; }
     if (whilestk[while_sp - 1].wend_rec != cur_rec ||
-        whilestk[while_sp - 1].wend_txt != txt) { err = 1; return 1; }
+        whilestk[while_sp - 1].wend_txt != wend_after) { err = 1; return 1; }
+    txt = whilestk[while_sp - 1].cond_txt;
+    truth = cond();
+    if (err) return 1;
+    if (!truth) {
+        while_sp--;
+        txt = wend_after;
+        return 0;
+    }
+    if (whilestk[while_sp - 1].cond_rec == cur_rec) {
+        txt = whilestk[while_sp - 1].while_txt;
+        return 0;
+    }
     jump_rec = whilestk[while_sp - 1].cond_rec;
     jump_txt = whilestk[while_sp - 1].while_txt;
     return 2;
-}
-
-/* Find the ELSE belonging to the current IF. Token operands and quoted/raw
-   tails are skipped so payload bytes cannot masquerade as control tokens. */
-static unsigned char __far *find_if_else(unsigned char __far *from) {
-    unsigned int link = (unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8);
-    unsigned int end = link - 5;        /* body length excluding record header and NUL */
-    unsigned int i = (unsigned int)(from - (unsigned char __far *)(cur_rec + 4));
-    int nested = 0;
-    while (i < end) {
-        unsigned char c = cur_rec[4 + i];
-        if (c == 0) break;
-        if (c == '"') {
-            int span = 0;
-            i++;
-            while (i < end) {
-                c = cur_rec[4 + i++];
-                if (c == 0 && !span) break;
-                if (c == '"' && !span) break;
-                if (c == 0x1B && i < end) {
-                    c = cur_rec[4 + i];
-                    if (c == 'K') span = 1;
-                    else if (c == 'H') span = 0;
-                }
-            }
-            continue;
-        }
-        if (c == 0xFF) {
-            if (i + 1 < end && cur_rec[5 + i] >= 0x80 && cur_rec[5 + i] <= 0xCF) i += 2;
-            else break;                 /* REM owns the rest of the line */
-            continue;
-        }
-        if (c == 0x91) break;           /* DATA owns the rest of the line */
-        if (c == 0x0E || c == 0x0C || c == 0x1C) { i += 3; continue; }
-        if (c == 0x0F) { i += 2; continue; }
-        if (c == 0x1D) { i += 5; continue; }
-        if (c == 0x1F) { i += 9; continue; }
-        if (c >= 0x10 && c <= 0x1A) { i++; continue; }
-        if (c >= 'A' && c <= 'Z' && i + 1 < end) {
-            unsigned int n = cur_rec[5 + i];
-            i += 2 + n;
-            if (i < end && (cur_rec[4 + i] == '$' || cur_rec[4 + i] == '%' ||
-                            cur_rec[4 + i] == '!' || cur_rec[4 + i] == '#')) i++;
-            continue;
-        }
-        if (c == 0xA8) nested++;
-        else if (c == 0x99) {
-            if (nested == 0) return (unsigned char __far *)(cur_rec + 5 + i);
-            nested--;
-        }
-        i++;
-    }
-    return 0;
 }
 
 static int st_if(void) {                /* IF token already consumed */
@@ -2247,7 +2349,13 @@ static int st_if(void) {                /* IF token already consumed */
     else { out_str("?SN\n"); return 1; }
     skip_ws();
     if (!c) {
-        els = find_if_else(txt);
+        if (else_pair.if_txt == txt) {
+            els = else_pair.else_txt;
+        } else {
+            els = scan_control(txt, 0);
+            else_pair.if_txt = txt;
+            else_pair.else_txt = els;
+        }
         if (!els) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 2; }
         txt = els;
         skip_ws();
@@ -2833,6 +2941,15 @@ static int exec_line(void) {
             while (rd()) adv();
             return 0;                                            /* REM */
         }
+        if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
+        if (c == 0xA8) { int r; adv(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
+        if (c == 0xE1) { int r; adv(); r = st_wend(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WEND */
+        if (c == 0xE0) { int r; unsigned char __far *w = txt; adv(); r = st_while(w); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WHILE */
+        if (c == 0x99) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 0; }
+        if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
+        if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
+        if (c == 0x9E) { int r; adv(); r = st_for(); if (r) return 1; continue; }        /* FOR */
+        if (c == 0xB0) { adv(); if (st_line()) return 1; continue; } /* LINE */
         if (c == 0x91) { while (rd()) adv(); return 0; }        /* DATA: inert */
         if (c == 0x92) { adv(); if (st_dim()) return 1; continue; } /* DIM */
         if (c == 0xA7) { adv(); if (st_input()) return 1; continue; } /* INPUT */
@@ -2841,7 +2958,6 @@ static int exec_line(void) {
         if (c == 0xC0) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
         if (c == 0xC3) { adv(); if (st_pset(0)) return 1; continue; } /* PSET */
         if (c == 0xC4) { adv(); if (st_pset(1)) return 1; continue; } /* PRESET */
-        if (c == 0xB0) { adv(); if (st_line()) return 1; continue; } /* LINE */
 #if BASIC_ENABLE_DRAW
         if (c == 0xA2) { adv(); if (st_draw()) return 1; continue; } /* DRAW */
 #endif
@@ -2859,17 +2975,9 @@ static int exec_line(void) {
         if (c == 0xC2) { adv(); if (st_poke()) return 1; continue; }        /* POKE */
         if (c == 0xCE) { adv(); if (st_randomize()) return 1; continue; }   /* RANDOMIZE */
         if (c == 0x9A) { return 1; }                                       /* END */
-        if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
         if (c == 0xA4) { int r; adv(); r = st_gosub(); if (r == 1) return 1; return 0; }  /* GOSUB */
         if (c == 0xB6 || c == 0xBD) { int r; adv(); r = st_on(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* ON */
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
-        if (c == 0x9E) { int r; adv(); r = st_for(); if (r) return 1; continue; }        /* FOR */
-        if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
-        if (c == 0xE0) { int r; unsigned char __far *w = txt; adv(); r = st_while(w); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WHILE */
-        if (c == 0xE1) { int r; adv(); r = st_wend(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WEND */
-        if (c == 0xA8) { int r; adv(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
-        if (c == 0x99) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 0; }
-        if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
         out_str("?SN\n"); return 1;   /* unsupported statement in v1 */
     }
 }
@@ -2960,12 +3068,12 @@ static void repl_line(void) {
     if (has_no) {
         const char *t = s;
         while (*t == ' ' || *t == '\t') t++;
-        if (*t == 0) { basic_prog_store(no, tokbuf, 0); return; }  /* bare
+        if (*t == 0) { basic_prog_store(no, tokbuf, 0); clear_caches(); return; }  /* bare
                                                                 number */
     }
     blen = basic_tokenize(s, tokbuf, (int)sizeof(tokbuf));
     if (blen < 0) { out_str("?SN\n"); return; }
-    if (has_no) { basic_prog_store(no, tokbuf, blen); return; }
+    if (has_no) { basic_prog_store(no, tokbuf, blen); clear_caches(); return; }
     k = 0;
     while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
     if (tokbuf[k] == 0) return;                           /* empty line */
