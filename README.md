@@ -46,6 +46,19 @@ implementation is transcribed or paraphrased into this tree.
   `examples/hello-rom/` is a minimal expansion ROM in C whose
   initialisation writes HELLO WORLD to the text RAM.
 
+## Tools for users
+
+To run what the build produces — a BASIC listing from the
+command line, the interactive SDL window, or the GTK input
+panel — see the user guide in
+[`tools/README.md`](tools/README.md). The short version:
+
+```sh
+uv sync
+make -C basic basic_harness.bin basic_gfx_ext.bin
+printf '100\n' | basic/tools/pc98-run basic/examples/sum_squares.bas
+```
+
 ## Goal and output
 
 The goal is a complete, licence-clean PC-98 firmware set that
