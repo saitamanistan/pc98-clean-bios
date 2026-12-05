@@ -332,13 +332,62 @@ class GenuineRun:
         h_skel = re.sub(num_re, "#", cls._canon(have_text))
         return w_skel == h_skel
 
+    _NUM_RE = None  # compiled in _skeleton
+
+    @classmethod
+    def _skeleton(cls, line):
+        """The line with every numeric literal (outside string
+        literals) replaced by a single placeholder.  The genuine
+        LIST reprints literals from their stored MBF values, so a
+        literal may come back in another spelling of a different
+        precision class -- or flushed to 0 (3E-39 lists as 0!).
+        The skeleton is the last-resort comparison for such
+        lines: structure and literal POSITIONS must agree, the
+        literal values themselves are not checked on this path.
+        """
+        import re
+        if cls._NUM_RE is None:
+            cls._NUM_RE = re.compile(
+                r"(\d+\.?\d*|\.\d+)([Ee][+-]?\d+)?[%!#]?")
+        out = []
+        in_str = False
+        i = 0
+        buf = ""
+        while i < len(line):
+            ch = line[i]
+            if ch == '"':
+                if not in_str:
+                    out.append(cls._NUM_RE.sub("<N>", buf))
+                    buf = ""
+                in_str = not in_str
+                out.append(ch)
+                i += 1
+                continue
+            if in_str:
+                out.append(ch)
+            else:
+                buf += ch
+            i += 1
+        if buf:
+            out.append(cls._NUM_RE.sub("<N>", buf))
+        return cls._canon("".join(out))
+
     def _verify_chunk(self, chunk):
-        """LIST one chunk of line numbers and return the set of
-        its line numbers that do not verify."""
+        """LIST one chunk of line numbers and return the list of
+        its lines that do not verify.  The screen is cleared
+        first so the chunk's LIST output cannot scroll its head
+        out of the stub window before capture.  Lines longer
+        than the 40-cell console wrap onto the next screen line,
+        so a line that fails the direct comparison falls back to
+        an ordered substring scan over the whole captured LIST
+        text (canonicalised the same way)."""
         first = int(chunk[0].split(None, 1)[0])
         last = int(chunk[-1].split(None, 1)[0])
+        self.type_text("CLS\r")
+        self.idle(10)
         self.type_text("LIST %d-%d\r" % (first, last))
         self.wait_stable(300)
+        captured = self.logical_lines()
         have = self._listing()
         bad = []
         for line in chunk:
@@ -346,6 +395,31 @@ class GenuineRun:
             if not self._line_match(" ".join(rest.split()),
                                     have.get(int(num))):
                 bad.append(line)
+        if bad:
+            text = self._canon("".join(captured))
+            pos = 0
+            still = []
+            for line in bad:
+                needle = self._canon(line)
+                idx = text.find(needle, pos)
+                if idx < 0:
+                    still.append(line)
+                else:
+                    pos = idx + len(needle)
+            bad = still
+        if bad:
+            # Last resort: skeleton comparison (see _skeleton).
+            text = self._skeleton("".join(captured))
+            pos = 0
+            still = []
+            for line in bad:
+                needle = self._skeleton(line)
+                idx = text.find(needle, pos)
+                if idx < 0:
+                    still.append(line)
+                else:
+                    pos = idx + len(needle)
+            bad = still
         return bad
 
     def enter_program(self, source_lines):

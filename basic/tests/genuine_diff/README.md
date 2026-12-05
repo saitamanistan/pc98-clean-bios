@@ -109,3 +109,40 @@ last printed digit (see the corpus README); the corpus is
 deterministic (no RND/INKEY$/time) and screen-sized (printed
 lines ≤ 38 chars, ≤ ~30 lines per program), because the genuine
 leg reads output from the 25-line text screen.
+
+## First corpus results (2026-12-05)
+
+Full corpus (33 programs): **12 match, 19 mismatch, 2 error**.
+Mismatches are findings for the UNVERIFIED backlog; the headline
+ones:
+
+- Exponent format: genuine prints two-digit exponents
+  (`3.6288E+06`); in-tree prints one digit (`3.6288E+6`).  This
+  alone makes most numeric-output programs differ textually.
+- st01_for_next: for a zero-trip loop (`FOR K=1 TO 0`) the
+  genuine interpreter skips the body; the in-tree interpreter
+  executes it once (extra `F06:NEVER` line).
+- ops_arith_lit family: for the 16777216-operand single checks
+  the in-tree evaluator returns the same value for +, -, * and /
+  (genuine returns distinct values) -- an evaluator divergence,
+  recorded verbatim by the differ output.
+- st11/st12/st13 (division by zero, overflow, underflow): the
+  genuine warning + saturation lines (`/0`, `OV`, then
+  ` 1.70141E+38`, execution continues) are absent in-tree, which
+  matches the deviations already recorded in
+  basic/tests/cases/numeric-runtime.toml.
+
+The 2 remaining errors (ops_arith_mix, ops_convert) are
+genuine-leg LIST-verification limits, not run failures: a few
+lines (ops_arith_mix 60/80, ops_convert 260) resist all three
+comparison tiers in the full-entry flow although the same lines
+verify in isolation.  Recorded as a rig limitation.
+
+Genuine LIST canonicalisation facts measured while building the
+verifier (the verifier handles all of them): LIST reprints
+numeric literals from their stored MBF values -- leading zeros
+are dropped (`0.5` lists as `.5`), multi-digit integer literals
+may come back as doubles (`16777216#`), and a literal below the
+single-precision floor is flushed at tokenize time (`3E-39`
+lists as `0!`).  Lines longer than the 40-cell console width
+wrap in the screen text.
