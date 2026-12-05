@@ -13,6 +13,29 @@ struct BasicNumericVariable {
     double double_value;
 };
 
+/* Kanji K-function resident service (extension bank gate
+   at F000:7700, basic/src/gfx_ext.c): the main BASIC bank
+   is full, so the kanji character scanner lives in the
+   extension bank behind this gate, in the pattern of the
+   other resident services. */
+struct BasicKanjiRequest {
+    unsigned char fn;   /* 47h KTYPE, 48h KLEN, 49h KMID$,
+                           4Ah KEXT$, 4Bh KINSTR */
+    unsigned char error;    /* out: 0 ok, 1 generic,
+                               2 illegal function call */
+    const unsigned char __far *s;
+    unsigned int slen;
+    const unsigned char __far *s2;  /* KINSTR pattern */
+    unsigned int s2len;
+    int a1;     /* KLEN kind / KTYPE byte position /
+                   KMID$ start / KEXT$ class / KINSTR start */
+    int a2;     /* KMID$ count (-1 = to the end) */
+    unsigned char __far *out;   /* KMID$/KEXT$ result */
+    unsigned int outlen;        /* out: result length */
+    int value;                  /* out: numeric result */
+};
+
+
 const unsigned char __far *basic_prog_base(void);
 unsigned char __far *basic_near_far(void *pointer);
 void basic_prog_store(unsigned int number, const unsigned char *body, int length);

@@ -20,3 +20,13 @@
   byte offset.
 - A missing substring returns 0.
 - A start position skips earlier occurrences.
+
+## In-tree implementation reading (2026-12-05)
+
+Implemented in basic/src/core.c. Character positions
+count real characters only (the KI/KO markers are
+structural, not positions), pending the rig measurement
+in kanji-strings.md; the search compares character
+sequences, so a pattern's own bracketing does not affect
+matching. The pinned case (absent substring -> 0) is
+independent of the position reading.

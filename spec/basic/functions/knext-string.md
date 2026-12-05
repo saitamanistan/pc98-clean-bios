@@ -10,3 +10,14 @@
 ## Tests
 
 Keep `KNEXT$` UNVERIFIED until the spelling is reconciled against the target ROM/manual. Do not create runtime tests from the similar name alone.
+
+## In-tree decision (2026-12-05)
+
+The bench tokenizer accepts the manual's spelling `KEXT$`
+as an alias of token 4Ah (basic/tools/tokens.py); the
+canonical table name stays `KNEXT$`, which is also what
+LIST prints. The function is implemented in-tree under
+that token with the kext-string.md contract. Which
+spelling (or both) the genuine ROM accepts stays
+UNVERIFIED; the alias is a bench/interpreter decision,
+not a claim about the ROM.

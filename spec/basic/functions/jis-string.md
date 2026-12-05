@@ -11,3 +11,10 @@
 ## Tests
 
 Test DISK-mode strings with ASCII pairs and Japanese characters isolated from KI/KO codes.
+
+## In-tree decision (2026-12-05)
+
+Not implemented in ROM mode: the manual marks the
+function DISK mode and no case pins ROM behaviour, so
+availability is recorded as UNVERIFIED rather than
+guessed. A call in-tree falls through to ?SN, as before.

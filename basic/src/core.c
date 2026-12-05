@@ -665,6 +665,44 @@ static float decode_mbf_double(const unsigned char *p) {
     return negative ? -x : x;
 }
 
+/* ---- kanji string functions (spec/basic/kanji-strings.md) ----
+ * The character scanner and the K-function bodies live in
+ * the extension bank behind the F000:7700 gate (the main
+ * bank is full; basic/src/gfx_ext.c carries the model and
+ * the readings).  The wrappers below marshal the request. */
+typedef int __far (*basic_kanji_data_ext_fn)(int, void __far *);
+
+static int kanji_call(struct BasicKanjiRequest *req)
+{
+    basic_kanji_data_ext_fn svc =
+        (basic_kanji_data_ext_fn)0xf0007700UL;
+    req->error = 0;
+    svc(0, (void __far *)basic_near_far(req));
+    if (req->error == 2) { err = ERR_ILLEGAL_FUNCTION; return 0; }
+    if (req->error) { err = 1; return 0; }
+    return 1;
+}
+
+static int kanji_numeric(unsigned char fn, const struct BasicString *s,
+                         const struct BasicString *s2, int a1, int a2,
+                         int *value)
+{
+    struct BasicKanjiRequest req;
+    req.fn = fn;
+    req.s = (const unsigned char __far *)
+        basic_near_far((void *)s->data);
+    req.slen = s->len;
+    req.s2 = req.s;
+    req.s2len = s2 ? s2->len : 0;
+    if (s2) req.s2 = (const unsigned char __far *)
+        basic_near_far((void *)s2->data);
+    req.a1 = a1;
+    req.a2 = a2;
+    if (!kanji_call(&req)) return 0;
+    *value = req.value;
+    return 1;
+}
+
 static struct BasicString string_function(unsigned char fn) {
     struct BasicString in, out;
     float x, countf;
@@ -736,7 +774,8 @@ static struct BasicString string_function(unsigned char fn) {
              (txt[1] - 0x80) == 0x2f || (txt[1] - 0x80) == 0x30 ||
              (txt[1] - 0x80) == 0x31 || (txt[1] - 0x80) == 0x33 ||
              (txt[1] - 0x80) == 0x36 || (txt[1] - 0x80) == 0x3c ||
-             (txt[1] - 0x80) == 0x3d || (txt[1] - 0x80) == 0x3e))) {
+             (txt[1] - 0x80) == 0x3d || (txt[1] - 0x80) == 0x3e ||
+             (txt[1] - 0x80) == 0x49 || (txt[1] - 0x80) == 0x4a))) {
             in = string_value();
             if (!in.len) { err = 1; return alloc_string(0); }
             tmp[0] = in.data[0];
@@ -800,6 +839,39 @@ static struct BasicString string_function(unsigned char fn) {
         }
         return out;
     }
+    if (fn == 0x49 || fn == 0x4a) {    /* KMID$, KEXT$ */
+        struct BasicKanjiRequest req;
+        int a1 = 0, a2 = -1;
+        in = string_value();
+        function_comma();
+        x = expr();
+        if (fn == 0x49) {
+            a1 = (int)x;
+            skip_ws();
+            if (rd() == ',') {
+                adv();
+                a2 = (int)expr();
+                if (a2 < 0) a2 = 0;
+            }
+        } else {
+            a1 = (int)x;
+        }
+        function_close();
+        if (err) return alloc_string(0);
+        out = alloc_string(in.len + 4);
+        if (err) return alloc_string(0);
+        req.fn = fn;
+        req.s = (const unsigned char __far *)
+            basic_near_far((void *)in.data);
+        req.slen = in.len;
+        req.a1 = a1;
+        req.a2 = a2;
+        req.out = (unsigned char __far *)
+            basic_near_far((void *)out.data);
+        if (!kanji_call(&req)) return alloc_string(0);
+        out.len = req.outlen;
+        return out;
+    }
     err = 1;
     return alloc_string(0);
 }
@@ -837,7 +909,7 @@ static int is_string_function_token(void) {
     return fn == 0x01 || fn == 0x1c || fn == 0x24 || fn == 0x2d ||
            fn == 0x2f || fn == 0x30 || fn == 0x31 || fn == 0x33 ||
            fn == 0x36 || fn == 0x3c || fn == 0x3d || fn == 0x3e ||
-           fn == 0x44;
+           fn == 0x44 || fn == 0x49 || fn == 0x4a;
 }
 
 static int is_string_variable_token(void)
@@ -958,6 +1030,48 @@ static float numeric_function(unsigned char fn) {
         err = 1;
         return 0.0f;
     }
+    if (fn == 0x48) {                  /* KLEN */
+        int kind = 0, value;
+        s = string_value();
+        skip_ws();
+        if (rd() == ',') { adv(); kind = (int)expr(); }
+        function_close();
+        if (err) return 0.0f;
+        if (!kanji_numeric(0x48, &s, (const struct BasicString *)0,
+                           kind, 0, &value)) return 0.0f;
+        return (float)value;
+    }
+    if (fn == 0x47) {                  /* KTYPE */
+        float posf;
+        int value;
+        s = string_value();
+        function_comma();
+        posf = expr();
+        function_close();
+        if (err) return 0.0f;
+        if (!kanji_numeric(0x47, &s, (const struct BasicString *)0,
+                           (int)posf, 0, &value)) return 0.0f;
+        return (float)value;
+    }
+    if (fn == 0x4b) {                  /* KINSTR */
+        struct BasicString s1, s2;
+        float startf = 1.0f;
+        int value;
+        skip_ws();
+        if (!(rd() == '"' || is_string_function_token() ||
+              is_string_variable_token())) {
+            startf = expr();
+            function_comma();
+        }
+        s1 = string_value();
+        function_comma();
+        s2 = string_value();
+        function_close();
+        if (err) return 0.0f;
+        if (!kanji_numeric(0x4b, &s1, &s2, (int)startf, 0, &value))
+            return 0.0f;
+        return (float)value;
+    }
     if (fn == 0x12 || fn == 0x2c || fn == 0x40 ||
         fn == 0x18 || fn == 0x19 || fn == 0x1a) {
         s = string_value();
@@ -1065,7 +1179,7 @@ static float primary(void) {
     float v;
     skip_ws();
     c = rd();
-    if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xC0) {
+    if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xCF) {
         unsigned char fn; adv(); fn=(unsigned char)(adv()-0x80);
         skip_ws();
         if (fn == 0x37) {

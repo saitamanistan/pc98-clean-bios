@@ -51,6 +51,8 @@ SECTIONS {
   .double_eval : { *(.double_eval) }
   . = 0x7200;
   .numeric_format_helpers : { *(.numeric_format_helpers) }
+  . = 0x7700;
+  .kanji_ext : { *(.text.kanji_gate) *(.text.kanji_ext) }
   ASSERT(SIZEOF(.array_ref) <= 0x200, "array reference helper exceeds its slot")
   ASSERT(SIZEOF(.array_dim) <= 0x200, "array DIM helper exceeds its slot")
   ASSERT(SIZEOF(.kwtab) <= 0x300, "keyword table exceeds its BIOS-bank slot")
@@ -62,8 +64,13 @@ SECTIONS {
   ASSERT(SIZEOF(.numeric_runtime) <= 0x400, "numeric runtime exceeds its slot")
   ASSERT(SIZEOF(.numeric_store) <= 0x100, "numeric store exceeds its slot")
   ASSERT(SIZEOF(.numeric_format) <= 0x600, "numeric formatter exceeds its slot")
-  ASSERT(SIZEOF(.numeric_format_helpers) <= 0x0e00,
+  ASSERT(SIZEOF(.numeric_format_helpers) <= 0x0500,
          "numeric formatter helpers exceed extension space")
+  ASSERT(ADDR(.kanji_ext) == 0x7700 &&
+         SIZEOF(.kanji_ext) <= 0x900,
+         "kanji/data extension service exceeds its slot")
+  ASSERT(basic_kanji_data_ext == 0x7700,
+         "kanji/data extension gate moved from its fixed address")
   ASSERT(SIZEOF(.numeric_math_entry) <= 0x100,
          "numeric math gate exceeds its slot")
   ASSERT(ADDR(.numeric_math_entry) == 0x02c2 &&

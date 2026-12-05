@@ -73,13 +73,21 @@ manual documents KEXT$; functions/knext-string.md records
 that the two spellings are not established as aliases.
 KEXT$ behaviour is specified from the manual under its
 own sheet; which spelling the ROM accepts is UNVERIFIED.
+In-tree decision (2026-12-05): the bench tokenizer
+accepts KEXT$ as an alias of token 4Ah.
 
-In-tree status (at fc6e212): every K-function token exists
-in the token table, and none is implemented — no
-basic/src file references any of them; a call falls
-through to the generic ?SN error. The 2026-12-04
-classification of the untested words lists all of them as
-unimplemented.
+In-tree status: KLEN, KMID$, KTYPE, KEXT$ and KINSTR are
+implemented (2026-12-05: thin wrappers in
+basic/src/core.c, the character scanner in the extension
+bank at F000:7700, basic/src/gfx_ext.c) under the
+character model the K-function block there documents;
+their cases are active. KNJ$, JIS$ and KACNV$ are not
+implemented — the manual marks them DISK mode, and the
+decision is recorded in their sheets rather than guessed.
+AKCNV$ is Japanese-mode but unimplemented: no case pins
+it and its mapping table is not guessed (recorded in
+functions/akcnv-string.md). Calls to the unimplemented
+four still fall through to the generic ?SN error.
 
 ## Ordinary operations on kanji strings
 

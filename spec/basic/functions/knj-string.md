@@ -11,3 +11,10 @@
 ## Tests
 
 DISK mode: valid code, KI/KO code, short input, non-hex input, and out-of-range code. ROM availability remains unverified.
+
+## In-tree decision (2026-12-05)
+
+Not implemented in ROM mode: the manual marks the
+function DISK mode and no case pins ROM behaviour, so
+availability is recorded as UNVERIFIED rather than
+guessed. A call in-tree falls through to ?SN, as before.

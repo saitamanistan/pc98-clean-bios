@@ -10,3 +10,10 @@
 ## Tests
 
 DISK-only behavior beyond the headline conversion is unverified pending a clearer manual page or measured reference behavior.
+
+## In-tree decision (2026-12-05)
+
+Not implemented in ROM mode: the manual marks the
+function DISK mode and no case pins ROM behaviour, so
+availability is recorded as UNVERIFIED rather than
+guessed. A call in-tree falls through to ?SN, as before.

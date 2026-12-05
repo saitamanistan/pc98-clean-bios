@@ -33,8 +33,6 @@ run = """ 3
 
 [[case]]
 name = "kanji_klen_counts"
-deferred = true
-deferred_reason = "The K-functions are unimplemented in-tree (spec/basic/kanji-strings.md): the tokens exist but no basic/src code implements any of them, so the call fails today. The case pins the manual contract (spec/basic/functions/klen.md): kind 0 counts each KI/KO code as one character and each double-byte character as one (1+2+1 = 4), kind 2 counts the double-byte characters only (2), kind 5 counts the KI/KO codes (2). KLEN is marked DISK mode in the manual, so ROM availability is UNVERIFIED; it settles with a differential-rig run of this program on the genuine ROM leg. Un-defer when KLEN is implemented and the rig has confirmed availability."
 source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
 20 PRINT KLEN(A$)
 30 PRINT KLEN(A$,2)
@@ -47,8 +45,6 @@ run = """ 4
 
 [[case]]
 name = "kanji_kmid_past_end"
-deferred = true
-deferred_reason = "KMID$ is unimplemented in-tree (spec/basic/kanji-strings.md). The case pins the one KMID$ clause that does not depend on the UNVERIFIED result-bracketing question: a start beyond the string length returns the null string (spec/basic/functions/kmid-string.md), observed through LEN so no kanji output is needed. ROM measurement of KMID$ is pending (its sheet: manual contract, ROM measurement pending). Un-defer when KMID$ is implemented."
 source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
 20 PRINT LEN(KMID$(A$,99))
 30 END"""
@@ -57,8 +53,6 @@ run = """ 0
 
 [[case]]
 name = "kanji_kext_single_byte_class"
-deferred = true
-deferred_reason = "KEXT$ is unimplemented in-tree (spec/basic/kanji-strings.md), and the token spelling is itself UNVERIFIED (the token table carries KNEXT$; spec/basic/functions/knext-string.md). The case pins the manual contract (spec/basic/functions/kext-string.md) through LEN only, avoiding the UNVERIFIED bracketing of a double-byte extraction: class 0 of a mixed string keeps exactly the two one-byte characters, and class 1 of a one-byte-only string is the null string. Un-defer when the function is implemented under a settled spelling."
 source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bHAB"
 20 PRINT LEN(KEXT$(A$,0))
 30 PRINT LEN(KEXT$("AB",1))
@@ -69,8 +63,6 @@ run = """ 2
 
 [[case]]
 name = "kanji_kinstr_absent"
-deferred = true
-deferred_reason = "KINSTR is unimplemented in-tree (spec/basic/kanji-strings.md). The case pins the manual clause that is independent of the UNVERIFIED question whether KI/KO codes occupy character positions: a substring that is not present returns 0 (spec/basic/functions/kinstr.md). The present-substring position case is deliberately not pinned until the rig measures the KI-position question. Un-defer when KINSTR is implemented."
 source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
 20 PRINT KINSTR(A$,"\u001bK\u0038\u006c\u001bH")
 30 END"""

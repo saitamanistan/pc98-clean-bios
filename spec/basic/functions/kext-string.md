@@ -18,3 +18,15 @@
 - The two results concatenate back to the original when the parts are
   re-joined in order.
 - A string without the requested type returns the empty string.
+
+## In-tree implementation reading (2026-12-05)
+
+Implemented in basic/src/core.c under token 4Ah (the
+spelling decision is recorded in knext-string.md). A
+class-1 result holding two-byte characters is returned
+bracketed with a single KI/KO pair; a class-0 result is
+the bare one-byte sequence. The genuine result
+bracketing is UNVERIFIED (kanji-strings.md); the pinned
+case observes both classes through LEN only, where the
+class-0 result and the empty class-1 result are
+independent of the reading.
