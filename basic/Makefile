@@ -34,7 +34,8 @@ src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o
 # soft-float members.
 RUNTIME_USYMS  := __divsi3 __modsi3 __udivsi3 __umodsi3 \
 	__ia16_ldivmods __ia16_ldivmodu __ashlsi3 __lshrsi3 \
-	__clzsi2 __muldi3 __lshrdi3
+	__clzsi2 __muldi3 __lshrdi3 \
+	__addsf3 __subsf3 __mulsf3 __divsf3
 RUNTIME_UFLAGS := $(foreach s,$(RUNTIME_USYMS),-Wl,-u,$(s))
 # The extension bank uses only the unsigned division core of the
 # div/mod family; forcing the signed symbols there would pull dead
@@ -43,13 +44,31 @@ EXT_USYMS  := __udivsi3 __umodsi3 __ia16_ldivmodu __ashlsi3 \
 	__lshrsi3 __clzsi2 __muldi3 __lshrdi3
 EXT_UFLAGS := $(foreach s,$(EXT_USYMS),-Wl,-u,$(s))
 
+# The C runtime sources are built as fat LTO objects: a slim-LTO
+# object has no real symbol table, so the archive index would not
+# list its helpers and the linker could never pull the member.
+src/rsf_arith.o src/rsf_cmp.o src/rsf_conv.o: CFLAGS := $(CFLAGS) -ffat-lto-objects
+
 src/runtime.a: src/rint_divu.o src/rint_divs.o src/rint_shift.o src/rint_clz.o src/rint_di.o
 	$(AR) rcs $@ $^
 
-basic.elf: $(OBJS) src/mdl_qemu.o src/runtime.a bank.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_qemu.o src/runtime.a -lgcc -o $@
-basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a bank.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a -lgcc -o $@
+# The single-precision family lives in its own archive, linked
+# into the main and harness banks only.  The extension bank is at
+# capacity around its pinned gates (the flowing region ahead of
+# the 0x6552 double-evaluator gate had ~360 bytes free at the
+# Phase 1 landing, and the rsf family needs ~460 bytes more than
+# the libgcc float surface it would displace there), so the
+# extension bank keeps the libgcc float helpers until the Phase 3
+# double-apparatus replacement frees room there.  Its float use
+# is internal to the transcendental kernels and the formatter;
+# the language-visible single-precision path is the main bank's.
+src/runtime_sf.a: src/rsf_arith.o
+	$(AR) rcs $@ $^
+
+basic.elf: $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a -lgcc -o $@
+basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a src/runtime_sf.a bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a src/runtime_sf.a -lgcc -o $@
 
 basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a gfx_ext.ld
 	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a -lgcc -o $@

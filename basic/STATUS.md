@@ -502,3 +502,37 @@ libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linke
   nothing to replace); the BIOS image's four stack-passed helpers
   (66 bytes total, already minimal wrappers over a shared body,
   no table -- no measurable win).
+- libgcc replacement, Phase 2 (single precision, 2026-12-05).
+  The family lives in src/runtime_sf.a, linked into the main and
+  harness banks only.  The extension bank keeps the libgcc float
+  helpers for now: it is at capacity around its pinned gates (the
+  flowing region ahead of the 0x6552 evaluator gate had ~360
+  bytes free at the Phase 1 landing, while the rsf family is
+  ~460 bytes larger than the libgcc float surface it would
+  displace there, whose framework parts are shared with the
+  double apparatus), and its float use is internal to the
+  transcendental kernels and the numeric formatter -- the
+  language-visible single-precision arithmetic path is the main
+  bank's.  Revisit after Phase 3 frees extension-bank room.
+  The rsf objects are built as fat LTO objects: slim-LTO objects
+  carry no symbol table entries for the helpers, so the archive
+  index never lists them and the linker never pulls the members.
+  * arithmetic (__addsf3 __subsf3 __mulsf3 __divsf3,
+    src/rsf_arith.c): spec-driven per
+    spec/basic/numeric-runtime.md -- round to nearest with ties
+    AWAY from zero (the measured genuine rule), results below
+    the MBF floor 2^-128 flush to signed zero, IEEE Inf
+    propagation kept for the language layer's warning and
+    saturation handling.  The differential runner proves the
+    family against libgcc over the full driven set: 83
+    mismatches, all classified by exact rational arithmetic as
+    the two recorded spec differences (14 exact ties, 69
+    underflow flushes), 0 unexplained; NaN operand patterns
+    propagate with the quiet bit set, matching libgcc
+    bit-for-bit on the driven set.  basic/tests/
+    libgcc-inventory.md records the differences.  Size note:
+    this family alone GROWS the main bank (30,924 -> 31,252
+    payload): it displaces only the add/sub/mul/div members,
+    while libgcc's pack/unpack framework stays linked for the
+    still-unreplaced comparison and conversion families; the
+    framework leaves with them below.
