@@ -10,6 +10,7 @@ UNVERIFIED in the individual `spec-19-*.md` sheets.
 | 00h | Initialize COM1 at 8N1, enable transmit and receive, mark channel open | none | AH=0; 0000:0556h = 0000:0001h |
 | 01h | Disable transmit and receive; mark channel closed | none | AH=0; 0000:0556h = 0000:0000h |
 | 02h | Wait for TxRDY, transmit one byte | AL = byte; channel must be open | AH=0 when open; AH=1 when closed |
+| 03h, 05h, 06h | Channel-state gate (genuine closed-channel contract, spec-19-03/05/06); open-channel bodies UNVERIFIED and not implemented | channel state | AH=1 when closed; registers unchanged when open |
 | 04h | Wait for RxRDY, receive one byte | channel must be open | AL = received byte, AH=0; AH=1 when closed |
 | 07h–FFh | Defined compatibility return | none | AH=0 |
 

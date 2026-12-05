@@ -21,7 +21,7 @@ void int19_dispatch(struct saved_regs __far *r, uint16_t seg)
         outb(0x75, 0x10); outb(0x75, 0x00);
         outb(COM_STAT, 0x00); outb(COM_STAT, 0x00);
         outb(COM_STAT, 0x00); outb(COM_STAT, 0x40);
-        outb(COM_STAT, 0x4E); outb(COM_STAT, 0x37);
+        outb(COM_STAT, 0x4E); outb(COM_STAT, 0x15);
         wa_wr16(0x0556, 1); wa_wr16(0x0558, 0);
         r->ax &= 0x00FF;
         break;
@@ -38,6 +38,17 @@ void int19_dispatch(struct saved_regs __far *r, uint16_t seg)
         while ((inb(COM_STAT) & 0x01) == 0) { }
         outb(COM_DATA, (uint8_t)r->ax);
         r->ax &= 0x00FF;
+        break;
+    case 0x03:
+    case 0x05:
+    case 0x06:
+        /* Genuine gated set (spec/bios/spec-19-03.md, spec-19-05.md,
+         * spec-19-06.md): while the channel is closed each returns
+         * AH=01h at once, like AH=02h/04h above.  The open-channel
+         * bodies are UNVERIFIED in those sheets, so an open channel
+         * leaves the registers unchanged instead of inventing one. */
+        if (wa_rd16(0x0556) == 0 && wa_rd16(0x0558) == 0)
+            r->ax = (uint16_t)((r->ax & 0x00FF) | 0x0100);
         break;
     case 0x04:
         if (wa_rd16(0x0556) == 0 && wa_rd16(0x0558) == 0) {
