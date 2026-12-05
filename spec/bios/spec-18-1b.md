@@ -63,3 +63,14 @@ registers and work area unchanged.
   back (the spec asserts only the CRT_MODE mirror and register
   preservation; the port write itself is not observable through
   the pair test).
+
+## Implementation status (reverse audit, 2026-12-06)
+
+Not implemented in-tree at main `d54ca4b`. There is no AH=1Bh case
+in `display_dispatch` (`src/bios/display.c:357` default fall-through,
+then graphics/keyboard reject), so CRT_MODE bit 3 is never updated
+by this function and port 68h is written only as a side effect of
+AH=0Ah (`src/bios/display.c:180`) and AH=14h
+(`src/bios/display.c:296`), neither of which follows this sheet.
+`spec/bios/INDEX.md` records the case CORE-KCG-MODE as expected-red.
+The genuine contract above is unchanged.
