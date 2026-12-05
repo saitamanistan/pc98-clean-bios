@@ -64,14 +64,16 @@ glyph. The write side of the gaiji pair; AH=14h
   machine class that has one — persistence across reset is
   UNVERIFIED here).
 
-## Free BIOS status at fc6e212
+## Free BIOS status
 
-Missing: display_dispatch (src/bios/display.c) has no 1Ah
-case, so the call falls through with registers unchanged
-and nothing is registered. Outside the minimal set by
-design; the kanji/graphics growth stage owns it, together
-with AH=14h (spec-18-14.md) and the KCG mode (AH=1Bh,
-spec-18-1b.md).
+Implemented 2026-12-05 (kanji growth stage): h_gaiji_define
+in src/bios/display.c gates on DH = 76h/77h and stores the
+buffer's row-interleaved pattern through the CG port
+window (A9h writes, which the window accepts for exactly
+the gaiji area). The core harness models the gaiji area
+as a RAM store, blank at reset; CORE-FONT-GAIJI passes
+(register/read-back round-trip, non-gaiji rows gated).
+The KCG mode (AH=1Bh, spec-18-1b.md) remains separate.
 
 ## UNVERIFIED
 
