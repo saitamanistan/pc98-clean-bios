@@ -76,35 +76,47 @@ static uint8_t con_gfx;
 static int gfx_cur_x, gfx_cur_y;
 static int gfx_fg = 7;
 
-static uint8_t font_byte(uint32_t off)
+/* A far pointer into the harness font image at a byte
+ * offset; glyph reads are at most 32 bytes from a 16-byte
+ * aligned base, so the offset never wraps. */
+static const uint8_t __far *font_ptr(uint32_t off)
 {
-    return *at((uint16_t)(FONT_SEG + (off >> 4)), (uint16_t)(off & 0xF));
+    return (const uint8_t __far *)
+        (((uint32_t)(FONT_SEG + (off >> 4)) << 16) | (off & 0xF));
 }
 
-static void plot_8(const uint8_t *rows)
+static void plot_row8(int x, int y, uint8_t bits)
 {
-    int r, b;
-    for (r = 0; r < 16; r++)
-        for (b = 0; b < 8; b++)
-            if (rows[r] & (0x80 >> b))
-                mdl_gfx_write_pixel(gfx_cur_x + b, gfx_cur_y + r, gfx_fg);
-    gfx_cur_x += 8;
+    int b;
+    for (b = 0; b < 8; b++)
+        if (bits & (0x80 >> b))
+            mdl_gfx_write_pixel(x + b, y, gfx_fg);
+}
+
+static void plot_advance(int width)
+{
+    gfx_cur_x += width;
     if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
 }
 
-static void plot_16(const uint8_t *rows)
+static void plot_8(const uint8_t __far *rows)
 {
-    int r, b;
+    int r;
     for (r = 0; r < 16; r++)
-        for (b = 0; b < 8; b++) {
-            if (rows[2 * r] & (0x80 >> b))
-                mdl_gfx_write_pixel(gfx_cur_x + b, gfx_cur_y + r, gfx_fg);
-            if (rows[2 * r + 1] & (0x80 >> b))
-                mdl_gfx_write_pixel(gfx_cur_x + 8 + b, gfx_cur_y + r,
-                                    gfx_fg);
-        }
-    gfx_cur_x += 16;
-    if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
+        plot_row8(gfx_cur_x, gfx_cur_y + r, rows[r]);
+    plot_advance(8);
+}
+
+/* A 16x16 glyph in the font image's split-half storage
+ * (left half rows, then right half rows). */
+static void plot_16_split(const uint8_t __far *glyph)
+{
+    int r;
+    for (r = 0; r < 16; r++) {
+        plot_row8(gfx_cur_x, gfx_cur_y + r, glyph[r]);
+        plot_row8(gfx_cur_x + 8, gfx_cur_y + r, glyph[16 + r]);
+    }
+    plot_advance(16);
 }
 
 static void text_cell(uint16_t word)
@@ -123,8 +135,6 @@ static void text_cell(uint16_t word)
 
 static void emit_byte(uint8_t c)
 {
-    uint8_t rows[16];
-    int i;
     if (c == '\n') {
         if (con_gfx) { gfx_cur_x = 0; gfx_cur_y += 16; }
         else { con_col = 0; if (con_row < 24) con_row++; }
@@ -139,9 +149,7 @@ static void emit_byte(uint8_t c)
         return;
     }
     if (con_gfx) {
-        for (i = 0; i < 16; i++)
-            rows[i] = font_byte(0x800 + (uint32_t)c * 16 + (uint32_t)i);
-        plot_8(rows);
+        plot_8(font_ptr(0x800 + (uint32_t)c * 16));
     } else {
         text_cell(c);
     }
@@ -149,29 +157,19 @@ static void emit_byte(uint8_t c)
 
 static void emit_pair(uint8_t ku, uint8_t ten)
 {
-    uint8_t rows[32];
-    uint32_t base = 0x1800 + (uint32_t)(ku - 0x21) * 0xC00 +
-                    (uint32_t)(ten - 0x20) * 32;
     uint16_t word = (uint16_t)(((uint16_t)ten << 8) | (uint8_t)(ku - 0x20));
-    int i;
-    if (ku >= 0x29 && ku <= 0x2B) {         /* half-width: one cell */
-        if (con_gfx) {
-            for (i = 0; i < 16; i++) rows[i] = font_byte(base + (uint32_t)i);
-            plot_8(rows);
-        } else {
-            text_cell(word);
-        }
-        return;
-    }
     if (con_gfx) {
-        for (i = 0; i < 16; i++) {
-            rows[2 * i] = font_byte(base + (uint32_t)i);
-            rows[2 * i + 1] = font_byte(base + 16 + (uint32_t)i);
-        }
-        plot_16(rows);
+        const uint8_t __far *glyph = font_ptr(
+            0x1800 + (uint32_t)(ku - 0x21) * 0xC00 +
+            (uint32_t)(ten - 0x20) * 32);
+        if (ku >= 0x29 && ku <= 0x2B)       /* half-width: 8 dots */
+            plot_8(glyph);
+        else
+            plot_16_split(glyph);
     } else {
         text_cell(word);
-        text_cell(word);                    /* the right-half cell */
+        if (!(ku >= 0x29 && ku <= 0x2B))
+            text_cell(word);                /* the right-half cell */
     }
 }
 

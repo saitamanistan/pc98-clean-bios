@@ -240,30 +240,36 @@ static const uint8_t *fetch_glyph(uint16_t dx)
     return gfx_glyph + 2;
 }
 
+static void plot_row8(int x, int y, uint8_t bits)
+{
+    int b;
+    for (b = 0; b < 8; b++)
+        if (bits & (0x80 >> b))
+            mdl_gfx_write_pixel(x + b, y, gfx_fg);
+}
+
+static void plot_advance(int width)
+{
+    gfx_cur_x += width;
+    if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
+}
+
 static void plot_8(const uint8_t *rows)
 {
-    int r, b;
+    int r;
     for (r = 0; r < 16; r++)
-        for (b = 0; b < 8; b++)
-            if (rows[r] & (0x80 >> b))
-                mdl_gfx_write_pixel(gfx_cur_x + b, gfx_cur_y + r, gfx_fg);
-    gfx_cur_x += 8;
-    if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
+        plot_row8(gfx_cur_x, gfx_cur_y + r, rows[r]);
+    plot_advance(8);
 }
 
 static void plot_16(const uint8_t *rows)
 {
-    int r, b;
-    for (r = 0; r < 16; r++)
-        for (b = 0; b < 8; b++) {
-            if (rows[2 * r] & (0x80 >> b))
-                mdl_gfx_write_pixel(gfx_cur_x + b, gfx_cur_y + r, gfx_fg);
-            if (rows[2 * r + 1] & (0x80 >> b))
-                mdl_gfx_write_pixel(gfx_cur_x + 8 + b, gfx_cur_y + r,
-                                    gfx_fg);
-        }
-    gfx_cur_x += 16;
-    if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
+    int r;
+    for (r = 0; r < 16; r++) {
+        plot_row8(gfx_cur_x, gfx_cur_y + r, rows[2 * r]);
+        plot_row8(gfx_cur_x + 8, gfx_cur_y + r, rows[2 * r + 1]);
+    }
+    plot_advance(16);
 }
 
 static void text_cell(uint16_t word)
