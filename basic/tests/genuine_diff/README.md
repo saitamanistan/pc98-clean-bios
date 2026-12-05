@@ -1,30 +1,148 @@
-# Genuine BASIC differential corpus
+# Genuine-ROM differential rig for the BASIC interpreter
 
-Run the exploratory comparison with `make -C basic genuine-diff`. Set
-`GENUINE_ROM_DIR=...` to use another local image directory. This target is
-separate from `make test`. It uses the same `.bas` listing with the in-tree
-interpreter and the local reference firmware. Missing firmware is reported as
-a successful skip. A boot or capture limitation is recorded as a finding and
-also leaves the target non-gating.
+A research instrument for closing the project's UNVERIFIED
+backlog: it runs the same BASIC listings (the corpus in
+`corpus/`) under the in-tree interpreter and under the genuine
+N88-BASIC(86), both on Unicorn, and diffs their PRINT output.
+Mismatches are findings to record, not test failures.
 
-The corpus contains labeled structural cases, deterministic math traces, and
-generated operator/assignment listings. `corpus/generate_matrix.py` is the
-source for the generated `matrix_*.bas` files. Keep programs deterministic;
-do not use `RND`, `INKEY$`, `DATE$`, or `TIME$`. Every printed case should have
-a label, and each program should retain the `@@BEGIN@@` / `@@END@@` capture
-markers.
+## Placing the genuine ROM (local only)
 
-Each run writes both raw outputs and a byte-comparison summary under
-`findings/run-<timestamp>/`. Differences are discoveries for SPEC review and
-case development; they are not corrected by changing expected output to
-match the in-tree interpreter. Reference startup blockers are written to
-`findings/boot-probe.md`. Runtime errors and incomplete runs are captured as
-their own comparison status when output is visible; they do not turn the
-exploratory target into a pass/fail gate.
+The genuine ROM images live in `basic/tests/genuine-roms/` and
+are **never committed** (the directory's `.gitignore` excludes
+everything except its README and the `.gitignore` itself; check
+`git status` if in doubt).  Place:
 
-The reference output stream is captured from character-byte writes to text
-RAM between the markers. This preserves spaces written by BASIC, including
-the trailing spaces that cannot be recovered from a final screen snapshot.
+- `bios.rom` — the combined 96 KiB genuine image (98,304 bytes)
+- `itf.rom` — the 32 KiB ITF image (32,768 bytes)
 
-Reference images belong only in `../genuine-rom/` and are excluded from Git.
-Never stage or copy those files.
+On the project VM these are the local NP2kai set in
+`~/.config/sdlnp21kai/`.  See `../genuine-roms/README.md`.
+
+## Running
+
+```
+make -C basic genuine-diff            # the whole corpus
+make -C basic genuine-diff ARGS=mt03  # name-filtered subset
+```
+
+`genuine-diff` is a separate target: `make test` never runs it.
+With no ROM placed, the differ prints a "genuine leg skipped"
+message and exits 0.
+
+Pieces:
+
+- `genuine_run.py LISTING.bas` — the genuine leg: boots the
+  genuine image on the bench stub machine and prints the
+  program's output.  `genuine_run.py --boot-check` runs the
+  boot check only (below).
+- The in-tree leg is `basic/tools/run_basic.py LISTING.bas`
+  (the batch runner): it tokenizes the listing and runs it in
+  the Unicorn harness, printing the program output to stdout.
+  The differ invokes it with stdin from /dev/null (the corpus
+  has no INPUT).
+- `differ.py [filters]` — runs both legs per corpus program and
+  prints MATCH / MISMATCH (both outputs verbatim) / ERROR, plus a
+  summary.  Exit status is 0 unless the rig itself cannot run.
+- `corpus/` — the three-part corpus; see its README.
+
+## Boot check (first-class result, 2026-12-05)
+
+**The genuine N88-BASIC(86) boots under the Unicorn stub
+environment.**  Verified end to end: the cold start completes,
+the interpreter answers the files prompt, and a typed program
+runs — `10 PRINT 6*7` prints ` 42`, and the multi-line FOR/NEXT
+probe prints its full trace.  `genuine_run.py --boot-check`
+re-runs this check.
+
+How it works (and what did not):
+
+- The full POST from the reset vector does **not** complete in
+  the stub: the ITF first waits for a toggling VSYNC status bit
+  (satisfied by the runner's port stub), then stops at "SET THE
+  SOFTWARE DIP-SWITCH" because the battery-backed CG-RAM store
+  (software DIP / memory-switch cells) is not emulated.
+- The runner therefore enters the genuine cold start directly at
+  E800:0000 with the post-POST state published by hand (interrupt
+  vectors and work-area cells measured from the genuine set
+  running under the project's QEMU fork).  Entering the main
+  BIOS at FD80:0000 does not bypass the ITF phase.
+- Two stub substitutions matter: the VSYNC status toggle above,
+  and periodic invocation of the timer/VSYNC interrupt handlers
+  from the drive loop — the cold start's display setup waits for
+  a VSYNC interrupt to clear a work-area flag.
+- Keys are fed one make code at a time through the genuine
+  keyboard ISR; burst delivery loses keys in this environment.
+  Program entry is verified with LIST before RUN.
+- The interpreter's text-cell stride bit ([0060:0474] bit 1)
+  stays clear here, so the screen uses 4-byte cells and logical
+  lines land in 40-column cells; the runner's decoder mirrors
+  both.  The setter of that bit on real hardware is UNVERIFIED.
+- The cassette route (LOAD "CAS1:") does **not** work in this
+  environment: the genuine interpreter's cassette calls return
+  "not ready" (INT 1Ah AH=04h/05h are answered AH=02h by the
+  BIOS body's stub; the real receive path sits behind the
+  banked-module dispatch, whose registration the missing POST
+  would have performed).  The interpreter retries the load
+  indefinitely and consumes no cassette bytes.  Programs are
+  therefore typed at the editor instead.  The files prompt is
+  answered "0", but the cold-start-phase key translation makes
+  the interpreter allocate a different file count; only the
+  banner's "Bytes free" figure changes, which is not compared.
+
+## Reading results
+
+- MATCH — both legs produced identical output (after the
+  documented normalisation: CRLF→LF, per-line trailing spaces
+  stripped, empty edge lines dropped; leading spaces are kept —
+  they are numeric formatting signal).
+- MISMATCH — a finding.  The differ prints both outputs verbatim
+  with `G|` (genuine) and `I|` (in-tree) prefixes.  Record
+  interesting ones in the project's UNVERIFIED inventory /
+  numeric-runtime deviation list.
+- ERROR — a leg failed to run the program at all (boot failure,
+  LIST verification failure, runner error); the message says
+  which leg and why.
+
+Known sensitivity: transcendental functions may differ in the
+last printed digit (see the corpus README); the corpus is
+deterministic (no RND/INKEY$/time) and screen-sized (printed
+lines ≤ 38 chars, ≤ ~30 lines per program), because the genuine
+leg reads output from the 25-line text screen.
+
+## First corpus results (2026-12-05)
+
+Full corpus (33 programs): **12 match, 19 mismatch, 2 error**.
+Mismatches are findings for the UNVERIFIED backlog; the headline
+ones:
+
+- Exponent format: genuine prints two-digit exponents
+  (`3.6288E+06`); in-tree prints one digit (`3.6288E+6`).  This
+  alone makes most numeric-output programs differ textually.
+- st01_for_next: for a zero-trip loop (`FOR K=1 TO 0`) the
+  genuine interpreter skips the body; the in-tree interpreter
+  executes it once (extra `F06:NEVER` line).
+- ops_arith_lit family: for the 16777216-operand single checks
+  the in-tree evaluator returns the same value for +, -, * and /
+  (genuine returns distinct values) -- an evaluator divergence,
+  recorded verbatim by the differ output.
+- st11/st12/st13 (division by zero, overflow, underflow): the
+  genuine warning + saturation lines (`/0`, `OV`, then
+  ` 1.70141E+38`, execution continues) are absent in-tree, which
+  matches the deviations already recorded in
+  basic/tests/cases/numeric-runtime.toml.
+
+The 2 remaining errors (ops_arith_mix, ops_convert) are
+genuine-leg LIST-verification limits, not run failures: a few
+lines (ops_arith_mix 60/80, ops_convert 260) resist all three
+comparison tiers in the full-entry flow although the same lines
+verify in isolation.  Recorded as a rig limitation.
+
+Genuine LIST canonicalisation facts measured while building the
+verifier (the verifier handles all of them): LIST reprints
+numeric literals from their stored MBF values -- leading zeros
+are dropped (`0.5` lists as `.5`), multi-digit integer literals
+may come back as doubles (`16777216#`), and a literal below the
+single-precision floor is flushed at tokenize time (`3E-39`
+lists as `0!`).  Lines longer than the 40-cell console width
+wrap in the screen text.

@@ -163,3 +163,35 @@ source = '''10 PRINT 1E-38/10
 20 END'''
 run = ''' 0 
 '''
+
+[[case]]
+name = "runtime_literal_large_operand_ops"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-05; corpus ops_arith_lit): literal expressions evaluate at double precision and print distinct exact results in fixed notation. The current build prints 1.67772E+7 for all four SS forms and single-rounded values for the DD forms. Un-defer when literal evaluation and output conversion reproduce the genuine values."
+source = '''10 PRINT "SS+2:"; 16777216 + 1
+20 PRINT "SS-2:"; 16777216 - 1
+30 PRINT "SS*2:"; 16777216 * 1
+40 PRINT "SS/2:"; 16777216 / 1
+50 PRINT "DD+2:"; 123456789# + 3#
+60 PRINT "DD-2:"; 123456789# - 3#
+70 PRINT "DD*2:"; 123456789# * 3#
+80 PRINT "DD/2:"; 123456789# / 3#
+90 END'''
+run = '''SS+2: 16777217 
+SS-2: 16777215 
+SS*2: 16777216 
+SS/2: 16777216 
+DD+2: 123456792 
+DD-2: 123456786 
+DD*2: 370370367 
+DD/2: 41152263 
+'''
+
+[[case]]
+name = "runtime_underflow_literal_flush"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-05; corpus st13_underflow U02): the literal 3E-39 is flushed to zero at tokenize time and prints 0 (it also LISTs as 0! -- see enc_list_underflow_literal_flush). The current build prints 3E-39, keeping a subnormal-scale value. The division path is pinned separately by the active runtime_underflow_probe. Un-defer when the literal parser flushes below-floor literals."
+source = '''10 PRINT 3E-39
+20 END'''
+run = ''' 0 
+'''

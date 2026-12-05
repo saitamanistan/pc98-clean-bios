@@ -27,9 +27,13 @@ specify `PRINT USING`, file/printer output, `TAB`, or `SPC`.
 The manual does not make exact exponent thresholds or all rounding cases
 clear in its OCR text. The genuine ROM's numeric-overflow output uses an
 uppercase `E` exponent marker (MEASURED; see
-[`numeric-runtime.md`](../numeric-runtime.md)). Exponent spelling for other
-values, exact switching thresholds, zone behavior, screen width/mode
-interaction, and control-character handling remain UNVERIFIED.
+[`numeric-runtime.md`](../numeric-runtime.md)). Exponent spelling for
+ordinary values is also MEASURED (genuine-diff rig capture, 2026-12-05):
+the exponent carries at least two digits, zero-padded (`3.6288E+06`,
+`3E+08`), and a magnitude below 1 prints no leading zero before the
+decimal point (`.333333`). Exact switching thresholds, zone behavior,
+screen width/mode interaction, and control-character handling remain
+UNVERIFIED.
 
 ## Required runtime coverage when implementation begins
 

@@ -35,6 +35,7 @@ DRAW rotation reference: *N88-BASIC(86) DRAW命令*,
 - [`console.md`](console.md) — cursor model, control codes and keyboard interaction.
 - [`repl.md`](repl.md) — command level: direct mode, program lines and commands.
 - [`genuine-basic-bios-calls.md`](genuine-basic-bios-calls.md) — the genuine N88-BASIC(86) as a BIOS consumer: its measured interrupt, work-area and port surface, and the gap analysis against the minimal configuration.
+- Bench boot environment: the post-POST state, interrupt delivery and stub substitutions under which the genuine interpreter boots on the project's Unicorn bench — and why the full POST does not complete there — are recorded with the differential rig in [`../../basic/tests/genuine_diff/README.md`](../../basic/tests/genuine_diff/README.md).
 - [`graphics-lio.md`](graphics-lio.md) — the genuine BASIC graphics path through graph LIO, BIOS resident services and the separate INT 18h graphics API; unresolved entry contracts are explicit.
 - BIOS handover: [`../bios/minimal-boot.md`](../bios/minimal-boot.md), [`../bios/boot-sequence.md`](../bios/boot-sequence.md).
 

@@ -298,6 +298,38 @@ with the same 9 DRAW skips. These results supersede the historical
 “Current build” observations in the tables above.
 
 
+## Differential-rig findings (2026-12-05)
+
+The genuine-diff rig
+([`../../basic/tests/genuine_diff/`](../../basic/tests/genuine_diff/))
+runs corpus listings on the genuine interpreter and on the in-tree
+build and diffs the PRINT output. Its first capture adds the following
+MEASURED evidence:
+
+- **Large-operand literal expressions** (corpus `ops_arith_lit`):
+  `16777216 + 1`, `16777216 - 1`, `16777216 * 1`, `16777216 / 1` print
+  `16777217`, `16777215`, `16777216`, `16777216` — distinct exact
+  results in fixed notation, corroborating the double-precision
+  literal evaluation described above; `123456789# + 3#`, `- 3#`,
+  `* 3#`, `/ 3#` print `123456792`, `123456786`, `370370367`,
+  `41152263`. The current build prints ` 1.67772E+7 ` for all four
+  single forms. Pinned by the deferred case
+  `runtime_literal_large_operand_ops`.
+- **Warning lines reproduced mechanically**: the rig's genuine leg
+  emits the `/0` and `OV` warning lines exactly as specified above
+  (corpus `st11_divzero_real`, `st12_overflow_real`). In the rig's
+  stub environment the genuine capture stops after the warning line,
+  so the rig does not independently establish the continuation
+  behaviour; that rule rests on the NP2kai measurement above. The
+  truncation is a rig limitation, recorded here so the capture is not
+  misread as a halting behaviour.
+- **Underflow, verbatim** (corpus `st13_underflow`): `PRINT 3E-39`
+  prints ` 0 ` — the literal flush of the Underflow rule; the current
+  build prints ` 3E-39 ` (pinned by the deferred case
+  `runtime_underflow_literal_flush`). `PRINT 5E-39` prints ` 5E-39 `
+  and `PRINT 1E-30*1E-20` prints ` 0 `; the latter two match the
+  current build.
+
 ## Tests
 
 [`../../basic/tests/cases/numeric-runtime.toml`](../../basic/tests/cases/numeric-runtime.toml)
