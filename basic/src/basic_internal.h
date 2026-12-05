@@ -12,7 +12,10 @@ struct BasicNumericVariable {
     float v;
     union {
         double double_value;
-        short int_value;
+        struct {
+            short int_value;
+            unsigned char int_dirty;
+        };
     };
 };
 

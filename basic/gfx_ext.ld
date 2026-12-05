@@ -58,6 +58,8 @@ SECTIONS {
   .numeric_store : { *(.numeric_store) }
   . = 0x3a00;
   .numeric_format : { *(.numeric_format) }
+  . = 0x3da0;
+  .mbf_ext : { *(.text.mbf_ext) }
   . = 0x7700;
   .kanji_ext : { *(.text.kanji_gate) *(.text.kanji_ext) }
   ASSERT(SIZEOF(.array_ref) <= 0x200, "array reference helper exceeds its slot")
@@ -81,7 +83,8 @@ SECTIONS {
   ASSERT(ADDR(.input_parse) + SIZEOF(.input_parse) <= 0x1400,
          "input parse exceeds its slot")
   ASSERT(SIZEOF(.numeric_store) <= 0x100, "numeric store exceeds its slot")
-  ASSERT(SIZEOF(.numeric_format) <= 0x600, "numeric formatter exceeds its slot")
+  ASSERT(SIZEOF(.numeric_format) <= 0x3a0, "numeric formatter exceeds its slot")
+  ASSERT(ADDR(.mbf_ext) + SIZEOF(.mbf_ext) <= 0x4000, "mbf_ext exceeds its slot")
   ASSERT(SIZEOF(.numeric_format_helpers) <= 0x0500,
          "numeric formatter helpers exceed extension space")
   ASSERT(ADDR(.kanji_ext) == 0x7700 &&

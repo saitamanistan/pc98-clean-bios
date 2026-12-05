@@ -28,7 +28,7 @@ static struct BasicNumericVariable vars[MAXVAR];
 #define MAXARRAY 24
 #define MAXDIMS 64
 #define ARRAYCELLS 2816
-static struct {
+static struct BasicArray {
     char n0, n1, type;
     unsigned int first, count, rank, dims[MAXDIMS];
 } arrays[MAXARRAY];
@@ -225,12 +225,30 @@ static char normalized_type(char type)
 
 static long rounded_integer_operand(float value);
 
+static void __attribute__((noinline)) sync_int_slot(struct BasicNumericVariable *slot)
+{
+    if (slot->type == '%' && slot->int_dirty) {
+        slot->v = (float)slot->int_value;
+        slot->int_dirty = 0;
+    }
+}
+
+static void __attribute__((noinline)) sync_var_ptr(float __far *target)
+{
+    unsigned int off = (unsigned int)(unsigned long)target -
+                       (unsigned int)(unsigned long)vars;
+    if (off < sizeof(vars)) sync_int_slot(&vars[off / sizeof(vars[0])]);
+}
+
 static void __attribute__((noinline)) store_int_cell(float __far *target, short n)
 {
     unsigned int off = (unsigned int)(unsigned long)target - (unsigned int)(unsigned long)vars;
-    *target = (float)n;
     if (off < sizeof(vars)) {
-        vars[off / sizeof(vars[0])].int_value = n;
+        struct BasicNumericVariable *slot = &vars[off / sizeof(vars[0])];
+        slot->int_value = n;
+        slot->int_dirty = 1;
+    } else {
+        *target = (float)n;
     }
 }
 
@@ -262,7 +280,10 @@ static float __far *find_var(char a, char b, char type) {
     int i;
     type = normalized_type(type);
     for (i = 0; i < MAXVAR; i++) {
-        if (vars[i].n0 == a && vars[i].n1 == b && vars[i].type == type) return &vars[i].v;
+        if (vars[i].n0 == a && vars[i].n1 == b && vars[i].type == type) {
+            sync_int_slot(&vars[i]);
+            return &vars[i].v;
+        }
         if (vars[i].n0 == 0) { vars[i].n0 = a; vars[i].n1 = b; vars[i].type = type; vars[i].v = 0; vars[i].double_value = 0.0; return &vars[i].v; }
     }
     err = 1; return &vars[0].v;
@@ -304,15 +325,19 @@ static void read_name(char *pa, char *pb, char *ptype) {
     *pa = a; *pb = b;
     *ptype = type;
 }
+static struct VarCache * __attribute__((noinline)) find_var_cache(unsigned long location)
+{
+    unsigned int offset = (unsigned int)location;
+    if ((unsigned int)(location >> 16) == g_prog_seg && offset)
+        return &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
+    return 0;
+}
+
 static struct BasicNumericVariable *lookup_scalar_cached(void)
 {
     unsigned long location = (unsigned long)txt;
-    unsigned int offset = (unsigned int)location;
-    struct VarCache *vc =
-        ((unsigned int)(location >> 16) == g_prog_seg && offset)
-        ? &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)]
-        : 0;
-    if (vc && vc->offset == offset) {
+    struct VarCache *vc = find_var_cache(location);
+    if (vc && vc->offset == (unsigned int)location && !(vc->var_idx & 0x80)) {
         txt += vc->len;
         return &vars[vc->var_idx];
     }
@@ -322,15 +347,13 @@ static struct BasicNumericVariable *lookup_scalar_cached(void)
 static struct BasicNumericVariable *cache_scalar(unsigned long location,
                                                  float __far *cell)
 {
-    unsigned int offset = (unsigned int)location;
     unsigned char idx = (unsigned char)(((unsigned int)(unsigned long)cell -
                          (unsigned int)(unsigned long)vars) / sizeof(vars[0]));
-    if (!err && (unsigned int)(location >> 16) == g_prog_seg && offset) {
-        unsigned int len = (unsigned int)(unsigned long)txt - offset;
+    struct VarCache *vc = !err ? find_var_cache(location) : 0;
+    if (vc) {
+        unsigned int len = (unsigned int)(unsigned long)txt - (unsigned int)location;
         if (len < 255) {
-            struct VarCache *vc =
-                &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
-            vc->offset = offset;
+            vc->offset = (unsigned int)location;
             vc->len = (unsigned char)len;
             vc->var_idx = idx;
         }
@@ -341,16 +364,41 @@ static struct BasicNumericVariable *cache_scalar(unsigned long location,
 static float __far *variable_pointer(void) {
     char a, b, type;
     unsigned long location = (unsigned long)txt;
-    struct BasicNumericVariable *slot = lookup_scalar_cached();
-    if (slot) {
-        variable_type = slot->type;
-        return &slot->v;
+    unsigned int offset = (unsigned int)location;
+    struct VarCache *vc = find_var_cache(location);
+    if (vc && vc->offset == offset) {
+        if (!(vc->var_idx & 0x80)) {
+            struct BasicNumericVariable *slot = &vars[vc->var_idx];
+            txt += vc->len;
+            variable_type = slot->type;
+            sync_int_slot(slot);
+            return &slot->v;
+        } else {
+            struct BasicArray *ap = &arrays[vc->var_idx & 0x7f];
+            long iv;
+            unsigned char __far *saved = txt;
+            txt += vc->len;
+            if (rd() == '(') {
+                adv();
+                if (try_int_expr(&iv)) {
+                    skip_ws();
+                    if (rd() == ')') {
+                        adv();
+                        if ((unsigned long)iv > ap->dims[0]) { err = 1; return &vars[0].v; }
+                        variable_type = ap->type;
+                        return &array_cells[ap->first + (unsigned int)iv];
+                    }
+                }
+            }
+            txt = saved;
+        }
     }
     read_name(&a, &b, &type);
     variable_type = normalized_type(type);
     skip_ws();
     if (rd() == '(') {
         unsigned int indices[MAXDIMS], rank = 0;
+        unsigned int lparen_off = (unsigned int)(unsigned long)txt;
         adv();
         for (;;) {
             long iv;
@@ -375,6 +423,18 @@ static float __far *variable_pointer(void) {
                                  1);
             if (!v) { err = 1; return &vars[0].v; }
             variable_type = normalized_type(type);
+            if (vc && rank == 1 && lparen_off - offset < 255) {
+                struct BasicArray *ap;
+                for (ap = arrays; ap < arrays + MAXARRAY && ap->n0; ap++) {
+                    if (ap->n0 == a && ap->n1 == b &&
+                        ap->type == variable_type && ap->rank == 1) {
+                        vc->offset = offset;
+                        vc->len = (unsigned char)(lparen_off - offset);
+                        vc->var_idx = (unsigned char)((ap - arrays) | 0x80);
+                        break;
+                    }
+                }
+            }
             return v;
         }
     }
@@ -419,6 +479,7 @@ static int st_dim(void)
                 &array_used);
     if (n < 0) { err = 1; return 1; }
     txt += n;
+    clear_caches();
     return 0;
 }
 
@@ -646,49 +707,21 @@ static struct BasicString make_number_string(float x) {
     return s;
 }
 
+typedef float __far (*basic_mbf_ext_fn)(int, float, unsigned char __far *);
+
 static void encode_mbf(float x, unsigned char *p) {
-    float m;
-    unsigned long fraction;
-    int exponent = 0, negative = x < 0.0f;
-    if (negative) x = -x;
-    if (x == 0.0f) { p[0] = p[1] = p[2] = p[3] = 0; return; }
-    m = x;
-    while (m >= 2.0f) { m *= 0.5f; exponent++; }
-    while (m < 1.0f) { m *= 2.0f; exponent--; }
-    fraction = (unsigned long)((m - 1.0f) * 8388608.0f + 0.5f);
-    if (fraction >= 0x800000UL) { fraction = 0; exponent++; }
-    p[0] = (unsigned char)fraction;
-    p[1] = (unsigned char)(fraction >> 8);
-    p[2] = (unsigned char)((fraction >> 16) | (negative ? 0x80 : 0));
-    p[3] = (unsigned char)(exponent + 129);
+    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)0xf0003da0UL;
+    fn(0, x, (unsigned char __far *)basic_near_far(p));
 }
 
 static float decode_mbf(const unsigned char *p) {
-    unsigned long mantissa;
-    int exponent, i, negative;
-    float x;
-    if (p[3] == 0) return 0.0f;
-    negative = (p[2] & 0x80) != 0;
-    mantissa = 0x800000UL | p[0] | ((unsigned long)p[1] << 8) |
-               ((unsigned long)(p[2] & 0x7f) << 16);
-    exponent = (int)p[3] - 152;
-    x = (float)mantissa;
-    for (i = 0; i < exponent; i++) x *= 2.0f;
-    for (i = 0; i > exponent; i--) x *= 0.5f;
-    return negative ? -x : x;
+    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)0xf0003da0UL;
+    return fn(1, 0.0f, (unsigned char __far *)basic_near_far(p));
 }
 
 static float decode_mbf_double(const unsigned char *p) {
-    float fraction = 0.0f, place = 1.0f / 128.0f, x;
-    int i, exponent = (int)p[7] - 129, negative = (p[6] & 0x80) != 0;
-    for (i = 6; i >= 0; i--) {
-        fraction += (float)(i == 6 ? (p[i] & 0x7f) : p[i]) * place;
-        place /= 256.0f;
-    }
-    x = 1.0f + fraction;
-    for (i = 0; i < exponent; i++) x *= 2.0f;
-    for (i = 0; i > exponent; i--) x *= 0.5f;
-    return negative ? -x : x;
+    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)0xf0003da0UL;
+    return fn(2, 0.0f, (unsigned char __far *)basic_near_far(p));
 }
 
 /* ---- kanji string functions (spec/basic/kanji-strings.md) ----
@@ -1235,25 +1268,11 @@ static float primary(void) {
     if (c >= 0x10 && c <= 0x1A) { adv(); return (float)(c - 0x10); }
     if (c == 0x1C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)(int)(short)lo; }
     if (c == 0x0C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)lo; }
-    if (c == 0x1D) {
-        unsigned long m; int k; float x;
-        adv(); m = 0x800000UL | (unsigned long)adv();
-        m |= (unsigned long)adv() << 8; m |= (unsigned long)adv() << 16;
-        k = (int)adv() - 152; x = (float)m;
-        while (k > 0) { x *= 2.0f; k--; }
-        while (k < 0) { x /= 2.0f; k++; }
-        return single_saturate(x);
-    }
-    if (c == 0x1F) {
-        float f, place, x; int i, k;
-        adv();
-        f=0.0f; place=1.0f/128.0f;
-        for (i=6; i>=0; i--) { f+=(float)txt[i]*place; place/=256.0f; }
-        txt+=7;
-        k=(int)adv()-129; x=1.0f+f;
-        while (k>0) { x*=2.0f; k--; }
-        while (k<0) { x/=2.0f; k++; }
-        return single_saturate(x);
+    if (c == 0x1D || c == 0x1F) {
+        basic_mbf_ext_fn fn = (basic_mbf_ext_fn)0xf0003da0UL;
+        unsigned char __far *p = txt + 1;
+        txt += (c == 0x1D) ? 5 : 9;
+        return single_saturate(fn(c == 0x1D ? 1 : 2, 0.0f, p));
     }
     if (c >= 'A' && c <= 'Z') return *variable_pointer();
     err = 1; return 0;
@@ -1403,7 +1422,7 @@ static float expr_single(void) { return expr_precedence(1); }
 
 static int try_int_add(long *out, unsigned char *next);
 
-static int decode_exact_float_long(float v, long *out)
+static int __attribute__((noinline)) decode_exact_float_long(float v, long *out)
 {
     union { float f; uint32_t u; } b;
     unsigned int exp;
@@ -1425,8 +1444,13 @@ static int decode_exact_float_long(float v, long *out)
 static struct BasicNumericVariable * __attribute__((noinline)) try_scalar_var(void)
 {
     unsigned long location = (unsigned long)txt;
-    struct BasicNumericVariable *slot = lookup_scalar_cached();
-    if (slot) return slot;
+    unsigned int offset = (unsigned int)location;
+    struct VarCache *vc = find_var_cache(location);
+    if (vc && vc->offset == offset) {
+        if (vc->var_idx & 0x80) return 0;
+        txt += vc->len;
+        return &vars[vc->var_idx];
+    }
     {
         char a, b, type;
         read_name(&a, &b, &type);
@@ -1446,7 +1470,7 @@ static struct BasicNumericVariable * __attribute__((noinline)) try_scalar_var(vo
 static int try_int_atom(long *out, unsigned char *next)
 {
     unsigned char c;
-    skip_ws();
+    if ((unsigned char)(*txt - 1) < 0x0A) skip_ws();
     c = rd();
     if (c == 0xF4) {
         adv();
@@ -1469,23 +1493,21 @@ static int try_int_atom(long *out, unsigned char *next)
             else if (slot->type != '!' || !decode_exact_float_long(slot->v, out)) return 0;
         } else if (txt[2 + txt[1]] == '%') {
             float __far *vp = variable_pointer();
-            if (err) return 0;
-            *out = (long)(short)*vp;
+            if (err || !decode_exact_float_long(*vp, out)) return 0;
         } else {
             return 0;
         }
     } else {
         return 0;
     }
-    skip_ws();
+    if ((unsigned char)(*txt - 1) < 0x0A) skip_ws();
     *next = rd();
     return *next != 0xF7;
 }
 
-static int try_int_mul(long *out, unsigned char *next)
+static int __attribute__((noinline)) try_int_mul_tail(long *out, unsigned char *next)
 {
     long r;
-    if (!try_int_atom(out, next)) return 0;
     while (*next == 0xF5) {
         adv();
         if (!try_int_atom(&r, next)) return 0;
@@ -1495,13 +1517,13 @@ static int try_int_mul(long *out, unsigned char *next)
     return *next != 0xF6;
 }
 
-static int try_int_idiv(long *out, unsigned char *next)
+static int __attribute__((noinline)) try_int_idiv_tail(long *out, unsigned char *next)
 {
     long r;
-    if (!try_int_mul(out, next)) return 0;
+    if (!try_int_mul_tail(out, next)) return 0;
     while (*next == 0xFE) {
         adv();
-        if (!try_int_mul(&r, next)) return 0;
+        if (!try_int_atom(&r, next) || !try_int_mul_tail(&r, next)) return 0;
         if (!r || (((unsigned long)(*out + 32768L) | (unsigned long)(r + 32768L)) > 65535UL))
             return 0;
         *out = (int)*out / (int)r;
@@ -1509,29 +1531,40 @@ static int try_int_idiv(long *out, unsigned char *next)
     return *next != 0xFD;
 }
 
-static int try_int_add(long *out, unsigned char *next)
+static int __attribute__((noinline)) try_int_add_tail(long *out, unsigned char *next)
 {
     long r;
-    if (!try_int_idiv(out, next)) return 0;
+    if (!try_int_idiv_tail(out, next)) return 0;
     while (*next == 0xF3 || *next == 0xF4) {
         unsigned char op = *next;
         adv();
-        if (!try_int_idiv(&r, next)) return 0;
+        if (!try_int_atom(&r, next) || !try_int_idiv_tail(&r, next)) return 0;
         *out = (op == 0xF3) ? (*out + r) : (*out - r);
         if ((unsigned long)(*out + 16777215L) > 33554430UL) return 0;
     }
     return 1;
 }
 
+static int try_int_add(long *out, unsigned char *next)
+{
+    if (!try_int_atom(out, next)) return 0;
+    if (*next < 0xF3) return 1;
+    return try_int_add_tail(out, next);
+}
+
 static int __attribute__((noinline)) try_int_expr(long *out)
 {
     unsigned char __far *saved = txt;
     unsigned char c;
-    if (!try_int_add(out, &c)) goto fail;
+    if (!try_int_atom(out, &c)) goto fail;
+    if (c < 0xF0) return 1;
+    if (c >= 0xF3 && !try_int_add_tail(out, &c)) goto fail;
     if (c >= 0xF0 && c <= 0xF2) {
         int rel = relation_operator();
         long r;
-        if (!try_int_add(&r, &c) || (c >= 0xF0 && c <= 0xFE)) goto fail;
+        if (!try_int_atom(&r, &c)) goto fail;
+        if (c >= 0xF3 && !try_int_add_tail(&r, &c)) goto fail;
+        if (c >= 0xF0 && c <= 0xFE) goto fail;
         *out = apply_rel(rel, (*out < r) ? -1 : (*out > r ? 1 : 0));
         return 1;
     }
@@ -1562,6 +1595,10 @@ static float expr(void)
     if (cached && *cached == offset) {
         last_expr_is_double = 0;
         return expr_single();
+    }
+    {
+        int i;
+        for (i = 0; i < MAXVAR && vars[i].n0; i++) sync_int_slot(&vars[i]);
     }
     result = evaluate(txt, vars, (double __far *)&last_expr_double,
                       (float __far *)&last_expr_single, &consumed);
@@ -1891,7 +1928,7 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
                 if ((unsigned long)(iv + 32768L) > 65535UL) { err = ERR_OVERFLOW; return; }
                 if (slot) {
                     slot->int_value = (short)iv;
-                    slot->v = (float)(short)iv;
+                    slot->int_dirty = 1;
                 } else {
                     store_int_cell(vp, (short)iv);
                 }
@@ -2234,9 +2271,11 @@ static int st_next(void) {              /* NEXT token already consumed */
         idx = for_sp - 1;
     }
     if (idx < 0) { out_str("?NF\n"); return 1; }
+    if (forstk[idx].type == '%') sync_var_ptr(forstk[idx].vp);
     store_numeric(forstk[idx].vp, forstk[idx].type,
                   *forstk[idx].vp + forstk[idx].step);
     if (err) return 1;
+    if (forstk[idx].type == '%') sync_var_ptr(forstk[idx].vp);
     /* STEP 0 takes the step >= 0 branch, so the loop repeats until
        the body itself moves the variable past the limit (or control
        leaves by GOTO/IF): the genuine family's behaviour. */

@@ -1631,6 +1631,53 @@ data_service(struct BasicDataRequest __far *r)
     }
 }
 
+float __far __attribute__((section(".text.mbf_ext"), used))
+mdl_mbf_ext(int op, float x, unsigned char __far *p)
+{
+    if (op == 0) {
+        float m;
+        unsigned long fraction;
+        int exponent = 0, negative = x < 0.0f;
+        if (negative) x = -x;
+        if (x == 0.0f) { p[0] = p[1] = p[2] = p[3] = 0; return 0.0f; }
+        m = x;
+        while (m >= 2.0f) { m *= 0.5f; exponent++; }
+        while (m < 1.0f) { m *= 2.0f; exponent--; }
+        fraction = (unsigned long)((m - 1.0f) * 8388608.0f + 0.5f);
+        if (fraction >= 0x800000UL) { fraction = 0; exponent++; }
+        p[0] = (unsigned char)fraction;
+        p[1] = (unsigned char)(fraction >> 8);
+        p[2] = (unsigned char)((fraction >> 16) | (negative ? 0x80 : 0));
+        p[3] = (unsigned char)(exponent + 129);
+        return 0.0f;
+    }
+    if (op == 1) {
+        unsigned long mantissa;
+        int exponent, i, negative;
+        if (p[3] == 0) return 0.0f;
+        negative = (p[2] & 0x80) != 0;
+        mantissa = 0x800000UL | p[0] | ((unsigned long)p[1] << 8) |
+                   ((unsigned long)(p[2] & 0x7f) << 16);
+        exponent = (int)p[3] - 152;
+        x = (float)mantissa;
+        for (i = 0; i < exponent; i++) x *= 2.0f;
+        for (i = 0; i > exponent; i--) x *= 0.5f;
+        return negative ? -x : x;
+    }
+    {
+        float fraction = 0.0f, place = 1.0f / 128.0f;
+        int i, exponent = (int)p[7] - 129, negative = (p[6] & 0x80) != 0;
+        for (i = 6; i >= 0; i--) {
+            fraction += (float)(i == 6 ? (p[i] & 0x7f) : p[i]) * place;
+            place /= 256.0f;
+        }
+        x = 1.0f + fraction;
+        for (i = 0; i < exponent; i++) x *= 2.0f;
+        for (i = 0; i > exponent; i--) x *= 0.5f;
+        return negative ? -x : x;
+    }
+}
+
 int __far __attribute__((section(".text.input_parse"), used))
 mdl_parse_input_values_ext(const unsigned char __far *input_text,
                            unsigned int length, float __far *values,
