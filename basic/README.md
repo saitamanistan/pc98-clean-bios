@@ -43,11 +43,11 @@ and verification state; the specification defines expected behavior.
 See STATUS.md for the toolchain setup, the exact build/test
 commands, and the current milestone state.
 Running the BASIC test suite requires Python 3.11 or newer. Set up the
-project-managed environment with `uv sync`; it installs Unicorn from
-`pyproject.toml` into the root `.venv`. `requirements.txt` provides the same
-runtime dependency for pip-based environments. Both the BASIC CPU harness and
-the ROM/CAS2 bench run in Unicorn; the case loader uses Python's standard-
-library TOML parser.
+project-managed environment with `uv sync`; it installs Unicorn, pygame and
+NumPy from `pyproject.toml` into the root `.venv`. `requirements.txt` provides
+the same runtime dependencies for pip-based environments. The BASIC CPU
+harness and ROM/CAS2 bench run in Unicorn; the case loader uses Python's
+standard-library TOML parser.
 
 [`tools/test.sh`](tools/test.sh) runs the CPU harness and full-ROM Unicorn
 suite. The ROM suite loads each numbered execution case from virtual CAS2
@@ -81,6 +81,21 @@ reads both keyboard and COM1, use `--serial-input FILE` for separate streams;
 printf 'hello\r' | .venv/bin/python basic/tools/run_basic.py \
   basic/examples/serial_echo.bas
 ```
+
+Save the post-run display to a PNG with SDL's renderer:
+
+```sh
+.venv/bin/python basic/tools/run_basic.py basic/examples/graphics_demo.bas \
+  --screenshot basic-screen.png
+```
+
+The default `--screenshot-view screen` overlays captured BASIC text on the
+graphics VRAM. Use `--screenshot-view graphics` to save only the graphics
+planes. The renderer selects 640×200 or 640×400 from the BASIC `SCREEN` mode
+and expands 200-line output to the 640×400 PNG canvas. Composite screenshots
+need the project's PC-98 font image; it is found as `pc98font.bin` or
+`font.rom` in `--rom-dir`, or at `build/font/pc98font.bin`. Pass `--font FILE`
+to select another image. Graphics-only output does not need a font file.
 
 This runner uses preloaded input and does not emulate the live PC-98 keyboard
 wait or its line editor. Use it for batch programs with known input; an empty

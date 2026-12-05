@@ -24,25 +24,64 @@ except ModuleNotFoundError as exc:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Run a numbered BASIC source file with the Unicorn CPU harness."
+        description=(
+            "Run a numbered BASIC source file in the Unicorn PC-98 BASIC "
+            "harness.\n\n"
+            "This is a batch runner: provide all input before execution. It "
+            "does not emulate the live PC-98 keyboard wait or line editor. "
+            "Standard input is routed automatically when the program reads "
+            "from only one channel."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  printf '100\\n' | run_basic.py basic/examples/serial_echo.bas\n"
+            "  run_basic.py --serial-input modem.txt program.bas < keyboard.txt\n"
+            "  run_basic.py --serial-output sent.bin program.bas\n"
+            "  run_basic.py --screenshot screen.png program.bas\n\n"
+            "A program that reads both keyboard and COM1 needs separate "
+            "streams. Use --serial-input FILE to keep stdin on the keyboard, "
+            "or --serial-input - to send stdin to COM1 only."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("program", type=Path, help="numbered .bas source file")
     parser.add_argument(
         "--rom-dir", type=Path, default=Path(harness.ROOT), metavar="DIR",
-        help="directory containing the BASIC harness ROM and map; accepts "
-             "QEMU/NP21 bank names (default: basic/)",
+        help="directory containing basic_harness.bin and basic_harness.map. "
+             "The helper bank may be basic_gfx_ext.bin, QEMU pc98bank6.bin, "
+             "or be extracted from pc98bios.bin / NP21 bios.rom. Standard "
+             "pc98basic.bin / basic.rom images are not harness executables. "
+             "(default: %(default)s)",
     )
     parser.add_argument(
         "--instructions", type=int, default=4_000_000,
-        help="maximum emulated instructions (default: 4000000)",
+        help="maximum emulated instructions (default: %(default)s)",
     )
     parser.add_argument(
         "--serial-output", type=Path,
-        help="write captured COM1 output to this file",
+        help="write captured COM1 output to FILE (default: disabled)",
     )
     parser.add_argument(
         "--serial-input", metavar="FILE",
-        help="supply COM1 input bytes from FILE, or '-' for standard input",
+        help="supply COM1 input bytes from FILE; '-' routes stdin to COM1 "
+             "only. By default, stdin is routed to the sole input channel "
+             "used by the program; programs using both channels must set "
+             "this option (default: auto-detect)",
+    )
+    parser.add_argument(
+        "--screenshot", metavar="PNG",
+        help="save the post-run display as a PNG and exit (default: disabled)",
+    )
+    parser.add_argument(
+        "--screenshot-view", choices=("screen", "graphics"),
+        default="screen",
+        help="screen composites text over graphics; graphics saves only the "
+             "graphics planes (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--font", type=Path,
+        help="PC-98 CG font image for text rendering; auto-detected in "
+             "--rom-dir or build/font (required for screen composite)",
     )
     args = parser.parse_args(argv)
 
@@ -85,6 +124,8 @@ def main(argv=None):
             input_text = (_keyboard_text(sys.stdin.buffer.read())
                           if keyboard_input else "")
             serial_bytes = Path(args.serial_input).read_bytes()
+        elif not keyboard_input and not serial_input:
+            input_text, serial_bytes = "", None
         else:
             stdin_bytes = sys.stdin.buffer.read()
             if serial_input:
@@ -102,9 +143,10 @@ def main(argv=None):
               "(missing harness_run)", file=sys.stderr)
         return 2
     entry = syms["harness_run"]
-    output, _, serial = harness.run_case(
+    output, _, serial, *vram_capture = harness.run_case(
         bank, syms, image, entry, count=args.instructions, keys=input_text,
-        serial_input=serial_bytes, gfx_ext_image=gfx_ext_image
+        serial_input=serial_bytes, gfx_ext_image=gfx_ext_image,
+        capture_vram=bool(args.screenshot),
     )
     sys.stdout.buffer.write(output)
     sys.stdout.buffer.flush()
@@ -116,7 +158,108 @@ def main(argv=None):
             print(f"cannot write serial output {args.serial_output}: {exc}",
                   file=sys.stderr)
             return 2
+    if args.screenshot:
+        try:
+            _save_screenshot(args.screenshot, args.screenshot_view,
+                             vram_capture[0], vram_capture[1], args.font,
+                             args.rom_dir, output)
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"cannot save screenshot: {exc}", file=sys.stderr)
+            return 2
     return 0
+
+
+def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
+                     text_output):
+    """Render captured PC-98 VRAM with the existing SDL renderer."""
+    import os
+    import importlib.util
+
+    demo_dir = Path(__file__).resolve().parents[2] / "tools" / "unicorn-demo"
+    spec = importlib.util.spec_from_file_location(
+        "pc98_unicorn_demo", demo_dir / "unicorn_demo.py")
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+
+    if font_path is None:
+        candidates = (rom_dir / "pc98font.bin", rom_dir / "font.rom",
+                      Path(harness.ROOT).parent / "build/font/pc98font.bin")
+        font_path = next((candidate for candidate in candidates
+                          if candidate.is_file()), None)
+    font = None
+    if font_path is not None:
+        font = demo.Font(Path(font_path).read_bytes())
+    if view == "screen" and font is None:
+        raise ValueError("screen composite needs --font or pc98font.bin/font.rom "
+                         "in --rom-dir (or build/font/pc98font.bin)")
+
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+    try:
+        import pygame
+    except ModuleNotFoundError as exc:
+        if exc.name == "pygame":
+            raise RuntimeError("SDL screenshot support needs pygame; run "
+                               "'uv sync' to install project dependencies")
+        raise
+    pygame.init()
+    try:
+        pygame.display.set_mode((1, 1))
+        graphics_renderer = demo.Renderer(pygame, font)
+
+        text_region = _text_region_from_output(text_output)
+
+        class CapturedMachine:
+            def text_region(self):
+                return text_region
+
+            def plane(self, index):
+                offset = (0x8000, 0x10000, 0x18000)[index]
+                return snapshot[offset:offset + 0x8000]
+
+        machine = CapturedMachine()
+        graphics_view = "gfx200c" if screen_mode < 2 else "gfx400c"
+        surface = graphics_renderer.render_gfx(
+            machine, graphics_view, 0).copy()
+        if view == "screen":
+            text_renderer = demo.Renderer(pygame, font)
+            text_surface = text_renderer.render_text(
+                machine.text_region()).copy()
+            text_surface.set_colorkey((0, 0, 0))
+            surface.blit(text_surface, (0, 0))
+        pygame.image.save(surface, str(path))
+    finally:
+        pygame.quit()
+
+
+def _text_region_from_output(output):
+    """Place captured BASIC console bytes in the SDL renderer's text layout."""
+    region = bytearray(0x4000)
+    for cell in range(80 * 25):
+        region[cell * 2] = 0x20
+        region[0x2000 + cell * 2] = 0xE1
+    row = col = 0
+    for byte in output:
+        if byte == 0x0D:
+            col = 0
+            continue
+        if byte == 0x0A:
+            row = min(row + 1, 24)
+            col = 0
+            continue
+        if byte == 0x08:
+            col = max(0, col - 1)
+            continue
+        if byte == 0x09:
+            col = min(79, (col + 8) & ~7)
+            continue
+        if col >= 80:
+            row = min(row + 1, 24)
+            col = 0
+        cell = row * 80 + col
+        region[cell * 2] = byte if 0x20 <= byte <= 0x7E else 0x20
+        col += 1
+    return bytes(region)
 
 
 def _keyboard_text(stdin_bytes):

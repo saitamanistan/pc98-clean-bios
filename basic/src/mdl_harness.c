@@ -29,6 +29,7 @@ void mdl_init(void)
 {
     volatile uint8_t __far *table = at(0xf000, PAINT_TABLE_OFF);
     *(volatile uint16_t __far *)at(0x3000, 0) = 0;
+    *at(0x3000, 2) = 3;
     resident_available = table[0] == 'P' && table[1] == 'B' &&
         table[2] == 'I' && table[3] == 'O' && table[4] == 2 &&
         table[5] == 0 && (table[6] | (table[7] << 8)) >= 28;
@@ -107,8 +108,8 @@ int mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border)
 
 void mdl_gfx_set_mode(int mode, int display_switch)
 {
-    (void)mode;
     (void)display_switch;
+    *at(0x3000, 2) = (uint8_t)mode;
 }
 
 void mdl_gfx_set_border(int colour)

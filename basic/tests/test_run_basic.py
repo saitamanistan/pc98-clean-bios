@@ -1,11 +1,15 @@
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
 import shutil
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 BASIC = Path(__file__).resolve().parents[1]
 ROOT = BASIC.parent
@@ -19,6 +23,25 @@ class RunBasicTests(unittest.TestCase):
             input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             cwd=ROOT, check=False,
         )
+
+    def test_help_explains_options_and_shows_defaults(self):
+        result = subprocess.run(
+            [sys.executable, str(RUNNER), "--help"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=ROOT, check=False,
+        )
+        help_text = " ".join(result.stdout.decode().split())
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        compact_help = "".join(help_text.split())
+        self.assertIn("default:" + str(BASIC), compact_help)
+        self.assertIn("default: 4000000", help_text)
+        self.assertIn("default: auto-detect", help_text)
+        self.assertIn("default: disabled", help_text)
+        self.assertIn("batch", help_text)
+        self.assertIn("basic_harness.bin", help_text)
+        self.assertIn("pc98bank6.bin", help_text)
+        self.assertIn("--screenshot PNG", help_text)
+        self.assertIn("--screenshot-view", help_text)
 
     def test_stdin_routes_to_com1_for_serial_only_program(self):
         result = self.run_program(
@@ -101,6 +124,50 @@ class RunBasicTests(unittest.TestCase):
                 "--rom-dir", str(rom_dir))
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertIn(b"Difference (should be zero)\n 0 \n", result.stdout)
+
+    def test_screenshot_saves_composite_and_graphics_only_pngs(self):
+        import numpy
+        import pygame
+
+        with tempfile.TemporaryDirectory() as directory:
+            composite = Path(directory) / "composite.png"
+            graphics = Path(directory) / "graphics.png"
+            program = BASIC / "examples" / "graphics_demo.bas"
+            composite_result = self.run_program(
+                program, b"", "--screenshot", str(composite))
+            graphics_result = self.run_program(
+                program, b"", "--screenshot", str(graphics),
+                "--screenshot-view", "graphics")
+
+            self.assertEqual(composite_result.returncode, 0,
+                             composite_result.stderr.decode())
+            self.assertEqual(graphics_result.returncode, 0,
+                             graphics_result.stderr.decode())
+            composite_pixels = pygame.surfarray.array3d(
+                pygame.image.load(str(composite)))
+            graphics_pixels = pygame.surfarray.array3d(
+                pygame.image.load(str(graphics)))
+            self.assertEqual(composite_pixels.shape, (640, 400, 3))
+            self.assertEqual(graphics_pixels.shape, (640, 400, 3))
+            self.assertGreater(numpy.count_nonzero(graphics_pixels), 0)
+            self.assertGreater(numpy.count_nonzero(composite_pixels),
+                               numpy.count_nonzero(graphics_pixels))
+
+    def test_program_without_input_does_not_wait_for_stdin_eof(self):
+        process = subprocess.Popen(
+            [sys.executable, str(RUNNER),
+             str(BASIC / "examples" / "graphics_demo.bas")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, cwd=ROOT,
+        )
+        deadline = time.monotonic() + 3
+        while process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if process.poll() is None:
+            process.terminate()
+        stdout, stderr = process.communicate(timeout=3)
+        self.assertEqual(process.returncode, 0, stderr.decode())
+        self.assertIn(b"PC-98 BASIC SDL SCREENSHOT", stdout)
 
 
 if __name__ == "__main__":

@@ -99,7 +99,7 @@ def symbols(map_path=MAPF):
 
 def run_case(bank, syms, image, entry, break_at=None, count=4000000,
              memory=None, keys=None, serial_input=None, gfx_ext_path=GFX_EXT,
-             gfx_ext_image=None):
+             gfx_ext_image=None, capture_vram=False):
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x100000)
     uc.mem_write(0xE8000, bank)
@@ -136,7 +136,11 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
     uc.emu_start(0xE8000 + entry, 0xE8000 + syms["mdl_halt"], count=count)
     n = struct.unpack("<H", uc.mem_read(OUT_LEN, 2))[0]
     sn = struct.unpack("<H", uc.mem_read(SER_LEN, 2))[0]
-    return uc.mem_read(OUT_BUF, n), state, uc.mem_read(SER_BUF, sn)
+    result = (uc.mem_read(OUT_BUF, n), state, uc.mem_read(SER_BUF, sn))
+    if capture_vram:
+        result += (uc.mem_read(0xA0000, 0x20000),
+                   uc.mem_read(0x30002, 1)[0])
+    return result
 
 def _intr_hook(uc, intno, _):
     """Unicorn does not dispatch real-mode software interrupts (the
