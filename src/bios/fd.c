@@ -444,7 +444,18 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     (void)seg;
 
     fd_if_init(al);
-    if (n > 3) {
+    /* The size code is a parameter of the transfer commands
+     * only (VERIFY, diagnostic READ, WRITE, READ); FORMAT
+     * validates its own N in its branch below.  Every other
+     * command ignores CH entirely (spec-1b-fdd.md, Status
+     * bytes: "N greater than 3 on a transfer or FORMAT").
+     * MS-DOS's kernel loader issues RECALIBRATE and SENSE
+     * with the CH its own state left behind (126 in the
+     * 3.3D boot trace), and rejecting those calls with
+     * AH=20h makes IO.SYS stop with its MSDOS.SYS load
+     * error.  Case CORE-FD-STALE-N. */
+    if (n > 3 && (cmd == 0x01 || cmd == 0x02 ||
+                  cmd == 0x05 || cmd == 0x06)) {
         fd_fail(r, 0x20);
         return;
     }

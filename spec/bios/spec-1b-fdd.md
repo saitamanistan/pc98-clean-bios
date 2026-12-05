@@ -114,6 +114,15 @@ Rules the reference follows and this sheet adopts as contract
 until measured otherwise:
 
 - N greater than 3 on a transfer or FORMAT → **20h**.
+- CH is not a parameter of the other commands at all:
+  SEEK, INITIALIZE, SENSE, RECALIBRATE, READ ID and
+  MODE SET ignore it, however stale.  Measured in the
+  MS-DOS 3.3D boot trace (2026-12-06): the kernel loader
+  issues RECALIBRATE and SENSE with CH=126 left over from
+  its own state, SENSE answers AH=01h, and the kernel
+  load proceeds; an earlier build of this class rejected
+  both with AH=20h and IO.SYS stopped with its MSDOS.SYS
+  load error (case CORE-FD-STALE-N).
 - A controller that does not answer or an unavailable unit →
   **60h**.
 - A transfer or positioning that the controller reports as
@@ -268,6 +277,10 @@ New core cases (written red-first against the current
 - CORE-FD-READID — AH=0Ah returns CH/CL/DH/DL from the ID.
 - CORE-FD-BADCMD — nibbles 8/9/Bh/Ch/Fh → AH=40h, CF=1;
   N>3 transfer → AH=20h, CF=1.
+- CORE-FD-STALE-N — the non-transfer commands issued with
+  a stale CH=126 (the MS-DOS kernel-load pattern) behave
+  as with a well-formed CH; the transfer commands still
+  reject the same CH with AH=20h, CF=1.
 - CORE-FD-FORMAT-PARAM — BX < 4 × spt and unsupported N →
   AH=20h, CF=1.
 - CORE-FD-MODESET — AH=0Eh / 8Eh succeed, AH=00h CF=0.
