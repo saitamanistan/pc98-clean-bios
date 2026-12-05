@@ -19,3 +19,58 @@ source = '''10 OPEN "COM1:" AS #1
 40 END'''
 serial = "VALUE= 5 \r\n"
 run = ""
+
+
+[[case]]
+name = "serial_input_reads_numeric_value"
+deferred = true
+deferred_reason = "Serial receive is unimplemented at every layer (spec/basic/statements/serial-input.md): the BASIC INPUT # form is not parsed, the MDL has no serial receive entry point, INT 19h AH=04h has no project assignment (it sits in the deviation D1 no-op range, serial-output.md), and the bench UART is transmit-only. The case also needs the bench serial-input stub recorded in the spec sheet -- a receive queue fed by the serial_in fixture, receive-ready reported on the status port, data-port reads popping the queue -- in both bench legs (Unicorn bench UART and CPU-harness MDL). It pins the manual-level contract: INPUT #1 reads one CR-terminated bench-supplied line and assigns the numeric item, with no prompt and no echo (the screen shows only the PRINT result). Genuine receive-side edge behaviour is UNVERIFIED (spec sheet) and is not pinned here. Un-defer when the receive path and the bench stub exist."
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,A
+30 PRINT A
+40 CLOSE #1
+50 END'''
+serial_in = "42\r\n"
+run = ''' 42 
+'''
+
+[[case]]
+name = "serial_input_reads_multiple_values"
+deferred = true
+deferred_reason = "Serial receive is unimplemented at every layer (spec/basic/statements/serial-input.md): the BASIC INPUT # form is not parsed, the MDL has no serial receive entry point, INT 19h AH=04h has no project assignment (deviation D1 range, serial-output.md), and the bench UART is transmit-only; the bench serial-input stub recorded in the spec sheet (receive queue fed by the serial_in fixture) is a prerequisite in both bench legs. It pins the manual-level contract: INPUT #1 fills two variables, in order, from one comma-separated CR-terminated received line, applying the INPUT item grammar to the received text. Whether one INPUT # may consume more than one line when its items span lines is UNVERIFIED (spec sheet) and is not pinned here. Un-defer when the receive path and the bench stub exist."
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,A,B
+30 PRINT A
+40 PRINT B
+50 CLOSE #1
+60 END'''
+serial_in = "12,-5\r\n"
+run = ''' 12 
+-5 
+'''
+
+[[case]]
+name = "serial_input_quoted_string_with_comma"
+deferred = true
+deferred_reason = "Serial receive is unimplemented at every layer (spec/basic/statements/serial-input.md): the BASIC INPUT # form is not parsed, the MDL has no serial receive entry point, INT 19h AH=04h has no project assignment (deviation D1 range, serial-output.md), and the bench UART is transmit-only; the bench serial-input stub recorded in the spec sheet (receive queue fed by the serial_in fixture) is a prerequisite in both bench legs. It pins the manual-level contract: INPUT #1 applies the INPUT item grammar to received text -- a quoted string item may contain a comma, and the quotes are not stored. What happens when received text fails the item grammar is UNVERIFIED (spec sheet; the keyboard form's ?Redo from start re-read is not assumed) and is not pinned here. Un-defer when the receive path and the bench stub exist."
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,A$
+30 PRINT A$
+40 CLOSE #1
+50 END'''
+serial_in = "\"one,two\"\r\n"
+run = '''one,two
+'''
+
+[[case]]
+name = "serial_line_input_preserves_commas_and_spaces"
+deferred = true
+deferred_reason = "Serial receive is unimplemented at every layer (spec/basic/statements/serial-input.md): the BASIC LINE INPUT # form is not parsed, the MDL has no serial receive entry point, INT 19h AH=04h has no project assignment (deviation D1 range, serial-output.md), and the bench UART is transmit-only; the bench serial-input stub recorded in the spec sheet (receive queue fed by the serial_in fixture) is a prerequisite in both bench legs. It pins the manual-level contract: LINE INPUT #1 assigns the whole received line to the string variable, commas and interior spaces preserved, the line terminating at CR (the fixture sends the CRLF pair a genuine PRINT # peer emits, measured for the output side as deviation D2). How the receive side treats the LF half of the pair, and the file form's length bound, are UNVERIFIED (spec sheet) and are not pinned here. Un-defer when the receive path and the bench stub exist."
+source = '''10 OPEN "COM1:" AS #1
+20 LINE INPUT #1,A$
+30 PRINT A$
+40 CLOSE #1
+50 END'''
+serial_in = "one, two  three\r\n"
+run = '''one, two  three
+'''

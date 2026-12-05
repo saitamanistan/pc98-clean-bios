@@ -18,6 +18,15 @@ are **not** measured genuine contracts, and where the two
 diverge the divergence is recorded below as a deviation,
 not silently treated as conformance.
 
+## Scope: the output half only
+
+This sheet covers the transmit side. The receive side
+(`INPUT #` / `LINE INPUT #` from the channel) has its own
+sheet, `serial-input.md`, written spec-first: the receive
+path is unimplemented at every layer, and the BIOS-layer
+half of that gap is deviation D1 below (AH=04h sits in
+the AH=03h–06h no-op range).
+
 ## The BASIC path (project definition)
 
 | BASIC operation | INT 19h call |
