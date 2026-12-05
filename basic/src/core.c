@@ -68,6 +68,8 @@ typedef float __far (*basic_numeric_math_ext_fn)(unsigned char, float, float,
 #define ERR_INT_DIVZERO BASIC_ERR_INTEGER_DIVZERO
 #define ERR_ILLEGAL_FUNCTION BASIC_ERR_ILLEGAL_FUNCTION
 
+static int err_fc(void) { out_str("?FC\n"); return 1; }
+
 static void numeric_error_output(unsigned int line)
 {
     const char *message;
@@ -243,7 +245,7 @@ static struct BasicStringVariable *find_string_var(char a, char b, int create)
 
 /* whitespace in the token stream: space runs 01h-08h, TAB 09h,
    space-run-of-10 0Ah */
-static void skip_ws(void) { while (rd() >= 0x01 && rd() <= 0x0A) adv(); }
+static void skip_ws(void) { while ((unsigned char)(*txt - 1) < 0x0A) txt++; }
 static float expr_single(void);
 static float expr(void);
 
@@ -1363,7 +1365,7 @@ static float expr_single(void) { return expr_precedence(1); }
 static float expr(void)
 {
     basic_numeric_eval_ext_fn evaluate =
-        (basic_numeric_eval_ext_fn)0xf0006552UL;
+        (basic_numeric_eval_ext_fn)0xf00063eaUL;
     unsigned int consumed = 0;
     int result = evaluate(txt, vars, (double __far *)&last_expr_double,
                           (float __far *)&last_expr_single, &consumed);
@@ -1513,7 +1515,7 @@ static int st_screen(void)
         }
     }
     if ((unsigned)mode > 3) {
-        out_str("?FC\n"); return 1;
+        return err_fc();
     }
     graphics_mode = mode;
     view_x1 = view_y1 = 0;
@@ -1859,6 +1861,7 @@ static const unsigned char __far *find_line(unsigned int no) {
         if (link == 0) return 0;
         if ((link & 0xFF) == 0x1A && ln == 0) return 0;   /* file EOF */
         if (ln == no) return p;
+        if (ln > no) return 0;
         p += link;
     }
 }
@@ -2254,7 +2257,7 @@ static int st_window(void)
     fy = expr(); x2 = (int)fx; y2 = (int)fy;
     skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
     if (err) return 1;
-    if (x1 >= x2 || y1 >= y2) { out_str("?FC\n"); return 1; }
+    if (x1 >= x2 || y1 >= y2) return err_fc();
     window_x1 = x1; window_y1 = y1; window_x2 = x2; window_y2 = y2;
     window_active = 1;
     return 0;
@@ -2283,10 +2286,8 @@ static int gfx_coordinates(int allow_default, int *x, int *y)
     return 1;
 }
 
-static int st_point_statement(void)
+static void gfx_update_last_point(int x, int y)
 {
-    int x, y;
-    if (!gfx_coordinates(0, &x, &y)) return 1;
     last_point_x = x; last_point_y = y;
     if (window_active) {
         last_point_sx = gfx_map_coordinate(x, window_x1, window_x2,
@@ -2294,6 +2295,13 @@ static int st_point_statement(void)
         last_point_sy = gfx_map_coordinate(y, window_y1, window_y2,
                                             view_y1, view_y2);
     } else { last_point_sx = x; last_point_sy = y; }
+}
+
+static int st_point_statement(void)
+{
+    int x, y;
+    if (!gfx_coordinates(0, &x, &y)) return 1;
+    gfx_update_last_point(x, y);
     return 0;
 }
 
@@ -2555,17 +2563,12 @@ static int st_draw(void)
             int sx, sy;
             if (!blank) {
                 if (!gfx_map_point(last_point_x, last_point_y, &sx, &sy)) {
-                    out_str("?FC\n"); return 1;
+                    return err_fc();
                 }
                 if (gfx_paint_fill(sx, sy, draw_fill_colour, amount)) return 1;
             }
-            if (no_update) { last_point_x = 0; last_point_y = 0; }
-            if (window_active) {
-                last_point_sx = gfx_map_coordinate(last_point_x, window_x1,
-                                                   window_x2, view_x1, view_x2);
-                last_point_sy = gfx_map_coordinate(last_point_y, window_y1,
-                                                   window_y2, view_y1, view_y2);
-            } else { last_point_sx = last_point_x; last_point_sy = last_point_y; }
+            if (no_update) gfx_update_last_point(0, 0);
+            else gfx_update_last_point(last_point_x, last_point_y);
             continue;
         }
         x2 = x1; y2 = y1;
@@ -2612,14 +2615,8 @@ static int st_draw(void)
             }
             else draw_line_world(x1, y1, x2, y2, draw_colour, draw_pattern);
         }
-        if (no_update) { last_point_x = 0; last_point_y = 0; }
-        else { last_point_x = x2; last_point_y = y2; }
-        if (window_active) {
-            last_point_sx = gfx_map_coordinate(last_point_x, window_x1,
-                                               window_x2, view_x1, view_x2);
-            last_point_sy = gfx_map_coordinate(last_point_y, window_y1,
-                                               window_y2, view_y1, view_y2);
-        } else { last_point_sx = last_point_x; last_point_sy = last_point_y; }
+        if (no_update) gfx_update_last_point(0, 0);
+        else gfx_update_last_point(x2, y2);
     }
     return 0;
 }
@@ -2688,15 +2685,15 @@ static int st_circle(void)
         field++;
     }
     if (err) return 1;
-    if (radius < 0) { out_str("?FC\n"); return 1; }
+    if (radius < 0) return err_fc();
     rx = ry = radius;
-    if (!ratio) { out_str("?FC\n"); return 1; }
+    if (!ratio) return err_fc();
     if (ratio < 256) ry = circle_scale(radius, ratio);
     else if (ratio > 256) rx = circle_scale(radius, (65535U / ratio) + 1);
     if (start_angle < 0.0f) { flags |= 0x02; start_angle = -start_angle; }
     if (end_angle < 0.0f) { flags |= 0x08; end_angle = -end_angle; }
     if (start_angle > 6.2831853f || end_angle > 6.2831853f) {
-        out_str("?FC\n"); return 1;
+        return err_fc();
     }
     sx = cx + circle_round((float)rx * cosf_soft(start_angle));
     sy = cy - circle_round((float)ry * sinf_soft(start_angle));
@@ -2716,13 +2713,7 @@ static int st_circle(void)
         __asm__ volatile ("int $0xa8" : "+a" (ax), "+b" (bx)
                           : : "cc", "memory");
     }
-    last_point_x = cx; last_point_y = cy;
-    if (window_active) {
-        last_point_sx = gfx_map_coordinate(cx, window_x1, window_x2,
-                                            view_x1, view_x2);
-        last_point_sy = gfx_map_coordinate(cy, window_y1, window_y2,
-                                            view_y1, view_y2);
-    } else { last_point_sx = cx; last_point_sy = cy; }
+    gfx_update_last_point(cx, cy);
     return 0;
 }
 
@@ -2736,7 +2727,7 @@ static int gfx_paint_fill(int sx, int sy, int fill, int border)
     result = mdl_gfx_paint_fill(sx, sy, fill, border,
                                 left, right, top, bottom);
     if (result == -2) { out_str("?DE\n"); return 1; }
-    if (result == 1) { out_str("?FC\n"); return 1; }
+    if (result == 1) return err_fc();
     return 0;
 }
 
@@ -2762,7 +2753,7 @@ static int st_paint(void)
     skip_ws();
     if (rd() == ',') { adv(); border = (int)expr(); }
     if (err) return 1;
-    if (!gfx_map_point(x, y, &sx, &sy)) { out_str("?FC\n"); return 1; }
+    if (!gfx_map_point(x, y, &sx, &sy)) return err_fc();
     return gfx_paint_fill(sx, sy, fill, border);
 }
 
