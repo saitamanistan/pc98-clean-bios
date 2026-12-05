@@ -488,6 +488,8 @@ class PP1284Stub:
         self.rx = bytearray()
         self.tx = bytearray()
         self.raw_status = None
+        self.status_script = []
+        self.status_reads = 0
 
     def read(self, port):
         if not self.present:
@@ -497,6 +499,10 @@ class PP1284Stub:
                 return self.rx.pop(0)
             return self.data
         if port == 0x141:
+            self.status_reads += 1
+            if self.status_script:
+                self.ack = 1
+                return self.status_script.pop(0)
             if self.raw_status is not None:
                 self.ack = 1
                 return self.raw_status
