@@ -43,13 +43,19 @@ RUNTIME_UFLAGS := $(foreach s,$(RUNTIME_USYMS),-Wl,-u,$(s))
 # div/mod family; forcing the signed symbols there would pull dead
 # code into the bank.
 EXT_USYMS  := __udivsi3 __umodsi3 __ia16_ldivmodu __ashlsi3 \
-	__lshrsi3 __clzsi2 __muldi3 __lshrdi3
+	__lshrsi3 __clzsi2 __muldi3 __lshrdi3 __ashldi3 \
+	__addsf3 __subsf3 __mulsf3 __divsf3 \
+	__eqsf2 __nesf2 __ltsf2 __lesf2 __gtsf2 __gesf2 \
+	__fixsfsi __fixunssfsi __floatsisf __floatunsisf \
+	__adddf3 __subdf3 __muldf3 __divdf3 \
+	__eqdf2 __nedf2 __ltdf2 __ledf2 __gtdf2 __gedf2 \
+	__extendsfdf2 __truncdfsf2 __fixdfsi __fixunsdfsi __floatsidf
 EXT_UFLAGS := $(foreach s,$(EXT_USYMS),-Wl,-u,$(s))
 
 # The C runtime sources are built as fat LTO objects: a slim-LTO
 # object has no real symbol table, so the archive index would not
 # list its helpers and the linker could never pull the member.
-src/rsf_arith.o src/rsf_cmp.o src/rsf_conv.o: CFLAGS := $(CFLAGS) -ffat-lto-objects
+src/rsf_arith.o src/rsf_cmp.o src/rsf_conv.o src/rdf_arith.o src/rdf_cmp.o src/rdf_conv.o: CFLAGS := $(CFLAGS) -ffat-lto-objects
 
 src/runtime.a: src/rint_divu.o src/rint_divs.o src/rint_shift.o src/rint_clz.o src/rint_di.o
 	$(AR) rcs $@ $^
@@ -67,13 +73,16 @@ src/runtime.a: src/rint_divu.o src/rint_divs.o src/rint_shift.o src/rint_clz.o s
 src/runtime_sf.a: src/rsf_arith.o src/rsf_cmp.o src/rsf_conv.o
 	$(AR) rcs $@ $^
 
+src/runtime_df.a: src/rdf_arith.o src/rdf_cmp.o src/rdf_conv.o
+	$(AR) rcs $@ $^
+
 basic.elf: $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a bank.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a -o $@
 basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a src/runtime_sf.a bank.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a src/runtime_sf.a -o $@
 
-basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a gfx_ext.ld
-	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a -lgcc -o $@
+basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a gfx_ext.ld
+	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a -o $@
 
 %.bin: %.elf tools/fixbank.py
 	$(OBJCOPY) -O binary $< $@.raw

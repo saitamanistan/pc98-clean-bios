@@ -19,6 +19,83 @@
  */
 	.code16
 
+	.section .text.rint_ashldi3, "ax"
+	.globl __ashldi3
+/* stack frame: 8(%bp)=w0 10(%bp)=w1 12(%bp)=w2 14(%bp)=w3
+ *              16(%bp)=count ; SI = result pointer */
+__ashldi3:
+	push	%si
+	push	%di
+	push	%bp
+	mov	%sp, %bp
+	xchg	%ax, %si	/* SI = result pointer */
+	mov	16(%bp), %di	/* DI = count */
+	test	%di, %di
+	jz	.Lshl_copy
+	cmp	$32, %di
+	jae	.Lshl_big
+	/* 0 < count < 32 */
+	mov	%di, %cx
+	mov	8(%bp), %ax
+	mov	10(%bp), %dx
+	call	__ashlsi3	/* DX:AX = low pair << count */
+	mov	%ax, (%si)
+	mov	%dx, 2(%si)
+	mov	%di, %cx
+	mov	12(%bp), %ax
+	mov	14(%bp), %dx
+	call	__ashlsi3	/* DX:AX = high pair << count */
+	push	%ax
+	push	%dx
+	mov	$32, %cx
+	sub	%di, %cx	/* 32 - count */
+	mov	8(%bp), %ax
+	mov	10(%bp), %dx
+	call	__lshrsi3	/* DX:AX = low pair >> (32-count) */
+	pop	%cx		/* high pair result high */
+	or	%cx, %dx
+	mov	%dx, 6(%si)
+	pop	%cx		/* high pair result low */
+	or	%cx, %ax
+	mov	%ax, 4(%si)
+	jmp	.Lshl_out
+.Lshl_big:
+	cmp	$64, %di
+	jae	.Lshl_zero
+	mov	%di, %cx
+	sub	$32, %cx	/* count - 32 */
+	mov	8(%bp), %ax
+	mov	10(%bp), %dx
+	call	__ashlsi3
+	mov	%ax, 4(%si)
+	mov	%dx, 6(%si)
+	xor	%ax, %ax
+	mov	%ax, (%si)
+	mov	%ax, 2(%si)
+	jmp	.Lshl_out
+.Lshl_zero:
+	xor	%ax, %ax
+	mov	%ax, (%si)
+	mov	%ax, 2(%si)
+	mov	%ax, 4(%si)
+	mov	%ax, 6(%si)
+	jmp	.Lshl_out
+.Lshl_copy:
+	mov	8(%bp), %ax
+	mov	%ax, (%si)
+	mov	10(%bp), %ax
+	mov	%ax, 2(%si)
+	mov	12(%bp), %ax
+	mov	%ax, 4(%si)
+	mov	14(%bp), %ax
+	mov	%ax, 6(%si)
+.Lshl_out:
+	mov	%si, %ax	/* return result pointer */
+	pop	%bp
+	pop	%di
+	pop	%si
+	ret	$10
+
 	.section .text.rint_lshrdi3, "ax"
 	.globl __lshrdi3
 /* stack frame: 8(%bp)=w0 10(%bp)=w1 12(%bp)=w2 14(%bp)=w3
