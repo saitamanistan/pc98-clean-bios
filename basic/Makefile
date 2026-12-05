@@ -106,6 +106,9 @@ libgcc-diff:
 # research target, NOT part of "test".  Without the local genuine
 # ROM images (tests/genuine-roms/, never committed) the differ
 # prints a skip message and exits 0.  ARGS passes name filters.
+# The genuine leg's emulation drive is the C hot loop in
+# tests/genuine_diff/genuine_run_c.c, loaded by genuine_run.py
+# (there is no Python drive and nothing to select).
 genuine-diff: basic_harness.bin basic_gfx_ext.bin
 	$(PYTHON) tests/genuine_diff/differ.py $(ARGS)
 
