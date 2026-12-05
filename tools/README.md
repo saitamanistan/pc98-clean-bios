@@ -11,32 +11,23 @@ command says otherwise.
 
 ## Getting started — setup
 
-Two things have to happen before any of the tools run:
-the Python environment, then the built pieces the tools
-load. In the order you do them:
-
-**1. The Python environment — `uv sync`.** The tools are
-Python programs, and the project keeps their packages in
-its own environment (`.venv/` in the repository) rather
-than in your system Python. `uv` is the tool that
-manages that environment:
+The root `Makefile` (wrapping `tools/dev.py`) handles both the Python
+environment and every build output in one step:
 
 ```sh
-uv sync
+make setup   # first time only (Ubuntu/Debian/WSL): installs OS packages, gcc-ia16-elf, uv, and .venv
+make         # auto-syncs .venv and builds the font, BIOS/BASIC banks, and harness binaries
 ```
 
-This creates `.venv/` and installs everything the tools
-need (the Unicorn bindings, Pygame, NumPy, ...). Run it
-once on a fresh clone, and again after pulling changes
-that touch the dependency files (`pyproject.toml`,
-`uv.lock`). You never activate the environment by hand —
-`pc98-run` and the other tools pick `.venv` themselves.
+You never activate `.venv/` by hand — `pc98-run` and the other tools pick
+`.venv` themselves. Run `make` again after pulling source or dependency
+changes (`pyproject.toml`, `uv.lock`); run `make doctor` to check what is
+installed and built.
 
-**2. The builds.** Three build steps produce the files
-the tools load. Run them once, and again after pulling
-source changes:
+If you want to run individual pieces by hand instead of `make`:
 
 ```sh
+uv sync                                             # creates/updates .venv/ (uses .python-version)
 make -C font                                        # the font image, build/font/pc98font.bin
 make -C src banks                                   # the BIOS/BASIC bank set, build/banks/
 make -C basic basic_harness.bin basic_gfx_ext.bin   # the binaries pc98-run loads
@@ -48,8 +39,8 @@ tools boot; the harness binaries are what `pc98-run`
 runs the project's BASIC on.
 
 The builds need the gcc-ia16 toolchain (`ia16-elf-gcc`
-and friends) on `PATH`; see `basic/STATUS.md` for the
-toolchain setup.
+and friends) on `PATH`; see `basic/STATUS.md` for manual
+toolchain setup outside Ubuntu/WSL.
 
 ## pc98-run — run a BASIC program from the command line
 

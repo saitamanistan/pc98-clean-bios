@@ -54,10 +54,40 @@ panel — see the user guide in
 [`tools/README.md`](tools/README.md). The short version:
 
 ```sh
-uv sync
-make -C basic basic_harness.bin basic_gfx_ext.bin
+make
 printf '100\n' | basic/tools/pc98-run basic/examples/sum_squares.bas
 ```
+
+### Building and running on Linux / WSL (Ubuntu / Debian)
+
+A unified runner (`tools/dev.py`, wrapped by the root `Makefile`) automates
+dependency installation, `.venv` setup (including `UV_LINK_MODE=copy` on
+Windows `/mnt/<drive>` mounts), font download/build, BIOS/BASIC builds, and
+testing:
+
+```sh
+make setup      # first time only: installs OS packages, gcc-ia16-elf, uv, and .venv
+make            # builds font, BIOS, BASIC, and bank images (auto-syncs .venv)
+make test       # builds if needed and runs the test matrix in parallel
+make doctor     # checks tools, Python env, and build artifacts
+make clean      # removes build artifacts (`make distclean` also clears .venv and font vendor)
+```
+
+Options for `make test` can be passed with `JOBS` and `ARGS` (for example,
+`make test JOBS=8 ARGS="--layers core"`). From Windows PowerShell, the same
+targets can be invoked directly via WSL (e.g. `wsl make` / `wsl make test`).
+
+- **Using local genuine BIOS ROMs from Windows** (local verification only,
+  never commit):
+  - Set `PC98_GENUINE_DIR=/mnt/<drive>/...` in the environment or a gitignored
+    `.env` file (or place `bios.rom` and `itf.rom` in
+    `basic/tests/genuine-roms/`, see
+    [`basic/tests/genuine-roms/README.md`](basic/tests/genuine-roms/README.md)).
+    This works for `basic/tools/pc98-run --rom`, `make -C basic genuine-diff`,
+    and QEMU oracle runs (`make test ARGS="--oracle"` with `PC98_QEMU` set).
+- QEMU layers are skipped automatically unless `PC98_QEMU` is set. WSLg on
+  Windows 11 supports the SDL and GTK4 tools in [`tools/README.md`](tools/README.md)
+  directly.
 
 ## Goal and output
 

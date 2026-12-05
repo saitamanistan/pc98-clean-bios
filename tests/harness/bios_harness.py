@@ -41,12 +41,14 @@ reason - the expected state until the M0 stages land.
 Debug: --verbose prints the port-access log of each case.
 """
 import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
 import math
 import os
 import struct
 import subprocess
 import sys
+import tempfile
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN, \
     UC_HOOK_INTR
@@ -610,24 +612,25 @@ def build_probe_ipl():
     src = os.path.join(ROOT, "tests", "mb", "probe-ipl.S")
     outdir = os.path.join(ROOT, "build", "harness-probes")
     os.makedirs(outdir, exist_ok=True)
-    obj = os.path.join(outdir, "probe-ipl.o")
-    elf = os.path.join(outdir, "probe-ipl.elf")
-    binp = os.path.join(outdir, "probe-ipl.bin")
     env = dict(os.environ)
     if os.environ.get("IA16_BIN"):
         env["PATH"] = os.environ["IA16_BIN"] + ":" + env["PATH"]
     if os.environ.get("IA16_LIB"):
         env["LD_LIBRARY_PATH"] = os.environ["IA16_LIB"]
-    try:
-        subprocess.run(["ia16-elf-gcc", "-march=i8086", "-c", src, "-o", obj],
-                       check=True, env=env, capture_output=True)
-        subprocess.run(["ia16-elf-ld", "-Ttext", "0x0", "-o", elf, obj],
-                       check=True, env=env, capture_output=True)
-        subprocess.run(["ia16-elf-objcopy", "-O", "binary", elf, binp],
-                       check=True, env=env, capture_output=True)
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return open(binp, "rb").read()
+    with tempfile.TemporaryDirectory(dir=outdir, prefix="probe-") as tmpdir:
+        obj = os.path.join(tmpdir, "probe-ipl.o")
+        elf = os.path.join(tmpdir, "probe-ipl.elf")
+        binp = os.path.join(tmpdir, "probe-ipl.bin")
+        try:
+            subprocess.run(["ia16-elf-gcc", "-march=i8086", "-c", src, "-o", obj],
+                           check=True, env=env, capture_output=True)
+            subprocess.run(["ia16-elf-ld", "-Ttext", "0x0", "-o", elf, obj],
+                           check=True, env=env, capture_output=True)
+            subprocess.run(["ia16-elf-objcopy", "-O", "binary", elf, binp],
+                           check=True, env=env, capture_output=True)
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        return open(binp, "rb").read()
 
 
 def case_selftest():
@@ -2875,8 +2878,12 @@ def case_cmt_load_big(banks):
     return "pass", "oversize image: ?IO, nothing installed"
 
 
+def _case_selftest_entry(banks):
+    return case_selftest()
+
+
 CASE_FUNCS = {
-    "CORE-SELFTEST": lambda banks: case_selftest(),
+    "CORE-SELFTEST": _case_selftest_entry,
     "CORE-POST-WA": case_post_wa,
     "CORE-DISP-CLEAR": case_disp_clear,
     "CORE-DISP-MODE": case_disp_mode,
@@ -2938,23 +2945,58 @@ CASE_FUNCS = {
 }
 
 
+_WORKER_BANKS = None
+
+
+def _init_worker(banks):
+    global _WORKER_BANKS
+    _WORKER_BANKS = banks
+
+
+def _run_case_item(cid):
+    func = CASE_FUNCS.get(cid)
+    if func is None:
+        return cid, "fail", "unknown core case"
+    try:
+        status, detail = func(_WORKER_BANKS)
+    except Exception as exc:  # harness error: report, do not hide
+        status, detail = "fail", "harness error: %r" % (exc,)
+    return cid, status, detail
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", required=True)
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("-j", "--jobs", type=int, default=0,
+                    help="worker processes (0 = auto, 1 = serial)")
     args = ap.parse_args()
     banks = load_banks()
-    for cid in [c.strip() for c in args.cases.split(",") if c.strip()]:
-        func = CASE_FUNCS.get(cid)
-        if func is None:
-            status, detail = "fail", "unknown core case"
-        else:
-            try:
-                status, detail = func(banks)
-            except Exception as exc:  # harness error: report, do not hide
-                status, detail = "fail", "harness error: %r" % (exc,)
-        print(json.dumps({"case": cid, "status": status,
-                          "detail": detail}), flush=True)
+    case_ids = [c.strip() for c in args.cases.split(",") if c.strip()]
+    jobs = args.jobs if args.jobs > 0 else (os.cpu_count() or 1)
+    if args.verbose or len(case_ids) <= 1:
+        jobs = 1
+    else:
+        jobs = min(jobs, len(case_ids))
+
+    if jobs == 1:
+        _init_worker(banks)
+        for cid in case_ids:
+            _, status, detail = _run_case_item(cid)
+            print(json.dumps({"case": cid, "status": status,
+                              "detail": detail}), flush=True)
+        return 0
+
+    with ProcessPoolExecutor(
+        max_workers=jobs,
+        initializer=_init_worker,
+        initargs=(banks,),
+    ) as pool:
+        futures = [pool.submit(_run_case_item, cid) for cid in case_ids]
+        for fut in as_completed(futures):
+            cid, status, detail = fut.result()
+            print(json.dumps({"case": cid, "status": status,
+                              "detail": detail}), flush=True)
     return 0
 
 

@@ -92,7 +92,8 @@ sys.path.insert(0, os.path.join(_REPO, "tests", "harness"))
 
 import bios_harness as bh  # noqa: E402  (only _key_bytes is used)
 
-ROM_DIR = os.path.join(_REPO, "basic", "tests", "genuine-roms")
+_DEFAULT_ROM_DIR = os.path.join(_REPO, "basic", "tests", "genuine-roms")
+ROM_DIR = os.environ.get("PC98_GENUINE_DIR") or _DEFAULT_ROM_DIR
 BIOS_ROM = os.path.join(ROM_DIR, "bios.rom")
 ITF_ROM = os.path.join(ROM_DIR, "itf.rom")
 
@@ -664,7 +665,7 @@ _PROG_BASE = 0x600
 _PTR_START_ADDR = _PROG_BASE + 0x6A4
 _PTR_END_ADDR = _PROG_BASE + 0x6A6
 
-CMT_CACHE_DIR = os.path.join(ROM_DIR, "cmt-cache")
+CMT_CACHE_DIR = os.path.join(_DEFAULT_ROM_DIR, "cmt-cache")
 CMT_NAME = "TEST"
 
 
