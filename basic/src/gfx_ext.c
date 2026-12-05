@@ -667,6 +667,31 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
 {
     struct NumericParser parser;
     double result;
+    const unsigned char __far *scan = tokens;
+    int has_double = 0;
+    for (;;) {
+        unsigned char c = *scan;
+        if (!c || c == ':' || c == ';' || c == ',' || c == ')') break;
+        if (c == 0x1f || c == '#') { has_double = 1; break; }
+        if (c == 0x1d) { scan += 5; continue; }
+        if (c == 0x0e || c == 0x0c || c == 0x1c) { scan += 3; continue; }
+        if (c == 0x0f) { scan += 2; continue; }
+        if (c == 0xff) { has_double = 1; break; }
+        if (c == '"') {
+            scan++;
+            while (*scan && *scan != '"') scan++;
+            if (*scan == '"') scan++;
+            continue;
+        }
+        scan++;
+    }
+    if (!has_double) {
+        int i;
+        for (i = 0; i < 64 && variables[i].n0; i++) {
+            if (variables[i].type == '#') { has_double = 1; break; }
+        }
+        if (!has_double) return 0;
+    }
     parser.p = tokens;
     parser.variables = variables;
     parser.found_double = 0;
