@@ -27,7 +27,7 @@ unsigned int g_prog_seg;              /* set by the cold start / trampoline */
 static struct BasicNumericVariable vars[MAXVAR];
 #define MAXARRAY 24
 #define MAXDIMS 64
-#define ARRAYCELLS 3072
+#define ARRAYCELLS 2816
 static struct {
     char n0, n1, type;
     unsigned int first, count, rank, dims[MAXDIMS];
