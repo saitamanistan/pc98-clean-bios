@@ -146,3 +146,27 @@ may come back as doubles (`16777216#`), and a literal below the
 single-precision floor is flushed at tokenize time (`3E-39`
 lists as `0!`).  Lines longer than the 40-cell console width
 wrap in the screen text.
+
+## Luna's parallel harness — preserved assets (merge canonicalisation)
+
+A second genuine-differential harness was developed in
+parallel (commit 3a39ef2, entry points
+`basic/tools/genuine_diff.py` and
+`basic/tests/test_genuine_diff.py`).  When the two were
+merged, this rig became the canonical implementation
+(it has the verified genuine boot, the 33-program corpus
+with recorded results, and the SPEC formalisation), and
+Luna's duplicate entry points were removed as superseded.
+Her unique assets are preserved, not discarded:
+
+- Her corpus listings and their generator
+  (`generate_matrix.py`, the `matrix_*`, `math_*` and
+  `structure.bas` listings) live under `luna/` in this
+  directory.  That is deliberately **outside** `corpus/`:
+  the differ walks `corpus/` recursively, and Luna's
+  listings are preserved for later use rather than added
+  to the recorded comparison set.
+- Her boot-probe findings are at
+  `findings-luna-boot-probe.md` in this directory.
+- Her spec sheet `spec/basic/genuine-differential.md`
+  remains in place.
