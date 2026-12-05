@@ -217,6 +217,55 @@ How it works (and what did not):
   different file count; only the banner's "Bytes free"
   figure changes, which is not compared.
 
+## SCREEN modes 2 and 3: the [054Ch] flag byte (2026-12-05)
+
+SCREEN 2 and SCREEN 3 raised Illegal function call on the
+genuine leg while SCREEN 0 and SCREEN 1 worked, so the
+original mexican_hat.bas (SCREEN 3) could not run here at
+all.  Traced with the pre-C Python drive (kept in git
+history) plus a memory-read hook over the statement window:
+
+- In the whole window, the only read of the BIOS work area
+  (below 0600h) on either path is the SCREEN handler's test
+  of **[054Ch] bit 6**, in the graphics LIO (F990:00E4).  It
+  is taken for modes >= 2 only; modes 0 and 1 and the
+  no-argument form skip it.  With bit 6 clear the LIO entry
+  returns without acting and the interpreter raises the
+  error.  (A sibling entry tests [054Dh] bit 7 the same way.)
+- Reference state, measured from the genuine set under the
+  project's QEMU fork (pc9821, real POST): **[054Ch] = CFh,
+  [054Dh] = 58h**, at the files prompt and again after the
+  files answer.  The same dump re-confirms every previously
+  published cell byte for byte ([0500h] = 23 24,
+  [0524h] = 02 05 02 05, [053Ch] = 84h, [0597h] = 84h,
+  [05C0h] = 80h), so the original measurement was this same
+  setup; the flag pair simply was not published.
+- Cause: rig state, not a genuine limitation.  The pair
+  started zeroed here; the cold start sets bit 7 of [054Ch]
+  but leaves bit 6 as POST left it -- clear in this leg --
+  so the high-resolution modes were rejected.  (PC-98
+  graphics is 640x400 standard; nothing in the ROM set
+  lacks the mode.)
+
+Fix: `_writes_blob` now publishes the measured pair.
+Verified on the branch: `10 SCREEN 3` / `20 PRINT "S3OK"`
+prints S3OK on the genuine leg (unpatched main prints
+"Illegal function call in 10"); the unmodified
+mexican_hat.bas completes on the genuine ROM (RUN phase
+2.14 s wall, <= 100M instructions by 1M-instruction slice
+accounting; final screen shows the title and the returning
+Ok); the full differ is unchanged (33 programs, 12 match,
+19 mismatch, 2 error); root `make test` exits 0.
+
+Side observation from the same fork session: booted via
+the BIOS's own no-disk path, the interpreter sat in
+"Terminal mode" instead of presenting the Ok prompt (the
+state above was read from memory, not via the console).
+That is a separate environment difference from Route B's
+direct E800:0000 entry, which reaches the Ok prompt; it is
+recorded here only so the next fork session does not
+rediscover it.
+
 ## Reading results
 
 - MATCH — both legs produced identical output (after the

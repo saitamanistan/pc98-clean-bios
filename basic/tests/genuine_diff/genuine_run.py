@@ -208,7 +208,18 @@ def _writes_blob():
     """The published post-POST state, as (addr, bytes) records:
     the IVT image built from IVT above and the work-area cells
     measured from the genuine set (see the module docstring),
-    byte for byte."""
+    byte for byte.
+
+    The [054Ch]/[054Dh] pair are the graphics LIO's flag bytes.
+    Bit 6 of [054Ch] is the LIO's "high-resolution graphics"
+    capability flag: the interpreter's SCREEN handler tests it
+    for modes >= 2 and raises Illegal function call when it is
+    clear (traced 2026-12-05; see the rig README).  The pair
+    was originally not published, so the cell started at zero
+    and the cold start left bit 6 clear -- SCREEN 2 and
+    SCREEN 3 were rejected in this leg while a genuine POST
+    leaves [054Ch] = CFh (measured from the genuine set under
+    the project's QEMU fork, files prompt and Ok prompt)."""
     ivt = bytearray(1024)
     for vec, (seg, off) in IVT.items():
         struct.pack_into("<HH", ivt, vec * 4, off, seg)
@@ -218,6 +229,7 @@ def _writes_blob():
         (0x500, bytes([0x23, 0x24])),           # machine, [0501]
         (0x524, struct.pack("<HH", 0x0502, 0x0502)),
         (0x53C, bytes([0x84])),                 # CRT_MODE
+        (0x54C, bytes([0xCF, 0x58])),           # graph-LIO flags
         (0x597, bytes([0x84])),
         (0x5C0, bytes([0x80])),                 # DIP result
     ]
