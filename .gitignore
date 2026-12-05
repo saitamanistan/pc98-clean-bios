@@ -3,6 +3,7 @@
 *.bin
 build/
 .venv/
+.env
 __pycache__/
 *.elf
 *.map

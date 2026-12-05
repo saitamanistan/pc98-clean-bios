@@ -44,6 +44,13 @@ def blank(with_reset=False):
     return finish(b)
 
 
+def write_atomic(path, data):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
 def main():
     bios = open(os.path.join(BIOS, "bios.bin"), "rb").read()
     if len(bios) > BANK:
@@ -77,14 +84,11 @@ def main():
     ]
     os.makedirs(OUT, exist_ok=True)
     for i, data in enumerate(banks):
-        with open(os.path.join(OUT, "pc98bank%d.bin" % i), "wb") as f:
-            f.write(data)
-    with open(os.path.join(OUT, "pc98bios.bin"), "wb") as f:
-        f.write(banks[5] + banks[6] + banks[7])
-    with open(os.path.join(OUT, "pc98itf.bin"), "wb") as f:
-        f.write(banks[4])
-    with open(os.path.join(OUT, "pc98basic.bin"), "wb") as f:
-        f.write(banks[2])
+        write_atomic(os.path.join(OUT, "pc98bank%d.bin" % i), data)
+    write_atomic(os.path.join(OUT, "pc98bios.bin"),
+                 banks[5] + banks[6] + banks[7])
+    write_atomic(os.path.join(OUT, "pc98itf.bin"), banks[4])
+    write_atomic(os.path.join(OUT, "pc98basic.bin"), banks[2])
     print("banks written to %s (BIOS image %d bytes in bank 5)"
           % (OUT, len(bios)))
     return 0

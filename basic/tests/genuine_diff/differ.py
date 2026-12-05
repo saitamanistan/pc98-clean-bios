@@ -28,7 +28,8 @@ import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 CORPUS = os.path.join(_HERE, "corpus")
-ROM_DIR = os.path.abspath(os.path.join(_HERE, "..", "genuine-roms"))
+ROM_DIR = (os.environ.get("PC98_GENUINE_DIR")
+           or os.path.abspath(os.path.join(_HERE, "..", "genuine-roms")))
 _BASIC = os.path.abspath(os.path.join(_HERE, "..", ".."))
 RUN_BASIC = os.path.join(_BASIC, "tools", "run_basic.py")
 PY = sys.executable

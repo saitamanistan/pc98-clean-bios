@@ -1,12 +1,20 @@
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
 # pc98-basic-rom -- build with gcc-ia16 (see README/STATUS for setup).
-IA16BIN  := $(HOME)/tools/ia16/root/usr/bin
-IA16LIB  := $(HOME)/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
+ifneq (,$(wildcard ../.env))
+include ../.env
+export
+endif
+IA16_DEFAULT_BIN := $(HOME)/tools/ia16/root/usr/bin
+IA16_DEFAULT_LIB := $(HOME)/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
+IA16BIN  ?= $(if $(IA16_BIN),$(IA16_BIN),$(if $(wildcard $(IA16_DEFAULT_BIN)/ia16-elf-gcc),$(IA16_DEFAULT_BIN),))
+IA16LIB  ?= $(if $(IA16_LIB),$(IA16_LIB),$(if $(wildcard $(IA16_DEFAULT_LIB)),$(IA16_DEFAULT_LIB),))
+ifneq ($(IA16LIB),)
 export LD_LIBRARY_PATH := $(IA16LIB)
-CC       := $(IA16BIN)/ia16-elf-gcc
-OBJCOPY  := $(IA16BIN)/ia16-elf-objcopy
-AR       := $(IA16BIN)/ia16-elf-ar
+endif
+CC       := $(if $(IA16BIN),$(IA16BIN)/,)ia16-elf-gcc
+OBJCOPY  := $(if $(IA16BIN),$(IA16BIN)/,)ia16-elf-objcopy
+AR       := $(if $(IA16BIN),$(IA16BIN)/,)ia16-elf-ar
 BASIC_ENABLE_DRAW ?= 0
 CFLAGS   := -march=i8086 -Os -flto -fno-inline-functions-called-once -fno-ipa-cp -fno-reorder-blocks -fno-tree-dominator-opts -fno-tree-vrp -mregparmcall -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc -DBASIC_ENABLE_DRAW=$(BASIC_ENABLE_DRAW)
 LDFLAGS  := -T bank.ld

@@ -37,11 +37,13 @@ same commit that changes the behaviour.
 Exit status is 0 iff every executed case matched its expectation.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CASES_FILE = os.path.join(ROOT, "tests", "cases.json")
@@ -118,9 +120,12 @@ def parse_basic_categories(output):
     return {name: tuple(counts) for name, counts in categories.items()}
 
 
-def run_core_layer(case_ids, python):
+def run_core_layer(case_ids, python, jobs=0):
     harness = os.path.join(ROOT, "tests", "harness", "bios_harness.py")
-    proc = subprocess.run([python, harness, "--cases", ",".join(case_ids)],
+    cmd = [python, harness, "--cases", ",".join(case_ids)]
+    if jobs:
+        cmd += ["--jobs", str(jobs)]
+    proc = subprocess.run(cmd,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True)
     results = {}
@@ -161,6 +166,8 @@ def main():
                     help="also run the oracle layer (milestone runs)")
     ap.add_argument("--layers", default=None,
                     help="comma-separated subset of layers")
+    ap.add_argument("-j", "--jobs", type=int, default=0,
+                    help="parallel worker count for harness layers (0 = auto, 1 = serial)")
     args = ap.parse_args()
 
     with open(CASES_FILE) as fh:
@@ -203,17 +210,46 @@ def main():
                 if c.get("layers", {}).get(layer, {}).get("expect")
                 in ("pass", "red", "record")]
 
-    if "basic" in active:
-        ids = wanted("basic")
-        if ids:
-            status, detail, basic_categories = run_basic_layer()
-            for cid in ids:
+    def _run_basic(ids):
+        t0 = time.monotonic()
+        print("[basic] running...", file=sys.stderr, flush=True)
+        res = run_basic_layer()
+        print("[basic] done in %.1fs" % (time.monotonic() - t0),
+              file=sys.stderr, flush=True)
+        return ids, res
+
+    def _run_core(ids):
+        t0 = time.monotonic()
+        workers = args.jobs if args.jobs > 0 else (os.cpu_count() or 1)
+        print("[core] running %d cases (%d workers)..."
+              % (len(ids), min(workers, len(ids))),
+              file=sys.stderr, flush=True)
+        res = run_core_layer(ids, unicorn_python, jobs=args.jobs)
+        print("[core] done in %.1fs" % (time.monotonic() - t0),
+              file=sys.stderr, flush=True)
+        return res
+
+    basic_ids = wanted("basic") if "basic" in active else []
+    core_ids = (wanted("core")
+                if "core" in active and "core" not in layer_skip else [])
+
+    if basic_ids and core_ids and args.jobs != 1:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_basic = pool.submit(_run_basic, basic_ids)
+            f_core = pool.submit(_run_core, core_ids)
+            _, (status, detail, basic_categories) = f_basic.result()
+            for cid in basic_ids:
                 actual[(cid, "basic")] = (status, detail)
-    if "core" in active and "core" not in layer_skip:
-        ids = wanted("core")
-        if ids:
             actual.update({(cid, "core"): res for cid, res in
-                           run_core_layer(ids, unicorn_python).items()})
+                           f_core.result().items()})
+    else:
+        if basic_ids:
+            _, (status, detail, basic_categories) = _run_basic(basic_ids)
+            for cid in basic_ids:
+                actual[(cid, "basic")] = (status, detail)
+        if core_ids:
+            actual.update({(cid, "core"): res for cid, res in
+                           _run_core(core_ids).items()})
     if "fork-free" in active and "fork-free" not in layer_skip:
         ids = wanted("fork-free")
         if ids:
