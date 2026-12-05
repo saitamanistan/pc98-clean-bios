@@ -13,8 +13,8 @@ CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
 all: test_rom.bin
 
-test_rom.elf: display.o int18.o test_rom.ld
-	$(CC) $(CFLAGS) -T test_rom.ld -Wl,-Map=test_rom.map display.o int18.o -lgcc -o $@
+test_rom.elf: display.o int18.o test_rom.ld Makefile
+	$(CC) $(CFLAGS) -T test_rom.ld -Wl,-Map=test_rom.map display.o int18.o -o $@
 
 test_rom.bin: test_rom.elf
 	$(OBJCOPY) -O binary $< $@
