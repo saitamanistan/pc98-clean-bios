@@ -241,7 +241,7 @@ source = '''10 PRINT ATN(1)
 90 PRINT SGN(-0.001)
 100 PRINT SQR(2)
 110 END'''
-run = ''' 0.785398 
+run = ''' .785398 
  2.71828 
  1 
 -1 
@@ -262,7 +262,7 @@ source = '''10 PRINT LOG(1)
 50 PRINT LOG(100)
 60 END'''
 run = ''' 0 
- 0.693147 
+ .693147 
  1 
  2.30259 
  4.60517 
@@ -276,7 +276,7 @@ source = '''10 PRINT EXP(-1)
 40 PRINT EXP(2)
 50 PRINT EXP(5)
 60 END'''
-run = ''' 0.367879 
+run = ''' .367879 
  1 
  2.71828 
  7.38906 
@@ -296,9 +296,9 @@ source = '''10 PRINT 2^3
 90 PRINT SQR(2)
 100 END'''
 run = ''' 8 
- 0.125 
+ .125 
 -8 
- 0.25 
+ .25 
  1.41421 
  1 
  0 
@@ -341,8 +341,8 @@ name = "single_exponent_print"
 source = '''10 PRINT 123456789.5
 20 PRINT 0.00001
 30 END'''
-run = ''' 1.23457E+8 
- 1E-5 
+run = ''' 1.23457E+08 
+ 1E-05 
 '''
 
 [[case]]
@@ -465,8 +465,6 @@ YES
 
 [[case]]
 name = "print_exponent_two_digit"
-deferred = true
-deferred_reason = "MEASURED genuine format (genuine-diff rig, 2026-12-05; corpus mt03_factorial and ops_arith_lit): the exponent is printed with at least two digits, zero-padded -- 3628800 prints as 3.6288E+06 and 30000*10000 as 3E+08. The current build prints 3.6288E+6 / 3E+8. Un-defer when the output conversion zero-pads the exponent to two digits."
 source = '''10 PRINT 3628800
 20 PRINT 30000*10000
 30 END'''
@@ -476,8 +474,6 @@ run = ''' 3.6288E+06
 
 [[case]]
 name = "print_fraction_no_leading_zero"
-deferred = true
-deferred_reason = "MEASURED genuine format (genuine-diff rig, 2026-12-05; corpus st08_print_fmt P08 and ops_arith_lit SS-1/SS/1): a value with magnitude below 1 prints without a leading zero -- 1/3 prints as .333333 and 1.5-2.25 as -.75. The current build prints 0.333333 / -0.75. Un-defer when the output conversion drops the leading zero."
 source = '''10 PRINT 1/3
 20 PRINT 1.5-2.25
 30 END'''

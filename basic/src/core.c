@@ -585,9 +585,9 @@ static struct BasicString make_number_string(float x) {
         }
         tmp[len++] = neg ? '-' : ' ';
         point = exp10 + 1;
-        if (exp10 >= -4 && exp10 < 6) {
+        if (exp10 >= -7 && exp10 < 6) {
             if (point <= 0) {
-                tmp[len++] = '0'; tmp[len++] = '.';
+                tmp[len++] = '.';
                 for (i = 0; i < -point; i++) tmp[len++] = '0';
                 while (n > 1 && digits[n - 1] == 0) n--;
                 for (i = 0; i < n; i++) tmp[len++] = (unsigned char)('0' + digits[i]);
@@ -612,6 +612,7 @@ static struct BasicString make_number_string(float x) {
             if (exp10 < 0) exp10 = -exp10;
             if (exp10 >= 100) tmp[len++] = (unsigned char)('0' + exp10 / 100);
             if (exp10 >= 10) tmp[len++] = (unsigned char)('0' + (exp10 / 10) % 10);
+            else tmp[len++] = '0';
             tmp[len++] = (unsigned char)('0' + exp10 % 10);
         }
     }

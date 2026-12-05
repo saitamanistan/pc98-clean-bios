@@ -257,7 +257,6 @@ mdl_numeric_format_ext(const float __far *value,
     point = exp10 + 1;
     if (exp10 >= -4 && exp10 < 6) {
         if (point <= 0) {
-            length = numeric_format_put(buffer, length, '0');
             length = numeric_format_put(buffer, length, '.');
             for (i = 0; i < -point; i++) length = numeric_format_put(buffer, length, '0');
             while (n > 1 && digs[n - 1] == 0) n--;
@@ -282,6 +281,7 @@ mdl_numeric_format_ext(const float __far *value,
         length = numeric_format_put(buffer, length, 'E');
         length = numeric_format_put(buffer, length, exp10 < 0 ? '-' : '+');
         if (exp10 < 0) exp10 = -exp10;
+        if (exp10 < 10) length = numeric_format_put(buffer, length, '0');
         length = numeric_format_unsigned(buffer, length, (unsigned int)exp10);
     }
     length = numeric_format_put(buffer, length, ' ');
