@@ -22,6 +22,19 @@
  * plain RETF; the stub's pops then read the frame afresh,
  * so the handler's frame writes are what the caller gets
  * back at the IRET.
+ *
+ * The frame the body works on is a copy on the BIOS-owned
+ * stack (the POST stack, 0030:FFFE), not the caller's
+ * stack: boot loaders call INT 1Bh on shallow stacks of
+ * their own with live data immediately below (the MS-DOS
+ * IPL: SS:SP = 0000:028Ah, its parameter table at
+ * 0000:0200h; spec/bios/spec-fd-ipl.md, "The IPL's
+ * stack").  The entry stub builds the frame on the
+ * caller's stack (24 bytes with the CPU's pushes -- the
+ * call's whole caller-stack cost), copies it to the BIOS
+ * stack, and copies it back before the restoring pops;
+ * the handler's working depth never touches the caller's
+ * stack.
  */
 
 #include <stdint.h>
@@ -56,6 +69,30 @@ __asm__(
     "  push %ds\n"
     "  push %es\n"
     "  mov %sp, %bp\n"
+    /* Switch to the BIOS stack and copy the 12-word frame
+     * (9 registers + the CPU's IP/CS/FLAGS) across.  Every
+     * register is scratch from here: the caller's set is
+     * safe in the frame just built.  The caller's SS and
+     * frame offset are saved above the copy (at frame+26
+     * and frame+24) for the trip back. */
+    "  mov %ss, %ax\n"
+    "  mov %bp, %bx\n"
+    "  mov $0x0030, %cx\n"
+    "  mov %cx, %ss\n"
+    "  mov $0xFFFE, %sp\n"
+    "  push %ax\n"
+    "  push %bx\n"
+    "  mov %ax, %ds\n"
+    "  mov %bx, %si\n"
+    "  add $22, %si\n"
+    "  std\n"
+    "  mov $12, %cx\n"
+    "2:\n"
+    "  lodsw\n"
+    "  push %ax\n"
+    "  loop 2b\n"
+    "  cld\n"
+    "  mov %sp, %bp\n"
     "  push %cs\n"
     "  push %ss\n"
     "  push %bp\n"
@@ -84,6 +121,22 @@ __asm__(
     "  retf\n"
     "int1b_resume:\n"
     "1:\n"
+    /* Copy the (possibly handler-modified) frame back over
+     * the caller's frame, switch back to the caller's
+     * stack, and let the pops below restore from it. */
+    "  mov 24(%bp), %bx\n"
+    "  mov 26(%bp), %ax\n"
+    "  mov %ax, %es\n"
+    "  mov %bx, %di\n"
+    "  mov $0x0030, %ax\n"
+    "  mov %ax, %ds\n"
+    "  mov %bp, %si\n"
+    "  mov $12, %cx\n"
+    "  cld\n"
+    "  rep movsw\n"
+    "  mov %es, %ax\n"
+    "  mov %ax, %ss\n"
+    "  mov %bx, %sp\n"
     "  pop %es\n"
     "  pop %ds\n"
     "  pop %bp\n"

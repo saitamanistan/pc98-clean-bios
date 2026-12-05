@@ -117,8 +117,9 @@ class FDStub:
     MSR, 92h data, 94h status/control).  Media is a single
     sector store: {(c, h, r): bytes} plus its size code N."""
 
-    def __init__(self, media):
+    def __init__(self, media, drives=(0,)):
         self.media = media  # None = no disk
+        self.drives = tuple(drives)  # units with a drive attached
         self.reset()
 
     def reset(self):
@@ -144,7 +145,7 @@ class FDStub:
         if self.cmd is None:
             self.cmd = byte
             self.params = []
-            self.need = {0x03: 2, 0x07: 1, 0x0F: 2, 0x08: 0,
+            self.need = {0x03: 2, 0x04: 1, 0x07: 1, 0x0F: 2, 0x08: 0,
                          0x0A: 1, 0x4A: 1, 0x06: 8, 0x46: 8}.get(byte, 0)
             if byte == 0x08:  # SENSE INTERRUPT completes at once
                 self.result = bytearray([0x20, 0x00])
@@ -161,6 +162,13 @@ class FDStub:
 
     def execute(self, cmd, p):
         if cmd == 0x03:      # SPECIFY: accept
+            return
+        if cmd == 0x04:      # SENSE DRIVE STATUS: ST3
+            unit = p[0] & 3
+            st3 = 0x28 | unit    # ready, two-sided
+            if unit not in self.drives:
+                st3 |= 0x80      # FAULT: nothing attached
+            self.result = bytearray([st3])
             return
         if cmd in (0x07, 0x0F):  # RECALIBRATE / SEEK: complete
             self.seek_done = True
@@ -239,7 +247,7 @@ class CMTStub:
 
 class Machine:
     def __init__(self, banks, media=None, verbose=False,
-                 cmt=None):
+                 cmt=None, fd_drives=(0,)):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -249,7 +257,7 @@ class Machine:
         uc.mem_write(0xE8000, banks[5] + banks[6] + banks[7])
         self.window = 4
         uc.mem_write(0xF8000, banks[4])
-        self.fdc = FDStub(media)
+        self.fdc = FDStub(media, fd_drives)
         self.cmt = CMTStub(cmt)
         # CG window model (spec/bios/spec-18-14.md): the code
         # register (A1h high byte / A3h low byte), the line +
@@ -1254,6 +1262,200 @@ def case_fd_shallow_stack(banks):
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "READ at SS:SP=0000:028ah succeeds and the table at 0200h-0208h survives"
+
+
+def _fdx(m, ah, al=0x90, bx=1024, cx=0x0300, dx=0x0001, es=0x3000):
+    """One INT 1Bh call with explicit registers; returns
+    (AH, CF, exit register dict)."""
+    out = _call_int(m, 0x1B, {UC_X86_REG_AX: (ah << 8) | al,
+                              UC_X86_REG_BX: bx,
+                              UC_X86_REG_CX: cx,
+                              UC_X86_REG_DX: dx,
+                              UC_X86_REG_BP: 0,
+                              UC_X86_REG_DS: 0x0000,
+                              UC_X86_REG_ES: es})
+    cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
+    return out["AX"] >> 8, cf, out
+
+
+def case_fd_sense(banks):
+    """spec/bios/spec-1b-fdd.md, SENSE: the plain form returns
+    AH=01h, the media-check form (AH bit 7) returns AH=0Dh for
+    a 2HD medium, CF=0 and BX preserved in both."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah, want in ((0x04, 0x01), (0x84, 0x0D), (0xC4, 0x0D)):
+        got, cf, out = _fdx(m, ah, bx=0x1234)
+        if got != want or cf != 0:
+            problems.append("AH=%02xh: AH=%02x CF=%d, want AH=%02x CF=0"
+                            % (ah, got, cf, want))
+        if out["BX"] != 0x1234:
+            problems.append("AH=%02xh: BX=%04x, want 1234 preserved"
+                            % (ah, out["BX"]))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "SENSE plain=01h, media-check=0Dh, BX preserved"
+
+
+def case_fd_readid(banks):
+    """spec-1b-fdd.md, READ ID: CH=N, CL=C, DH=H, DL=R of the
+    first readable ID, AH=00h, CF=0."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    got, cf, out = _fdx(m, 0x0A, bx=0, cx=0x0000, dx=0x0000)
+    problems = []
+    if got != 0 or cf != 0:
+        problems.append("AH=%02x CF=%d, want 00/0" % (got, cf))
+    want = (3, 0, 0, 1)   # N, C, H, R of the stub medium's ID
+    have = (out["CX"] >> 8, out["CX"] & 0xFF, out["DX"] >> 8,
+            out["DX"] & 0xFF)
+    if have != want:
+        problems.append("CH,CL,DH,DL=%s, want %s" % (have, want))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ ID returns CH=N CL=C DH=H DL=R"
+
+
+def case_fd_badcmd(banks):
+    """spec-1b-fdd.md, error returns: nibbles 8/9/Bh/Ch/Fh are
+    bad commands (AH=40h, CF=1); a transfer with N>3 is a bad
+    parameter (AH=20h, CF=1)."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah in (0x08, 0x09, 0x0B, 0x0C, 0x0F, 0x48):
+        got, cf, _ = _fdx(m, ah)
+        if got != 0x40 or cf != 1:
+            problems.append("AH=%02xh: AH=%02x CF=%d, want 40/1"
+                            % (ah, got, cf))
+    for ah in (0x06, 0x05):
+        got, cf, _ = _fdx(m, ah, cx=0x0400)
+        if got != 0x20 or cf != 1:
+            problems.append("AH=%02xh N=4: AH=%02x CF=%d, want 20/1"
+                            % (ah, got, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "bad command 40h and bad parameter 20h returns"
+
+
+def case_fd_format_param(banks):
+    """spec-1b-fdd.md, FORMAT: a table smaller than 4 bytes per
+    sector (N=3: 8 sectors -> 32 bytes) or an unsupported N is a
+    bad parameter (AH=20h, CF=1) and nothing is formatted."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for label, bx, ch in (("short table", 31, 3), ("N=0", 32, 0),
+                          ("N=4", 32, 4)):
+        got, cf, _ = _fdx(m, 0x0D, bx=bx, cx=(ch << 8))
+        if got != 0x20 or cf != 1:
+            problems.append("%s: AH=%02x CF=%d, want 20/1"
+                            % (label, got, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "FORMAT parameter checks return AH=20h, CF=1"
+
+
+def case_fd_modeset(banks):
+    """spec-1b-fdd.md, MODE SET: AH=0Eh / 8Eh on the floppy
+    classes succeed (AH=00h, CF=0); the mode bytes' values are
+    UNVERIFIED and not asserted."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah in (0x0E, 0x8E):
+        for al in (0x90, 0x70):
+            got, cf, _ = _fdx(m, ah, al=al)
+            if got != 0 or cf != 0:
+                problems.append("AH=%02xh AL=%02xh: AH=%02x CF=%d"
+                                % (ah, al, got, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "MODE SET accepted on 2HD and 2DD classes"
+
+
+def case_fd_stack_overlap(banks):
+    """spec-1b-fdd.md, Transfers: a READ whose buffer covers the
+    caller's own stack returns through its frame (AH=00h, CF=0,
+    SP restored) with the sector delivered outside the frame
+    area.  Loaders written for other machines read a whole track
+    over their stack."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    pattern = bytes(range(256)) * 4
+    media = {"n": 3, "sectors": {(0, 0, 1): pattern}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    seg, off = 0x0800, 0x0100
+    m.uc.mem_write(seg * 16 + off, bytes([0xCD, 0x1B, 0xF4]))
+    m.uc.mem_write(0x600, bytes(0x400))
+    m.uc.reg_write(UC_X86_REG_SS, 0x0000)
+    m.uc.reg_write(UC_X86_REG_SP, 0x0700)
+    m.uc.reg_write(UC_X86_REG_AX, 0xD690)
+    m.uc.reg_write(UC_X86_REG_BX, 1024)
+    m.uc.reg_write(UC_X86_REG_CX, 0x0300)
+    m.uc.reg_write(UC_X86_REG_DX, 0x0001)
+    m.uc.reg_write(UC_X86_REG_BP, 0x0600)
+    m.uc.reg_write(UC_X86_REG_ES, 0x0000)
+    m.uc.reg_write(UC_X86_REG_DS, 0x0000)
+    m.stop_addrs = {seg * 16 + off + 2}
+    m.run(seg, off)
+    m.stop_addrs = set()
+    if m.stopped is None:
+        return "fail", "did not return to the halt (frame lost)"
+    problems = []
+    ax = m.uc.reg_read(UC_X86_REG_AX)
+    if ax >> 8 != 0 or m.uc.reg_read(UC_X86_REG_EFLAGS) & 1:
+        problems.append("AH=%02x CF=%d, want 00/0"
+                        % (ax >> 8,
+                           m.uc.reg_read(UC_X86_REG_EFLAGS) & 1))
+    if m.uc.reg_read(UC_X86_REG_SP) != 0x0700:
+        problems.append("SP=%04x, want 0700"
+                        % m.uc.reg_read(UC_X86_REG_SP))
+    # the 30-byte frame lives at 06E2h-06FFh; the rest must
+    # hold the sector bytes
+    got = bytes(m.uc.mem_read(0x600, 0x400))
+    for lo, hi in ((0x600, 0x6E0), (0x700, 0xA00)):
+        if got[lo - 0x600:hi - 0x600] != pattern[lo - 0x600:hi - 0x600]:
+            problems.append("sector data wrong in %04x-%04x" % (lo, hi))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ over the caller's stack returns intact"
+
+
+def case_fd_unitmap(banks):
+    """spec-1b-fdd.md, Unit map: POST publishes DISK_EQUIP
+    (055Ch) with bit u set for every attached drive, medium
+    or not.  Here drives 0 and 2 are attached, bay empty."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, fd_drives=(0, 2))
+    run_post(m)
+    got = m.byte(0x55C) & 0x0F
+    if got != 0x05:
+        return "fail", "055Ch low nibble = %02x, want 05 (units 0 and 2)" % got
+    return "pass", "055Ch publishes the attached units, empty bays included"
+
+
+def case_fd_unreg(banks):
+    """spec-1b-fdd.md, Classes: a class with no registered
+    handler returns CF=1 (AH not asserted)."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    got, cf, _ = _fdx(m, 0x06, al=0xA0)
+    if cf != 1:
+        return "fail", "unregistered class returned CF=0 (AH=%02x)" % got
+    return "pass", "unregistered class returns CF=1 (AH=%02x recorded)" % got
+
 
 def case_int1f_noop(banks):
     """INT 1Fh AH=CDh (spec/bios/spec-1f-cd.md): for AH values
@@ -2278,6 +2480,14 @@ CASE_FUNCS = {
     "CORE-FD-VERIFY": case_fd_verify,
     "CORE-FD-DIAGREAD": case_fd_diagread,
     "CORE-FD-SHALLOW-STACK": case_fd_shallow_stack,
+    "CORE-FD-SENSE": case_fd_sense,
+    "CORE-FD-READID": case_fd_readid,
+    "CORE-FD-BADCMD": case_fd_badcmd,
+    "CORE-FD-FORMAT-PARAM": case_fd_format_param,
+    "CORE-FD-MODESET": case_fd_modeset,
+    "CORE-FD-STACK-OVERLAP": case_fd_stack_overlap,
+    "CORE-FD-UNITMAP": case_fd_unitmap,
+    "CORE-FD-UNREG": case_fd_unreg,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,
