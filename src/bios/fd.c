@@ -1,0 +1,493 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * fd.c -- the floppy class of the FDD generation delta
+ * (spec/bios/spec-fd-ipl.md): a PIO sector core on the
+ * 1 MB interface's uPD765 (ports 90h MSR, 92h data, 94h
+ * drive status), shared by the POST IPL attempt and the
+ * INT 1Bh class handler.
+ *
+ * The class entry sits at image offset 18h, where the
+ * INT 1Bh router's far call lands (the registration-table
+ * contract, spec/memory-map.md 04B0h): the router enters
+ * with SS:BP pointing at the caller's saved-register frame
+ * and this stub hands that frame to fd_dispatch, exactly
+ * the frame discipline of the other dispatchers.  The
+ * handler returns through a plain RETF to the router,
+ * which restores the caller and IRETs.
+ *
+ * Command provision follows the measured floppy table
+ * (spec/bios/bios-functions.md, INT 1Bh): the command is
+ * the low nibble of AH, the high bits are modifiers
+ * (10h seek-first, 40h DMA form, 80h media-check on
+ * SENSE); nibbles {0,1,2,3,4,5,6,7,A,D,E} are served and
+ * {8,9,B,C,F} take the bad-command error (AH=40h, CF=1).
+ * The return convention is the family's: success AH=00h
+ * with CF clear; failure CF set with the status byte in
+ * AH (20h bad parameter, 60h not ready, D0h I/O error).
+ * Register inputs are the pair sheets' set (spec-1b-01):
+ * AL = 9xh | unit, CH = sector-size code N, CL = cylinder,
+ * DH = head, DL = first sector, BX = byte count,
+ * ES:BP = buffer.
+ *
+ * Two command semantics are deliberately plain, and are
+ * recorded here rather than silently invented: MODE SET
+ * programs nothing (the 1 MB interface of this generation
+ * has no programmable mode; the command is accepted) and
+ * FORMAT issues the FDC format-track command with the
+ * caller's geometry (sectors per track from the size
+ * code's conventional geometry, the ID stream generated
+ * in place).  Neither has a measured pair contract; the
+ * measured pair commands are VERIFY (spec-1b-01/21/31)
+ * and diagnostic READ (spec-1b-52), and READ is the data
+ * path IPL-loaded programs use after boot.
+ */
+
+#include <stdint.h>
+#include "bios.h"
+
+/* ---- uPD765 PIO core (ports 90h/92h/94h) ---- */
+
+#define FDC_MSR   0x90
+#define FDC_DATA  0x92
+#define FDC_STAT  0x94
+
+#define MSR_RQM   0x80
+#define MSR_DIO   0x40
+#define STAT_RDY  0x10
+
+/* Poll bound: every wait below is finite.  A drive that
+ * never answers must fail its caller, never hang it (the
+ * fall-through contract of spec-fd-ipl.md is a bounded
+ * time, and the class handler inherits the discipline). */
+#define FDC_SPIN  0xFFFFu
+
+static int fdc_wait(uint8_t mask, uint8_t want)
+{
+    uint16_t i;
+    for (i = 0; i < FDC_SPIN; i++) {
+        if ((inb(FDC_MSR) & mask) == want)
+            return 0;
+    }
+    return -1;
+}
+
+/* One command byte stream (opcode + parameters). */
+static int fdc_cmd(const uint8_t *p, uint8_t n)
+{
+    uint8_t i;
+    for (i = 0; i < n; i++) {
+        if (fdc_wait(MSR_RQM, MSR_RQM))
+            return -1;
+        outb(FDC_DATA, p[i]);
+    }
+    return 0;
+}
+
+/* The 7-byte result phase; res[0] is ST0, whose top two
+ * bits are the interrupt code (nonzero = abnormal). */
+static int fdc_result(uint8_t res[7])
+{
+    uint8_t i;
+    for (i = 0; i < 7; i++) {
+        if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                     (uint8_t)(MSR_RQM | MSR_DIO)))
+            return -1;
+        res[i] = inb(FDC_DATA);
+    }
+    return 0;
+}
+
+static int fdc_sense_int(void)
+{
+    uint8_t cmd = 0x08;
+    uint8_t st0, pcn;
+    if (fdc_cmd(&cmd, 1))
+        return -1;
+    if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                 (uint8_t)(MSR_RQM | MSR_DIO)))
+        return -1;
+    st0 = inb(FDC_DATA);
+    if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                 (uint8_t)(MSR_RQM | MSR_DIO)))
+        return -1;
+    pcn = inb(FDC_DATA);
+    (void)st0;
+    (void)pcn;
+    return 0;
+}
+
+/* SPECIFY (non-DMA: this core is PIO) + the settle that
+ * the seek family needs.  Issued by INITIALIZE and once
+ * by the IPL attempt before its first read. */
+static int fdc_specify(void)
+{
+    uint8_t cmd[3];
+    cmd[0] = 0x03;
+    cmd[1] = 0xDF;   /* step rate / head unload (conventional) */
+    cmd[2] = 0x01;   /* head load, non-DMA mode */
+    return fdc_cmd(cmd, 3);
+}
+
+static int fdc_seek(uint8_t unit, uint8_t head, uint8_t cyl)
+{
+    uint8_t cmd[3];
+    cmd[0] = 0x0F;
+    cmd[1] = (uint8_t)((head << 2) | unit);
+    cmd[2] = cyl;
+    if (fdc_cmd(cmd, 3))
+        return -1;
+    return fdc_sense_int();
+}
+
+static int fdc_recal(uint8_t unit)
+{
+    uint8_t cmd[2];
+    cmd[0] = 0x07;
+    cmd[1] = unit;
+    if (fdc_cmd(cmd, 2))
+        return -1;
+    return fdc_sense_int();
+}
+
+/* READ ID: on success *n_out carries the medium's sector
+ * size code from the ID field. */
+static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t *n_out)
+{
+    uint8_t cmd[2];
+    uint8_t res[7];
+    cmd[0] = 0x0A;
+    cmd[1] = (uint8_t)((head << 2) | unit);
+    if (fdc_cmd(cmd, 2))
+        return -1;
+    if (fdc_result(res))
+        return -1;
+    if (res[0] & 0xC0)
+        return -1;
+    *n_out = res[6];
+    return 0;
+}
+
+/* Transfer one sector (fdc_write = 0: READ 46h, the MFM
+ * read; = 1: WRITE 45h).  Exactly 128 << n bytes move
+ * through the data port; the first min(size, keep) of
+ * them land in (or come from) buf, the rest are drained
+ * (read) or filler-fed (write) so the result phase is
+ * reached in step.  Returns 0 on a clean result phase. */
+static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
+                    uint8_t n, uint8_t __far *buf, uint16_t keep,
+                    int fdc_write)
+{
+    uint8_t cmd[9];
+    uint8_t res[7];
+    uint16_t size = (uint16_t)(128u << n);
+    uint16_t i;
+    cmd[0] = fdc_write ? 0x45 : 0x46;
+    cmd[1] = (uint8_t)((h << 2) | unit);
+    cmd[2] = c;
+    cmd[3] = h;
+    cmd[4] = r;
+    cmd[5] = n;
+    cmd[6] = r;        /* EOT: single-sector transfers */
+    cmd[7] = 0x1B;     /* GPL (conventional for the class) */
+    cmd[8] = 0xFF;     /* DTL: unused with an explicit N */
+    if (fdc_cmd(cmd, 9))
+        return -1;
+    for (i = 0; i < size; i++) {
+        if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                     (uint8_t)(MSR_RQM | MSR_DIO)))
+            return -1;
+        if (fdc_write) {
+            outb(FDC_DATA, i < keep ? buf[i] : 0);
+        } else {
+            uint8_t b = inb(FDC_DATA);
+            if (i < keep)
+                buf[i] = b;
+        }
+    }
+    if (fdc_result(res))
+        return -1;
+    if (res[0] & 0xC0)
+        return -1;
+    /* The result phase echoes the sector actually read;
+     * a short or foreign echo is an I/O failure here. */
+    if (res[3] != c || res[4] != h || res[5] != r || res[6] != n)
+        return -1;
+    return 0;
+}
+
+/* The READ-shaped walk shared by READ, diagnostic READ,
+ * WRITE and VERIFY: count bytes from (c, h, r) forward,
+ * sector by sector, wrapping r within the track geometry
+ * the size code implies and h/c outward.  VERIFY passes
+ * buf = 0 with keep = 0 (the FDC read runs, the data is
+ * drained): the pair sheet leaves its buffer behaviour
+ * UNVERIFIED and the FDC-level verify it names transfers
+ * nothing to memory. */
+/* Sectors per track by size code (the conventional
+ * geometries of the class: 128 B -> 26, 256 B -> 15,
+ * 512 B -> 9, 1024 B -> 8).  A switch, not a table: this
+ * image's code cannot address its own rodata through the
+ * caller's DS. */
+static uint8_t fd_spt(uint8_t n)
+{
+    switch (n & 3) {
+    case 0: return 26;
+    case 1: return 15;
+    case 2: return 9;
+    default: return 8;
+    }
+}
+
+static int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
+                   uint8_t n, uint16_t count, uint8_t __far *buf,
+                   uint16_t keep, int fdc_write)
+{
+    uint16_t size = (uint16_t)(128u << n);
+    uint8_t spt = fd_spt(n);
+    while (count) {
+        uint16_t chunk = count < size ? count : size;
+        uint16_t this_keep = chunk < keep ? chunk : keep;
+        if (fdc_xfer(unit, c, h, r, n, buf, this_keep, fdc_write))
+            return -1;
+        count = (uint16_t)(count - chunk);
+        keep = (uint16_t)(keep - this_keep);
+        if (buf)
+            buf += chunk;
+        if (count) {
+            r++;
+            if (r > spt) {
+                r = 1;
+                h++;
+                if (h > 1) {
+                    h = 0;
+                    c++;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* The drive-status sense behind SENSE and the IPL's
+ * readiness gate: the status port's READY bit. */
+static int fd_ready(void)
+{
+    return (inb(FDC_STAT) & STAT_RDY) != 0;
+}
+
+/* ---- the POST IPL attempt ----
+ * Load exactly 512 bytes to physical 1FE00h from
+ * C0/H0/S1 and, on success only, publish the boot device
+ * and enter the IPL.  The medium's sector size is read
+ * from its ID field, so both measured classes (128-byte
+ * sectors: four reads; 1024-byte sectors: one read, half
+ * kept) land the same 512 bytes.  Any failure returns
+ * nonzero and POST falls through to BASIC. */
+int fd_try_ipl(void)
+{
+    uint8_t n = 0;
+    uint8_t __far *dst =
+        (uint8_t __far *)((uint32_t)0x1FE0 << 16);
+    uint16_t got = 0;
+    uint8_t r = 1;
+
+    if (!fd_ready())
+        return -1;
+    if (fdc_specify())
+        return -1;
+    if (fdc_recal(0))
+        return -1;
+    if (fdc_read_id(0, 0, &n))
+        return -1;
+    if (n > 3)
+        return -1;
+    while (got < 512) {
+        uint16_t size = (uint16_t)(128u << n);
+        uint16_t keep = (uint16_t)(512 - got);
+        if (keep > size)
+            keep = size;
+        if (fdc_xfer(0, 0, 0, r, n, dst + got, keep, 0))
+            return -1;
+        got = (uint16_t)(got + keep);
+        r++;
+    }
+    wa_wr8(WA_DISK_BOOT, 0x90);
+    __asm__ volatile (
+        "cli\n"
+        "xor %ax, %ax\n"
+        "mov %ax, %ds\n"
+        "mov %ax, %es\n"
+        "mov %ax, %bp\n"
+        "sti\n"
+        "ljmp $0x1FE0, $0x0000\n");
+    return 0;   /* not reached */
+}
+
+/* ---- the INT 1Bh class handler ---- */
+
+/* Record the outcome in the family's result block
+ * (spec/memory-map.md 0564h, DISK_RESULT): the last
+ * command's status byte and the FDC result ST0 where one
+ * exists.  Bookkeeping only; no contract reads it yet. */
+static void fd_book(uint8_t ah_status)
+{
+    wa_wr8(0x0564, ah_status);
+}
+
+static void fd_fail(struct saved_regs __far *r, uint8_t status)
+{
+    r->ax = (uint16_t)((r->ax & 0x00FF) | ((uint16_t)status << 8));
+    ((uint16_t __far *)r)[11] |= 0x0001;
+    fd_book(status);
+}
+
+static void fd_ok(struct saved_regs __far *r)
+{
+    r->ax = (uint16_t)(r->ax & 0x00FF);
+    ((uint16_t __far *)r)[11] &= 0xFFFE;
+    fd_book(0);
+}
+
+void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
+{
+    uint8_t ah = (uint8_t)(r->ax >> 8);
+    uint8_t al = (uint8_t)r->ax;
+    uint8_t cmd = (uint8_t)(ah & 0x0F);
+    uint8_t unit = (uint8_t)(al & 0x03);
+    uint8_t n = (uint8_t)(r->cx >> 8);
+    uint8_t cyl = (uint8_t)r->cx;
+    uint8_t head = (uint8_t)(r->dx >> 8);
+    uint8_t sect = (uint8_t)r->dx;
+    uint16_t count = r->bx;
+    uint8_t __far *buf = (uint8_t __far *)
+        (((uint32_t)r->es << 16) | r->bp);
+    (void)seg;
+
+    if (n > 3) {
+        fd_fail(r, 0x20);
+        return;
+    }
+    /* The seek-first modifier (and the flag forms' other
+     * bits) folds into the transfer commands: the walk
+     * addresses its start sector explicitly either way.
+     * INITIALIZE (re)programs the controller. */
+    if (cmd == 0x03) {
+        if (fdc_specify()) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        fd_ok(r);
+        return;
+    }
+    if (cmd == 0x0E) {          /* MODE SET: accepted, no-op */
+        fd_ok(r);
+        return;
+    }
+    if (!fd_ready()) {
+        fd_fail(r, 0x60);
+        return;
+    }
+    switch (cmd) {
+    case 0x00:                  /* SEEK */
+        if (fdc_seek(unit, head, cyl)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        break;
+    case 0x07:                  /* RECALIBRATE */
+        if (fdc_recal(unit)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        break;
+    case 0x04:                  /* SENSE: ready is the answer */
+        break;
+    case 0x0A: {                /* READ ID */
+        uint8_t got_n;
+        if (fdc_read_id(unit, head, &got_n)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        break;
+    }
+    case 0x01:                  /* VERIFY: read and drain */
+        if (fd_walk(unit, cyl, head, sect, n, count,
+                    (uint8_t __far *)0, 0, 0)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        break;
+    case 0x02:                  /* diagnostic READ */
+    case 0x06:                  /* READ */
+        if (fd_walk(unit, cyl, head, sect, n, count, buf, 0xFFFF, 0)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        break;
+    case 0x05:                  /* WRITE */
+        if (fd_walk(unit, cyl, head, sect, n, count, buf, 0xFFFF, 1)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        break;
+    case 0x0D: {                /* FORMAT one track */
+        uint8_t fcmd[6];
+        uint8_t res[7];
+        uint8_t spt = fd_spt(n);
+        uint8_t i, rr;
+        fcmd[0] = 0x4D;
+        fcmd[1] = (uint8_t)((head << 2) | unit);
+        fcmd[2] = n;
+        fcmd[3] = spt;
+        fcmd[4] = 0x1B;
+        fcmd[5] = 0xE5;         /* filler byte */
+        if (fdc_cmd(fcmd, 6)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        for (i = 0; i < spt; i++) {
+            uint8_t idf[4];
+            idf[0] = cyl;
+            idf[1] = head;
+            idf[2] = (uint8_t)(i + 1);
+            idf[3] = n;
+            for (rr = 0; rr < 4; rr++) {
+                if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                             (uint8_t)(MSR_RQM | MSR_DIO))) {
+                    fd_fail(r, 0xD0);
+                    return;
+                }
+                outb(FDC_DATA, idf[rr]);
+            }
+        }
+        if (fdc_result(res) || (res[0] & 0xC0)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        break;
+    }
+    default:                    /* 8, 9, B, C, F */
+        fd_fail(r, 0x40);
+        return;
+    }
+    fd_ok(r);
+}
+
+/* The class entry at image offset 18h.  The router's far
+ * call arrives with SS:BP at the caller's saved-register
+ * frame (the router stub's convention); the arguments
+ * pushed below mirror the other entry stubs: the frame
+ * far pointer, then this image's segment. */
+__asm__(
+    ".section .text.fdentry,\"ax\"\n"
+    ".globl fd_entry\n"
+    "fd_entry:\n"
+    "  push %cs\n"
+    "  push %ss\n"
+    "  push %bp\n"
+    "  call fd_dispatch\n"
+    "  add $6, %sp\n"
+    "  lret\n"
+    ".previous\n"
+);

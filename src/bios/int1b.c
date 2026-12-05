@@ -1,34 +1,45 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * int1b.c -- INT 1Bh, the disk-class router
- * (spec/bios/boot-sequence.md section I-2): the class is
- * AH >> 4; the class segment is the word at
- * 0000:04B0h + 2*class in the registration table; a
- * registered class is far-called at its entry offset 18h.
+ * int1b.c -- INT 1Bh, the disk-class router.  The genuine
+ * entry does not dispatch on AH: the device class is the
+ * high nibble of AL, the class segment is the word at
+ * 0000:04B0h + 2*class in the registration table, and a
+ * registered class is far-called at its entry offset 18h
+ * (spec/bios/bios-functions.md, INT 1Bh; this corrects
+ * the AH >> 4 reading the M0 stub was written with, which
+ * no measurement supported).  An unregistered class
+ * returns with CF set in the caller's stacked FLAGS.
  *
- * M0 registers no class - the table is empty in the
- * minimal image (the FD class arrives with the deferred
- * FD stage) - so every call here is to an unregistered
- * class and returns with CF set in the caller's stacked
- * FLAGS.  The far-call path lands with the first stage
- * that registers a class.
+ * Register state at the far call: the pushes that built
+ * the frame did not disturb the registers themselves, so
+ * BX, CX, DX, SI, DI, DS and ES still carry the caller's
+ * values; AX carries the class segment and BP the frame
+ * base, and the authoritative copy of every register --
+ * AX and BP included -- is the saved-register frame at
+ * SS:BP.  Class entries are written against the frame
+ * (the FD class is).  The class entry returns with a
+ * plain RETF; the stub's pops then read the frame afresh,
+ * so the handler's frame writes are what the caller gets
+ * back at the IRET.
  */
 
 #include <stdint.h>
 #include "bios.h"
 
-void int1b_dispatch(struct saved_regs __far *r, uint16_t seg)
+/* Look the class up; on an unregistered class, set CF in
+ * the stacked FLAGS word (11 words above the frame base:
+ * 9 saved registers, then the CPU-pushed IP, CS, FLAGS)
+ * and return 0.  On a registered class, return its
+ * segment with the frame untouched. */
+uint16_t int1b_classseg(struct saved_regs __far *r, uint16_t seg)
 {
-    uint8_t class_ = (uint8_t)((r->ax >> 8) >> 4);
+    uint8_t class_ = (uint8_t)((r->ax & 0x00FF) >> 4);
     uint16_t class_seg = wa_rd16((uint16_t)(0x04B0 + 2 * class_));
     (void)seg;
-    (void)class_seg;   /* no class can be registered in M0 */
-    /* The stacked FLAGS word sits 11 words above the frame
-     * base: 9 saved registers, then the CPU-pushed IP, CS
-     * and FLAGS.  Set CF there; the stub's IRET returns it
-     * to the caller. */
-    ((uint16_t __far *)r)[11] |= 0x0001;
+    if (class_seg == 0)
+        ((uint16_t __far *)r)[11] |= 0x0001;
+    return class_seg;
 }
 
 __asm__(
@@ -48,8 +59,31 @@ __asm__(
     "  push %cs\n"
     "  push %ss\n"
     "  push %bp\n"
-    "  call int1b_dispatch\n"
+    "  call int1b_classseg\n"
     "  add $6, %sp\n"
+    "  test %ax, %ax\n"
+    "  jz 1f\n"
+    /* Far-call class_seg:0018h: build the return address
+     * and the target on the stack and RETF into the class
+     * entry; its RETF lands on int1b_resume.  The 8086
+     * has no push-immediate, so the two constants travel
+     * through BX, whose caller value the frame still
+     * holds (offset 14) and which is restored before the
+     * RETF.  BP still addresses the frame and SS:BP is
+     * the frame's address, which is the hand-off the
+     * class entries are written against.  The pops at 1:
+     * read the frame afresh, so frame writes the handler
+     * made are what the caller gets back. */
+    "  push %cs\n"
+    "  mov $int1b_resume, %bx\n"
+    "  push %bx\n"
+    "  push %ax\n"
+    "  mov $0x18, %bx\n"
+    "  push %bx\n"
+    "  mov 14(%bp), %bx\n"
+    "  retf\n"
+    "int1b_resume:\n"
+    "1:\n"
     "  pop %es\n"
     "  pop %ds\n"
     "  pop %bp\n"
