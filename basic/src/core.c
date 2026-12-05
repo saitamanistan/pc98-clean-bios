@@ -24,7 +24,7 @@
 unsigned int g_prog_seg;              /* set by the cold start / trampoline */
 
 #define MAXVAR 32
-static struct BasicNumericVariable vars[MAXVAR];
+struct BasicNumericVariable __attribute__((used)) vars[MAXVAR];
 #define MAXARRAY 24
 #define MAXDIMS 64
 #define ARRAYCELLS 2816
@@ -47,7 +47,7 @@ typedef int __far (*basic_numeric_eval_ext_fn)(unsigned char __far *,
 typedef int __far (*basic_numeric_store_double_ext_fn)(
     struct BasicNumericVariable __far *, float __far *, float,
     const double __far *, float, int);
-static unsigned char __far *txt;      /* current position in token stream */
+unsigned char __far * __attribute__((used)) txt; /* current position in token stream */
 static int err;
 static int col;
 static double last_expr_double;
@@ -134,20 +134,20 @@ typedef int __far (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char 
 static unsigned char string_pool[1024];
 static struct BasicStringVariable string_vars[MAXVAR];
 
-#define EXPR_CACHE_SLOTS 16
+#define EXPR_CACHE_SLOTS 8
 static unsigned int expr_cache[EXPR_CACHE_SLOTS];
 #define VAR_CACHE_SLOTS 64
-static struct VarCache {
+struct VarCache {
     unsigned int offset;
     unsigned char len;
     unsigned char var_idx;
-} var_cache[VAR_CACHE_SLOTS];
+} var_cache[VAR_CACHE_SLOTS] __attribute__((used));
 static struct {
     unsigned char __far *while_token;
     const unsigned char __far *wend_rec;
     unsigned char __far *wend_txt;
 } while_pair;
-#define ELSE_CACHE_SLOTS 4
+#define ELSE_CACHE_SLOTS 2
 static struct {
     unsigned int if_off;
     unsigned int else_off;
@@ -182,7 +182,7 @@ static void print_putc(int c) { if (print_com) mdl_com_putc(c); else mdl_putc(c)
 void out_unum(unsigned int u);
 
 static unsigned char rd(void) { return *txt; }
-static unsigned char adv(void) { return *txt++; }
+extern unsigned char adv(void);
 
 void out_str(const char *s) { while (*s) mdl_putc(*s++); }
 void out_num(int v) {
@@ -317,8 +317,9 @@ static struct BasicStringVariable *find_string_var(char a, char b, int create)
 
 /* whitespace in the token stream: space runs 01h-08h, TAB 09h,
    space-run-of-10 0Ah */
-static void skip_ws(void) { while ((unsigned char)(*txt - 1) < 0x0A) txt++; }
+extern void skip_ws(void);
 #define FAST_SKIP_WS() do { if ((unsigned char)(*txt - 1) < 0x0A) skip_ws(); } while (0)
+#define FAST_ADV() __asm__ volatile ("incw %0" : "+m"(txt) : : "cc")
 static float expr_single(void);
 static float expr(void);
 static int __attribute__((noinline)) try_int_expr(long *out);
@@ -336,11 +337,11 @@ static void read_name(char *pa, char *pb, char *ptype) {
     *pa = a; *pb = b;
     *ptype = type;
 }
-static struct VarCache *find_var_cache(unsigned long location)
+static struct VarCache * __attribute__((noinline)) find_var_cache(unsigned long location)
 {
     unsigned int offset = (unsigned int)location;
     if ((unsigned int)(location >> 16) == g_prog_seg && offset)
-        return &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
+        return &var_cache[(offset ^ (offset >> 7)) & (VAR_CACHE_SLOTS - 1)];
     return 0;
 }
 
@@ -1414,68 +1415,203 @@ static struct BasicNumericVariable * __attribute__((noinline)) try_scalar_var(vo
     }
 }
 
-static int __attribute__((noinline)) try_int_atom(long *out, unsigned char *next)
+extern int try_int_atom(long *out, unsigned char *next);
+extern struct BasicNumericVariable *fast_scalar_cache(void);
+
+int __attribute__((noinline, used)) try_int_atom_slow(long *out, unsigned char *next)
 {
-    unsigned char __far *p = txt;
-    unsigned char c;
-    while ((unsigned char)(*p - 1) < 0x0A) p++;
-    c = *p;
+    unsigned char c = *txt;
     if (c >= 'A' && c <= 'Z') {
-        unsigned long location = (unsigned long)p;
-        unsigned int offset = (unsigned int)location;
-        struct BasicNumericVariable *slot = 0;
-        if ((unsigned int)(location >> 16) == g_prog_seg && offset) {
-            struct VarCache *vc = &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
-            if (vc->offset == offset && !(vc->var_idx & 0x80)) {
-                p += vc->len;
-                slot = &vars[vc->var_idx];
-            }
-        }
-        if (!slot) {
-            txt = p;
-            slot = try_scalar_var();
-            p = txt;
-        }
+        struct BasicNumericVariable *slot = try_scalar_var();
         if (slot) {
             if (slot->type == '%') *out = slot->int_value;
             else if (slot->type != '!' || !decode_exact_float_long(slot->v, out)) return 0;
-        } else if (p[2 + p[1]] == '%') {
-            float __far *vp;
-            txt = p;
-            vp = variable_pointer();
-            p = txt;
+        } else if (txt[2 + txt[1]] == '%') {
+            float __far *vp = variable_pointer();
             if (err) return 0;
             *out = *(short __far *)vp;
         } else {
             return 0;
         }
-    } else if (c >= 0x10 && c <= 0x1A) {
-        p++; *out = c - 0x10;
-    } else if (c == 0x1C) {
-        *out = (short)(p[1] | ((unsigned int)p[2] << 8)); p += 3;
     } else if (c == '(') {
-        txt = p + 1;
+        adv();
         if (!try_int_add(out, next) || *next != ')') return 0;
-        p = txt + 1;
+        adv();
     } else if (c == 0xF4) {
-        txt = p + 1;
+        adv();
         if (!try_int_atom(out, next)) return 0;
         *out = -*out;
         return 1;
     } else {
         return 0;
     }
-    while ((unsigned char)(*p - 1) < 0x0A) p++;
-    txt = p;
-    *next = *p;
+    skip_ws();
+    *next = *txt;
     return *next != 0xF7;
 }
+
+__asm__(
+    ".text\n"
+    ".globl try_int_atom\n"
+    "try_int_atom:\n"
+    "    pushw %si\n"
+    "    pushw %di\n"
+    "    pushw %es\n"
+    "    pushw %bp\n"
+    "    movw %ax, %si\n"
+    "    movw %dx, %bp\n"
+    "    lesw txt, %di\n"
+    "1:\n"
+    "    movb %es:(%di), %al\n"
+    "    decb %al\n"
+    "    cmpb $9, %al\n"
+    "    ja 2f\n"
+    "    incw %di\n"
+    "    jmp 1b\n"
+    "2:\n"
+    "    incb %al\n"
+    "    cmpb $'A', %al\n"
+    "    jb 3f\n"
+    "    cmpb $'Z', %al\n"
+    "    ja 3f\n"
+    "    movw %es, %ax\n"
+    "    cmpw g_prog_seg, %ax\n"
+    "    jne 9f\n"
+    "    movw %di, %ax\n"
+    "    movb $5, %cl\n"
+    "    shrw %cl, %ax\n"
+    "    movw %di, %bx\n"
+    "    shlw $1, %bx\n"
+    "    shlw $1, %bx\n"
+    "    xorw %ax, %bx\n"
+    "    andw $0xFC, %bx\n"
+    "    cmpw var_cache(%bx), %di\n"
+    "    jne 9f\n"
+    "    movb var_cache+3(%bx), %al\n"
+    "    testb %al, %al\n"
+    "    js 9f\n"
+    "    movb var_cache+2(%bx), %dl\n"
+    "    xorb %ah, %ah\n"
+    "    movb $4, %cl\n"
+    "    shlw %cl, %ax\n"
+    "    movw %ax, %bx\n"
+    "    cmpb $'%', vars+2(%bx)\n"
+    "    jne 9f\n"
+    "    xorb %dh, %dh\n"
+    "    addw %dx, %di\n"
+    "    movw vars+8(%bx), %ax\n"
+    "    jmp 8f\n"
+    "3:\n"
+    "    subb $0x10, %al\n"
+    "    cmpb $0x0A, %al\n"
+    "    ja 4f\n"
+    "    xorb %ah, %ah\n"
+    "    incw %di\n"
+    "    jmp 8f\n"
+    "4:\n"
+    "    cmpb $0x0C, %al\n"
+    "    jne 9f\n"
+    "    movw %es:1(%di), %ax\n"
+    "    addw $3, %di\n"
+    "8:\n"
+    "    cwd\n"
+    "    movw %ax, (%si)\n"
+    "    movw %dx, 2(%si)\n"
+    "5:\n"
+    "    movb %es:(%di), %al\n"
+    "    movb %al, %ah\n"
+    "    decb %ah\n"
+    "    cmpb $9, %ah\n"
+    "    ja 6f\n"
+    "    incw %di\n"
+    "    jmp 5b\n"
+    "6:\n"
+    "    movw %di, txt\n"
+    "    movb %al, (%bp)\n"
+    "    cmpb $0xF7, %al\n"
+    "    movw $1, %ax\n"
+    "    jne 7f\n"
+    "    decw %ax\n"
+    "7:\n"
+    "    popw %bp\n"
+    "    popw %es\n"
+    "    popw %di\n"
+    "    popw %si\n"
+    "    ret\n"
+    "9:\n"
+    "    movw %di, txt\n"
+    "    movw %si, %ax\n"
+    "    movw %bp, %dx\n"
+    "    popw %bp\n"
+    "    popw %es\n"
+    "    popw %di\n"
+    "    popw %si\n"
+    "    jmp try_int_atom_slow\n"
+    ".globl fast_scalar_cache\n"
+    "fast_scalar_cache:\n"
+    "    pushw %es\n"
+    "    lesw txt, %bx\n"
+    "    movw %es, %ax\n"
+    "    cmpw g_prog_seg, %ax\n"
+    "    jne 1f\n"
+    "    movw %bx, %dx\n"
+    "    movw %bx, %ax\n"
+    "    movb $5, %cl\n"
+    "    shrw %cl, %ax\n"
+    "    shlw $1, %bx\n"
+    "    shlw $1, %bx\n"
+    "    xorw %ax, %bx\n"
+    "    andw $0xFC, %bx\n"
+    "    cmpw var_cache(%bx), %dx\n"
+    "    jne 1f\n"
+    "    movb var_cache+3(%bx), %al\n"
+    "    testb %al, %al\n"
+    "    js 1f\n"
+    "    movb var_cache+2(%bx), %cl\n"
+    "    xorb %ch, %ch\n"
+    "    addw %cx, %dx\n"
+    "    movw %dx, txt\n"
+    "    xorb %ah, %ah\n"
+    "    movb $4, %cl\n"
+    "    shlw %cl, %ax\n"
+    "    addw $vars, %ax\n"
+    "    popw %es\n"
+    "    ret\n"
+    "1:\n"
+    "    xorw %ax, %ax\n"
+    "    popw %es\n"
+    "    ret\n"
+    ".globl adv\n"
+    "adv:\n"
+    "    pushw %es\n"
+    "    lesw txt, %bx\n"
+    "    movb %es:(%bx), %al\n"
+    "    incw %bx\n"
+    "    movw %bx, txt\n"
+    "    popw %es\n"
+    "    ret\n"
+    ".globl skip_ws\n"
+    "skip_ws:\n"
+    "    pushw %es\n"
+    "    lesw txt, %bx\n"
+    "1:\n"
+    "    movb %es:(%bx), %al\n"
+    "    decb %al\n"
+    "    cmpb $9, %al\n"
+    "    ja 2f\n"
+    "    incw %bx\n"
+    "    jmp 1b\n"
+    "2:\n"
+    "    movw %bx, txt\n"
+    "    popw %es\n"
+    "    ret\n"
+);
 
 static int __attribute__((noinline)) try_int_mul_tail(long *out, unsigned char *next)
 {
     long v = *out, r;
     while (*next == 0xF5) {
-        adv();
+        FAST_ADV();
         if (!try_int_atom(&r, next)) return 0;
         if (((unsigned long)(v + 4095L) | (unsigned long)(r + 4095L)) > 8190UL) return 0;
         v = (long)(int)v * (int)r;
@@ -1491,7 +1627,7 @@ static int __attribute__((noinline)) try_int_idiv_tail(long *out, unsigned char 
         if (!try_int_mul_tail(&v, next)) return 0;
     }
     while (*next == 0xFE) {
-        adv();
+        FAST_ADV();
         if (!try_int_atom(&r, next)) return 0;
         if ((*next == 0xF5 || *next == 0xF6) && !try_int_mul_tail(&r, next)) return 0;
         if (!r || (((unsigned long)(v + 32768L) | (unsigned long)(r + 32768L)) > 65535UL))
@@ -1509,7 +1645,7 @@ static int __attribute__((noinline)) try_int_add_tail(long *out, unsigned char *
     while (*next == 0xF3 || *next == 0xF4) {
         unsigned char op = *next;
         int hi;
-        adv();
+        FAST_ADV();
         if (!try_int_atom(&r, next)) return 0;
         if (*next >= 0xF5 && !try_int_idiv_tail(&r, next)) return 0;
         v = (op == 0xF3) ? (v + r) : (v - r);
@@ -1535,9 +1671,8 @@ static int __attribute__((noinline)) try_int_expr(long *out)
     if (c < 0xF0) return 1;
     if (c == 0xF2 && txt[1] < 0xF0) {
         long r;
-        adv();
+        FAST_ADV();
         if (!try_int_atom(&r, &c)) goto fail;
-        if (c < 0xF0) { *out = (*out < r) ? -1L : 0L; return 1; }
         if (c >= 0xF3 && !try_int_add_tail(&r, &c)) goto fail;
         if (c >= 0xF0 && c <= 0xFE) goto fail;
         *out = (*out < r) ? -1L : 0L;
@@ -1904,16 +2039,7 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
         return;
     }
     {
-        unsigned long location = (unsigned long)txt;
-        unsigned int offset = (unsigned int)location;
-        struct BasicNumericVariable *slot = 0;
-        if ((unsigned int)(location >> 16) == g_prog_seg && offset) {
-            struct VarCache *vc = &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
-            if (vc->offset == offset && !(vc->var_idx & 0x80)) {
-                txt += vc->len;
-                slot = &vars[vc->var_idx];
-            }
-        }
+        struct BasicNumericVariable *slot = fast_scalar_cache();
         if (slot) {
             vp = &slot->v;
             type = slot->type;
@@ -1922,7 +2048,10 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
             type = variable_type;
         }
         FAST_SKIP_WS();
-        if (rd() == 0xF1 || rd() == '=') adv();
+        {
+            unsigned char eq = *txt;
+            if (eq == 0xF1 || eq == '=') FAST_ADV();
+        }
         if (type == '%') {
             long iv;
             if (try_int_expr(&iv)) {
@@ -2416,7 +2545,7 @@ static int st_if(void) {                /* IF token already consumed */
     unsigned char __far *els;
     if (err) return 1;
     FAST_SKIP_WS();
-    if (rd() == 0xD6) adv();            /* THEN */
+    if (*txt == 0xD6) FAST_ADV();            /* THEN */
     else { out_str("?SN\n"); return 1; }
     FAST_SKIP_WS();
     if (!c) {
@@ -2993,11 +3122,10 @@ static int st_paint(void)
 /* Execute statements of one line body; returns 0 = next line, 1 = halt. */
 static int exec_line(void) {
     for (;;) {
-        unsigned char c;
-        skip_ws();
-        c = rd();
+        unsigned char c = *txt;
+        if ((unsigned char)(c - 1) < 0x0A) { skip_ws(); c = *txt; }
         if (c == 0) return 0;
-        if (c == ':') { adv(); continue; }
+        if (c == ':') { FAST_ADV(); continue; }
         if (c == 0xFF) {                                        /* REM, or a */
             if (txt[1] == 0x82) {                                /* POINT */
                 adv(); adv();
@@ -3021,8 +3149,8 @@ static int exec_line(void) {
             return 0;                                            /* REM */
         }
         if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
-        if (c == 0xA8) { int r; adv(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
-        if (c == 0xE1) { int r; adv(); r = st_wend(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WEND */
+        if (c == 0xA8) { int r; FAST_ADV(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
+        if (c == 0xE1) { int r; FAST_ADV(); r = st_wend(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WEND */
         if (c == 0xE0) { int r; unsigned char __far *w = txt; adv(); r = st_while(w); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WHILE */
         if (c == 0x99) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 0; }
         if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
