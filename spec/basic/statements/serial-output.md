@@ -39,7 +39,8 @@ pointer at 0000:0556h (segment word at 0558h).
 | 00h | Initialise COM1 at 8N1, enable transmit and receive, mark the channel open ([0556h] = 0001h, [0558h] = 0000h) | AH=0 |
 | 01h | Disable transmit and receive; mark the channel closed ([0556h] = 0000h) | AH=0 |
 | 02h | Wait for TxRDY (status bit 0), transmit the byte in AL | AH=0 when open; AH=1 when closed |
-| 03h–06h | **No project assignment** — the dispatch falls through and the call returns with registers unchanged (silent no-ops) | registers unchanged |
+| 03h, 05h, 06h | **No project assignment** — the dispatch falls through and the call returns with registers unchanged (silent no-ops) | registers unchanged |
+| 04h | Receive one byte from COM1; wait for RxRDY and return it in AL, AH=0 | AH=1 if closed; otherwise AL=received byte, AH=0 |
 | 07h–FFh | Defined compatibility return | AH=0 |
 
 The AH=01h "close" assignment is a project invention and
@@ -74,7 +75,7 @@ phase 3 §2.2, measured against the genuine dispatch):
 Recorded at the serial implementation's review
 (2026-12-04) and still open at this sheet's writing:
 
-- **D1 — AH=03h–06h are silent no-ops.** The genuine
+- **D1 — AH=03h, 05h, 06h are silent no-ops.** The genuine
   contract above returns AH=01h for each of them while the
   channel is closed; the project dispatch returns the
   caller's AH unchanged. Pinned by the core-layer case

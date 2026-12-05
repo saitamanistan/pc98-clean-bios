@@ -195,6 +195,7 @@ void mdl_cmt_close(void) { }
 int mdl_com_open(void)
 {
     *(volatile uint16_t __far *)at(0x3c00, 0) = 0;
+    *(volatile uint16_t __far *)at(0x3e00, 0) = 0;
     return 0;
 }
 
@@ -204,6 +205,16 @@ void mdl_com_putc(int c)
     uint16_t n = *(volatile uint16_t __far *)mem;
     mem[0x10 + n] = (uint8_t)c;
     *(volatile uint16_t __far *)mem = n + 1;
+}
+
+int mdl_com_getc(void)
+{
+    volatile uint8_t __far *mem = at(0x3e00, 0);
+    uint16_t n = *(volatile uint16_t __far *)mem;
+    uint16_t len = *(volatile uint16_t __far *)(mem + 2);
+    if (n >= len) return -1;
+    *(volatile uint16_t __far *)mem = n + 1;
+    return mem[0x10 + n];
 }
 
 void mdl_com_close(void) { }

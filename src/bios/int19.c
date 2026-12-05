@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * INT 19h RS-232C subset for BASIC text output. The service mapping and
+ * INT 19h RS-232C subset for BASIC text I/O. The service mapping and
  * 8251 mode are project assignments in spec/basic/statements/serial-output.md;
  * genuine function-level contracts remain UNVERIFIED.
  */
@@ -36,6 +36,14 @@ void int19_dispatch(struct saved_regs __far *r, uint16_t seg)
         while ((inb(COM_STAT) & 0x01) == 0) { }
         outb(COM_DATA, (uint8_t)r->ax);
         r->ax &= 0x00FF;
+        break;
+    case 0x04:
+        if (wa_rd16(0x0556) == 0 && wa_rd16(0x0558) == 0) {
+            r->ax = (uint16_t)((r->ax & 0x00FF) | 0x0100);
+            break;
+        }
+        while ((inb(COM_STAT) & 0x02) == 0) { }
+        r->ax = (uint16_t)(inb(COM_DATA));
         break;
     default:
         if (ah >= 7) r->ax &= 0x00FF;

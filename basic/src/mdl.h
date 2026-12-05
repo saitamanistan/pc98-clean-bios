@@ -55,6 +55,7 @@ void mdl_gfx_set_mode(int mode, int display_switch);
 void mdl_gfx_set_border(int colour);
 int  mdl_com_open(void);
 void mdl_com_putc(int c);
+int  mdl_com_getc(void); /* received byte 0..255, or -1 on error/end */
 void mdl_com_close(void);
 int  mdl_getkey(void); /* blocking key read: ASCII code of the key */
 void mdl_halt(void);   /* never returns */

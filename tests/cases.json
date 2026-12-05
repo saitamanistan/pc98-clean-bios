@@ -449,11 +449,21 @@
    "layers": {
     "core": {
      "expect": "red",
-     "reason": "Deviation D1 (spec/basic/statements/serial-output.md): the project INT 19h assignments leave AH=03h-06h as silent no-ops returning the caller's AH, where the genuine gated contract returns AH=01h while the channel is closed. AH=07h (AH=00h) and AH=02h (AH=01h) already match. Case written from spec/bios/spec-19-00.md .. spec-19-06.md (test-first); flip to pass in the commit that resolves D1."
+     "reason": "Deviation D1 (spec/basic/statements/serial-output.md): the project INT 19h assignments leave AH=03h, 05h and 06h as silent no-ops returning the caller's AH, where the genuine gated contract returns AH=01h while the channel is closed. AH=04h now has the BASIC receive assignment. AH=07h (AH=00h) and AH=02h (AH=01h) already match. Case written from spec/bios/spec-19-00.md .. spec-19-06.md (test-first); flip to pass in the commit that resolves D1."
     }
    },
    "spec": "spec/bios/spec-19-00.md; spec/bios/spec-19-02.md; spec/bios/spec-19-03.md; spec/bios/spec-19-04.md; spec/bios/spec-19-05.md; spec/bios/spec-19-06.md",
    "title": "INT 19h RS-232C set, channel closed: AH=02h-06h return AH=01h, AH=07h returns AH=00h"
+  },
+  {
+   "id": "CORE-RS232C-RECEIVE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/int19-project.md (AH=04h receive assignment)",
+   "title": "INT 19h AH=04h receives one queued COM1 byte into AL"
   },
   {
    "id": "CORE-INT1F-NOOP",

@@ -214,6 +214,7 @@ class Machine:
         self.fdc = FDStub(media)
         self.cmt = CMTStub(cmt)
         self.kbd_rx = bytearray()
+        self.com_rx = bytearray()
         self.stop_addrs = set()
         self.stop_on_magic = False
         self.stopped = None
@@ -244,6 +245,10 @@ class Machine:
             return val
         if port == 0x41:
             return self.kbd_rx.pop(0) if self.kbd_rx else 0
+        if port == 0x32:
+            return 0x02 if self.com_rx else 0x00
+        if port == 0x30:
+            return self.com_rx.pop(0) if self.com_rx else 0
         if port == 0x91:
             return self.cmt.read_data()
         if port == 0x93:
@@ -869,6 +874,23 @@ def case_rs232c_set(banks):
     if problems:
         return "fail", "; ".join(problems) + " | " + detail
     return "pass", "closed-channel gated set returns AH=01h; AH=07h returns 00h | " + detail
+
+
+def case_rs232c_receive(banks):
+    """Project INT 19h AH=04h waits for RxRDY and returns the byte in AL."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    m.com_rx.extend(b"R")
+    opened = _call_int(m, 0x19, {UC_X86_REG_AX: 0x0000})
+    if (opened["AX"] >> 8) != 0 or m.word(0x0556) != 1:
+        return "fail", "COM1 open assignment failed before receive probe"
+    received = _call_int(m, 0x19, {UC_X86_REG_AX: 0x0400})["AX"]
+    if received != ord("R"):
+        return "fail", "AH=04h returned AX=%04x, want 0052h" % received
+    if m.com_rx:
+        return "fail", "AH=04h left the received byte queued"
+    return "pass", "AH=04h returns the queued COM1 byte in AL"
 
 
 def _fd_machine(banks):
@@ -1956,6 +1978,7 @@ CASE_FUNCS = {
     "CORE-BUZZER": case_buzzer,
     "CORE-DISP-AREA-MULT": case_disp_area_mult,
     "CORE-RS232C-SET": case_rs232c_set,
+    "CORE-RS232C-RECEIVE": case_rs232c_receive,
     "CORE-FD-VERIFY": case_fd_verify,
     "CORE-FD-DIAGREAD": case_fd_diagread,
     "CORE-INT1F-NOOP": case_int1f_noop,

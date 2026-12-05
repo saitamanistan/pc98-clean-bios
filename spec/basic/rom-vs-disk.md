@@ -35,8 +35,10 @@ The product lineage is in [`product-family.md`](product-family.md).
   this tree.
 - Device files are a separate question: a secondary source records that ROM
   BASIC cannot handle disk devices but can perform file input/output through
-  the cassette interface and RS-232C. Which device files a given ROM revision
-  accepts is UNVERIFIED.
+  the cassette interface and RS-232C. This tree defines a project subset for
+  COM1 `INPUT#`, `INPUT$`, and `PRINT#`; genuine-ROM details remain tracked in
+  [`statements/serial-input.md`](statements/serial-input.md) and
+  [`statements/serial-output.md`](statements/serial-output.md).
 - Screen, keyboard and printer output are part of ROM mode; the exact printer
   surface of a ROM revision is UNVERIFIED.
 - Installing a floppy drive does not add the disk commands to ROM mode.

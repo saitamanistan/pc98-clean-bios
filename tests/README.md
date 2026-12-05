@@ -68,6 +68,11 @@ columns use qemu-pc98 with different BIOS sets; the optional `oracle` layer
 currently runs E2 (QEMU with a genuine ROM). NP21Kai (E1) is documented as a
 reference environment but is not launched by this runner.
 
+Set up the shared Python environment from the repository root with `uv sync`.
+Run the matrix with `.venv/bin/python tests/run_tests.py`; the BASIC Makefile
+uses the same `.venv` for its harness commands by default. `requirements.txt`
+is an exported pip-compatible dependency list from `uv.lock`.
+
 ### Environment variables
 
 Nothing in the suite names a machine-specific path (repo

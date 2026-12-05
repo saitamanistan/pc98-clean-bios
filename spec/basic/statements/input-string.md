@@ -19,4 +19,5 @@
 - Reading n bytes returns a string of length n.
 - A keyboard read of n bytes waits for n characters and echoes none of them.
 - A carriage return is part of the returned string.
+- `INPUT$(n)` reads keyboard bytes without echoing them.
 - UNVERIFIED: behaviour when the file ends before n bytes.
