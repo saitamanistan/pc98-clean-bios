@@ -59,7 +59,8 @@ static void print_putc(int c);
 typedef unsigned int __far (*basic_numeric_format_ext_fn)(
     const float __far *, const unsigned char __far *, int,
     unsigned char __far *);
-typedef float __far (*basic_numeric_math_ext_fn)(unsigned char, float, float);
+typedef float __far (*basic_numeric_math_ext_fn)(unsigned char, float, float,
+                                                  int __far *);
 
 /* Numeric runtime errors are kept distinct from parser/subset errors so
    the statement runner can produce the BASIC-visible error text. */
@@ -373,17 +374,14 @@ static float absf(float x) { return x < 0.0f ? -x : x; }
 static float numeric_math_ext(unsigned char operation, float left, float right)
 {
     basic_numeric_math_ext_fn call =
-        (basic_numeric_math_ext_fn)0xf0007700UL;
-    return call(operation, left, right);
+        (basic_numeric_math_ext_fn)0xf00002c2UL;
+    return call(operation, left, right,
+                (int __far *)basic_near_far(&err));
 }
 static float sqrtf_soft(float x) {
-    float y;
-    int i;
     if (x < 0.0f) { err = 1; return 0.0f; }
     if (x == 0.0f) return 0.0f;
-    y = x >= 1.0f ? x : 1.0f;
-    for (i = 0; i < 14; i++) y = (y + x / y) * 0.5f;
-    return y;
+    return numeric_math_ext(4, x, 0.0f);
 }
 static float sinf_soft(float x) {
     return numeric_math_ext(1, x, 0.0f);
@@ -393,26 +391,12 @@ static float atanf_soft(float x) {
     return numeric_math_ext(0, x, 0.0f);
 }
 static float expf_soft(float x) {
-    float term=1.0f, sum=1.0f, r;
-    int i, n;
     if (x > 88.0f) { err=1; return 0.0f; }
     if (x < -87.0f) return 0.0f;
-    n=(int)(x/0.69314718f);
-    r=x-(float)n*0.69314718f;
-    for (i=1; i<=14; i++) { term *= r/(float)i; sum += term; }
-    if(n>0) while(n--) sum*=2.0f;
-    else while(n++) sum*=0.5f;
-    return sum;
+    return numeric_math_ext(3, x, 0.0f);
 }
 static float logf_soft(float x) {
-    if (x <= 0.0f) { err=1; return 0.0f; }
-    float z, z2, t, sum;
-    int e=0, i;
-    while (x >= 2.0f) { x *= 0.5f; e++; }
-    while (x < 1.0f) { x *= 2.0f; e--; }
-    z=(x-1.0f)/(x+1.0f); z2=z*z; t=z; sum=z;
-    for (i=3; i<=21; i+=2) { t *= z2; sum += t/(float)i; }
-    return 2.0f*sum + (float)e*0.69314718f;
+    return numeric_math_ext(2, x, 0.0f);
 }
 static float intf_soft(float x) {
     long n=(long)x;
@@ -420,20 +404,18 @@ static float intf_soft(float x) {
     return (float)n;
 }
 static float powf_soft(float x, float y) {
-    long n=(long)y; float r=1.0f; int neg=y<0.0f, k;
+    long n=(long)y;
     if (x == 0.0f && y == 0.0f) return 1.0f;
     if (x == 0.0f && y == -1.0f) {
         print_putc('/'); print_putc('0'); print_putc('\n');
         return 1.7014117e38f;
     }
     if ((float)n == y && n >= -127 && n <= 127) {
-        if (neg) n=-n;
-        for (k=0; k<(int)n; k++) r *= x;
-        return neg ? 1.0f/r : r;
+        return numeric_math_ext(5, x, y);
     }
     if (x < 0.0f) { err=ERR_ILLEGAL_FUNCTION; return 0.0f; }
     if (x == 0.0f) { err=ERR_ILLEGAL_FUNCTION; return 0.0f; }
-    return expf_soft(y*logf_soft(x));
+    return numeric_math_ext(6, x, y);
 }
 
 static struct BasicString alloc_string(unsigned int len) {
@@ -1120,7 +1102,7 @@ static float expr_single(void) { return expr_precedence(1); }
 static float expr(void)
 {
     basic_numeric_eval_ext_fn evaluate =
-        (basic_numeric_eval_ext_fn)0xf0006600UL;
+        (basic_numeric_eval_ext_fn)0xf0006552UL;
     unsigned int consumed = 0;
     int result = evaluate(txt, vars, (double __far *)&last_expr_double,
                           (float __far *)&last_expr_single, &consumed);

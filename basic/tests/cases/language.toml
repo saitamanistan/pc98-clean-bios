@@ -254,6 +254,59 @@ run = ''' 0.785398
 '''
 
 [[case]]
+name = "single_log_same_input_regression"
+source = '''10 PRINT LOG(1)
+20 PRINT LOG(2)
+30 PRINT LOG(2.718282)
+40 PRINT LOG(10)
+50 PRINT LOG(100)
+60 END'''
+run = ''' 0 
+ 0.693147 
+ 1 
+ 2.30259 
+ 4.60517 
+'''
+
+[[case]]
+name = "single_exp_same_input_regression"
+source = '''10 PRINT EXP(-1)
+20 PRINT EXP(0)
+30 PRINT EXP(1)
+40 PRINT EXP(2)
+50 PRINT EXP(5)
+60 END'''
+run = ''' 0.367879 
+ 1 
+ 2.71828 
+ 7.38906 
+ 148.413 
+'''
+
+[[case]]
+name = "single_power_and_sqrt_same_input_regression"
+source = '''10 PRINT 2^3
+20 PRINT 2^-3
+30 PRINT (-2)^3
+40 PRINT 2^-2
+50 PRINT 2^0.5
+60 PRINT 0^0
+70 PRINT SQR(0)
+80 PRINT SQR(4)
+90 PRINT SQR(2)
+100 END'''
+run = ''' 8 
+ 0.125 
+-8 
+ 0.25 
+ 1.41421 
+ 1 
+ 0 
+ 2 
+ 1.41421 
+'''
+
+[[case]]
 name = "numeric_conversion_functions"
 source = '''10 PRINT CINT(2.4)
 20 PRINT CSNG(2.5)

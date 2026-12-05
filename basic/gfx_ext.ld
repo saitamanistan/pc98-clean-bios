@@ -3,6 +3,9 @@ ENTRY(mdl_gfx_draw_ext)
 SECTIONS {
   . = 0;
   .text_entry : { *(.text.entry) }
+  . = 0x02c2;
+  .numeric_math_entry : { *(.numeric_math_entry) }
+  .numeric_math_body : { *(.numeric_math_body) }
   . = 0x4000;
   .text : { *(.text) }
   .rodata : { *(.rodata*) }
@@ -43,14 +46,11 @@ SECTIONS {
   .numeric_store : { *(.numeric_store) }
   . = 0x3a00;
   .numeric_format : { *(.numeric_format) }
-  . = 0x6600;
+  . = 0x6552;
   .double_api : { *(.double_api) }
   .double_eval : { *(.double_eval) }
   . = 0x7200;
   .numeric_format_helpers : { *(.numeric_format_helpers) }
-  . = 0x7700;
-  .numeric_math_entry : { *(.numeric_math_entry) }
-  .numeric_math_body : { *(.numeric_math_body) }
   ASSERT(SIZEOF(.array_ref) <= 0x200, "array reference helper exceeds its slot")
   ASSERT(SIZEOF(.array_dim) <= 0x200, "array DIM helper exceeds its slot")
   ASSERT(SIZEOF(.kwtab) <= 0x300, "keyword table exceeds its BIOS-bank slot")
@@ -66,6 +66,11 @@ SECTIONS {
          "numeric formatter helpers exceed extension space")
   ASSERT(SIZEOF(.numeric_math_entry) <= 0x100,
          "numeric math gate exceeds its slot")
+  ASSERT(ADDR(.numeric_math_entry) == 0x02c2 &&
+         mdl_numeric_math_ext == 0x02c2 &&
+         ADDR(.numeric_math_body) == 0x033e &&
+         ADDR(.numeric_math_body) + SIZEOF(.numeric_math_body) <= 0x1000,
+         "numeric math kernels exceed the reserved low-bank gap")
   ASSERT(SIZEOF(.numeric_math_body) <= 0x800,
          "numeric math kernels exceed extension space")
   ASSERT(SIZEOF(.double_api) <= 0x800, "double evaluator entry exceeds its slot")
@@ -77,9 +82,7 @@ SECTIONS {
          "numeric store gate address changed")
   ASSERT(mdl_numeric_format_ext == 0x3a00,
          "numeric formatter gate address changed")
-  ASSERT(mdl_numeric_math_ext == 0x7700,
-         "numeric math gate address changed")
-  ASSERT(mdl_numeric_eval_ext == 0x6600,
+  ASSERT(mdl_numeric_eval_ext == 0x6552,
          "double evaluator gate address changed")
   ASSERT(SIZEOF(.paint_engine) <= 0x200, "PAINT service exceeds its slot")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }

@@ -4,27 +4,38 @@
 
 - Item 1, before: BASIC 32,226 B (542 B free), harness 32,176 B
   (592 B free), extension 31,300 B (1,468 B free). After: BASIC
-  32,226 B, harness 32,176 B, extension 28,999 B (3,769 B free).
-  The evaluator entry is fixed at F000:6600; the linker map confirms
-  `mdl_numeric_eval_ext == 0x6600`, with the helper section following it.
+  32,226 B, harness 32,176 B, extension 28,825 B (3,943 B free).
+  The evaluator entry is fixed at F000:6552, immediately after `.rodata`;
+  the linker map confirms `mdl_numeric_eval_ext == 0x6552`, with the helper
+  section following it.
   All four fixed numeric gates have linker assertions. CPU harness
   212/212 passed (9 DRAW skips); packaged-ROM suite 159/159 passed
   (9 DRAW skips), including Boot/Repl and `repl_basic`.
 - Item 2, before: BASIC 32,226 B, harness 32,176 B, extension
-  28,999 B. After: BASIC 31,330 B (1,438 B free), harness 31,282 B
+  28,825 B. After: BASIC 31,330 B (1,438 B free), harness 31,282 B
   (1,486 B free), extension 30,423 B (2,345 B free). LIST now passes
   MBF bytes through the F000:3A00 formatter gate. The existing LIST
   formatter output was captured before the move and compared with the new
   output for single and double literals: both captures were 80 bytes and
   `cmp` reported no differences. CPU harness 212/212 passed (9 DRAW
   skips); packaged-ROM suite 160/160 passed (9 DRAW skips).
-- Item 3 progress, after moving ATN and SIN: BASIC 30,528 B
+- Item 3 checkpoint after ATN and SIN: BASIC 30,528 B
   (2,240 B free), harness 30,478 B (2,290 B free), extension
   31,314 B (1,454 B free). CPU harness 213/213 passed (9 DRAW
   skips); packaged-ROM suite 160/160 passed (9 DRAW skips). A LOG
   move attempt added one failure in `single_math_function_edges`; that
-  move was reverted under the stop-on-new-failure condition. The restored
-  build is green. Remaining item 3 functions have not been moved.
+  initial attempt was reverted while its integer-to-float conversion was
+  investigated.
+- Item 3 complete: before BASIC 31,330 B, harness 31,282 B, extension
+  30,423 B. After BASIC 29,912 B (2,856 B free), harness 29,864 B
+  (2,904 B free), extension 30,423 B (2,345 B free). ATN, SIN, LOG, EXP,
+  SQR and POW kernels use the asserted F000:02C2 gate; the kernels occupy
+  the reserved F000:02C2–0x0AC6 gap without increasing extension image size.
+  The same-input cases cover ATN/SIN,
+  five LOG inputs, five EXP inputs, and integer/fractional POW and SQR.
+  Each function move was followed by the full BASIC test command; final
+  CPU harness 216/216 passed (9 DRAW skips), packaged-ROM suite 163/163
+  passed (9 DRAW skips), and case-loader tests 2/2 passed.
 
 The numeric evaluator now supports MBF single/double literal decoding,
 single-precision `+`, `-`, `*`, `/`, integer `^`, console numeric formatting,

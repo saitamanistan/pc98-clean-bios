@@ -329,12 +329,105 @@ static float NUMERIC_MATH_BODY numeric_sinf(float x)
     return sum;
 }
 
+static float NUMERIC_MATH_BODY numeric_log_series(float z)
+{
+    float z2 = z * z, term = z, sum = z, denominator = 3.0f;
+    int i;
+    for (i = 3; i <= 21; i += 2) {
+        term *= z2;
+        sum += term / denominator;
+        denominator += 2.0f;
+    }
+    return sum;
+}
+
+static float NUMERIC_MATH_BODY numeric_small_int_to_float(int value)
+{
+    union { uint32_t bits; float number; } converted;
+    unsigned long magnitude, scan;
+    unsigned int exponent = 0;
+    uint32_t sign = 0;
+    if (value < 0) { sign = 0x80000000UL; magnitude = (unsigned long)(-value); }
+    else magnitude = (unsigned long)value;
+    if (!magnitude) { converted.bits = 0; return converted.number; }
+    scan = magnitude;
+    while (scan >>= 1) exponent++;
+    converted.bits = sign | ((uint32_t)(exponent + 127) << 23) |
+        ((uint32_t)(magnitude - (1UL << exponent)) << (23 - exponent));
+    return converted.number;
+}
+
+static float NUMERIC_MATH_BODY numeric_expf(float x)
+{
+    float term = 1.0f, sum = 1.0f, remainder, denominator = 1.0f;
+    int i, n = (int)(x / 0.69314718f);
+    remainder = x - numeric_small_int_to_float(n) * 0.69314718f;
+    for (i = 1; i <= 14; i++) {
+        term *= remainder / denominator;
+        sum += term;
+        denominator += 1.0f;
+    }
+    if (n > 0) while (n--) sum *= 2.0f;
+    else while (n++) sum *= 0.5f;
+    return sum;
+}
+
+static float NUMERIC_MATH_BODY numeric_logf(float x, int __far *error)
+{
+    float z;
+    int exponent = 0;
+    if (x <= 0.0f) { *error = 1; return 0.0f; }
+    while (x >= 2.0f) { x *= 0.5f; exponent++; }
+    while (x < 1.0f) { x *= 2.0f; exponent--; }
+    z = (x - 1.0f) / (x + 1.0f);
+    return 2.0f * numeric_log_series(z) +
+           numeric_small_int_to_float(exponent) * 0.69314718f;
+}
+
+static float NUMERIC_MATH_BODY numeric_sqrtf(float x)
+{
+    float y;
+    int i;
+    if (x == 0.0f) return 0.0f;
+    y = x >= 1.0f ? x : 1.0f;
+    for (i = 0; i < 14; i++) y = (y + x / y) * 0.5f;
+    return y;
+}
+
+static float NUMERIC_MATH_BODY numeric_integer_power(float x, float y)
+{
+    long exponent = (long)y;
+    float result = 1.0f;
+    int negative = y < 0.0f, i;
+    if (negative) exponent = -exponent;
+    for (i = 0; i < (int)exponent; i++) result *= x;
+    return negative ? 1.0f / result : result;
+}
+
+static float NUMERIC_MATH_BODY numeric_general_power(float x, float y,
+                                                       int __far *error)
+{
+    float exponent;
+    if (x <= 0.0f) { *error = BASIC_ERR_ILLEGAL_FUNCTION; return 0.0f; }
+    exponent = y * numeric_logf(x, error);
+    if (*error) return 0.0f;
+    if (exponent > 88.0f) { *error = 1; return 0.0f; }
+    if (exponent < -87.0f) return 0.0f;
+    return numeric_expf(exponent);
+}
+
 float __far __attribute__((section(".numeric_math_entry"), used, noinline))
-mdl_numeric_math_ext(unsigned char operation, float left, float right)
+mdl_numeric_math_ext(unsigned char operation, float left, float right,
+                     int __far *error)
 {
     (void)right;
     if (operation == 0) return numeric_atanf(left);
     if (operation == 1) return numeric_sinf(left);
+    if (operation == 2) return numeric_logf(left, error);
+    if (operation == 3) return numeric_expf(left);
+    if (operation == 4) return numeric_sqrtf(left);
+    if (operation == 5) return numeric_integer_power(left, right);
+    if (operation == 6) return numeric_general_power(left, right, error);
     return 0.0f;
 }
 
