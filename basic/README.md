@@ -70,6 +70,13 @@ make -C basic basic_harness.bin basic_gfx_ext.bin
 printf '100\n' | .venv/bin/python basic/tools/run_basic.py basic/examples/sum_squares.bas
 ```
 
+From a fresh shell, `basic/tools/pc98-run` is the friendly entry
+point: it selects the project `.venv` itself and delegates to
+`run_basic.py`. With `--rom` it runs the same listing on the
+genuine N88-BASIC(86) ROM instead (see
+`basic/tests/genuine_diff/README.md`), and `--rom --boot-check`
+runs the genuine boot check.
+
 Standard input is routed to the input device used by the program: keyboard
 `INPUT` or `INPUT$`, or COM1 `INPUT #` or `INPUT$(n,#1)`. This is batch input:
 pipe or redirect all bytes before starting the emulation. The COM1 subset

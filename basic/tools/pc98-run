@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""pc98-run -- run a PC-98 BASIC program, in-tree or on the genuine ROM.
+
+Friendly front end for the two BASIC runners:
+
+- in-tree:  basic/tools/run_basic.py (this project's BASIC in the
+  Unicorn harness)
+- genuine:  basic/tests/genuine_diff/genuine_run.py (the genuine
+  N88-BASIC(86) ROM image on the same stub machine)
+
+pc98-run contains no runner logic of its own; it selects the project
+virtual environment (the repo-root .venv, as used by the Makefiles
+and READMEs) when the current interpreter is not already running
+under it, then delegates to the chosen runner unchanged.
+"""
+import os
+import sys
+from pathlib import Path
+
+TOOLS_DIR = Path(__file__).resolve().parent
+BASIC_DIR = TOOLS_DIR.parent
+ROOT = BASIC_DIR.parent
+GENUINE_DIR = BASIC_DIR / "tests" / "genuine_diff"
+
+USAGE = """\
+usage: pc98-run [--rom] PROGRAM.bas [options]
+       pc98-run --rom --boot-check
+       pc98-run --help
+
+Run a numbered PC-98 BASIC listing.
+
+  (default)     run on this project's BASIC in the Unicorn harness
+                (basic/tools/run_basic.py)
+  --rom         run on the genuine N88-BASIC(86) ROM instead
+                (basic/tests/genuine_diff/genuine_run.py); the genuine
+                ROM images are local-only, see
+                basic/tests/genuine-roms/README.md
+  --boot-check  genuine-ROM boot check (implies --rom)
+
+All other options are forwarded unchanged: to run_basic.py for the
+in-tree run (e.g. --instructions N, --serial-input FILE, --screenshot
+PNG; see run_basic.py --help for the full list) and to genuine_run.py
+for the ROM run.
+"""
+
+
+def _ensure_venv():
+    """Re-exec under the repo-root .venv python when not already in it.
+
+    The check uses sys.prefix (the venv directory the running
+    interpreter belongs to), not the interpreter path: a venv python
+    may be a symlink to the system interpreter, so path comparison
+    cannot tell the two apart.
+    """
+    venv = ROOT / ".venv"
+    venv_py = venv / "bin" / "python"
+    if not venv_py.is_file():
+        # No environment to select; the delegated runner prints the
+        # usual "run uv sync" guidance if a dependency is missing.
+        return
+    if Path(sys.prefix).resolve() == venv.resolve():
+        return
+    if os.environ.get("PC98_RUN_REEXECED"):
+        return
+    os.environ["PC98_RUN_REEXECED"] = "1"
+    os.execv(str(venv_py),
+             [str(venv_py), str(Path(__file__).resolve()), *sys.argv[1:]])
+
+
+def main(argv):
+    if "--help" in argv or "-h" in argv:
+        print(USAGE)
+        return 0
+    use_rom = "--rom" in argv or "--boot-check" in argv
+    forwarded = [a for a in argv if a != "--rom"]
+    _ensure_venv()
+    if use_rom:
+        sys.path.insert(0, str(GENUINE_DIR))
+        import genuine_run
+        return genuine_run.main(forwarded)
+    sys.path.insert(0, str(TOOLS_DIR))
+    import run_basic
+    return run_basic.main(forwarded)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
