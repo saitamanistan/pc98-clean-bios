@@ -135,11 +135,11 @@ four still fall through to the generic ?SN error.
   and READ assigns the byte sequence unchanged. The
   assignment side is the ordinary string assignment; no
   kanji-specific conversion is specified. In-tree:
-  string READ from DATA is not functional yet (found
+  string READ from DATA was not functional (found
   2026-12-05 during the examples work — string items
-  read back empty), so kanji DATA is blocked behind the
-  general string-DATA gap, not behind a kanji-specific
-  one.
+  read back empty); the general string-DATA gap was
+  closed 2026-12-05 (statements/data.md, read.md), and
+  kanji_data_read_bytes is active.
 - INPUT: the genuine string INPUT grammar (quotes,
   comma handling, ?Redo from start) is measured for
   one-byte text (2026-12-05, genuine input measurements).

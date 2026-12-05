@@ -16,12 +16,16 @@
 
 ## In-tree implementation boundary
 
-- Integer decimal constants are the initial executable subset. Floating-point
-  DATA values are out of scope, as are string DATA values until string scalar
-  storage is implemented.
+- Integer decimal constants and string constants (quoted or
+  unquoted) are the executable subset (string DATA/READ
+  implemented 2026-12-05). Floating-point DATA values are
+  out of scope: an item with a decimal point is a string
+  datum in-tree, so reading it into a numeric variable is
+  the type error below.
 - The source-order, READ sequencing, and RESTORE positioning rules above apply
   to this subset. Error output for exhausted DATA and invalid target types
-  remains UNVERIFIED for the in-tree runtime.
+  remains UNVERIFIED for the in-tree runtime (the runtime
+  reports both in its ?SN style).
 
 ## Tests
 

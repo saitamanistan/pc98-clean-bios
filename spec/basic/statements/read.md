@@ -18,9 +18,15 @@
 
 ## In-tree implementation boundary
 
-- Initial executable coverage is restricted to integer decimal DATA values
-  assigned to numeric scalar variables. Floating-point and string assignment
-  are out of scope; exact runtime error output remains UNVERIFIED.
+- Executable coverage (2026-12-05): integer decimal and
+  string DATA values assigned to numeric and string scalar
+  variables, under the type rules above - a string datum
+  into a numeric variable is an error, a numeric datum
+  into a string variable yields the item's text as written
+  in the DATA line. Floating-point DATA values are out of
+  scope (see data.md); string array targets are out of
+  scope. Exact runtime error output remains UNVERIFIED
+  (the runtime reports errors in its ?SN style).
 
 ## Tests
 

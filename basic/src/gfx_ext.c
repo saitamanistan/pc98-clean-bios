@@ -1342,10 +1342,98 @@ kanji_service(struct BasicKanjiRequest __far *r)
     return 0;
 }
 
+/* The DATA item scanner: one item per call from the
+ * (rec, pos) cursor pair, which the request carries in
+ * and out.  A datum is a quoted string (a quote byte
+ * inside an ESC K .. ESC H span is content, as in string
+ * literals), a decimal integer, or an unquoted string
+ * (the raw item text). */
+static int KEXT_SECTION
+data_service(struct BasicDataRequest __far *r)
+{
+    const unsigned char __far *rec = r->rec;
+    const unsigned char __far *pos = r->pos;
+    const unsigned char __far *q;
+    r->status = 0;
+    for (;;) {
+        if (pos) {
+            q = pos;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q) { pos = q; break; }
+            pos = 0;
+        }
+        if (!rec) { r->rec = 0; r->pos = 0; return 0; }
+        {
+            unsigned int link = (unsigned int)rec[0] |
+                                ((unsigned int)rec[1] << 8);
+            unsigned int i;
+            const unsigned char __far *p = rec + 4;
+            if (!link) { r->rec = 0; r->pos = 0; return 0; }
+            for (i = 0; i + 4 < link; i++) {
+                if (p[i] == 0xFF) break;
+                if (p[i] == 0x91) { pos = p + i + 1; break; }
+            }
+            rec += link;
+        }
+    }
+    q = pos;
+    if (*q == '"') {
+        const unsigned char __far *start = ++q;
+        int span = 0;
+        while (*q && (*q != '"' || span)) {
+            if (q[0] == 0x1B && q[1] == 'K') { span = 1; q += 2; }
+            else if (q[0] == 0x1B && q[1] == 'H') { span = 0; q += 2; }
+            else q++;
+        }
+        r->is_string = 1;
+        r->text = start;
+        r->len = (unsigned int)(q - start);
+        if (*q == '"') q++;
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q == ',') q++;
+        else if (*q != 0) { r->status = -1; return 0; }
+        r->rec = rec; r->pos = q; r->status = 1;
+        return 0;
+    }
+    {
+        const unsigned char __far *start = q;
+        const unsigned char __far *end;
+        const unsigned char __far *p;
+        unsigned long n = 0;
+        int sign = 1, digits = 0;
+        while (*q && *q != ',') q++;
+        end = q;
+        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
+        if (*q == ',') q++;
+        r->text = start;
+        r->len = (unsigned int)(end - start);
+        p = start;
+        if (p < end && (*p == '+' || *p == '-')) {
+            if (*p == '-') sign = -1;
+            p++;
+        }
+        while (p < end && *p >= '0' && *p <= '9') {
+            n = n * 10UL + (unsigned long)(*p++ - '0');
+            digits++;
+        }
+        if (digits && p == end) {
+            r->is_string = 0;
+            r->number = n;
+            r->sign = sign;
+        } else {
+            r->is_string = 1;
+        }
+        r->rec = rec; r->pos = q; r->status = 1;
+        return 0;
+    }
+}
+
 int __far __attribute__((section(".text.kanji_gate"), used))
 basic_kanji_data_ext(int service, void __far *request)
 {
     if (service == 0)
         return kanji_service((struct BasicKanjiRequest __far *)request);
+    if (service == 1)
+        return data_service((struct BasicDataRequest __far *)request);
     return -1;
 }

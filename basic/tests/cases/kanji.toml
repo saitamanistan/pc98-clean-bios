@@ -71,8 +71,6 @@ run = """ 0
 
 [[case]]
 name = "kanji_data_read_bytes"
-deferred = true
-deferred_reason = "In-tree, string READ from DATA is not functional yet (found 2026-12-05 during the examples work: string items read back empty), so the case fails today on the general string-DATA gap, not on a kanji-specific one. The genuine side is the ordinary assignment of the raw DATA bytes (spec/basic/kanji-strings.md): the stored item is the bracketed byte sequence as written, so LEN of the read value is 8. Un-defer when string DATA/READ works."
 source = """10 READ A$
 20 PRINT LEN(A$)
 30 DATA "\u001bK\u0046\u007c\u004b\u005c\u001bH"

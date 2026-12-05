@@ -1730,60 +1730,71 @@ static const unsigned char __far *data_pos;
 static int read_lineref(unsigned int *out);
 static const unsigned char __far *find_line(unsigned int no);
 
-/* DATA stores its payload as source bytes after the DATA token.  This first
-   runtime slice accepts decimal integer constants only (see data/read SPEC). */
-static int next_data_integer(float *value)
+/* DATA stores its payload as source bytes after the DATA token
+   (spec/basic/statements/data.md, read.md).  The item scanner
+   lives in the extension bank behind the F000:7700 gate (the
+   main bank is full); the (rec, pos) cursor pair travels in
+   the request.  A datum is a quoted string, a decimal
+   integer, or an unquoted string; the type rules are
+   read.md's: a string datum into a numeric variable is an
+   error, a numeric datum into a string variable yields the
+   item's text as written. */
+static int next_data_item(struct BasicDataRequest *req)
 {
-    for (;;) {
-        if (data_pos) {
-            const unsigned char __far *q = data_pos;
-            unsigned long n = 0;
-            int sign = 1, digits = 0;
-            while (*q == ' ' || *q == '\t') q++;
-            if (*q == 0) { data_pos = 0; }
-            else {
-                if (*q == '+' || *q == '-') { if (*q == '-') sign = -1; q++; }
-                while (*q >= '0' && *q <= '9') {
-                    n = n * 10UL + (unsigned long)(*q++ - '0'); digits++;
-                }
-                if (!digits) { err = 1; return 0; }
-                while (*q == ' ' || *q == '\t') q++;
-                if (*q == ',') q++;
-                else if (*q != 0) { err = 1; return 0; }
-                data_pos = q;
-                *value = (float)((long)n * sign);
-                return 1;
-            }
-        }
-        if (!data_rec) return 0;
-        {
-            unsigned int link = (unsigned int)data_rec[0] |
-                                ((unsigned int)data_rec[1] << 8);
-            unsigned int i;
-            const unsigned char __far *p = data_rec + 4;
-            if (!link) { data_rec = 0; return 0; }
-            for (i = 0; i + 4 < link; i++) {
-                if (p[i] == 0xFF) break;
-                if (p[i] == 0x91) { data_pos = p + i + 1; break; }
-            }
-            data_rec += link;
-            if (data_pos) continue;
-        }
-    }
+    basic_kanji_data_ext_fn svc =
+        (basic_kanji_data_ext_fn)0xf0007700UL;
+    req->rec = data_rec;
+    req->pos = data_pos;
+    svc(1, (void __far *)basic_near_far(req));
+    data_rec = req->rec;
+    data_pos = req->pos;
+    return req->status;
 }
 
 static int st_read(void)
 {
     for (;;) {
-        float value;
-        float __far *vp;
-        char type;
+        struct BasicDataRequest req;
         skip_ws();
-        vp = variable_pointer();
-        type = variable_type;
-        if (err || !next_data_integer(&value)) { err = 1; return 1; }
-        store_numeric(vp, type, value);
-        if (err) return 1;
+        if (rd() >= 'A' && rd() <= 'Z') {
+            /* Peek the variable's type: a string variable
+               takes the string path. */
+            unsigned char __far *saved = txt;
+            char a, b, type;
+            read_name(&a, &b, &type);
+            txt = saved;
+            if (type == '$') {
+                struct BasicStringVariable *target;
+                unsigned int n, i;
+                read_name(&a, &b, &type);
+                if (err) return 1;
+                skip_ws();
+                if (rd() == '(') { err = 1; return 1; }
+                target = find_string_var(a, b, 1);
+                if (err) return 1;
+                if (next_data_item(&req) != 1) { err = 1; return 1; }
+                n = req.len;
+                if (n > 79) n = 79;
+                target->len = (unsigned char)n;
+                for (i = 0; i < n; i++) target->data[i] = req.text[i];
+                skip_ws();
+                if (rd() != ',') break;
+                adv();
+                continue;
+            }
+        }
+        {
+            float __far *vp;
+            char type;
+            vp = variable_pointer();
+            type = variable_type;
+            if (err) return 1;
+            if (next_data_item(&req) != 1) { err = 1; return 1; }
+            if (req.is_string) { err = 1; return 1; }
+            store_numeric(vp, type,
+                          (float)((long)req.number * req.sign));
+            if (err) return 1;
+        }
         skip_ws();
         if (rd() != ',') break;
         adv();

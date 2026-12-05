@@ -13,11 +13,13 @@ struct BasicNumericVariable {
     double double_value;
 };
 
-/* Kanji K-function resident service (extension bank gate
-   at F000:7700, basic/src/gfx_ext.c): the main BASIC bank
-   is full, so the kanji character scanner lives in the
-   extension bank behind this gate, in the pattern of the
-   other resident services. */
+/* Kanji K-function / DATA-item resident service (extension
+   bank gate at F000:7700, basic/src/gfx_ext.c): the main
+   BASIC bank is full, so the kanji character scanner and
+   the DATA item scanner live in the extension bank behind
+   this one gate, in the pattern of the other resident
+   services.  Service 0 takes a BasicKanjiRequest, service 1
+   a BasicDataRequest. */
 struct BasicKanjiRequest {
     unsigned char fn;   /* 47h KTYPE, 48h KLEN, 49h KMID$,
                            4Ah KEXT$, 4Bh KINSTR */
@@ -35,6 +37,18 @@ struct BasicKanjiRequest {
     int value;                  /* out: numeric result */
 };
 
+struct BasicDataRequest {
+    const unsigned char __far *rec; /* in/out: record cursor */
+    const unsigned char __far *pos; /* in/out: tail cursor,
+                                       0 = between records */
+    int status;         /* out: 1 item, 0 exhausted, -1 error */
+    int is_string;      /* out: the datum is a string */
+    unsigned long number;   /* out: integer datum magnitude */
+    int sign;           /* out: integer datum sign */
+    const unsigned char __far *text;    /* out: datum text,
+                                           in the program image */
+    unsigned int len;   /* out: datum text length */
+};
 
 const unsigned char __far *basic_prog_base(void);
 unsigned char __far *basic_near_far(void *pointer);
