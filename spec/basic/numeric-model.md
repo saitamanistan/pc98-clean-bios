@@ -78,25 +78,27 @@ need measurement.
 
 Single values are displayed in fixed notation when this can preserve up to 6
 digits; double values similarly use fixed notation up to 16 digits. Otherwise
-the manual describes exponent notation. Exact exponent switching thresholds,
-rounding edge cases, and the ROM's numeric output for all magnitudes remain
-UNVERIFIED. If a number will not fit before the line ends, PRINT starts it on
-the next line.
+the manual describes exponent notation. The measured numeric-overflow output
+uses an uppercase `E` exponent marker (see [`numeric-runtime.md`](numeric-runtime.md));
+exact exponent switching thresholds, rounding edge cases, and the ROM's
+numeric output for other magnitudes remain UNVERIFIED. If a number will not
+fit before the line ends, PRINT starts it on the next line.
 
 `PRINT USING`, `TAB`, `SPC`, file output, and printer output are not specified
 by this initial console PRINT contract.
 
 ## ROM implementation status
 
-The in-tree evaluator now parses MBF single and double literal records, but
-evaluates values using the compiler's 32-bit `float`; double literals are
-therefore reduced to single precision. It implements arithmetic, numeric
-relations, 16-bit logical operators, integer powers, variables, parentheses,
-and the numeric functions listed in the test suite. Runtime arithmetic range,
-exact MBF rounding, type suffix storage/conversion, exceptional values, and
-numerical agreement with the ROM remain UNVERIFIED. The software elementary
-functions are approximations and are not treated as bit-exact NEC ROM results. PRINT currently emits up to
-6 significant decimal digits and follows the sign-column/trailing-blank rule.
+The in-tree evaluator now evaluates MBF single and double literal records,
+retains double precision through arithmetic and relations, and stores scalar
+`#` variables as double values. Integer-token conversion is exact. Expressions
+outside the double evaluator's supported arithmetic, relation, parenthesis,
+and numeric-variable subset fall back to the single evaluator; double-valued
+function and array expressions remain UNVERIFIED. Runtime arithmetic range,
+exceptional values, and numerical agreement beyond the active measured cases
+remain UNVERIFIED. The software elementary functions are approximations and
+are not treated as bit-exact NEC ROM results. PRINT currently emits up to 6
+significant decimal digits and follows the sign-column/trailing-blank rule.
 Token recognition and LIST serialization remain separate from runtime support.
 
 ## Genuine ROM code placement

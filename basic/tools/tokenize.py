@@ -204,8 +204,9 @@ def tokenize_line(text):
                 out.append(0x1C)
                 out += struct.pack("<H", v)
             else:                       # large integer literal: promoted
-                out.append(0x1D)
-                out += mbf_pack(Fraction(v), False)
+                double = len(str(v)) > 7
+                out.append(0x1F if double else 0x1D)
+                out += mbf_pack(Fraction(v), double)
             i = j
             continue
         if ch == ':':

@@ -29,99 +29,17 @@ static void out_tab(const unsigned char __far *tab, unsigned char tok) {
    decimal digits come from scaling N by 5^-k (k<0) or 2^k (k>=0).
    Printed with P significant digits (7 single / 15 double), rounding
    half up at the first dropped digit, %g-style notation. */
-static unsigned char fdig[280];       /* decimal digits, LSD first */
-static int d_from_uint(unsigned int v) {
-    int len = 0;
-    if (!v) { fdig[0] = 0; return 1; }
-    while (v) { fdig[len++] = (unsigned char)(v % 10); v /= 10; }
-    return len;
-}
-static int d_mul_add(int len, unsigned int mul, unsigned int add) {
-    unsigned int carry = add;
-    int i;
-    for (i = 0; i < len; i++) {
-        unsigned int cur = (unsigned int)fdig[i] * mul + carry;
-        fdig[i] = (unsigned char)(cur % 10);
-        carry = cur / 10;
-    }
-    while (carry) { fdig[len++] = (unsigned char)(carry % 10); carry /= 10; }
-    return len;
-}
-static void list_float(const unsigned char __far *b, int dbl) {
-    int P = dbl ? 15 : 7;
-    int sign, k, len, pt, eff, exp10, i;
-    if (dbl) {
-        if (b[7] == 0) { mdl_putc('0'); return; }
-        sign = (b[6] & 0x80) != 0;
-        len = d_from_uint((b[6] & 0x7F) | 0x80);
-        for (i = 5; i >= 0; i--) len = d_mul_add(len, 256, b[i]);
-        k = b[7] - 184;
-    } else {
-        if (b[3] == 0) { mdl_putc('0'); return; }
-        sign = (b[2] & 0x80) != 0;
-        len = d_from_uint((b[2] & 0x7F) | 0x80);
-        len = d_mul_add(len, 256, b[1]);
-        len = d_mul_add(len, 256, b[0]);
-        k = b[3] - 152;
-    }
-    if (k >= 0) {
-        for (i = 0; i < k; i++) len = d_mul_add(len, 2, 0);
-        pt = len;
-    } else {
-        for (i = 0; i < -k; i++) len = d_mul_add(len, 5, 0);
-        pt = len + k;
-    }
-    /* round to P significant digits; the significant digits stay at
-       the top of fdig (indices orig-1 down), eff counts them */
-    {
-        int orig = len;
-        eff = orig > P ? P : orig;
-        if (orig > P && fdig[orig - P - 1] >= 5) {
-            int carry = 1;
-            i = orig - P;
-            while (carry && i < orig) {
-                int cur = fdig[i] + carry;
-                fdig[i] = (unsigned char)(cur % 10);
-                carry = cur / 10;
-                i++;
-            }
-            if (carry) {           /* 999..9 -> 1 followed by zeros */
-                for (i = 0; i < orig; i++) fdig[i] = 0;
-                fdig[orig - 1] = 1;
-                pt++;
-            }
-        }
-        while (eff > 1 && fdig[orig - eff] == 0) eff--;  /* trailing zeros */
-        exp10 = pt - 1;
-        if (sign) mdl_putc('-');
-        if (exp10 >= -4 && exp10 < P) {
-            if (pt >= eff) {
-                for (i = 0; i < eff; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-                for (i = 0; i < pt - eff; i++) mdl_putc('0');
-            } else if (pt > 0) {
-                for (i = 0; i < pt; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-                mdl_putc('.');
-                for (i = pt; i < eff; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-            } else {
-                out_str("0.");
-                for (i = 0; i < -pt; i++) mdl_putc('0');
-                for (i = 0; i < eff; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-            }
-        } else {
-            mdl_putc('0' + fdig[orig - 1]);
-            if (eff > 1) {
-                mdl_putc('.');
-                for (i = 1; i < eff; i++) mdl_putc('0' + fdig[orig - 1 - i]);
-            }
-        }
-        /* fall through to the exponent printing below */
-        if (exp10 >= -4 && exp10 < P) return;
-    }
-    mdl_putc('e');
-    mdl_putc(exp10 < 0 ? '-' : '+');
-    if (exp10 < 0) exp10 = -exp10;
-    if (exp10 < 10) mdl_putc('0');
-    out_unum((unsigned int)exp10);
+typedef unsigned int __far (*basic_numeric_format_ext_fn)(
+    const float __far *, const unsigned char __far *, int, unsigned char __far *);
+static unsigned char list_numeric_buffer[32];
+
+static void list_float(const unsigned char __far *bytes, int is_double) {
+    basic_numeric_format_ext_fn format =
+        (basic_numeric_format_ext_fn)0xf0003a00UL;
+    unsigned int length, i;
+    length = format(0, bytes, is_double,
+                    (unsigned char __far *)basic_near_far(list_numeric_buffer));
+    for (i = 0; i < length; i++) mdl_putc(list_numeric_buffer[i]);
 }
 
 static void list_body(const unsigned char __far *p, unsigned int len) {

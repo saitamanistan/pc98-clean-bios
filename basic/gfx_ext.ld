@@ -2,7 +2,12 @@
 ENTRY(mdl_gfx_draw_ext)
 SECTIONS {
   . = 0;
-  .text : { *(.text.entry) *(.text) }
+  .text_entry : { *(.text.entry) }
+  . = 0x02c2;
+  .numeric_math_entry : { *(.numeric_math_entry) }
+  .numeric_math_body : { *(.numeric_math_body) }
+  . = 0x4000;
+  .text : { *(.text) }
   .rodata : { *(.rodata*) }
   .data : { *(.data*) }
   . = 0x1000;
@@ -33,6 +38,19 @@ SECTIONS {
   .fill_engine : { *(.text.fill_engine) }
   . = 0x3200;
   .clear_engine : { *(.text.clear_engine) }
+  . = 0x3400;
+  .numeric_memcpy : { *(.numeric_memcpy) }
+  . = 0x3500;
+  .numeric_runtime : { *(.numeric_runtime) }
+  . = 0x3800;
+  .numeric_store : { *(.numeric_store) }
+  . = 0x3a00;
+  .numeric_format : { *(.numeric_format) }
+  . = 0x6552;
+  .double_api : { *(.double_api) }
+  .double_eval : { *(.double_eval) }
+  . = 0x7200;
+  .numeric_format_helpers : { *(.numeric_format_helpers) }
   ASSERT(SIZEOF(.array_ref) <= 0x200, "array reference helper exceeds its slot")
   ASSERT(SIZEOF(.array_dim) <= 0x200, "array DIM helper exceeds its slot")
   ASSERT(SIZEOF(.kwtab) <= 0x300, "keyword table exceeds its BIOS-bank slot")
@@ -41,6 +59,31 @@ SECTIONS {
   ASSERT(SIZEOF(.resident_table) == 28, "resident library table size changed")
   ASSERT(SIZEOF(.fill_engine) <= 0x200, "fill services exceed their slot")
   ASSERT(SIZEOF(.clear_engine) <= 0x200, "clear service exceeds its slot")
+  ASSERT(SIZEOF(.numeric_runtime) <= 0x400, "numeric runtime exceeds its slot")
+  ASSERT(SIZEOF(.numeric_store) <= 0x100, "numeric store exceeds its slot")
+  ASSERT(SIZEOF(.numeric_format) <= 0x600, "numeric formatter exceeds its slot")
+  ASSERT(SIZEOF(.numeric_format_helpers) <= 0x0e00,
+         "numeric formatter helpers exceed extension space")
+  ASSERT(SIZEOF(.numeric_math_entry) <= 0x100,
+         "numeric math gate exceeds its slot")
+  ASSERT(ADDR(.numeric_math_entry) == 0x02c2 &&
+         mdl_numeric_math_ext == 0x02c2 &&
+         ADDR(.numeric_math_body) == 0x033e &&
+         ADDR(.numeric_math_body) + SIZEOF(.numeric_math_body) <= 0x1000,
+         "numeric math kernels exceed the reserved low-bank gap")
+  ASSERT(SIZEOF(.numeric_math_body) <= 0x800,
+         "numeric math kernels exceed extension space")
+  ASSERT(SIZEOF(.double_api) <= 0x800, "double evaluator entry exceeds its slot")
+  ASSERT(SIZEOF(.double_eval) <= 0x2000, "double evaluator exceeds its slot")
+  ASSERT(SIZEOF(.numeric_memcpy) <= 0x100, "runtime memcpy exceeds its slot")
+  ASSERT(mdl_numeric_operation_ext == 0x3500,
+         "numeric operation gate address changed")
+  ASSERT(mdl_numeric_store_double_ext == 0x3800,
+         "numeric store gate address changed")
+  ASSERT(mdl_numeric_format_ext == 0x3a00,
+         "numeric formatter gate address changed")
+  ASSERT(mdl_numeric_eval_ext == 0x6552,
+         "double evaluator gate address changed")
   ASSERT(SIZEOF(.paint_engine) <= 0x200, "PAINT service exceeds its slot")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

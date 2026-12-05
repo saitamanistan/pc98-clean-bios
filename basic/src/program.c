@@ -274,7 +274,11 @@ void basic_load(const unsigned char *t)
             mdl_cmt_close();
             basic_clear_vars();
             if (run_after) {
-                if (core_run()) out_str("?SN\n");
+                int result = core_run();
+                if (result && result != BASIC_ERR_NUMERIC_OVERFLOW &&
+                    result != BASIC_ERR_INTEGER_DIVZERO &&
+                    result != BASIC_ERR_ILLEGAL_FUNCTION)
+                    out_str("?SN\n");
             }
             return;
         }

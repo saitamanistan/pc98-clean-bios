@@ -24,12 +24,12 @@
 unsigned int g_prog_seg;              /* set by the cold start / trampoline */
 
 #define MAXVAR 32
-static struct { char n0, n1; float v; } vars[MAXVAR];
+static struct BasicNumericVariable vars[MAXVAR];
 #define MAXARRAY 24
 #define MAXDIMS 64
 #define ARRAYCELLS 3072
 static struct {
-    char n0, n1;
+    char n0, n1, type;
     unsigned int first, count, rank, dims[MAXDIMS];
 } arrays[MAXARRAY];
 static float array_cells[ARRAYCELLS];
@@ -40,9 +40,61 @@ static uint16_t rnd_state;
 static float rnd_last;
 typedef float __far (*basic_rnd_ext_fn)(uint16_t __far *, float __far *,
                                         int, float);
+typedef float __far (*basic_numeric_op_ext_fn)(float, float, unsigned char);
+typedef int __far (*basic_numeric_eval_ext_fn)(unsigned char __far *,
+    struct BasicNumericVariable __far *, double __far *, float __far *,
+    unsigned int *);
+typedef int __far (*basic_numeric_store_double_ext_fn)(
+    struct BasicNumericVariable __far *, float __far *, float,
+    const double __far *, float, int);
 static unsigned char __far *txt;      /* current position in token stream */
 static int err;
 static int col;
+static double last_expr_double;
+static float last_expr_single;
+static int last_expr_is_double;
+void out_str(const char *s);
+void out_unum(unsigned int u);
+static void print_putc(int c);
+typedef unsigned int __far (*basic_numeric_format_ext_fn)(
+    const float __far *, const unsigned char __far *, int,
+    unsigned char __far *);
+typedef float __far (*basic_numeric_math_ext_fn)(unsigned char, float, float,
+                                                  int __far *);
+
+/* Numeric runtime errors are kept distinct from parser/subset errors so
+   the statement runner can produce the BASIC-visible error text. */
+#define ERR_OVERFLOW BASIC_ERR_NUMERIC_OVERFLOW
+#define ERR_INT_DIVZERO BASIC_ERR_INTEGER_DIVZERO
+#define ERR_ILLEGAL_FUNCTION BASIC_ERR_ILLEGAL_FUNCTION
+
+static void numeric_error_output(unsigned int line)
+{
+    const char *message;
+    if (err == ERR_OVERFLOW) message = line ? "Overflow in " : "Overflow";
+    else if (err == ERR_INT_DIVZERO) message = line ? "Division by Zero in " : "Division by Zero";
+    else if (err == ERR_ILLEGAL_FUNCTION) message = line ? "Illegal function call in " : "Illegal function call";
+    else return;
+    while (*message) print_putc(*message++);
+    if (line) out_unum(line);
+    print_putc('\n');
+}
+
+static float single_saturate(float value)
+{
+    const float max_single = 1.7014117e38f;
+    if (value > max_single) { print_putc('O'); print_putc('V'); print_putc('\n'); return max_single; }
+    if (value != 0.0f && value < 2.94e-39f && value > -2.94e-39f)
+        return 0.0f;
+    return value;
+}
+
+static float runtime_binary(float left, float right, unsigned char op)
+{
+    basic_numeric_op_ext_fn operation =
+        (basic_numeric_op_ext_fn)0xf0003500UL;
+    return single_saturate(operation(left, right, op));
+}
 static uint8_t print_com;
 static uint8_t com_open;
 static int last_point_x, last_point_y;
@@ -66,11 +118,13 @@ typedef int __far (*basic_relop_ext_fn)(const unsigned char __far *,
                                         unsigned int *);
 typedef float __far *basic_far_float_ptr;
 typedef basic_far_float_ptr __far (*basic_array_ref_ext_fn)(char, char,
-    unsigned int __far *, unsigned int, unsigned char __far *, float __far *,
-    unsigned int __far *, int);
+    char, unsigned int __far *, unsigned int, unsigned char __far *,
+    float __far *, unsigned int __far *, int);
 typedef int __far (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
     float __far *, unsigned int __far *);
 static unsigned char string_pool[1024];
+static unsigned char numeric_format_buffer[32];
+static float numeric_format_value;
 static unsigned int string_used;
 
 void basic_clear_vars(void)
@@ -101,43 +155,14 @@ void out_num(int v) {
 /* Console numeric output for the integer/single-real evaluator. Keep the
    conversion freestanding: the ROM image has no C library. */
 static void out_real(float x) {
-    unsigned long sig, scale=100000UL;
-    char digs[6];
-    int neg=x<0.0f, exp10=0, i, n=6, point, width=0;
-    if (neg) x=-x;
-    if (x==0.0f) { if(neg) print_putc('-'); else print_putc(' '); print_putc('0'); print_putc(' '); col+=3; return; }
-    while (x>=10.0f) { x/=10.0f; exp10++; }
-    while (x<1.0f) { x*=10.0f; exp10--; }
-    sig=(unsigned long)(x*(float)scale+0.5f);
-    if (sig>=1000000UL) { sig/=10UL; exp10++; }
-    scale=100000UL;
-    for(i=0;i<6;i++) { digs[i]=(char)(sig/scale); sig%=scale; scale/=10UL; }
-    if (neg) print_putc('-'); else print_putc(' '); width++;
-    point=exp10+1;
-    if (exp10>=-4 && exp10<6) {
-        if (point<=0) {
-            print_putc('0'); print_putc('.'); width+=2;
-            for(i=0;i < -point;i++) { print_putc('0'); width++; }
-            while(n>1 && digs[n-1]==0) n--;
-            for(i=0;i<n;i++) { print_putc('0'+digs[i]); width++; }
-        } else {
-            for(i=0;i<point && i<6;i++) { print_putc('0'+digs[i]); width++; }
-            for(i=6;i<point;i++) { print_putc('0'); width++; }
-            n=6-point;
-            while(n>0 && digs[point+n-1]==0) n--;
-            if(n>0) { print_putc('.'); width++; for(i=0;i<n;i++) { print_putc('0'+digs[point+i]); width++; }
-            }
-        }
-    } else {
-        print_putc('0'+digs[0]); width++;
-        while(n>1 && digs[n-1]==0) n--;
-        if(n>1) { print_putc('.'); width++; for(i=1;i<n;i++) { print_putc('0'+digs[i]); width++; }
-        }
-        print_putc('e'); print_putc(exp10<0?'-':'+'); width+=2;
-        if(exp10<0) exp10=-exp10;
-        out_unum((unsigned int)exp10); width += exp10>=100?3:(exp10>=10?2:1);
-    }
-    print_putc(' '); col+=width+1;
+    unsigned int i, length;
+    basic_numeric_format_ext_fn format =
+        (basic_numeric_format_ext_fn)0xf0003a00UL;
+    numeric_format_value = x;
+    length = format((const float __far *)basic_near_far(&numeric_format_value),
+        0, 0, (unsigned char __far *)basic_near_far(numeric_format_buffer));
+    for (i = 0; i < length; i++) print_putc(numeric_format_buffer[i]);
+    col += length;
 }
 void out_unum(unsigned int u) {
     char buf[8]; int i = 0;
@@ -152,11 +177,45 @@ void out_hex(unsigned int v) {
     while (i) print_putc(buf[--i]);
 }
 
-static float __far *find_var(char a, char b) {
+static char variable_type;
+
+static char normalized_type(char type)
+{
+    return type == '%' || type == '#' ? type : '!';
+}
+
+static long rounded_integer_operand(float value);
+
+static void store_numeric(float __far *target, char type, float value)
+{
+    if (type == '%') {
+        long n = rounded_integer_operand(value);
+        if (!err) *target = (float)n;
+    } else if (type == '#') {
+        basic_numeric_store_double_ext_fn store =
+            (basic_numeric_store_double_ext_fn)0xf0003800UL;
+        if (!store(vars, target, value, (const double __far *)0,
+                   single_saturate(value), 0)) err = 1;
+    } else {
+        *target = single_saturate(value);
+    }
+}
+
+static void store_double(float __far *target, float projection)
+{
+    basic_numeric_store_double_ext_fn store =
+        (basic_numeric_store_double_ext_fn)0xf0003800UL;
+    if (!store(vars, target, 0.0f,
+               (const double __far *)&last_expr_double,
+               single_saturate(projection), 1)) err = 1;
+}
+
+static float __far *find_var(char a, char b, char type) {
     int i;
+    type = normalized_type(type);
     for (i = 0; i < MAXVAR; i++) {
-        if (vars[i].n0 == a && vars[i].n1 == b) return &vars[i].v;
-        if (vars[i].n0 == 0) { vars[i].n0 = a; vars[i].n1 = b; vars[i].v = 0; return &vars[i].v; }
+        if (vars[i].n0 == a && vars[i].n1 == b && vars[i].type == type) return &vars[i].v;
+        if (vars[i].n0 == 0) { vars[i].n0 = a; vars[i].n1 = b; vars[i].type = type; vars[i].v = 0; vars[i].double_value = 0.0; return &vars[i].v; }
     }
     err = 1; return &vars[0].v;
 }
@@ -164,21 +223,25 @@ static float __far *find_var(char a, char b) {
 /* whitespace in the token stream: space runs 01h-08h, TAB 09h,
    space-run-of-10 0Ah */
 static void skip_ws(void) { while (rd() >= 0x01 && rd() <= 0x0A) adv(); }
+static float expr_single(void);
 static float expr(void);
 
 /* counted name: first char, count byte, that many chars, optional
    type suffix; variable identity is the first two chars (v1 scope) */
-static void read_name(char *pa, char *pb) {
+static void read_name(char *pa, char *pb, char *ptype) {
     char a = (char)adv(), b = 0;
+    char type = '!';
     unsigned char cnt = adv();
     int k;
     for (k = 0; k < cnt; k++) { char c = (char)adv(); if (k == 0) b = c; }
-    if (rd() == '$' || rd() == '%' || rd() == '!' || rd() == '#') adv();
+    if (rd() == '$' || rd() == '%' || rd() == '!' || rd() == '#') type = (char)adv();
     *pa = a; *pb = b;
+    *ptype = type;
 }
 static float __far *variable_pointer(void) {
-    char a, b;
-    read_name(&a, &b);
+    char a, b, type;
+    read_name(&a, &b, &type);
+    variable_type = normalized_type(type);
     skip_ws();
     if (rd() == '(') {
         unsigned int indices[MAXDIMS], rank = 0;
@@ -195,14 +258,15 @@ static float __far *variable_pointer(void) {
         }
         {
             basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)0xf0002000UL;
-            float __far *v = ref(a, b, indices, rank, (unsigned char __far *)arrays,
+            float __far *v = ref(a, b, normalized_type(type), indices, rank, (unsigned char __far *)arrays,
                                  (float __far *)array_cells, &array_used,
                                  1);
             if (!v) { err = 1; return &vars[0].v; }
+            variable_type = normalized_type(type);
             return v;
         }
     }
-    return find_var(a, b);
+    return find_var(a, b, variable_type);
 }
 static struct BasicString string_value(void);
 static struct BasicString string_literal(void);
@@ -259,6 +323,7 @@ static int st_input(void)
     unsigned int sep = 0;
     struct BasicString prompt;
     float __far *targets[MAXVAR];
+    char target_types[MAXVAR];
     float values[MAXVAR];
     prompt.data = 0; prompt.len = 0;
     skip_ws();
@@ -272,6 +337,7 @@ static int st_input(void)
         skip_ws();
         if (count == MAXVAR) { err = 1; return 1; }
         targets[count] = variable_pointer();
+        target_types[count] = variable_type;
         if (err) return 1;
         count++;
         skip_ws();
@@ -294,7 +360,10 @@ static int st_input(void)
         if (parse_input_values(i, values, count) == 0) break;
         out_str("?Redo from start\n");
     }
-    for (i = 0; i < count; i++) *targets[i] = values[i];
+    for (i = 0; i < count; i++) {
+        store_numeric(targets[i], target_types[i], values[i]);
+        if (err) return 1;
+    }
     return 0;
 }
 
@@ -302,64 +371,32 @@ static int st_input(void)
    ABI is not used here; these bounded series keep the implementation
    freestanding and are refined against numeric regression cases. */
 static float absf(float x) { return x < 0.0f ? -x : x; }
+static float numeric_math_ext(unsigned char operation, float left, float right)
+{
+    basic_numeric_math_ext_fn call =
+        (basic_numeric_math_ext_fn)0xf00002c2UL;
+    return call(operation, left, right,
+                (int __far *)basic_near_far(&err));
+}
 static float sqrtf_soft(float x) {
-    float y;
-    int i;
     if (x < 0.0f) { err = 1; return 0.0f; }
     if (x == 0.0f) return 0.0f;
-    y = x >= 1.0f ? x : 1.0f;
-    for (i = 0; i < 14; i++) y = (y + x / y) * 0.5f;
-    return y;
+    return numeric_math_ext(4, x, 0.0f);
 }
 static float sinf_soft(float x) {
-    float x2, t, s;
-    while (x > 3.14159265f) x -= 6.28318530f;
-    while (x < -3.14159265f) x += 6.28318530f;
-    x2 = x*x; t=x; s=x;
-    t = -t*x2/6.0f; s += t;
-    t = -t*x2/20.0f; s += t;
-    t = -t*x2/42.0f; s += t;
-    t = -t*x2/72.0f; s += t;
-    t = -t*x2/110.0f; s += t;
-    return s;
+    return numeric_math_ext(1, x, 0.0f);
 }
 static float cosf_soft(float x) { return sinf_soft(x + 1.57079632f); }
 static float atanf_soft(float x) {
-    float x2, t, s;
-    int neg = x < 0.0f;
-    if (neg) x = -x;
-    if (x > 1.0f) { float a = 1.57079632f - atanf_soft(1.0f/x); return neg ? -a : a; }
-    if (x > 0.5f) { float a = 0.78539816f + atanf_soft((x-1.0f)/(x+1.0f)); return neg ? -a : a; }
-    x2=x*x; t=x; s=x;
-    t *= -x2/3.0f; s += t;
-    t *= -x2*3.0f/5.0f; s += t;
-    t *= -x2*5.0f/7.0f; s += t;
-    t *= -x2*7.0f/9.0f; s += t;
-    t *= -x2*9.0f/11.0f; s += t;
-    t *= -x2*11.0f/13.0f; s += t;
-    return neg ? -s : s;
+    return numeric_math_ext(0, x, 0.0f);
 }
 static float expf_soft(float x) {
-    float term=1.0f, sum=1.0f, r;
-    int i, n;
     if (x > 88.0f) { err=1; return 0.0f; }
     if (x < -87.0f) return 0.0f;
-    n=(int)(x/0.69314718f);
-    r=x-(float)n*0.69314718f;
-    for (i=1; i<=14; i++) { term *= r/(float)i; sum += term; }
-    if(n>0) while(n--) sum*=2.0f;
-    else while(n++) sum*=0.5f;
-    return sum;
+    return numeric_math_ext(3, x, 0.0f);
 }
 static float logf_soft(float x) {
-    float z, z2, t, sum;
-    int e=0, i;
-    if (x <= 0.0f) { err=1; return 0.0f; }
-    while (x >= 2.0f) { x *= 0.5f; e++; }
-    while (x < 1.0f) { x *= 2.0f; e--; }
-    z=(x-1.0f)/(x+1.0f); z2=z*z; t=z; sum=z;
-    for (i=3; i<=21; i+=2) { t *= z2; sum += t/(float)i; }
-    return 2.0f*sum + (float)e*0.69314718f;
+    return numeric_math_ext(2, x, 0.0f);
 }
 static float intf_soft(float x) {
     long n=(long)x;
@@ -367,15 +404,18 @@ static float intf_soft(float x) {
     return (float)n;
 }
 static float powf_soft(float x, float y) {
-    long n=(long)y; float r=1.0f; int neg=y<0.0f, k;
-    if (x==0.0f && neg) { err=2; return 0.0f; }
-    if ((float)n == y && n >= -127 && n <= 127) {
-        if (neg) n=-n;
-        for (k=0; k<(int)n; k++) r *= x;
-        return neg ? 1.0f/r : r;
+    long n=(long)y;
+    if (x == 0.0f && y == 0.0f) return 1.0f;
+    if (x == 0.0f && y == -1.0f) {
+        print_putc('/'); print_putc('0'); print_putc('\n');
+        return 1.7014117e38f;
     }
-    if (x <= 0.0f) { err=1; return 0.0f; }
-    return expf_soft(y*logf_soft(x));
+    if ((float)n == y && n >= -127 && n <= 127) {
+        return numeric_math_ext(5, x, y);
+    }
+    if (x < 0.0f) { err=ERR_ILLEGAL_FUNCTION; return 0.0f; }
+    if (x == 0.0f) { err=ERR_ILLEGAL_FUNCTION; return 0.0f; }
+    return numeric_math_ext(6, x, y);
 }
 
 static struct BasicString alloc_string(unsigned int len) {
@@ -857,7 +897,7 @@ static float numeric_function(unsigned char fn) {
     switch (fn) {
     case 0x10: return absf(x);                         /* ABS */
     case 0x11: return atanf_soft(x);                   /* ATN */
-    case 0x15: { float r=x<0.0f ? -0.5f : 0.5f; long n=(long)(x+r); if(n < -32768L || n > 32767L) { err=1; return 0.0f; } return (float)n; } /* CINT */
+    case 0x15: { float r=x<0.0f ? -0.5f : 0.5f; long n; if (x < -32768.5f || x >= 32767.5f) { err=ERR_OVERFLOW; return 0.0f; } n=(long)(x+r); if(n < -32768L || n > 32767L) { err=ERR_OVERFLOW; return 0.0f; } return (float)n; } /* CINT */
     case 0x16: return x;                               /* CSNG */
     case 0x17: return x;                               /* CDBL projected to ROM single precision */
     case 0x1B: return cosf_soft(x);                    /* COS */
@@ -902,7 +942,7 @@ static float primary(void) {
         k = (int)adv() - 152; x = (float)m;
         while (k > 0) { x *= 2.0f; k--; }
         while (k < 0) { x /= 2.0f; k++; }
-        return x;
+        return single_saturate(x);
     }
     if (c == 0x1F) {
         float f, place, x; int i, k;
@@ -913,7 +953,7 @@ static float primary(void) {
         k=(int)adv()-129; x=1.0f+f;
         while (k>0) { x*=2.0f; k--; }
         while (k<0) { x/=2.0f; k++; }
-        return x;
+        return single_saturate(x);
     }
     if (c >= 'A' && c <= 'Z') return *variable_pointer();
     err = 1; return 0;
@@ -922,7 +962,7 @@ static float factor(void);
 static float power(void) {
     float x=primary();
     skip_ws();
-    if (rd() == 0xF7) { adv(); x=powf_soft(x,factor()); }
+    if (rd() == 0xF7) { adv(); x=single_saturate(powf_soft(x,factor())); }
     return x;
 }
 static float factor(void) {
@@ -937,15 +977,21 @@ static float term(void) {
         unsigned char c;
         skip_ws();
         c = rd();
-        if (c == 0xF5) { adv(); v = v * factor(); }
-        else if (c == 0xF6) { float d; adv(); d = factor(); if (d == 0.0f) { err = 2; return 0; } v = v / d; }
+        if (c == 0xF5) { float r; adv(); r = factor(); v = runtime_binary(v, r, c); }
+        else if (c == 0xF6) { float d; adv(); d = factor(); if (d == 0.0f) { print_putc('/'); print_putc('0'); print_putc('\n'); v = 1.7014117e38f; } else v = runtime_binary(v, d, c); }
         else return v;
     }
 }
 static long rounded_integer_operand(float value)
 {
-    if (value < 0.0f) { err = 1; return 0; }
-    return (long)(value + 0.5f);
+    long result;
+    if (value <= -32768.5f || value >= 32767.5f) {
+        err = ERR_OVERFLOW;
+        return 0;
+    }
+    result = (long)(value < 0.0f ? value - 0.5f : value + 0.5f);
+    if (result < -32768L || result > 32767L) { err = ERR_OVERFLOW; return 0; }
+    return result;
 }
 static float integer_division(void)
 {
@@ -959,7 +1005,7 @@ static float integer_division(void)
         a = rounded_integer_operand(v);
         b = rounded_integer_operand(divisor);
         if (err) return 0.0f;
-        if (!b) { err = 2; return 0.0f; }
+        if (!b) { err = ERR_INT_DIVZERO; return 0.0f; }
         v = (float)(a / b);
     }
 }
@@ -975,7 +1021,7 @@ static float modulo_term(void)
         a = rounded_integer_operand(v);
         b = rounded_integer_operand(divisor);
         if (err) return 0.0f;
-        if (!b) { err = 2; return 0.0f; }
+        if (!b) { err = ERR_INT_DIVZERO; return 0.0f; }
         v = (float)(a % b);
     }
 }
@@ -985,8 +1031,8 @@ static float additive_expr(void) {
         unsigned char c;
         skip_ws();
         c = rd();
-        if (c == 0xF3) { adv(); v = v + modulo_term(); }
-        else if (c == 0xF4) { adv(); v = v - modulo_term(); }
+        if (c == 0xF3) { float r; adv(); r = modulo_term(); v = runtime_binary(v, r, c); }
+        else if (c == 0xF4) { float r; adv(); r = modulo_term(); v = runtime_binary(v, r, c); }
         else return v;
     }
 }
@@ -994,7 +1040,7 @@ static float additive_expr(void) {
 static int __attribute__((noinline)) logical_integer(float value)
 {
     if (value <= -32768.5f || value >= 32767.5f) {
-        err = 1; return 0;
+        err = ERR_OVERFLOW; return 0;
     }
     return (short)(value < 0.0f ? value - 0.5f : value + 0.5f);
 }
@@ -1051,7 +1097,24 @@ static float expr_precedence(int min_precedence)
     return 0.0f;
 }
 
-static float expr(void) { return expr_precedence(1); }
+static float expr_single(void) { return expr_precedence(1); }
+
+static float expr(void)
+{
+    basic_numeric_eval_ext_fn evaluate =
+        (basic_numeric_eval_ext_fn)0xf0006552UL;
+    unsigned int consumed = 0;
+    int result = evaluate(txt, vars, (double __far *)&last_expr_double,
+                          (float __far *)&last_expr_single, &consumed);
+    last_expr_is_double = 0;
+    if (result < 0) return expr_single();
+    if (result > 0) {
+        txt += consumed;
+        last_expr_is_double = 1;
+        return single_saturate(last_expr_single);
+    }
+    return expr_single();
+}
 
 /* PRINT: items separated by ';' (no space) or ',' (zone 14). */
 static void st_print(void) {
@@ -1323,12 +1386,20 @@ static int st_clear(void)
 
 static void st_let(void) {   /* LET token already consumed, or bare assignment */
     float __far *vp;
+    float value;
+    char type;
     skip_ws();
     vp = variable_pointer();
+    type = variable_type;
     skip_ws();
     if (rd() == 0xF1) adv();                     /* '=' token */
     else if (rd() == '=') adv();
-    *vp = expr();
+    value = expr();
+    if (!err) {
+        if (type == '#' && last_expr_is_double)
+            store_double(vp, value);
+        else store_numeric(vp, type, value);
+    }
 }
 
 static int st_swap(void)
@@ -1336,16 +1407,20 @@ static int st_swap(void)
     float __far *left;
     float __far *right;
     float value;
+    char left_type, right_type;
     skip_ws();
     left = variable_pointer();
+    left_type = variable_type;
     skip_ws();
     if (rd() != ',') { err = 1; return 1; }
     adv(); skip_ws();
     right = variable_pointer();
+    right_type = variable_type;
     if (err) return 1;
     value = *left;
-    *left = *right;
-    *right = value;
+    store_numeric(left, left_type, *right);
+    if (!err) store_numeric(right, right_type, value);
+    if (err) return 1;
     return 0;
 }
 
@@ -1415,10 +1490,13 @@ static int st_read(void)
     for (;;) {
         float value;
         float __far *vp;
+        char type;
         skip_ws();
         vp = variable_pointer();
+        type = variable_type;
         if (err || !next_data_integer(&value)) { err = 1; return 1; }
-        *vp = value;
+        store_numeric(vp, type, value);
+        if (err) return 1;
         skip_ws();
         if (rd() != ',') break;
         adv();
@@ -1443,6 +1521,7 @@ static int st_restore(void)
 #define MAXFOR 10
 static struct {
     float __far *vp;                  /* loop variable cell */
+    char type;
     float limit, step;
     const unsigned char __far *rec;   /* record holding the FOR */
     unsigned char __far *txt;         /* resume point just after FOR */
@@ -1544,8 +1623,10 @@ static int st_return(void) {            /* RETURN token already consumed */
 static int st_for(void) {               /* FOR token already consumed */
     float __far *vp;
     float init, limit, step = 1.0f; int i;
+    char type;
     skip_ws();
     vp = variable_pointer();
+    type = variable_type;
     if (err) return 1;
     skip_ws();
     if (rd() == 0xF1 || rd() == '=') adv();
@@ -1557,7 +1638,8 @@ static int st_for(void) {               /* FOR token already consumed */
     limit = expr(); if (err) return 1;
     skip_ws();
     if (rd() == 0xD5) { adv(); step = expr(); if (err) return 1; }  /* STEP */
-    *vp = init;
+    store_numeric(vp, type, init);
+    if (err) return 1;
     /* Re-entering FOR for the same variable cancels its old frame
        (and any frames nested inside it).  The body always runs at
        least once: the limit test lives in NEXT, as in the genuine
@@ -1566,6 +1648,7 @@ static int st_for(void) {               /* FOR token already consumed */
         if (forstk[i].vp == vp) { for_sp = i; break; }
     if (for_sp >= MAXFOR) { out_str("?OM\n"); return 1; }
     forstk[for_sp].vp = vp;
+    forstk[for_sp].type = type;
     forstk[for_sp].limit = limit;
     forstk[for_sp].step = step;
     forstk[for_sp].rec = cur_rec;
@@ -1587,7 +1670,9 @@ static int st_next(void) {              /* NEXT token already consumed */
         idx = for_sp - 1;
     }
     if (idx < 0) { out_str("?NF\n"); return 1; }
-    *forstk[idx].vp += forstk[idx].step;
+    store_numeric(forstk[idx].vp, forstk[idx].type,
+                  *forstk[idx].vp + forstk[idx].step);
+    if (err) return 1;
     /* STEP 0 takes the step >= 0 branch, so the loop repeats until
        the body itself moves the variable past the limit (or control
        leaves by GOTO/IF): the genuine family's behaviour. */
@@ -2426,7 +2511,12 @@ static void run_records(const unsigned char __far *p) {
         txt = (unsigned char __far *)(p + 4);
         if (pend_txt) { txt = pend_txt; pend_txt = 0; }
         jump_rec = 0; jump_txt = 0;
-        if (exec_line()) return;
+        if (exec_line()) {
+            if (err == ERR_OVERFLOW || err == ERR_INT_DIVZERO ||
+                err == ERR_ILLEGAL_FUNCTION)
+                numeric_error_output(no);
+            return;
+        }
         if (jump_rec) { p = jump_rec; pend_txt = jump_txt; }
         else p += link;   /* the link field is the record length: use
                              it, never scan for 00 (a line-ref high
@@ -2508,7 +2598,10 @@ static void repl_line(void) {
         txt = tokbuf + k + 1;
         read_lineref(&line);
         skip_ws();
-        if (rd() || core_run_from(line)) out_str("?SN\n");
+        if (rd() || core_run_from(line)) {
+            if (err != ERR_OVERFLOW && err != ERR_INT_DIVZERO &&
+                err != ERR_ILLEGAL_FUNCTION) out_str("?SN\n");
+        }
         return;
     }
     drec[0] = (unsigned char)((blen + 4) & 0xFF);
@@ -2517,7 +2610,8 @@ static void repl_line(void) {
     for (k = 0; k < blen; k++) drec[4 + k] = tokbuf[k];
     drec[4 + blen] = 0; drec[5 + blen] = 0;   /* end-of-program link */
     run_records((const unsigned char __far *)basic_near_far(drec));
-    if (err) out_str("?SN\n");
+    if (err && err != ERR_OVERFLOW && err != ERR_INT_DIVZERO &&
+        err != ERR_ILLEGAL_FUNCTION) out_str("?SN\n");
 }
 
 /* The Ok prompt loop; never returns.  The program area starts
