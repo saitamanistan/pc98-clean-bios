@@ -33,15 +33,17 @@ src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o
 # them even where the only references come from inside libgcc's own
 # soft-float members.
 RUNTIME_USYMS  := __divsi3 __modsi3 __udivsi3 __umodsi3 \
-	__ia16_ldivmods __ia16_ldivmodu
+	__ia16_ldivmods __ia16_ldivmodu __ashlsi3 __lshrsi3 \
+	__clzsi2
 RUNTIME_UFLAGS := $(foreach s,$(RUNTIME_USYMS),-Wl,-u,$(s))
 # The extension bank uses only the unsigned division core of the
 # div/mod family; forcing the signed symbols there would pull dead
 # code into the bank.
-EXT_USYMS  := __udivsi3 __umodsi3 __ia16_ldivmodu
+EXT_USYMS  := __udivsi3 __umodsi3 __ia16_ldivmodu __ashlsi3 \
+	__lshrsi3 __clzsi2
 EXT_UFLAGS := $(foreach s,$(EXT_USYMS),-Wl,-u,$(s))
 
-src/runtime.a: src/rint_divu.o src/rint_divs.o
+src/runtime.a: src/rint_divu.o src/rint_divs.o src/rint_shift.o src/rint_clz.o
 	$(AR) rcs $@ $^
 
 basic.elf: $(OBJS) src/mdl_qemu.o src/runtime.a bank.ld

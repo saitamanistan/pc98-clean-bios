@@ -486,3 +486,8 @@ libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linke
     extension bank links the unsigned half only (rint_divu.S):
     106 -> 97 bytes.  Differential runner: the div/mod helpers run
     from the replacement, 0 mismatches.
+  * shift helpers (__ashlsi3 __lshrsi3): own loop forms,
+    24 -> 24 bytes.
+  * count-leading-zeros (__clzsi2): table-free bit scan,
+    52 bytes + the 256-byte __clz_tab -> 29 bytes; the table no
+    longer appears in either bank's link map.
