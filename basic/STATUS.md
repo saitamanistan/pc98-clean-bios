@@ -491,3 +491,14 @@ libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linke
   * count-leading-zeros (__clzsi2): table-free bit scan,
     52 bytes + the 256-byte __clz_tab -> 29 bytes; the table no
     longer appears in either bank's link map.
+  * 64-bit helpers (__muldi3, __lshrdi3): own limb schoolbook /
+    two-half decomposition; 275 -> 207 and 160 -> 155 bytes.
+  Phase 1 totals (payload text+data): basic 31,281 -> 30,924
+  (-357), basic_harness 31,270 -> 30,913 (-357), gfx_ext text
+  22,906 -> 22,545 (-361; the .bin stays 30,423 because the bank
+  layout uses fixed slots).  Differential runner over all Phase 1
+  families: 9,614 cases, 0 mismatches; root make test exit 0.
+  Not replaced: __ashldi3 (not linked in either BASIC bank --
+  nothing to replace); the BIOS image's four stack-passed helpers
+  (66 bytes total, already minimal wrappers over a shared body,
+  no table -- no measurable win).

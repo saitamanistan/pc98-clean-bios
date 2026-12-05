@@ -51,7 +51,7 @@ RENAME = NAMES + ["__pack_f", "__unpack_f", "__fpcmp_parts_f",
 # fills the helpers not yet replaced.  An empty list restores the
 # foundation behaviour (both sides are libgcc).
 REPL_SRCS = ["src/rint_divu.S", "src/rint_divs.S",
-             "src/rint_shift.S", "src/rint_clz.S"]
+             "src/rint_shift.S", "src/rint_clz.S", "src/rint_di.S"]
 
 DONE_MAGIC = 0x600D600D
 LOAD_SEG = 0x1000
