@@ -143,6 +143,8 @@ rather than implied by the pair list.
 | spec-18-17.md + spec-18-18.md (buzzer pair) | CORE-BUZZER | expected-red: not implemented; fails on the missing port-37h BSR writes, the value the census predicts |
 | spec-18-0f.md | CORE-DISP-AREA-MULT | expected-red: not implemented; the four parameter cells keep their sentinels |
 | spec-18-1b.md | CORE-KCG-MODE | expected-red: not implemented; CRT_MODE bit 3 and port 68h never change |
+| spec-18-14.md (font pattern read) | CORE-FONT-READ-ANK, CORE-FONT-READ-KANJI | deferred: not implemented, and the core harness models no font ROM / CG store a pattern could be read from; the registry entries pin the contracts |
+| spec-18-1a.md (gaiji definition) | CORE-FONT-GAIJI | deferred: as spec-18-14.md — no CG store model in the core harness; the registry entry pins the register/read-back contract |
 | spec-19-00.md … spec-19-06.md (vector set) | CORE-RS232C-SET | expected-red on AH=03h–06h only (deviation D1, `../basic/statements/serial-output.md`); AH=07h and the gated AH=02h already match; AH=00h/01h returns recorded (UNVERIFIED) |
 | spec-1b-01.md, spec-1b-21.md, spec-1b-31.md (VERIFY) | CORE-FD-VERIFY | deferred with the FD stage (`spec-fd-ipl.md`): the FD class registration lands there; the case function is written and fails on CF today |
 | spec-1b-52.md (diagnostic READ) | CORE-FD-DIAGREAD | deferred with the FD stage, as CORE-FD-VERIFY |
@@ -191,6 +193,24 @@ no sheets; they are recorded in bios-functions.md.
 Units without tests yet are blocked on UNVERIFIED contract
 parts, not on effort: their sheets say exactly what must be
 measured on the genuine ROM before assertions can be written.
+
+## Font-access sheets — spec written, cases deferred
+
+Added 2026-12-05 at the owner instruction: the font-access pair
+behind kanji display — INT 18h AH=14h (font pattern read,
+`spec-18-14.md`) and AH=1Ah (user-character / gaiji
+definition, `spec-18-1a.md`) — with the KCG access mode
+(AH=1Bh, `spec-18-1b.md`) as the related mode switch. Both
+functions are provision class P, sit outside the minimal
+set (`minimal-boot.md` §5) and are unimplemented at
+fc6e212. Their clean-suite cases are registered deferred:
+the core harness models no font ROM or CG store, so no
+layer can yet observe a pattern read or a registration.
+The registry entries pin the contracts — buffer form and
+size codes, the pattern source being the project font
+image (`../font/font.md`), and the gaiji register /
+read-back round trip — for the kanji/graphics growth
+stage that implements them.
 
 ## Baseline run (2026-12-03)
 

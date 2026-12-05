@@ -423,6 +423,39 @@
    "title": "INT 18h AH=1Bh KCG access mode: AL=0/1 switch CRT_MODE bit 3 and port 68h, AX preserved"
   },
   {
+   "id": "CORE-FONT-READ-ANK",
+   "layers": {
+    "core": {
+     "expect": "deferred",
+     "reason": "Deferred: the core harness (tests/harness/bios_harness.py) models no font ROM or CG store, so no layer can yet supply or observe a glyph pattern, and INT 18h AH=14h/1Ah are unimplemented in this BIOS (display_dispatch in src/bios/display.c has no 14h/1Ah case; both functions are outside the minimal set, minimal-boot.md §5). The case pins the contract for the kanji/graphics growth stage: write the harness function and flip to red, then pass, in the stage that loads the project font image (build/font/pc98font.bin, spec/font/font.md) into the harness as the CG source and implements the function. Pattern expectations are stated against the project font image, never against genuine glyph bitmaps (font.md §1: coverage is the requirement, shapes are not)."
+    }
+   },
+   "spec": "spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=14h font read, ANK forms: DH=80h gives size 0102h and the 16 pattern bytes of the font image 8x16 glyph; DH=00h gives size 0101h and 8 pattern bytes; registers preserved"
+  },
+  {
+   "id": "CORE-FONT-READ-KANJI",
+   "layers": {
+    "core": {
+     "expect": "deferred",
+     "reason": "Deferred: the core harness (tests/harness/bios_harness.py) models no font ROM or CG store, so no layer can yet supply or observe a glyph pattern, and INT 18h AH=14h/1Ah are unimplemented in this BIOS (display_dispatch in src/bios/display.c has no 14h/1Ah case; both functions are outside the minimal set, minimal-boot.md §5). The case pins the contract for the kanji/graphics growth stage: write the harness function and flip to red, then pass, in the stage that loads the project font image (build/font/pc98font.bin, spec/font/font.md) into the harness as the CG source and implements the function. Pattern expectations are stated against the project font image, never against genuine glyph bitmaps (font.md §1: coverage is the requirement, shapes are not)."
+    }
+   },
+   "spec": "spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=14h font read, kanji form: DX=467Ch (JIS row 46h, cell 7Ch) gives size 0202h and the 32 pattern bytes of the font image glyph, transposed from the image split-half storage to row-interleaved order; registers preserved"
+  },
+  {
+   "id": "CORE-FONT-GAIJI",
+   "layers": {
+    "core": {
+     "expect": "deferred",
+     "reason": "Deferred: the core harness (tests/harness/bios_harness.py) models no font ROM or CG store, so no layer can yet supply or observe a glyph pattern, and INT 18h AH=14h/1Ah are unimplemented in this BIOS (display_dispatch in src/bios/display.c has no 14h/1Ah case; both functions are outside the minimal set, minimal-boot.md §5). The case pins the contract for the kanji/graphics growth stage: write the harness function and flip to red, then pass, in the stage that loads the project font image (build/font/pc98font.bin, spec/font/font.md) into the harness as the CG source and implements the function. Pattern expectations are stated against the project font image, never against genuine glyph bitmaps (font.md §1: coverage is the requirement, shapes are not)."
+    }
+   },
+   "spec": "spec/bios/spec-18-1a.md; spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=1Ah gaiji definition: a 32-byte pattern registered for a row-76h code is returned verbatim by an AH=14h read of the same code; an AH=1Ah call with a non-gaiji row registers nothing"
+  },
+  {
    "id": "CORE-BUZZER",
    "layers": {
     "core": {

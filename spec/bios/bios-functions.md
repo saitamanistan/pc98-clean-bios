@@ -53,13 +53,13 @@ Main table (AH < 20h):
 | 11h | Cursor display start | P |
 | 12h | Cursor display stop | P |
 | 13h | Cursor position set | P |
-| 14h | Font pattern read | P |
+| 14h | Font pattern read — [spec-18-14.md](spec-18-14.md) | P |
 | 15h | Light-pen position read | P |
 | 16h | Text VRAM initialize | P |
 | 17h | Buzzer start — [spec-18-17.md](spec-18-17.md) | P |
 | 18h | Buzzer stop — [spec-18-18.md](spec-18-18.md) | P |
 | 19h | — (stub on this ROM; the reference map names a light-pen press-state init — a per-generation difference) | S |
-| 1Ah | User-character (gaiji) definition | P |
+| 1Ah | User-character (gaiji) definition — [spec-18-1a.md](spec-18-1a.md) | P |
 | 1Bh | KCG access mode set — [spec-18-1b.md](spec-18-1b.md) | P |
 | 1Ch–1Fh | — (bare `RET` targets) | S |
 
