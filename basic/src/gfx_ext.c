@@ -1631,6 +1631,37 @@ data_service(struct BasicDataRequest __far *r)
     }
 }
 
+unsigned int __far __attribute__((section(".text.radix_str"), used))
+mdl_radix_str_ext(int is_hex, float x, unsigned char __far *out)
+{
+    unsigned int u = (unsigned int)(int)x & 0xffffU;
+    unsigned char rev[6];
+    int len = 0, i;
+    int shift = is_hex ? 4 : 3;
+    unsigned int mask = is_hex ? 15U : 7U;
+    int maxd = is_hex ? 4 : 6;
+    do {
+        unsigned int d = u & mask;
+        rev[len++] = (unsigned char)(d < 10 ? '0' + d : 'A' + d - 10);
+        u >>= shift;
+    } while (u && len < maxd);
+    if (x < 0.0f) while (len < maxd) rev[len++] = '0';
+    for (i = 0; i < len; i++) out[i] = rev[len - i - 1];
+    return (unsigned int)len;
+}
+
+int __far __attribute__((section(".text.gfx_map"), used))
+mdl_gfx_map_coord_ext(int value, int low, int high, int screen_low,
+                      int screen_high)
+{
+    long numerator = (long)(value - low) * (screen_high - screen_low);
+    unsigned long denominator = (unsigned long)(high - low);
+    int neg = numerator < 0;
+    unsigned long unum = neg ? (unsigned long)(-numerator) : (unsigned long)numerator;
+    int q = (int)(unum / denominator);
+    return screen_low + (neg ? -q : q);
+}
+
 static float __attribute__((section(".text.val_radix"), noinline))
 val_radix_ext(const unsigned char __far *data, unsigned int len,
               unsigned int i, int sign, unsigned int base)

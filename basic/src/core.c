@@ -241,6 +241,14 @@ static void __attribute__((noinline)) sync_var_ptr(float __far *target)
     if (off < sizeof(vars)) sync_int_slot(&vars[off / sizeof(vars[0])]);
 }
 
+static float __attribute__((noinline)) read_numeric_cell(float __far *vp, char type)
+{
+    if (type == '%' &&
+        (unsigned int)(unsigned long)vp - (unsigned int)(unsigned long)vars >= sizeof(vars))
+        return (float)*(short __far *)vp;
+    return *vp;
+}
+
 static void __attribute__((noinline)) store_int_cell(float __far *target, short n)
 {
     unsigned int off = (unsigned int)(unsigned long)target - (unsigned int)(unsigned long)vars;
@@ -249,7 +257,7 @@ static void __attribute__((noinline)) store_int_cell(float __far *target, short 
         slot->int_value = n;
         slot->int_dirty = 1;
     } else {
-        *target = (float)n;
+        *(short __far *)target = n;
     }
 }
 
@@ -779,21 +787,12 @@ static struct BasicString string_function(unsigned char fn) {
         out = alloc_string(1); out.data[0] = (unsigned char)(int)x; return out;
     }
     if (fn == 0x24 || fn == 0x33) {    /* HEX$, OCT$ */
+        typedef unsigned int __far (*basic_radix_str_ext_fn)(int, float, unsigned char __far *);
+        basic_radix_str_ext_fn rfn = (basic_radix_str_ext_fn)0xf0001890UL;
         x = expr(); function_close();
-        u = (unsigned int)(int)x & 0xffffU;
-        if (fn == 0x24) {
-            unsigned char rev[4]; len = 0;
-            do { unsigned int d = (unsigned int)(u & 15U); rev[len++] = (unsigned char)(d < 10 ? '0' + d : 'A' + d - 10); u >>= 4; } while (u && len < 4);
-            if (x < 0.0f) while (len < 4) rev[len++] = '0';
-            out = alloc_string((unsigned int)len);
-            for (i = 0; i < (unsigned int)len; i++) out.data[i] = rev[len - i - 1];
-        } else {
-            unsigned char rev[6]; len = 0;
-            do { rev[len++] = (unsigned char)('0' + (u & 7U)); u >>= 3; } while (u && len < 6);
-            if (x < 0.0f) while (len < 6) rev[len++] = '0';
-            out = alloc_string((unsigned int)len);
-            for (i = 0; i < (unsigned int)len; i++) out.data[i] = rev[len - i - 1];
-        }
+        len = (int)rfn(fn == 0x24, x, (unsigned char __far *)basic_near_far(numeric_format_buffer));
+        out = alloc_string((unsigned int)len);
+        for (i = 0; i < (unsigned int)len; i++) out.data[i] = numeric_format_buffer[i];
         return out;
     }
     if (fn == 0x3c) {                  /* STR$ */
@@ -1219,7 +1218,10 @@ static float primary(void) {
         txt += (c == 0x1D) ? 5 : 9;
         return single_saturate(fn(c == 0x1D ? 1 : 2, 0.0f, p));
     }
-    if (c >= 'A' && c <= 'Z') return *variable_pointer();
+    if (c >= 'A' && c <= 'Z') {
+        float __far *vp = variable_pointer();
+        return read_numeric_cell(vp, variable_type);
+    }
     err = 1; return 0;
 }
 static float factor(void);
@@ -1442,7 +1444,8 @@ static int __attribute__((noinline)) try_int_atom(long *out, unsigned char *next
             txt = p;
             vp = variable_pointer();
             p = txt;
-            if (err || !decode_exact_float_long(*vp, out)) return 0;
+            if (err) return 0;
+            *out = *(short __far *)vp;
         } else {
             return 0;
         }
@@ -1530,6 +1533,16 @@ static int __attribute__((noinline)) try_int_expr(long *out)
     unsigned char c;
     if (!try_int_atom(out, &c)) goto fail;
     if (c < 0xF0) return 1;
+    if (c == 0xF2 && txt[1] < 0xF0) {
+        long r;
+        adv();
+        if (!try_int_atom(&r, &c)) goto fail;
+        if (c < 0xF0) { *out = (*out < r) ? -1L : 0L; return 1; }
+        if (c >= 0xF3 && !try_int_add_tail(&r, &c)) goto fail;
+        if (c >= 0xF0 && c <= 0xFE) goto fail;
+        *out = (*out < r) ? -1L : 0L;
+        return 1;
+    }
     if (c >= 0xF3 && !try_int_add_tail(out, &c)) goto fail;
     if (c >= 0xF0 && c <= 0xF2) {
         int rel = relation_operator();
@@ -1947,8 +1960,8 @@ static int st_swap(void)
     right = variable_pointer();
     right_type = variable_type;
     if (err) return 1;
-    value = *left;
-    store_numeric(left, left_type, *right);
+    value = read_numeric_cell(left, left_type);
+    store_numeric(left, left_type, read_numeric_cell(right, right_type));
     if (!err) store_numeric(right, right_type, value);
     if (err) return 1;
     return 0;
@@ -2444,9 +2457,9 @@ static int st_if(void) {                /* IF token already consumed */
 static int gfx_map_coordinate(int value, int low, int high, int screen_low,
                               int screen_high)
 {
-    long numerator = (long)(value - low) * (screen_high - screen_low);
-    long denominator = high - low;
-    return screen_low + (int)(numerator / denominator);
+    typedef int __far (*basic_gfx_map_ext_fn)(int, int, int, int, int);
+    basic_gfx_map_ext_fn mfn = (basic_gfx_map_ext_fn)0xf0002490UL;
+    return mfn(value, low, high, screen_low, screen_high);
 }
 
 static int gfx_map_point(int x, int y, int *sx, int *sy)

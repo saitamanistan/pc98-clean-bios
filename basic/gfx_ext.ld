@@ -30,6 +30,8 @@ SECTIONS {
   .relop_entry : { *(.text.relop_entry) }
   . = 0x1800;
   .numeric_shift : { *(.text.rint_ashlsi3) *(.text.rint_lshrsi3) }
+  . = 0x1890;
+  .radix_str : { *(.text.radix_str) }
   . = 0x1a00;
   .kwtab : { *(.kwtab) }
   . = 0x1d00;
@@ -40,6 +42,8 @@ SECTIONS {
   .array_dim : { *(.text.array_dim) }
   . = 0x2300;
   .control_else : { *(.control_else) }
+  . = 0x2490;
+  .gfx_map : { *(.text.gfx_map) }
   . = 0x2600;
   .dim_statement : { *(.text.dim_statement) }
   . = 0x2a00;
@@ -68,8 +72,10 @@ SECTIONS {
   .kanji_ext : { *(.text.kanji_gate) *(.text.kanji_ext) }
   ASSERT(SIZEOF(.array_ref) <= 0x200, "array reference helper exceeds its slot")
   ASSERT(SIZEOF(.array_dim) <= 0x200, "array DIM helper exceeds its slot")
-  ASSERT(ADDR(.control_else) + SIZEOF(.control_else) <= 0x2600,
+  ASSERT(ADDR(.control_else) + SIZEOF(.control_else) <= 0x2490,
          "ELSE scan exceeds its slot")
+  ASSERT(ADDR(.gfx_map) + SIZEOF(.gfx_map) <= 0x2600,
+         "gfx_map exceeds its slot")
   ASSERT(mdl_basic_control_scan == 0x2a00 &&
          ADDR(.control_scan) + SIZEOF(.control_scan) <= 0x2d00,
          "control scan exceeds its slot")
@@ -81,8 +87,10 @@ SECTIONS {
   ASSERT(SIZEOF(.clear_engine) <= 0x200, "clear service exceeds its slot")
   ASSERT(SIZEOF(.numeric_runtime) <= 0x100, "numeric runtime exceeds its slot")
   ASSERT(ADDR(.val_ext) + SIZEOF(.val_ext) <= 0x3800, "val_ext exceeds its slot")
-  ASSERT(ADDR(.numeric_shift) + SIZEOF(.numeric_shift) <= 0x1a00,
+  ASSERT(ADDR(.numeric_shift) + SIZEOF(.numeric_shift) <= 0x1890,
          "numeric shift exceeds its slot")
+  ASSERT(ADDR(.radix_str) + SIZEOF(.radix_str) <= 0x1a00,
+         "radix_str exceeds its slot")
   ASSERT(ADDR(.numeric_slow) + SIZEOF(.numeric_slow) <= 0x1000,
          "numeric rounding exceeds its slot")
   ASSERT(ADDR(.input_parse) + SIZEOF(.input_parse) <= 0x1400,
