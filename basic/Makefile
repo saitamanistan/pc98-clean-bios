@@ -35,7 +35,8 @@ src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o
 RUNTIME_USYMS  := __divsi3 __modsi3 __udivsi3 __umodsi3 \
 	__ia16_ldivmods __ia16_ldivmodu __ashlsi3 __lshrsi3 \
 	__clzsi2 __muldi3 __lshrdi3 \
-	__addsf3 __subsf3 __mulsf3 __divsf3
+	__addsf3 __subsf3 __mulsf3 __divsf3 \
+	__eqsf2 __nesf2 __ltsf2 __lesf2 __gtsf2 __gesf2
 RUNTIME_UFLAGS := $(foreach s,$(RUNTIME_USYMS),-Wl,-u,$(s))
 # The extension bank uses only the unsigned division core of the
 # div/mod family; forcing the signed symbols there would pull dead
@@ -62,7 +63,7 @@ src/runtime.a: src/rint_divu.o src/rint_divs.o src/rint_shift.o src/rint_clz.o s
 # double-apparatus replacement frees room there.  Its float use
 # is internal to the transcendental kernels and the formatter;
 # the language-visible single-precision path is the main bank's.
-src/runtime_sf.a: src/rsf_arith.o
+src/runtime_sf.a: src/rsf_arith.o src/rsf_cmp.o
 	$(AR) rcs $@ $^
 
 basic.elf: $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a bank.ld

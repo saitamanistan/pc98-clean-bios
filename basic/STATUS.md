@@ -536,3 +536,10 @@ libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linke
     while libgcc's pack/unpack framework stays linked for the
     still-unreplaced comparison and conversion families; the
     framework leaves with them below.
+  * comparisons (__eqsf2 __nesf2 __ltsf2 __lesf2 __gtsf2
+    __gesf2, src/rsf_cmp.c): return the raw parts-compare code
+    the compiler expects (-1/0/+1), with libgcc's NaN
+    convention (the eq/ne/lt/le family reports +1 when either
+    operand is NaN, the gt/ge family -1).  Bit-exact against
+    libgcc over the full driven set (0 mismatches); main bank
+    payload 31,252 -> 31,176 (-76).
