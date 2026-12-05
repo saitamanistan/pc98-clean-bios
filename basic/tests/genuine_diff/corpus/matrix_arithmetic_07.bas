@@ -1,0 +1,25 @@
+5 CLS
+10 PRINT "@@BEGIN@@"
+20 I%=7
+30 J%=2
+40 S!=7.25
+50 T!=2.5
+60 D#=7.25
+70 E#=2.5
+80 A$="PC98"
+90 B$="BASIC"
+100 PRINT "AR-*-%!-VL";I%*1.25!
+110 PRINT "AR-*-%!-LL";1%*1.25!
+120 PRINT "AR-*-%#-VV";I%*D#
+130 PRINT "AR-*-%#-LV";1%*D#
+140 PRINT "AR-*-%#-VL";I%*1.25#
+150 PRINT "AR-*-%#-LL";1%*1.25#
+160 PRINT "AR-*-!%-VV";S!*I%
+170 PRINT "AR-*-!%-LV";1.25!*I%
+180 PRINT "AR-*-!%-VL";S!*1%
+190 PRINT "AR-*-!%-LL";1.25!*1%
+200 PRINT "AR-*-!!-VV";S!*S!
+210 PRINT "AR-*-!!-LV";1.25!*S!
+220 PRINT "AR-*-!!-VL";S!*1.25!
+230 PRINT "@@END@@"
+240 END

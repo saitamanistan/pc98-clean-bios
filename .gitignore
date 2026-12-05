@@ -6,3 +6,5 @@ build/
 __pycache__/
 *.elf
 *.map
+/basic/tests/genuine-rom/*
+!/basic/tests/genuine-rom/README.md

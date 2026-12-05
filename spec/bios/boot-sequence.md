@@ -446,6 +446,38 @@ decoded a short entry stub at the same address used by the
 cold start's INT 1Eh re-entry; which role is primary is
 **UNVERIFIED** and does not affect the contract above.
 
+## II-C. VM/VX reset path in the language-level Unicorn probe
+
+Probe date: 2026-12-05. Firmware set: the local NP2kai
+configuration set to `pc_model = VX`, with `bios.rom` (98,304
+bytes) and `itf.rom` (32,768 bytes). These sizes agree with the
+firmware inventory in §0 and `models.md`. The probe maps the
+96 KiB BIOS image at E8000h–FFFFFh, selects the ITF image in the
+F8000h reset window, and begins at the reset vector FFFF:0000.
+Before starting, the harness publishes [0501h] = 00h and
+[05C0h] = CEh, the documented no-resident marker and the
+measured DIP result for this setup. Device behavior is supplied
+by the harness; this is not a hardware trace.
+
+### Observed progress and current stop
+
+| Stage | Observation | Status |
+|---|---|---|
+| Reset vector | Execution enters the ROM and reaches the ITF window. | Observed in Unicorn |
+| Graphics GDC FIFO-data alias | Reads from 09A8h occur. The existing generic stub returns FFh; supplying 00h lets execution advance to text-GDC status polling. | Port role is specified in `io-map.md`; the required data sequence is UNVERIFIED |
+| Text GDC status | With status fixed at 04h (FIFO empty), execution repeatedly reads 60h at F800:58BE. Fixed 00h moves it to a second repeated read at F800:5873. | Static status values do not complete display initialisation |
+| CG window | A deliberately synthetic FIFO-drain experiment advanced to repeated reads from A9h at F800:58C2. | CG read protocol and returned data are UNVERIFIED in this probe |
+| BASIC prompt / PRINT | No `Ok` prompt or BASIC program output was observed. | Not reached |
+
+The changing poll location shows that a constant GDC status byte
+is insufficient. The synthetic FIFO-drain experiment is diagnostic
+only; its timing is not promoted to the device contract. The next
+required measurements are the graphics-GDC data response, the text
+GDC FIFO/status transitions during POST, and the CG-window data
+source used before BASIC handoff. The current result identifies
+missing harness behavior and does not establish that the genuine
+firmware fails to boot.
+
 ---
 
 ## Evidence notes and limitations

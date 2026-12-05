@@ -42,6 +42,13 @@ basic_gfx_ext.bin: basic_gfx_ext.elf
 	$(OBJCOPY) -O binary $< $@
 
 PYTHON   ?= $(abspath ../.venv/bin/python)
+GENUINE_ROM_DIR ?= tests/genuine-rom
+GENUINE_ROM_FILES := $(wildcard $(GENUINE_ROM_DIR)/bios.rom $(GENUINE_ROM_DIR)/itf.rom)
+ifneq ($(words $(GENUINE_ROM_FILES)),2)
+GENUINE_DIFF_DEPS :=
+else
+GENUINE_DIFF_DEPS := basic_harness.bin basic_gfx_ext.bin
+endif
 
 test: basic_harness.bin basic_gfx_ext.bin
 	$(PYTHON) tests/test_case_loader.py
@@ -54,6 +61,10 @@ test: basic_harness.bin basic_gfx_ext.bin
 libgcc-diff:
 	$(PYTHON) tests/libgcc_diff/run_libgcc_diff.py
 
+genuine-diff: $(GENUINE_DIFF_DEPS)
+	$(PYTHON) tests/genuine_diff/corpus/generate_matrix.py
+	$(PYTHON) tools/genuine_diff.py --rom-dir "$(GENUINE_ROM_DIR)"
+
 clean:
 	rm -f src/*.o src/kwtab.c *.elf *.map *.bin *.raw
-.PHONY: all test clean libgcc-diff
+.PHONY: all test clean libgcc-diff genuine-diff
