@@ -75,7 +75,7 @@ float repl___floatsisf(i32);
 float repl___floatunsisf(u32);
 
 #define NH 23
-#define MAXREC 32
+#define MAXREC 512
 
 struct diff_rec {
     unsigned short helper;

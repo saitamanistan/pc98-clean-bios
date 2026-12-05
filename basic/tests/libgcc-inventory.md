@@ -139,3 +139,28 @@ Foundation result at the baseline commit: **23 helpers driven,
 | `__ia16_ldivmods`, `__ia16_ldivmodu` | Compiler-internal combined div/mod bodies with a non-standard register contract; no standalone prototype to drive. They are exercised transitively through `__divsi3`/`__modsi3`/`__udivsi3`/`__umodsi3`, which are covered. |
 | `_fpadd_parts`, `__pack_f`, `__unpack_f`, `__fpcmp_parts_f` | Soft-float implementation internals (operand structs passed by hidden convention), not public helper entry points. Exercised transitively through the covered `__addsf3`/`__subsf3`/`__mulsf3`/`__divsf3` and comparison helpers. `_fpadd_parts` is a local symbol in the archive, so it cannot even be renamed for a separate copy. |
 | `__thenan_sf`, `__clz_tab` | Data objects, not callable helpers; their content reaches results only through the covered helpers that read them. The renamed archive carries its own renamed copies, so the replacement side reads its own data. |
+
+
+### Recorded spec differences (single-precision arithmetic)
+
+The in-house single-precision helpers (src/rsf_arith.c) follow the
+genuine BASIC specification (spec/basic/numeric-runtime.md) in the
+two places where it differs from libgcc, and the differential
+runner classifies mismatches accordingly: it reports them as
+recorded spec differences and fails only on unexplained ones.
+
+| Difference | libgcc | Replacement (spec) |
+|---|---|---|
+| Exact-half rounding in `__addsf3`/`__subsf3`/`__mulsf3`/`__divsf3` | round to even | round away from zero (MEASURED genuine MBF rule) |
+| Result below 2^-128 | IEEE denormal | flush to zero (MBF has no denormals; MEASURED flush) |
+
+Everything else in the float family matches libgcc bit-exactly on
+the driven sets, including the comparison helpers' parts-compare
+return code and its NaN convention, the conversion helpers'
+truncation and out-of-range results, and NaN propagation in the
+arithmetic helpers (operand pattern with the quiet bit set; the
+subtract path takes the negated operand's pattern, multiply takes
+the product sign).  At the Phase 2 landing the runner reports
+9,614 cases, 83 mismatches, all 83 classified as the recorded
+differences above (14 ties-away, 69 underflow-flush), 0
+unexplained.

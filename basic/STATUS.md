@@ -469,3 +469,102 @@ The full suite is **85/85**. The ELSE rule is from the NEC MS-DOS 6.0
 manual; exact behavior against the older ROM target remains unmeasured.
 
 libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linked libgcc helpers are inventoried in `tests/libgcc-inventory.md` (31 symbols / 3,519 bytes in the BASIC bank, 17 / 2,193 in the extension bank, 4 / 66 in the BIOS image), and `tests/libgcc_diff/` runs each driven helper against a renamed copy of the same libgcc under the CPU harness — 23 helpers, 9,614 cases, 0 mismatches (self-consistency) at the 7d91074 baseline. No helper has been replaced yet.
+
+- 2026-12-05: libgcc replacement Phase 1 (integer/bit helpers),
+  branch basic/libgcc-replacement.  Placement: the helpers are
+  compiler-emitted near calls inside each bank, so they cannot sit
+  behind far gates without replacing the callers; one shared source
+  set (src/rint_*.S) is built into src/runtime.a and linked into
+  each bank ahead of -lgcc, with -Wl,-u flags forcing the runtime
+  symbols undefined first so the runtime wins even where the only
+  references come from inside libgcc's own soft-float members
+  (verified per-helper in the link maps).  Each family is proven
+  in the differential runner as the repl_ side before linking in.
+  * div/mod family (__divsi3 __modsi3 __udivsi3 __umodsi3
+    __ia16_ldivmods __ia16_ldivmodu): own shift-subtract core, C
+    truncation semantics; 187 -> 182 bytes in the main bank.  The
+    extension bank links the unsigned half only (rint_divu.S):
+    106 -> 97 bytes.  Differential runner: the div/mod helpers run
+    from the replacement, 0 mismatches.
+  * shift helpers (__ashlsi3 __lshrsi3): own loop forms,
+    24 -> 24 bytes.
+  * count-leading-zeros (__clzsi2): table-free bit scan,
+    52 bytes + the 256-byte __clz_tab -> 29 bytes; the table no
+    longer appears in either bank's link map.
+  * 64-bit helpers (__muldi3, __lshrdi3): own limb schoolbook /
+    two-half decomposition; 275 -> 207 and 160 -> 155 bytes.
+  Phase 1 totals (payload text+data): basic 31,281 -> 30,924
+  (-357), basic_harness 31,270 -> 30,913 (-357), gfx_ext text
+  22,906 -> 22,545 (-361; the .bin stays 30,423 because the bank
+  layout uses fixed slots).  Differential runner over all Phase 1
+  families: 9,614 cases, 0 mismatches; root make test exit 0.
+  Not replaced: __ashldi3 (not linked in either BASIC bank --
+  nothing to replace); the BIOS image's four stack-passed helpers
+  (66 bytes total, already minimal wrappers over a shared body,
+  no table -- no measurable win).
+- libgcc replacement, Phase 2 (single precision, 2026-12-05).
+  The family lives in src/runtime_sf.a, linked into the main and
+  harness banks only.  The extension bank keeps the libgcc float
+  helpers for now: it is at capacity around its pinned gates (the
+  flowing region ahead of the 0x6552 evaluator gate had ~360
+  bytes free at the Phase 1 landing, while the rsf family is
+  ~460 bytes larger than the libgcc float surface it would
+  displace there, whose framework parts are shared with the
+  double apparatus), and its float use is internal to the
+  transcendental kernels and the numeric formatter -- the
+  language-visible single-precision arithmetic path is the main
+  bank's.  Revisit after Phase 3 frees extension-bank room.
+  The rsf objects are built as fat LTO objects: slim-LTO objects
+  carry no symbol table entries for the helpers, so the archive
+  index never lists them and the linker never pulls the members.
+  * arithmetic (__addsf3 __subsf3 __mulsf3 __divsf3,
+    src/rsf_arith.c): spec-driven per
+    spec/basic/numeric-runtime.md -- round to nearest with ties
+    AWAY from zero (the measured genuine rule), results below
+    the MBF floor 2^-128 flush to signed zero, IEEE Inf
+    propagation kept for the language layer's warning and
+    saturation handling.  The differential runner proves the
+    family against libgcc over the full driven set: 83
+    mismatches, all classified by exact rational arithmetic as
+    the two recorded spec differences (14 exact ties, 69
+    underflow flushes), 0 unexplained; NaN operand patterns
+    propagate with the quiet bit set, matching libgcc
+    bit-for-bit on the driven set.  basic/tests/
+    libgcc-inventory.md records the differences.  Size note:
+    this family alone GROWS the main bank (30,924 -> 31,252
+    payload): it displaces only the add/sub/mul/div members,
+    while libgcc's pack/unpack framework stays linked for the
+    still-unreplaced comparison and conversion families; the
+    framework leaves with them below.
+  * comparisons (__eqsf2 __nesf2 __ltsf2 __lesf2 __gtsf2
+    __gesf2, src/rsf_cmp.c): return the raw parts-compare code
+    the compiler expects (-1/0/+1), with libgcc's NaN
+    convention (the eq/ne/lt/le family reports +1 when either
+    operand is NaN, the gt/ge family -1).  Bit-exact against
+    libgcc over the full driven set (0 mismatches); main bank
+    payload 31,252 -> 31,176 (-76).
+  * conversions (__fixsfsi __fixunssfsi __floatsisf
+    __floatunsisf, src/rsf_conv.c): float->integer truncates
+    toward zero with libgcc's probed saturation (NaN -> 0,
+    out-of-range clamps; the unsigned form reinterprets the
+    signed result for negative inputs).  Integer->float keeps
+    round-to-nearest-EVEN: no genuine measurement pins the tie
+    direction for this conversion, the language evaluator
+    converts integers through double precision, and keeping the
+    conversions bit-exact isolates the recorded spec
+    differences to the arithmetic family.  Bit-exact against
+    libgcc over the full driven set (0 mismatches).  With this
+    family in, libgcc's float framework (_fpadd_parts,
+    __pack_f, __unpack_f, __fpcmp_parts_f, __thenan_sf) is no
+    longer pulled into the main bank at all (verified in the
+    link map).
+  Phase 2 totals (payload text+data): basic 30,924 -> 30,665
+  (-259), basic_harness 30,913 -> 30,654 (-259); the extension
+  bank is unchanged (text 22,545, .bin 30,423) per the
+  placement note above.  Differential runner: 9,614 cases, 83
+  mismatches, all classified as the recorded spec differences,
+  0 unexplained; root make test exit 0.  Phase 3 (the
+  extension bank's double apparatus) is not started: the
+  evaluator there computes in C double throughout, so replacing
+  the apparatus means rewriting the evaluator to MBF-double
+  arithmetic -- a semantics project, not a helper swap.

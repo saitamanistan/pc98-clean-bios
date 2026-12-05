@@ -41,9 +41,24 @@ NAMES = [
 # points plus the global internal pieces they use, so the renamed
 # copy is self-contained.
 RENAME = NAMES + ["__pack_f", "__unpack_f", "__fpcmp_parts_f",
-                  "__thenan_sf", "__clz_tab"]
+                  "__thenan_sf", "__clz_tab",
+                  "__ia16_ldivmods", "__ia16_ldivmodu"]
+
+# In-house replacement sources (relative to the basic/ directory).
+# When present, they are compiled, renamed with the same repl_
+# prefix and linked BEFORE the renamed archive, so the helpers
+# they provide come from the replacement and the archive only
+# fills the helpers not yet replaced.  An empty list restores the
+# foundation behaviour (both sides are libgcc).
+REPL_SRCS = ["src/rint_divu.S", "src/rint_divs.S",
+             "src/rint_shift.S", "src/rint_clz.S", "src/rint_di.S",
+             "src/rsf_arith.c", "src/rsf_cmp.c", "src/rsf_conv.c"]
 
 DONE_MAGIC = 0x600D600D
+
+# Must match MAXREC in driver.c: the record array bounds how many
+# mismatches can be classified individually (see classify_mismatch).
+MAXREC = 512
 LOAD_SEG = 0x1000
 
 
@@ -93,10 +108,18 @@ def build(prefix, env, work):
         obj = os.path.join(work, src + ".o")
         run([gcc] + cflags + ["-c", os.path.join(HERE, src), "-o", obj], env)
         objs.append(obj)
+    repl_objs = []
+    for i, src in enumerate(REPL_SRCS):
+        obj = os.path.join(work, "repl%d.o" % i)
+        run([gcc] + cflags + ["-c", os.path.join(BASIC_DIR, src),
+                              "-o", obj], env)
+        renamed = os.path.join(work, "repl%d.repl.o" % i)
+        run([objcopy, "--redefine-syms=" + redefs, obj, renamed], env)
+        repl_objs.append(renamed)
     elf = os.path.join(work, "driver.elf")
     run([gcc] + cflags + ["-T", os.path.join(HERE, "driver.ld"),
                           "-Wl,-Map=" + os.path.join(work, "driver.map")] +
-        objs + ["-lgcc", repl_a, "-o", elf], env)
+        objs + ["-lgcc"] + repl_objs + [repl_a, "-o", elf], env)
     binpath = os.path.join(work, "driver.bin")
     run([objcopy, "-O", "binary", elf, binpath], env)
 
@@ -141,12 +164,64 @@ def execute(binpath, syms):
         vals = struct.unpack_from("<HH8I", mu.mem_read(addr + off + i * rec_size,
                                                       rec_size), 0)
         results["recs"].append(vals)
-    off += 32 * rec_size
+    off += MAXREC * rec_size
     counts = struct.unpack_from("<%dI" % (2 * len(NAMES)),
                                 mu.mem_read(addr + off, 8 * len(NAMES)), 0)
     results["helper_cases"] = counts[:len(NAMES)]
     results["helper_mismatch"] = counts[len(NAMES):]
     return results
+
+
+ARITH_SF = ("__addsf3", "__subsf3", "__mulsf3", "__divsf3")
+
+
+def _fval(u):
+    """Exact value of an IEEE single pattern as a Fraction, or
+    None for Inf/NaN patterns."""
+    from fractions import Fraction
+    field = (u >> 23) & 0xFF
+    frac = u & 0x7FFFFF
+    if field == 0xFF:
+        return None
+    if field == 0:
+        v = Fraction(frac) * Fraction(2) ** -149
+    else:
+        v = Fraction(frac | 0x800000) * Fraction(2) ** (field - 150)
+    return -v if u >> 31 else v
+
+
+def classify_mismatch(name, a, b, orig, repl):
+    """Classify one mismatch record as a recorded spec difference
+    ("tie" / "flush") or None (unexplained).  The recorded
+    differences (see tests/libgcc-inventory.md) are the two places
+    where the replacement follows the genuine BASIC specification
+    rather than libgcc: rounding of exact halves goes away from
+    zero instead of to even, and a result below the MBF floor
+    2^-128 flushes to zero instead of becoming an IEEE denormal."""
+    from fractions import Fraction
+    if name not in ARITH_SF:
+        return None
+    va, vb = _fval(a), _fval(b)
+    vo, vr = _fval(orig), _fval(repl)
+    if va is None or vb is None or vo is None or vr is None:
+        return None
+    if name == "__addsf3":
+        exact = va + vb
+    elif name == "__subsf3":
+        exact = va - vb
+    elif name == "__mulsf3":
+        exact = va * vb
+    else:
+        if vb == 0:
+            return None
+        exact = va / vb
+    if (repl in (0, 0x80000000) and (orig & 0x7F800000) == 0
+            and (orig & 0x7FFFFF) != 0
+            and abs(exact) < Fraction(2) ** -128):
+        return "flush"
+    if exact != vo and exact != vr and (vo + vr) / 2 == exact:
+        return "tie"
+    return None
 
 
 def main():
@@ -158,25 +233,48 @@ def main():
         print("libgcc-diff: driver did not complete (magic=%08x)"
               % res["magic"])
         return 1
-    print("libgcc differential test (original vs renamed libgcc copy)")
+    print("libgcc differential test (original vs replacement side)")
     total = 0
     for i, name in enumerate(NAMES):
         cases = res["helper_cases"][i]
         mis = res["helper_mismatch"][i]
         total += cases
         print("  %-16s %5d cases, %d mismatches" % (name, cases, mis))
+    ties = flushes = unexplained = 0
     for rec in res["recs"]:
         (helper, kase, a_lo, a_hi, b_lo, b_hi,
          o_lo, o_hi, r_lo, r_hi) = rec
-        print("MISMATCH %s case %d: a=%08x:%08x b=%08x:%08x "
-              "original=%08x:%08x replacement=%08x:%08x"
-              % (NAMES[helper], kase, a_hi, a_lo, b_hi, b_lo,
-                 o_hi, o_lo, r_hi, r_lo))
+        cls = classify_mismatch(NAMES[helper], a_lo, b_lo, o_lo, r_lo)
+        if cls == "tie":
+            ties += 1
+        elif cls == "flush":
+            flushes += 1
+        else:
+            unexplained += 1
+            print("MISMATCH %s case %d: a=%08x:%08x b=%08x:%08x "
+                  "original=%08x:%08x replacement=%08x:%08x"
+                  % (NAMES[helper], kase, a_hi, a_lo, b_hi, b_lo,
+                     o_hi, o_lo, r_hi, r_lo))
+    if res["total_mismatch"] > len(res["recs"]):
+        unexplained += res["total_mismatch"] - len(res["recs"])
+        print("libgcc-diff: %d mismatches beyond the record array "
+              "cannot be classified and count as unexplained"
+              % (res["total_mismatch"] - len(res["recs"])))
     print("libgcc-diff: %d cases, %d mismatches"
           % (res["total_cases"], res["total_mismatch"]))
-    if res["total_mismatch"] or total != res["total_cases"]:
+    if ties or flushes:
+        print("libgcc-diff: recorded spec differences: %d "
+              "(ties-away %d, underflow-flush %d)"
+              % (ties + flushes, ties, flushes))
+    if unexplained or total != res["total_cases"]:
+        print("libgcc-diff: FAIL (%d unexplained mismatches)"
+              % unexplained)
         return 1
-    print("libgcc-diff: self-consistency OK (all bit-exact)")
+    if ties or flushes:
+        print("libgcc-diff: OK (bit-exact except the recorded "
+              "spec differences)")
+    else:
+        print("libgcc-diff: self-consistency OK (all bit-exact)")
     return 0
 
 
