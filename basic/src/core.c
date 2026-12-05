@@ -128,6 +128,16 @@ typedef int __far (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char 
     float __far *, unsigned int __far *);
 static unsigned char string_pool[1024];
 static struct BasicStringVariable string_vars[MAXVAR];
+
+#define EXPR_CACHE_SLOTS 32
+static unsigned int expr_cache[EXPR_CACHE_SLOTS];
+#define VAR_CACHE_SLOTS 16
+static struct VarCache {
+    unsigned int offset;
+    unsigned int end_offset;
+    char type;
+    float __far *cell;
+} var_cache[VAR_CACHE_SLOTS];
 static unsigned char numeric_format_buffer[32];
 static float numeric_format_value;
 static unsigned int string_used;
@@ -136,6 +146,8 @@ void basic_clear_vars(void)
 {
     int i;
     for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
+    for (i = 0; i < EXPR_CACHE_SLOTS; i++) expr_cache[i] = 0;
+    for (i = 0; i < VAR_CACHE_SLOTS; i++) var_cache[i].offset = 0;
     for (i = 0; i < MAXVAR; i++) string_vars[i].n0 = 0;
     for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
     array_used = 0;
@@ -263,6 +275,17 @@ static void read_name(char *pa, char *pb, char *ptype) {
 }
 static float __far *variable_pointer(void) {
     char a, b, type;
+    unsigned long location = (unsigned long)txt;
+    unsigned int offset = (unsigned int)location;
+    struct VarCache *vc =
+        ((unsigned int)(location >> 16) == g_prog_seg && offset)
+        ? &var_cache[offset & (VAR_CACHE_SLOTS - 1)]
+        : 0;
+    if (vc && vc->offset == offset) {
+        txt = (unsigned char __far *)((location & 0xFFFF0000UL) | vc->end_offset);
+        variable_type = vc->type;
+        return vc->cell;
+    }
     read_name(&a, &b, &type);
     variable_type = normalized_type(type);
     skip_ws();
@@ -289,7 +312,16 @@ static float __far *variable_pointer(void) {
             return v;
         }
     }
-    return find_var(a, b, variable_type);
+    {
+        float __far *cell = find_var(a, b, variable_type);
+        if (vc) {
+            vc->offset = offset;
+            vc->end_offset = (unsigned int)(unsigned long)txt;
+            vc->type = variable_type;
+            vc->cell = cell;
+        }
+        return cell;
+    }
 }
 static struct BasicString string_value(void);
 static struct BasicString string_literal(void);
@@ -1367,10 +1399,24 @@ static float expr(void)
     basic_numeric_eval_ext_fn evaluate =
         (basic_numeric_eval_ext_fn)0xf0006452UL;
     unsigned int consumed = 0;
-    int result = evaluate(txt, vars, (double __far *)&last_expr_double,
-                          (float __far *)&last_expr_single, &consumed);
+    int result;
+    unsigned long location = (unsigned long)txt;
+    unsigned int offset = (unsigned int)location;
+    unsigned int *cached =
+        ((unsigned int)(location >> 16) == g_prog_seg && offset)
+        ? &expr_cache[offset & (EXPR_CACHE_SLOTS - 1)]
+        : 0;
+    if (cached && *cached == offset) {
+        last_expr_is_double = 0;
+        return expr_single();
+    }
+    result = evaluate(txt, vars, (double __far *)&last_expr_double,
+                      (float __far *)&last_expr_single, &consumed);
     last_expr_is_double = 0;
-    if (result < 0) return expr_single();
+    if (result <= 0) {
+        if (cached) *cached = offset;
+        return expr_single();
+    }
     if (result > 0) {
         txt += consumed;
         last_expr_is_double = 1;
