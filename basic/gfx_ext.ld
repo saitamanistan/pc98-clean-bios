@@ -87,6 +87,8 @@ SECTIONS {
          "numeric store gate address changed")
   ASSERT(mdl_numeric_format_ext == 0x3a00,
          "numeric formatter gate address changed")
+  ASSERT(mdl_numeric_eval_ext == 0x6452,
+         "double evaluator gate address changed")
   ASSERT(ADDR(.numeric_format_helpers) + SIZEOF(.numeric_format_helpers) <= 0x7700,
          "packed extension sections exceed kanji gate at 0x7700")
   ASSERT(SIZEOF(.paint_engine) <= 0x200, "PAINT service exceeds its slot")

@@ -1365,7 +1365,7 @@ static float expr_single(void) { return expr_precedence(1); }
 static float expr(void)
 {
     basic_numeric_eval_ext_fn evaluate =
-        (basic_numeric_eval_ext_fn)0xf00063eaUL;
+        (basic_numeric_eval_ext_fn)0xf0006452UL;
     unsigned int consumed = 0;
     int result = evaluate(txt, vars, (double __far *)&last_expr_double,
                           (float __far *)&last_expr_single, &consumed);
