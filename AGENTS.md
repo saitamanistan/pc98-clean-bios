@@ -35,10 +35,10 @@ build produces one image set under both naming conventions.
    Never transcribe or paraphrase a reference implementation into
    this tree, in code or in notes. Spec sheets record spec-level
    facts only.
-5. **Language policy.** C (gcc-ia16) wherever possible. Assembly
-   only as inline asm inside the C sources, and only where the ABI
-   fixes the code shape: entry points, bank switching, interrupt
-   prologues, IPL/BASIC hand-offs.
+5. **Language policy.** C (gcc-ia16) by default. Assembly is
+   permitted where the ABI fixes the code shape (entry points,
+   bank switching, interrupt prologues, IPL/BASIC hand-offs) and
+   for measured hot-path performance optimisations.
 6. **Unverified means unverified.** Anything not measured against
    reference behaviour is marked UNVERIFIED in the spec. Do not
    fill gaps from general knowledge or by guessing; a hole in the
