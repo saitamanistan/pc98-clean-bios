@@ -464,7 +464,9 @@ class PP1284Stub:
     and the bit-4 flip test fails, as on hardware without
     the block.  The printer behind the block is
     configurable: busy, paper_end, error and select
-    state, plus rx, the byte queue the printer delivers
+    state (or raw_status, a forced status byte for
+    bit-sweep measurements), plus rx, the byte queue the
+    printer delivers
     on the bidirectional data path (consumed by data-port
     reads while the control port's direction bit is
     set); bytes printed through the block accumulate in
@@ -485,6 +487,7 @@ class PP1284Stub:
         self.select = True
         self.rx = bytearray()
         self.tx = bytearray()
+        self.raw_status = None
 
     def read(self, port):
         if not self.present:
@@ -494,6 +497,9 @@ class PP1284Stub:
                 return self.rx.pop(0)
             return self.data
         if port == 0x141:
+            if self.raw_status is not None:
+                self.ack = 1
+                return self.raw_status
             val = 0x00
             if not self.busy:
                 val |= 0x80
