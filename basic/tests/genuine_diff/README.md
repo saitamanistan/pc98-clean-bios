@@ -36,9 +36,11 @@ Pieces:
   genuine image on the bench stub machine and prints the
   program's output.  `genuine_run.py --boot-check` runs the
   boot check only (below).
-- `intree_run.py LISTING.bas` — the in-tree leg, through the
-  bench's own cold-start CMT load path
-  (`basic/tools/harness.py`).
+- The in-tree leg is `basic/tools/run_basic.py LISTING.bas`
+  (the batch runner): it tokenizes the listing and runs it in
+  the Unicorn harness, printing the program output to stdout.
+  The differ invokes it with stdin from /dev/null (the corpus
+  has no INPUT).
 - `differ.py [filters]` — runs both legs per corpus program and
   prints MATCH / MISMATCH (both outputs verbatim) / ERROR, plus a
   summary.  Exit status is 0 unless the rig itself cannot run.

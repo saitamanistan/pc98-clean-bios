@@ -4,8 +4,9 @@
 """Differential driver for the BASIC genuine-ROM rig.
 
 Runs every corpus listing (basic/tests/genuine_diff/corpus/**/*.bas)
-under both the in-tree interpreter (intree_run.py) and the genuine
-N88-BASIC(86) (genuine_run.py), normalises the two outputs (CRLF ->
+under both the in-tree interpreter (basic/tools/run_basic.py, the
+batch runner) and the genuine N88-BASIC(86) (genuine_run.py),
+normalises the two outputs (CRLF ->
 LF, trailing spaces stripped per line, empty edge lines dropped --
 leading spaces in numeric output are real signal and are kept) and
 reports MATCH / MISMATCH per program, with both outputs verbatim on
@@ -28,6 +29,8 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 CORPUS = os.path.join(_HERE, "corpus")
 ROM_DIR = os.path.abspath(os.path.join(_HERE, "..", "genuine-roms"))
+_BASIC = os.path.abspath(os.path.join(_HERE, "..", ".."))
+RUN_BASIC = os.path.join(_BASIC, "tools", "run_basic.py")
 PY = sys.executable
 
 
@@ -44,6 +47,17 @@ def normalise(text):
 def run_leg(script, listing):
     proc = subprocess.run([PY, os.path.join(_HERE, script), listing],
                           capture_output=True, text=True)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def run_intree(listing):
+    """The in-tree leg is basic/tools/run_basic.py: it tokenizes
+    the listing and runs it in the Unicorn harness, printing the
+    program output to stdout.  It reads stdin for INPUT channels,
+    so stdin is /dev/null (the corpus has no INPUT)."""
+    proc = subprocess.run([PY, RUN_BASIC, listing],
+                          capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, cwd=_BASIC)
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -75,7 +89,7 @@ def main(argv):
         return 0
     matched = mismatched = errored = 0
     for rel, path in programs:
-        rc_i, out_i, err_i = run_leg("intree_run.py", path)
+        rc_i, out_i, err_i = run_intree(path)
         rc_g, out_g, err_g = run_leg("genuine_run.py", path)
         if rc_i != 0 or rc_g != 0:
             errored += 1
