@@ -23,6 +23,41 @@ several status-code assignments; the codes in § Status bytes
 are only those the project's own measurements already fix
 (`spec-1b-01.md`), the rest are listed as open.
 
+## The 1-MiB FDC interface (hardware facts the handler relies on)
+
+Register-level facts from NP21W (the reference emulator, with
+a long record of booting from this interface), from the
+open-source PC-98 port of QEMU 0.10.6 (2012 snapshot), both
+consulted for the interface's behaviour only (nothing
+transcribed), and from the project's own io-map (`../io-map.md`). **Ref-observed, UNVERIFIED
+against the genuine set.**
+
+| Port | Access | Meaning |
+|---|---|---|
+| 90h | R | uPD765 main status |
+| 92h | R/W | uPD765 data |
+| 94h | W | control: bit 7 nRESET (controller runs only while set), bit 6 FRDY (force-ready), bit 5 AIE, bit 4 DMAEN (clear = no-DMA/PIO transfers), bit 3 MTON (motor, honoured only when EMTON is set in BEh) |
+| 94h | R | interface status: bit 2/3 type (internal/external priority), bit 4 RDY, bit 5 DMA, bits 6/7 interrupt lines. **On the 1-MiB window (90h/92h/94h) the RDY and DMA bits are not set**: NP21W sets them only on the 640-KB alias window (C8h-CCh), and the 2012 QEMU port returns only constant type/interrupt bits. Hence a READY gate must not read bit 4 of 94h |
+| BEh | R/W | interface mode: **the 90h/92h/94h window answers only while bit 0 is set** (NP21W returns FFh and ignores writes otherwise); bit 1 also records the 2HD media class in NP21W. Bit 0 selects the 1-MiB interface (IRQ 11, DMA channel 2) vs the 640-KB interface (IRQ 10, DMA channel 3); bit 2 EMTON; bits 1/3 port/DIP-switch exchange |
+| 4BEh | R/W | 1.44 MB extension: bit 4 enables programming, bits 6:5 select the drive, bit 0 sets that drive's 1.44 MB mode |
+
+Consequences for the handler (contract, pending measurement):
+
+- **The controller must be brought out of reset by the BIOS**
+  (94h with nRESET set) and set to the 1-MiB interface (BEh
+  bit 0) before the first command; an emulator that models
+  the reset state faithfully keeps the controller silent
+  otherwise. PIO transfers require DMAEN clear.
+- The drive-ready gate may **not** depend on a RDY bit read
+  from 94h on every emulator; where the interface status
+  carries no RDY bit, readiness is learned from the
+  controller (SENSE DRIVE STATUS READY, a failed command's
+  ST0 NOT-READY). Which source the genuine BIOS uses is
+  UNVERIFIED (measurement queue item 8).
+- SENSE DRIVE STATUS for a unit with no drive attached sets
+  FAULT (ST3 bit 7); with a drive but no medium it answers
+  without READY.
+
 ## Common inputs
 
 | Reg | Meaning |
@@ -115,10 +150,17 @@ until measured otherwise:
 - The transfer starts at (CL, DH, DL) and runs BX bytes,
   advancing sector, then head, then cylinder, by the medium's
   geometry (see § Geometry).
-- N=3 → 1024-byte sectors, 8 per track. N=1 → 256-byte
-  sectors, 16 per track. N=0 or N=2 → **512-byte sectors**
-  (the reference rounds N=0 up to 512; Ref-observed), 18 per
-  track. N greater than 3 → AH=20h.
+- N=3 → 1024-byte sectors, 8 per track. N=0 or N=2 →
+  **512-byte sectors** (the reference rounds N=0 up to 512;
+  Ref-observed), 18 per track. N greater than 3 → AH=20h.
+- **N=1 → 256-byte sectors, 26 per track on the 1.2 MB 2HD
+  media (classes 1xh/3xh/9xh) and 16 per track on the
+  640-KB-class media (class 7xh).** The 2HD figure is an
+  owner requirement (the 256-byte, 26-sector 2HD format must
+  be served; project owner, 2026-12-05); the 16-per-track
+  640-KB figure is Ref-observed. Both UNVERIFIED against the
+  genuine set. A multi-sector transfer on N=1 media walks
+  sectors 1-26, then the next head, then the next cylinder.
 - **Positional drive (Ref-observed).** The class keeps a
   current cylinder per unit. With the 10h modifier the drive
   is positioned on CL first; without it the transfer runs at
@@ -145,8 +187,9 @@ until measured otherwise:
 - Inputs: CH=N, CL=cylinder, DH=head, DL=fill byte,
   **ES:BP → ID table of 4 bytes (C, H, R, N) per sector**,
   **BX = table size in bytes**.
-- N=3: 8 sectors per track; N=2: 15 sectors per track
-  (18 for the 1.44 MB class 30h); any other N → AH=20h.
+- N=3: 8 sectors per track; N=1: 26 (class 7xh: 16); N=2:
+  15 sectors per track (18 for the 1.44 MB class 30h); any
+  other N → AH=20h.
 - **BX smaller than 4 × sectors-per-track → AH=20h, CF=1**,
   and nothing is formatted.
 - Failure of the controller: AH=D0h; not ready: AH=60h.
@@ -205,7 +248,11 @@ failed call leaves.
    another cylinder; effect of CL.
 5. FORMAT: sector count per N and class; BX shortfall.
 6. Unit map at 055Ch with 0–4 drives attached, empty bays.
-7. AH of the unregistered-class exit.
+7. AH of the unregistered-class exit. 7b. N=1 sectors per
+   track on 2HD and 2DD media (owner requirement above).
+8. Interface bring-up: which of BEh / 94h / 4BEh the genuine
+   BIOS writes before the first command, in what order, and
+   how readiness is determined (94h RDY bit vs controller).
 
 ## Test side
 

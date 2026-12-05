@@ -120,6 +120,12 @@ class FDStub:
     def __init__(self, media, drives=(0,)):
         self.media = media  # None = no disk
         self.drives = tuple(drives)  # units with a drive attached
+        # NP21W-faithful interface model (spec/bios/spec-1b-fdd.md,
+        # "The 1-MiB FDC interface"): the 90h/92h/94h window answers
+        # only after BEh bit 0 selects it; 94h reads carry no READY
+        # bit on this window.
+        self.mode = 0
+        self.ctrl = 0
         self.reset()
 
     def reset(self):
@@ -131,17 +137,18 @@ class FDStub:
         self.seek_done = False
 
     def msr(self):
+        if not (self.mode & 1):
+            return 0xFF      # window not selected
         if self.data_out or self.result:
             return 0xD0  # RQM | DIO | BUSY
         return 0x80      # RQM
 
     def status(self):
-        val = 0x04 | 0x40
-        if self.media is not None:
-            val |= 0x10  # READY
-        return val
+        return 0x04 | 0x40   # type + interrupt line; no READY bit
 
     def write_data(self, byte):
+        if not (self.mode & 1):
+            return           # window not selected
         if self.cmd is None:
             self.cmd = byte
             self.params = []
@@ -165,9 +172,11 @@ class FDStub:
             return
         if cmd == 0x04:      # SENSE DRIVE STATUS: ST3
             unit = p[0] & 3
-            st3 = 0x28 | unit    # ready, two-sided
+            st3 = 0x08 | unit    # two-sided
             if unit not in self.drives:
                 st3 |= 0x80      # FAULT: nothing attached
+            elif unit == 0 and self.media is not None:
+                st3 |= 0x20      # READY: a medium is in unit 0
             self.result = bytearray([st3])
             return
         if cmd in (0x07, 0x0F):  # RECALIBRATE / SEEK: complete
@@ -195,6 +204,8 @@ class FDStub:
         # anything else: no result, treated as accepted
 
     def read_data(self):
+        if not (self.mode & 1):
+            return 0xFF
         if self.data_out:
             byte = self.data_out.pop(0)
             if not self.data_out:
@@ -395,8 +406,11 @@ class Machine:
         elif port == 0x92:
             self.fdc.write_data(value)
         elif port == 0x94:
+            self.fdc.ctrl = value
             if not (value & 0x80):
                 self.fdc.reset()
+        elif port == 0xBE:
+            self.fdc.mode = value
 
     def _in_hook(self, uc, port, size, _ud):
         val = self.port_in(port)
@@ -1457,6 +1471,66 @@ def case_fd_unreg(banks):
     return "pass", "unregistered class returns CF=1 (AH=%02x recorded)" % got
 
 
+
+def case_fd_iface_init(banks):
+    """spec/bios/spec-1b-fdd.md, "The 1-MiB FDC interface": before
+    the first controller command the BIOS selects the 1-MiB
+    window (BEh bit 0) and releases the controller from reset
+    (94h bit 7); a medium in unit 0 is learned from SENSE DRIVE
+    STATUS, not from a READY bit at 94h.  Checked on the POST
+    boot attempt's port log."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    log = m.port_log
+    first_cmd = next((i for i, e in enumerate(log)
+                      if e[0] == "out" and e[1] == 0x92), None)
+    if first_cmd is None:
+        return "fail", "no FDC command was ever issued"
+    before = log[:first_cmd]
+    problems = []
+    if not any(e[0] == "out" and e[1] == 0xBE and (e[2] & 1)
+               for e in before):
+        problems.append("BEh bit 0 never set before the first command")
+    if not any(e[0] == "out" and e[1] == 0x94 and (e[2] & 0x80)
+               for e in before):
+        problems.append("94h nRESET never set before the first command")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "BEh window select and 94h reset release precede the first command"
+
+
+
+def case_fd_n1_walk(banks):
+    """spec-1b-fdd.md, Transfers (owner requirement): on a 1.2 MB
+    2HD medium with 256-byte sectors (N=1) a track holds 26
+    sectors; a 27-sector READ from C0/H0/S1 delivers sectors
+    1-26 of head 0 and then sector 1 of head 1."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    sectors = {(0, 0, r): bytes([r]) * 256 for r in range(1, 27)}
+    sectors[(0, 1, 1)] = bytes([0x81]) * 256
+    media = {"n": 1, "sectors": sectors}
+    m = Machine(banks, media=media)
+    run_post(m)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=27 * 256,
+                          cx=0x0100, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    buf = bytes(m.uc.mem_read(0x3000 * 16, 27 * 256))
+    want = b"".join(sectors[(0, 0, r)] for r in range(1, 27)) + \
+        sectors[(0, 1, 1)]
+    if buf != want:
+        bad = next(i for i in range(len(want)) if buf[i] != want[i])
+        return "fail", "data differs at byte %d (sector index %d)" % (
+            bad, bad // 256)
+    return "pass", "27-sector N=1 READ walks 26 sectors, then head 1"
+
+
 def case_int1f_noop(banks):
     """INT 1Fh AH=CDh (spec/bios/spec-1f-cd.md): for AH values
     outside the provided set {90h, 91h, 93h, CEh} the
@@ -2488,6 +2562,8 @@ CASE_FUNCS = {
     "CORE-FD-STACK-OVERLAP": case_fd_stack_overlap,
     "CORE-FD-UNITMAP": case_fd_unitmap,
     "CORE-FD-UNREG": case_fd_unreg,
+    "CORE-FD-IFACE-INIT": case_fd_iface_init,
+    "CORE-FD-N1-WALK": case_fd_n1_walk,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,

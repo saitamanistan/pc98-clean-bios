@@ -117,6 +117,17 @@ static int fdc_sense_int(void)
     return 0;
 }
 
+/* Interface bring-up (spec-1b-fdd.md, "The 1-MiB FDC
+ * interface"): select the 1-MiB window (BEh), then release the
+ * controller from reset with the motor on and DMA off (94h).
+ * Repeating it is harmless: the controller sees no reset edge
+ * once nRESET is already set. */
+static void fd_if_init(void)
+{
+    outb(0xBE, 0x07);
+    outb(0x94, 0x88);
+}
+
 /* SPECIFY (non-DMA: this core is PIO) + the settle that
  * the seek family needs.  Issued by INITIALIZE and once
  * by the IPL attempt before its first read. */
@@ -232,22 +243,21 @@ static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
  * 512 B -> 9, 1024 B -> 8).  A switch, not a table: this
  * image's code cannot address its own rodata through the
  * caller's DS. */
-static uint8_t fd_spt(uint8_t n)
+static uint8_t fd_spt(uint8_t n, uint8_t al)
 {
     switch (n & 3) {
     case 0: return 18;   /* N=0 is rounded up to 512 B */
-    case 1: return 16;
+    case 1: return ((al & 0xF0) == 0x70) ? 16 : 26;
     case 2: return 18;
     default: return 8;
     }
 }
 
 static int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
-                   uint8_t n, uint16_t count, uint8_t __far *buf,
-                   uint16_t keep, int fdc_write)
+                   uint8_t n, uint8_t spt, uint16_t count,
+                   uint8_t __far *buf, uint16_t keep, int fdc_write)
 {
     uint16_t size = (uint16_t)(128u << n);
-    uint8_t spt = fd_spt(n);
     while (count) {
         uint16_t chunk = count < size ? count : size;
         uint16_t this_keep = chunk < keep ? chunk : keep;
@@ -273,10 +283,21 @@ static int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
 }
 
 /* The drive-status sense behind SENSE and the IPL's
- * readiness gate: the status port's READY bit. */
-static int fd_ready(void)
+ * readiness gate: ST3's READY bit from SENSE DRIVE STATUS
+ * (spec-1b-fdd.md: the 94h window carries no READY bit). */
+static int fd_ready(uint8_t unit)
 {
-    return (inb(FDC_STAT) & STAT_RDY) != 0;
+    uint8_t cmd[2];
+    uint8_t st3;
+    cmd[0] = 0x04;                  /* SENSE DRIVE STATUS */
+    cmd[1] = unit;
+    if (fdc_cmd(cmd, 2))
+        return 0;
+    if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                 (uint8_t)(MSR_RQM | MSR_DIO)))
+        return 0;
+    st3 = inb(FDC_DATA);
+    return (st3 & 0x20) != 0 && (st3 & 0x80) == 0;
 }
 
 /* POST unit probe (spec/bios/spec-1b-fdd.md, Unit map):
@@ -288,6 +309,7 @@ void fd_probe_units(void)
 {
     uint8_t map = 0;
     uint8_t u;
+    fd_if_init();
     for (u = 0; u < 4; u++) {
         uint8_t cmd[2];
         uint8_t st3;
@@ -322,7 +344,8 @@ int fd_try_ipl(void)
     uint16_t got = 0;
     uint8_t r = 1;
 
-    if (!fd_ready())
+    fd_if_init();
+    if (!fd_ready(0))
         return -1;
     if (fdc_specify())
         return -1;
@@ -402,6 +425,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         (((uint32_t)r->es << 16) | r->bp);
     (void)seg;
 
+    fd_if_init();
     if (n > 3) {
         fd_fail(r, 0x20);
         return;
@@ -427,7 +451,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         fd_ok(r);
         return;
     }
-    if (!fd_ready()) {
+    if (!fd_ready(unit)) {
         fd_fail(r, 0x60);
         return;
     }
@@ -474,7 +498,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         break;
     }
     case 0x01:                  /* VERIFY: read and drain */
-        if (fd_walk(unit, cyl, head, sect, n, count,
+        if (fd_walk(unit, cyl, head, sect, n, fd_spt(n, al), count,
                     (uint8_t __far *)0, 0, 0)) {
             fd_fail(r, 0xD0);
             return;
@@ -482,13 +506,15 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         break;
     case 0x02:                  /* diagnostic READ */
     case 0x06:                  /* READ */
-        if (fd_walk(unit, cyl, head, sect, n, count, buf, 0xFFFF, 0)) {
+        if (fd_walk(unit, cyl, head, sect, n, fd_spt(n, al), count,
+                    buf, 0xFFFF, 0)) {
             fd_fail(r, 0xD0);
             return;
         }
         break;
     case 0x05:                  /* WRITE */
-        if (fd_walk(unit, cyl, head, sect, n, count, buf, 0xFFFF, 1)) {
+        if (fd_walk(unit, cyl, head, sect, n, fd_spt(n, al), count,
+                    buf, 0xFFFF, 1)) {
             fd_fail(r, 0xD0);
             return;
         }
@@ -503,6 +529,8 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
          * sector are bad parameters (spec-1b-fdd.md). */
         if (n == 3)
             spt = 8;
+        else if (n == 1)
+            spt = fd_spt(1, al);
         else if (n == 2)
             spt = ((al & 0xF0) == 0x30) ? 18 : 15;
         else {
