@@ -547,8 +547,14 @@ def main(argv):
         return 3
     boot_check = "--boot-check" in argv
     args = [a for a in argv if not a.startswith("--")]
+    use_c = (os.environ.get("GENUINE_RUN_C") == "1"
+             or "--fast" in argv)
     try:
-        run = GenuineRun()
+        if use_c:
+            from genuine_fast import CGenuineRun
+            run = CGenuineRun()
+        else:
+            run = GenuineRun()
         if boot_check:
             out = run.run_listing(BOOT_CHECK_LISTING)
             if out == [" 42"]:
