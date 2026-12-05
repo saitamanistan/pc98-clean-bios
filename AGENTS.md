@@ -47,6 +47,14 @@ build produces one image set under both naming conventions.
 7. **Start from the original PC-9801.** Coverage grows generation
    by generation (E/F/M, VM/VF, VX/RX/RA, 9821), each as deltas on
    the previous generation, in the specs and in the code alike.
+8. **ROM size is not a constraint.** The images run on this
+   project's emulator targets, and every bank of the established
+   layout may be used. Do not trade observable behaviour for
+   bytes, do not squeeze code or data to fit a self-imposed size
+   budget, and do not let a byte count block a merge. What still
+   binds is layout correctness: the images must stay loadable
+   under the established bank/window layout, and regions that
+   must not overlap still must not overlap.
 
 ## Repository hygiene
 

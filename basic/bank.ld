@@ -20,7 +20,14 @@ SECTIONS {
   .bss : { __bss_start = .; *(.bss) *(COMMON) __bss_end = .; }
   __paint_workspace = ALIGN(__bss_end, 2);
   __paint_workspace_end = __paint_workspace + 4096;
-  ASSERT(__paint_workspace_end <= 0xe000,
+  /* The runtime stack descends from the top of the 0060 segment:
+     the cold start publishes [06ACh]=0xF9FE, sets SP=0xF7FE, and
+     the interpreter's stack floor is [06A8h]=0xF3FE.  The resident
+     data and workspace must stay clear of that stack; the limit
+     below keeps the workspace end 0x3FE under the stack floor.
+     Per the ROM size policy (AGENTS.md rule 8) this guards the
+     stack only -- it is not a size budget. */
+  ASSERT(__paint_workspace_end <= 0xf000,
          "BASIC RAM data and resident workspace overlap the runtime stack")
   __rom_end = LOADADDR(.rodata) + SIZEOF(.rodata);
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
