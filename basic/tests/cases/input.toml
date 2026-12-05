@@ -10,6 +10,15 @@ run = '''? 42
 memory_only = true
 
 [[case]]
+name = "input_reads_string_response"
+source = '''10 INPUT "Name";N$
+20 PRINT N$
+30 END'''
+keys = "Ada\r"
+run = "Name? Ada\nAda\n"
+memory_only = true
+
+[[case]]
 name = "input_reads_negative_integer"
 source = '''10 INPUT A
 20 PRINT A

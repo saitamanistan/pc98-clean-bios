@@ -41,10 +41,11 @@ basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o gfx_ext.ld
 basic_gfx_ext.bin: basic_gfx_ext.elf
 	$(OBJCOPY) -O binary $< $@
 
-PYTHON   ?= $(HOME)/tools/venv-basic/bin/python
+PYTHON   ?= $(abspath ../.venv/bin/python)
 
 test: basic_harness.bin basic_gfx_ext.bin
 	$(PYTHON) tests/test_case_loader.py
+	$(PYTHON) tests/test_run_basic.py
 	$(PYTHON) tools/harness.py
 	$(PYTHON) tests/libgcc_diff/run_libgcc_diff.py
 	$(MAKE) -C ../src banks IA16_BIN=$(IA16BIN) IA16_LIB=$(IA16LIB)

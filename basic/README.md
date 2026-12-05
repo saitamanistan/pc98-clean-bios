@@ -42,9 +42,12 @@ and verification state; the specification defines expected behavior.
 
 See STATUS.md for the toolchain setup, the exact build/test
 commands, and the current milestone state.
-Running the BASIC test suite requires Python 3.11 or newer and
-Unicorn. Both the BASIC CPU harness and the ROM/CAS2 bench run in Unicorn;
-the case loader uses Python's standard-library TOML parser.
+Running the BASIC test suite requires Python 3.11 or newer. Set up the
+project-managed environment with `uv sync`; it installs Unicorn from
+`pyproject.toml` into the root `.venv`. `requirements.txt` provides the same
+runtime dependency for pip-based environments. Both the BASIC CPU harness and
+the ROM/CAS2 bench run in Unicorn; the case loader uses Python's standard-
+library TOML parser.
 
 [`tools/test.sh`](tools/test.sh) runs the CPU harness and full-ROM Unicorn
 suite. The ROM suite loads each numbered execution case from virtual CAS2
@@ -56,3 +59,38 @@ to its ROM bundle directory. The build toolchain's `ia16-elf-as`,
 `ia16-elf-ld`, and `ia16-elf-objcopy` must be on `PATH` or selected
 through `IA16_AS`, `IA16_LD`, and `IA16_OBJCOPY`. QEMU is an external
 test runtime; its implementation code is not imported.
+
+## Run a `.bas` file in the Unicorn harness
+
+Build `basic_harness.bin` and `basic_gfx_ext.bin`, then run:
+
+```sh
+uv sync
+make -C basic basic_harness.bin basic_gfx_ext.bin
+printf '100\n' | .venv/bin/python basic/tools/run_basic.py basic/examples/sum_squares.bas
+```
+
+Standard input is routed to the input device used by the program: keyboard
+`INPUT` or `INPUT$`, or COM1 `INPUT #` or `INPUT$(n,#1)`. This is batch input:
+pipe or redirect all bytes before starting the emulation. The COM1 subset
+supports `INPUT #1,A$`, numeric `INPUT #1,A`, and `INPUT$(n,#1)`. If a program
+reads both keyboard and COM1, use `--serial-input FILE` for separate streams;
+`--serial-input -` routes standard input to COM1 only. For example:
+
+```sh
+printf 'hello\r' | .venv/bin/python basic/tools/run_basic.py \
+  basic/examples/serial_echo.bas
+```
+
+This runner uses preloaded input and does not emulate the live PC-98 keyboard
+wait or its line editor. Use it for batch programs with known input; an empty
+keyboard buffer is treated as Return.
+
+The harness captures BASIC screen output on standard output. COM1 transmitted
+bytes can be saved separately with `--serial-output FILE`.
+
+`--rom-dir DIR` selects a directory containing `basic_harness.bin` and
+`basic_harness.map`. The helper ROM is found by filename: `basic_gfx_ext.bin`,
+QEMU's `pc98bank6.bin`, or bank 6 inside QEMU's `pc98bios.bin` / NP21's
+`bios.rom`. The standard `pc98basic.bin` / `basic.rom` images are not a
+substitute for the harness executable used by this direct-entry runner.

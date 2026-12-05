@@ -35,6 +35,7 @@ CMT_PTR = 0x3A000
 CMT_LEN = 0x3A002
 CMT_BUF = 0x3A010
 SER_LEN, SER_BUF = 0x3C000, 0x3C010
+SER_RX_PTR, SER_RX_LEN, SER_RX_BUF = 0x3E000, 0x3E002, 0x3E010
 
 
 def frame_cmt(files):
@@ -89,23 +90,31 @@ B4_HANDLER = bytes([
     0xCF,                   # iret
 ])
 
-def symbols():
+def symbols(map_path=MAPF):
     syms = {}
-    for line in open(MAPF):
+    for line in open(map_path):
         m = re.match(r"^\s+0x([0-9a-f]+)\s+(\w+)\s*$", line)
         if m: syms[m.group(2)] = int(m.group(1), 16)
     return syms
 
 def run_case(bank, syms, image, entry, break_at=None, count=4000000,
-             memory=None, keys=None):
+             memory=None, keys=None, serial_input=None, gfx_ext_path=GFX_EXT,
+             gfx_ext_image=None):
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x100000)
     uc.mem_write(0xE8000, bank)
-    uc.mem_write(0xF0000, open(GFX_EXT, "rb").read())
+    if gfx_ext_image is None:
+        gfx_ext_image = open(gfx_ext_path, "rb").read()
+    uc.mem_write(0xF0000, gfx_ext_image)
     uc.mem_write(0x10000, image)
     if keys is not None:
         uc.mem_write(KEY_PTR, struct.pack("<H", 0))
         uc.mem_write(KEY_BUF, keys.encode("ascii") + b"\x00")
+    if serial_input is not None:
+        uc.mem_write(SER_RX_PTR, struct.pack("<H", 0))
+        uc.mem_write(SER_RX_LEN, struct.pack("<H", len(serial_input)))
+        if serial_input:
+            uc.mem_write(SER_RX_BUF, serial_input)
     for address, value in memory or ():
         uc.mem_write(address, bytes([value & 0xFF]))
     uc.hook_add(UC_HOOK_INTR, _intr_hook)
@@ -357,7 +366,9 @@ def main():
             bk = 0xE8000 + syms[break_label] if break_label else None
             got, regs, serial = run_case(
                 bank, syms, image, entry, bk, memory=case.get("memory"),
-                keys=case.get("keys"))
+                keys=case.get("keys"),
+                serial_input=(case["serial_input"].encode("latin-1")
+                              if "serial_input" in case else None))
             got = got.decode("ascii", "replace")
             ok = got == case[mode]
             passed += ok

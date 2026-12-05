@@ -97,6 +97,7 @@ static float runtime_binary(float left, float right, unsigned char op)
 }
 static uint8_t print_com;
 static uint8_t com_open;
+static uint8_t serial_skip_lf;
 static int last_point_x, last_point_y;
 static int last_point_sx, last_point_sy;
 static int graphics_foreground = 7;
@@ -112,6 +113,7 @@ static int view_x1, view_y1, view_x2 = 639, view_y2 = 399;
 static int view_border_enabled;
 static int window_active, window_x1, window_y1, window_x2, window_y2;
 struct BasicString { unsigned char *data; unsigned int len; };
+struct BasicStringVariable { char n0, n1; unsigned char len, data[79]; };
 typedef int __far (*basic_strrel_ext_fn)(const unsigned char __far *,
                                          unsigned int *);
 typedef int __far (*basic_relop_ext_fn)(const unsigned char __far *,
@@ -123,6 +125,7 @@ typedef basic_far_float_ptr __far (*basic_array_ref_ext_fn)(char, char,
 typedef int __far (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
     float __far *, unsigned int __far *);
 static unsigned char string_pool[1024];
+static struct BasicStringVariable string_vars[MAXVAR];
 static unsigned char numeric_format_buffer[32];
 static float numeric_format_value;
 static unsigned int string_used;
@@ -131,6 +134,7 @@ void basic_clear_vars(void)
 {
     int i;
     for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
+    for (i = 0; i < MAXVAR; i++) string_vars[i].n0 = 0;
     for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
     array_used = 0;
     def_segment = 0;
@@ -220,6 +224,23 @@ static float __far *find_var(char a, char b, char type) {
     err = 1; return &vars[0].v;
 }
 
+static struct BasicStringVariable *find_string_var(char a, char b, int create)
+{
+    int i;
+    for (i = 0; i < MAXVAR; i++) {
+        if (string_vars[i].n0 == a && string_vars[i].n1 == b)
+            return &string_vars[i];
+        if (create && string_vars[i].n0 == 0) {
+            string_vars[i].n0 = a;
+            string_vars[i].n1 = b;
+            string_vars[i].len = 0;
+            return &string_vars[i];
+        }
+    }
+    err = 1;
+    return &string_vars[0];
+}
+
 /* whitespace in the token stream: space runs 01h-08h, TAB 09h,
    space-run-of-10 0Ah */
 static void skip_ws(void) { while (rd() >= 0x01 && rd() <= 0x0A) adv(); }
@@ -306,6 +327,23 @@ static int parse_input_values(unsigned int length, float *values,
     return 0;
 }
 
+static unsigned int read_serial_record(void)
+{
+    unsigned int length = 0;
+    int ch;
+    while ((ch = mdl_com_getc()) >= 0) {
+        if (serial_skip_lf) {
+            serial_skip_lf = 0;
+            if (ch == '\n') continue;
+        }
+        if (ch == '\r') { serial_skip_lf = 1; break; }
+        if (ch == '\n') break;
+        if (length < sizeof(input_text) - 1)
+            input_text[length++] = (unsigned char)ch;
+    }
+    return length;
+}
+
 static int st_dim(void)
 {
     basic_dim_stmt_ext_fn dim = (basic_dim_stmt_ext_fn)0xf0002600UL;
@@ -323,10 +361,42 @@ static int st_input(void)
     unsigned int sep = 0;
     struct BasicString prompt;
     float __far *targets[MAXVAR];
+    struct BasicStringVariable *string_targets[MAXVAR];
     char target_types[MAXVAR];
     float values[MAXVAR];
+    int has_string_target = 0;
     prompt.data = 0; prompt.len = 0;
     skip_ws();
+    if (rd() == '#') {
+        char a, b, type;
+        float channel;
+        unsigned int length = 0;
+        struct BasicStringVariable *target;
+        adv();
+        channel = expr();
+        skip_ws();
+        if (err || (int)channel != 1 || !com_open || rd() != ',') { err = 1; return 1; }
+        adv(); skip_ws();
+        if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
+        read_name(&a, &b, &type);
+        if (rd() == '(' || (type != '$' && type != '%' && type != '!' && type != '#')) {
+            err = 1; return 1;
+        }
+        skip_ws();
+        if (rd() != 0 && rd() != ':') { err = 1; return 1; }
+        if (type == '$') {
+            target = find_string_var(a, b, 1);
+            length = read_serial_record();
+            target->len = (unsigned char)length;
+            for (i = 0; i < length; i++) target->data[i] = input_text[i];
+            return 0;
+        }
+        length = read_serial_record();
+        if (parse_input_values(length, values, 1) != 0) { err = 1; return 1; }
+        store_numeric(find_var(a, b, normalized_type(type)),
+                      normalized_type(type), values[0]);
+        return err ? 1 : 0;
+    }
     if (rd() == '"') {
         prompt = string_literal();
         skip_ws();
@@ -334,16 +404,33 @@ static int st_input(void)
         else { err = 1; return 1; }
     }
     for (;;) {
+        unsigned char __far *saved;
+        char a = 0, b = 0, declared_type = '!';
         skip_ws();
         if (count == MAXVAR) { err = 1; return 1; }
-        targets[count] = variable_pointer();
-        target_types[count] = variable_type;
+        saved = txt;
+        if (rd() >= 'A' && rd() <= 'Z') read_name(&a, &b, &declared_type);
+        txt = saved;
+        if (declared_type == '$') {
+            char ignored_a, ignored_b, ignored_type;
+            read_name(&ignored_a, &ignored_b, &ignored_type);
+            if (rd() == '(') { err = 1; return 1; }
+            targets[count] = (float __far *)0;
+            target_types[count] = '$';
+            string_targets[count] = find_string_var(a, b, 1);
+            has_string_target = 1;
+        } else {
+            targets[count] = variable_pointer();
+            target_types[count] = variable_type;
+            string_targets[count] = (struct BasicStringVariable *)0;
+        }
         if (err) return 1;
         count++;
         skip_ws();
         if (rd() != ',') break;
         adv();
     }
+    if (has_string_target && count != 1) { err = 1; return 1; }
     for (;;) {
         for (j = 0; j < prompt.len; j++) mdl_putc(prompt.data[j]);
         col = prompt.len;
@@ -357,9 +444,20 @@ static int st_input(void)
         }
         input_text[i] = 0;
         mdl_putc('\n'); col = 0;
+        if (has_string_target) {
+            unsigned int start = 0, length = i;
+            struct BasicStringVariable *target = string_targets[0];
+            if (length >= 2 && input_text[0] == '"' && input_text[length - 1] == '"') {
+                start = 1; length -= 2;
+            }
+            target->len = (unsigned char)length;
+            for (j = 0; j < length; j++) target->data[j] = input_text[start + j];
+            break;
+        }
         if (parse_input_values(i, values, count) == 0) break;
         out_str("?Redo from start\n");
     }
+    if (has_string_target) return 0;
     for (i = 0; i < count; i++) {
         store_numeric(targets[i], target_types[i], values[i]);
         if (err) return 1;
@@ -574,6 +672,7 @@ static struct BasicString string_function(unsigned char fn) {
     unsigned long u;
     unsigned char tmp[8];
     int len;
+    int serial_input;
     if (fn == 0x1c) {                  /* CHR$ */
         x = expr(); function_close();
         if (x < 0.0f || x > 255.0f) { err = 1; return alloc_string(0); }
@@ -599,6 +698,28 @@ static struct BasicString string_function(unsigned char fn) {
     }
     if (fn == 0x3c) {                  /* STR$ */
         x = expr(); function_close(); return make_number_string(x);
+    }
+    if (fn == 0x44) {                  /* INPUT$ */
+        countf = expr();
+        skip_ws();
+        serial_input = 0;
+        if (rd() == ',') {
+            adv(); skip_ws();
+            if (rd() != '#') { err = 1; return alloc_string(0); }
+            adv();
+            x = expr();
+            if ((int)x != 1 || !com_open) { err = 1; return alloc_string(0); }
+            serial_input = 1;
+        }
+        function_close();
+        count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+        out = alloc_string(count);
+        for (i = 0; i < count; i++) {
+            len = serial_input ? mdl_com_getc() : mdl_getkey();
+            if (len < 0) { out.len = i; break; }
+            out.data[i] = (unsigned char)len;
+        }
+        return out;
     }
     if (fn == 0x3e) {                  /* SPACE$ */
         countf = expr(); function_close();
@@ -686,6 +807,17 @@ static struct BasicString string_function(unsigned char fn) {
 static struct BasicString string_value(void) {
     unsigned char c = rd();
     if (c == '"') return string_literal();
+    if (c >= 'A' && c <= 'Z') {
+        char a, b, type;
+        struct BasicStringVariable *v;
+        struct BasicString s;
+        read_name(&a, &b, &type);
+        if (type != '$') { err = 1; return alloc_string(0); }
+        v = find_string_var(a, b, 1);
+        if (err) return alloc_string(0);
+        s.data = v->data; s.len = v->len;
+        return s;
+    }
     if (c == 0xff && txt[1] >= 0x80 && txt[1] <= 0xcf) {
         unsigned char fn;
         adv(); fn = (unsigned char)(adv() - 0x80);
@@ -704,7 +836,21 @@ static int is_string_function_token(void) {
     fn = (unsigned char)(txt[1] - 0x80);
     return fn == 0x01 || fn == 0x1c || fn == 0x24 || fn == 0x2d ||
            fn == 0x2f || fn == 0x30 || fn == 0x31 || fn == 0x33 ||
-           fn == 0x36 || fn == 0x3c || fn == 0x3d || fn == 0x3e;
+           fn == 0x36 || fn == 0x3c || fn == 0x3d || fn == 0x3e ||
+           fn == 0x44;
+}
+
+static int is_string_variable_token(void)
+{
+    unsigned char __far *saved = txt;
+    char a, b, type;
+    int result = 0;
+    if (rd() >= 'A' && rd() <= 'Z') {
+        read_name(&a, &b, &type);
+        result = type == '$';
+    }
+    txt = saved;
+    return result;
 }
 
 static int relation_operator(void) {
@@ -1155,7 +1301,8 @@ static void st_print(void) {
             if (err) return;
             out_real(compared);
             tail_sep = 0;
-        } else if (rd() == '"' || is_string_function_token()) {
+        } else if (rd() == '"' || is_string_function_token() ||
+                   is_string_variable_token()) {
             struct BasicString s = string_value();
             unsigned int i;
             if (err) return;
@@ -1193,7 +1340,7 @@ static int st_open(void) {
     adv(); skip_ws(); if (rd()!=0x11) { out_str("?SN\n"); return 1; }
     adv(); skip_ws(); if (rd()!=0 && rd()!=':') { out_str("?SN\n"); return 1; }
     if (mdl_com_open()) { out_str("?SN\n"); return 1; }
-    com_open=1; return 0;
+    com_open=1; serial_skip_lf=0; return 0;
 }
 
 static int st_close(void) {
@@ -1388,6 +1535,29 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
     float __far *vp;
     float value;
     char type;
+    unsigned char __far *saved = txt;
+    skip_ws();
+    if (rd() >= 'A' && rd() <= 'Z') {
+        char a, b, source_type;
+        read_name(&a, &b, &source_type);
+        if (source_type == '$') {
+            struct BasicString s;
+            struct BasicStringVariable *target;
+            skip_ws();
+            if (rd() == 0xF1 || rd() == '=') adv();
+            else { err = 1; return; }
+            s = string_value();
+            if (err || s.len > sizeof(string_vars[0].data)) { err = 1; return; }
+            target = find_string_var(a, b, 1);
+            target->len = (unsigned char)s.len;
+            while (s.len) {
+                target->data[target->len - s.len] = *s.data++;
+                s.len--;
+            }
+            return;
+        }
+    }
+    txt = saved;
     skip_ws();
     vp = variable_pointer();
     type = variable_type;

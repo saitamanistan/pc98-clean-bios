@@ -277,6 +277,14 @@ void mdl_com_putc(int c)
     __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
 }
 
+int mdl_com_getc(void)
+{
+    uint16_t ax = 0x0400;
+    __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
+    if ((ax >> 8) != 0) return -1;
+    return ax & 0xff;
+}
+
 void mdl_com_close(void)
 {
     uint16_t ax = 0x0100;

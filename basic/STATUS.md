@@ -192,8 +192,9 @@ outside it and read back as zeros.
   controlled address (0x7C00) before any project code depended on it.
 - Assembly + linking: GNU as/ld (binutils-ia16-elf 2.39) for the
   machine layer; linker script `bank.ld`.
-- Harness: Python 3.11 or newer + Unicorn 2.1.4 in `~/tools/venv-basic`
-  (`uv pip install unicorn`).  `make test` uses that interpreter.
+- Harness: Python 3.11 or newer, managed with `uv sync` from the repository
+  root. `pyproject.toml` pins Unicorn 2.1.4, `uv.lock` records the resolution,
+  and `make test` uses the root `.venv` by default.
 
 ## Size accounting (32 KiB bank)
 
