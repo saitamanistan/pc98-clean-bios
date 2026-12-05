@@ -34,6 +34,17 @@ static uint8_t gfx_ucw[0x50];
 static uint8_t gfx_pattern;
 static uint8_t gfx_read[3];
 
+/* Console display assembly state (spec/basic/kanji-display.md):
+   the KI/KO span state of the console byte stream, whether
+   SCREEN has moved the console to the graphics screen, the
+   graphics console cursor in dots, the plotting colour and
+   the AH=14h glyph buffer.  See mdl_putc. */
+static uint8_t con_esc, con_span, con_first, con_have_first;
+static uint8_t con_gfx;
+static int gfx_cur_x, gfx_cur_y;
+static int gfx_fg = 7;
+static uint8_t gfx_glyph[34];
+
 static void gfx_w16(unsigned int off, uint16_t value)
 {
     gfx_ucw[off] = (uint8_t)value;
@@ -51,6 +62,16 @@ void mdl_gfx_set_mode(int mode, int display_switch)
     ax = display_switch < 2 ? 0x4000 : 0x4100;
     __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
                       : : "cc", "memory");
+    /* SCREEN moves the console to the graphics screen
+       (kanji-display.md, graphics path). */
+    con_gfx = 1;
+    gfx_cur_x = 0;
+    gfx_cur_y = 0;
+}
+
+void mdl_gfx_set_foreground(int colour)
+{
+    gfx_fg = colour & 7;
 }
 
 void mdl_gfx_set_border(int colour)
@@ -172,6 +193,9 @@ void mdl_init(void)
                                             volatile uint8_t);
     *cursor_row() = 0;
     *cursor_col() = 0;
+    con_esc = 0;
+    con_span = 0;
+    con_have_first = 0;
     resident_available = table[0] == 'P' && table[1] == 'B' &&
         table[2] == 'I' && table[3] == 'O' && table[4] == 2 &&
         table[5] == 0 && (table[6] | (table[7] << 8)) >= 28;
@@ -200,29 +224,131 @@ int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
                          struct mdl_paint_request));
 }
 
-void mdl_putc(int c)
+/* Fetch one glyph pattern through the BIOS font read
+ * (INT 18h AH=14h, spec/bios/spec-18-14.md): DX is the code
+ * form (8000h | ANK code, or JIS row << 8 | cell).  Returns
+ * a pointer to the pattern bytes (the size word precedes
+ * them).  A BIOS without the function leaves the buffer
+ * untouched - zeroed at load - and the character plots
+ * blank. */
+static const uint8_t *fetch_glyph(uint16_t dx)
+{
+    uint16_t ax = 0x1400, bx = 0x0060;
+    uint16_t cx = (uint16_t)(unsigned long)gfx_glyph;
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx),
+                      "+d" (dx) : : "cc", "memory");
+    return gfx_glyph + 2;
+}
+
+static void plot_row8(int x, int y, uint8_t bits)
+{
+    int b;
+    for (b = 0; b < 8; b++)
+        if (bits & (0x80 >> b))
+            mdl_gfx_write_pixel(x + b, y, gfx_fg);
+}
+
+static void plot_advance(int width)
+{
+    gfx_cur_x += width;
+    if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
+}
+
+static void plot_8(const uint8_t *rows)
+{
+    int r;
+    for (r = 0; r < 16; r++)
+        plot_row8(gfx_cur_x, gfx_cur_y + r, rows[r]);
+    plot_advance(8);
+}
+
+static void plot_16(const uint8_t *rows)
+{
+    int r;
+    for (r = 0; r < 16; r++) {
+        plot_row8(gfx_cur_x, gfx_cur_y + r, rows[2 * r]);
+        plot_row8(gfx_cur_x + 8, gfx_cur_y + r, rows[2 * r + 1]);
+    }
+    plot_advance(16);
+}
+
+static void text_cell(uint16_t word)
 {
     uint16_t row = *cursor_row(), col = *cursor_col();
     volatile uint16_t __far *chars = FAR_AT(0xa000, 0, volatile uint16_t);
     volatile uint8_t __far *attrs = FAR_AT(0xa000, 0x2000, volatile uint8_t);
-    if ((uint8_t)c == '\n') goto newline;
-    if ((uint8_t)c == '\r') { *cursor_col() = 0; return; }
-    if ((uint8_t)c == '\b') {
-        if (col) *cursor_col() = col - 1;
-        return;
-    }
-    {
-        uint16_t cell = row * 80 + col;
-        chars[cell] = (uint8_t)c;
-        attrs[cell * 2] = 0xe1;
-        col++;
-        *cursor_col() = col;
-    }
+    uint16_t cell = row * 80 + col;
+    chars[cell] = word;
+    attrs[cell * 2] = 0xe1;
+    col++;
+    *cursor_col() = col;
     if (col < 80) return;
-newline:
     *cursor_col() = 0;
     if (row < 24) *cursor_row() = row + 1;
-    else *cursor_row() = 24;
+}
+
+static void emit_byte(uint8_t c)
+{
+    if (c == '\n') {
+        if (con_gfx) { gfx_cur_x = 0; gfx_cur_y += 16; }
+        else {
+            *cursor_col() = 0;
+            if (*cursor_row() < 24) *cursor_row() = *cursor_row() + 1;
+        }
+        return;
+    }
+    if (c == '\r') {
+        if (con_gfx) gfx_cur_x = 0; else *cursor_col() = 0;
+        return;
+    }
+    if (c == '\b') {
+        if (!con_gfx && *cursor_col()) *cursor_col() = *cursor_col() - 1;
+        return;
+    }
+    if (con_gfx) plot_8(fetch_glyph((uint16_t)(0x8000 | c)));
+    else text_cell(c);
+}
+
+static void emit_pair(uint8_t ku, uint8_t ten)
+{
+    uint16_t word = (uint16_t)(((uint16_t)ten << 8) | (uint8_t)(ku - 0x20));
+    uint16_t dx = (uint16_t)(((uint16_t)ku << 8) | ten);
+    if (ku >= 0x29 && ku <= 0x2B) {         /* half-width: one cell */
+        if (con_gfx) plot_8(fetch_glyph(dx));
+        else text_cell(word);
+        return;
+    }
+    if (con_gfx) plot_16(fetch_glyph(dx));
+    else { text_cell(word); text_cell(word); }
+}
+
+static void display_putc(uint8_t c)
+{
+    if (con_esc) {
+        con_esc = 0;
+        if (c == 'K') { con_span = 1; con_have_first = 0; return; }
+        if (c == 'H') { con_span = 0; con_have_first = 0; return; }
+        emit_byte(0x1B);                    /* a stray ESC is a byte */
+    } else if (c == 0x1B) {
+        con_esc = 1;
+        return;
+    }
+    if (con_span) {
+        if (!con_have_first) {
+            con_first = c;
+            con_have_first = 1;
+            return;
+        }
+        con_have_first = 0;
+        emit_pair(con_first, c);
+        return;
+    }
+    emit_byte(c);
+}
+
+void mdl_putc(int c)
+{
+    display_putc((uint8_t)c);
 }
 
 void mdl_cls(void)

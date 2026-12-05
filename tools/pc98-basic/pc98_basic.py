@@ -146,6 +146,24 @@ class Machine:
         self.serial_tx = bytearray()
         self.port_log = []
         self.errors = 0
+        # CG window model (spec/bios/spec-18-14.md), the same
+        # model as the BIOS core harness: the project font
+        # image served through ports A1h/A3h/A5h/A9h with a
+        # RAM gaiji store; the KCG mode is tracked from port
+        # 68h writes.
+        self.font = None
+        font_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "..", "..", "build", "font", "pc98font.bin")
+        if os.path.exists(font_path):
+            data = open(font_path, "rb").read()
+            if len(data) == 0x46800:
+                self.font = data
+        self.cg_code = 0
+        self.cg_line = 0
+        self.cg_right = 0
+        self.kcg_dot = 0
+        self.gaiji = bytearray(2 * 0xC00)
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0,
                     UC_X86_INS_IN)
@@ -184,11 +202,64 @@ class Machine:
             return self.fdc.status()
         if port == 0xBE:
             return 0xFC             # 1 MB interface selected
+        if port == 0xA9:
+            return self._cg_read()
         return 0xFF
+
+    # -- CG window ------------------------------------------------
+    def _cg_offset(self, row, cell):
+        base = (row - 0x21) * 0xC00 + (cell - 0x20) * 32
+        return base + (16 if self.cg_right else 0) + (self.cg_line & 0x0F)
+
+    def _cg_read(self):
+        if self.font is None:
+            return 0xFF
+        hi = (self.cg_code >> 8) & 0xFF   # JIS cell (ten)
+        lo = self.cg_code & 0xFF          # JIS row (ku) - 20h
+        if hi == 0:                       # ANK: the low byte is the code
+            if self.kcg_dot:
+                return self.font[0x800 + lo * 16 + (self.cg_line & 0x0F)]
+            return self.font[lo * 8 + (self.cg_line & 0x07)]
+        row = lo + 0x20
+        if lo in (0x56, 0x57):            # gaiji rows 76h/77h: RAM store
+            off = self._cg_offset(row, hi) - (0x76 - 0x21) * 0xC00
+            return self.gaiji[off] if 0 <= off < len(self.gaiji) else 0
+        if not (0x21 <= row <= 0x7C and 0x21 <= hi <= 0x7E):
+            return 0
+        if lo in (0x09, 0x0A, 0x0B):      # half-width rows 29h-2Bh
+            if self.cg_right:
+                return 0
+            off = (row - 0x21) * 0xC00 + (hi - 0x20) * 32 \
+                + (self.cg_line & 0x0F)
+            return self.font[0x1800 + off]
+        return self.font[0x1800 + self._cg_offset(row, hi)]
+
+    def _cg_write(self, value):
+        # The window accepts pattern writes for the gaiji area
+        # only (code low byte 56h/57h, the hardware gate).
+        if (self.cg_code & 0x7E) != 0x56:
+            return
+        hi = (self.cg_code >> 8) & 0xFF
+        row = (self.cg_code & 0xFF) + 0x20
+        off = self._cg_offset(row, hi) - (0x76 - 0x21) * 0xC00
+        if 0 <= off < len(self.gaiji):
+            self.gaiji[off] = value
 
     def port_out(self, port, value):
         self.port_log.append((port, value & 0xFF))
-        if port == 0x43D:
+        if port == 0x68:
+            if value in (0x0A, 0x0B):
+                self.kcg_dot = value & 1
+        elif port == 0xA1:
+            self.cg_code = (value << 8) | (self.cg_code & 0xFF)
+        elif port == 0xA3:
+            self.cg_code = (self.cg_code & 0xFF00) | value
+        elif port == 0xA5:
+            self.cg_line = value & 0x1F
+            self.cg_right = 0 if (value & 0x20) else 1
+        elif port == 0xA9:
+            self._cg_write(value)
+        elif port == 0x43D:
             if value in (0x02, 0x12):
                 self._set_window(7)
             elif value in (0x00, 0x10, 0x18):

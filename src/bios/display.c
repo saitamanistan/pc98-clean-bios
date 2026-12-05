@@ -31,6 +31,18 @@
  *   AH=16h  Text VRAM init:  fill both planes; DL = the
  *           character code, DH = the attribute; the odd byte
  *           of every word is cleared.  AH/DX not preserved.
+ *   AH=14h  Font pattern read (spec-18-14.md): BX:CX =
+ *           buffer, DX = code; the size word and the pattern
+ *           are written to the buffer, registers preserved.
+ *           Patterns are fetched through the CG port window
+ *           (A1h/A3h code, A5h line/half, A9h data); the KCG
+ *           mode port (68h) selects the ANK area per form
+ *           (0Ah code access = the 8x8 set for DH=00h, 0Bh
+ *           dot access = the 8x16 set for DH=80h).
+ *   AH=1Ah  Gaiji definition (spec-18-1a.md): the 32-byte
+ *           pattern at BX:CX + 2 is stored through the CG
+ *           window for JIS rows 76h/77h only; any other row
+ *           is ignored.
  *
  * GDC command numbers and parameter formats follow the
  * uPD7220 datasheet.  Ports: spec/io-map.md section 3 (text
@@ -39,8 +51,8 @@
  * 62h; mode register 1 at 68h; the KCG access values
  * 0Ah/0Bh are the data book's).
  * AH=06h/09h are keyboard functions and live in keyboard.c;
- * the display OUT set (0Fh, 14h, 15h, 17h-1Bh, 19h, 30h+,
- * LIO) is not implemented, per the minimal spec.
+ * the rest of the display OUT set (0Fh, 15h, 17h-19h, 1Bh,
+ * 30h+, LIO) is not implemented, per the minimal spec.
  */
 
 #include <stdint.h>
@@ -50,6 +62,19 @@
 #define PORT_GDC_STAT    0x60
 #define PORT_GDC_CMD     0x62
 #define PORT_GDC_MODE1   0x68
+
+/* CG (character generator) window, spec/io-map.md: the code
+ * register takes the text-RAM code word split across two
+ * ports - A1h the high byte (the JIS cell, ten), A3h the low
+ * byte (the JIS row, ku, minus 20h; for ANK the code itself
+ * with A1h = 0).  A5h selects the pattern line (bits 0-4)
+ * and the glyph half (bit 5 set = left half, clear = right
+ * half).  A9h reads the pattern byte; writing A9h stores a
+ * gaiji pattern byte (rows 76h/77h only, hardware-gated). */
+#define PORT_CG_CODE_HI  0xA1
+#define PORT_CG_CODE_LO  0xA3
+#define PORT_CG_LINE     0xA5
+#define PORT_CG_DATA     0xA9
 
 #define GDC_RESET        0x00
 #define GDC_VSYNC_MASTER 0x0D
@@ -229,6 +254,90 @@ static void h_cursor_stop(void)
     csrform_apply();
 }
 
+/* ---- font access (spec-18-14.md / spec-18-1a.md) ---- */
+
+static uint8_t cg_fetch(uint8_t code_hi, uint8_t code_lo,
+                        uint8_t line, int right)
+{
+    outb(PORT_CG_CODE_HI, code_hi);
+    outb(PORT_CG_CODE_LO, code_lo);
+    outb(PORT_CG_LINE, (uint8_t)((line & 0x1F) | (right ? 0x00 : 0x20)));
+    return inb(PORT_CG_DATA);
+}
+
+static void cg_store(uint8_t code_hi, uint8_t code_lo,
+                     uint8_t line, int right, uint8_t v)
+{
+    outb(PORT_CG_CODE_HI, code_hi);
+    outb(PORT_CG_CODE_LO, code_lo);
+    outb(PORT_CG_LINE, (uint8_t)((line & 0x1F) | (right ? 0x00 : 0x20)));
+    outb(PORT_CG_DATA, v);
+}
+
+static volatile uint8_t __far *font_buffer(struct saved_regs __far *r)
+{
+    return (volatile uint8_t __far *)(((uint32_t)r->bx << 16) |
+                                      (uint16_t)r->cx);
+}
+
+static void h_font_read(struct saved_regs __far *r)
+{
+    uint8_t dh = (uint8_t)(r->dx >> 8);
+    uint8_t dl = (uint8_t)(r->dx & 0xFF);
+    volatile uint8_t __far *buf = font_buffer(r);
+    int i;
+
+    if (dh == 0x00 || dh == 0x80) {         /* ANK 8x8 / ANK 8x16 */
+        /* The KCG mode selects which ANK area the window
+         * serves: code access (0Ah) the 8x8 set, dot access
+         * (0Bh) the 8x16 set.  The mode is left selected;
+         * whether the genuine handler restores it is
+         * UNVERIFIED (spec-18-14.md). */
+        outb(PORT_GDC_MODE1, dh == 0x00 ? 0x0A : 0x0B);
+        buf[0] = dh == 0x00 ? 0x01 : 0x02;  /* size word low: height */
+        buf[1] = 0x01;                      /* size word high: width */
+        for (i = 0; i < (dh == 0x00 ? 8 : 16); i++)
+            buf[2 + i] = cg_fetch(0, dl, (uint8_t)i, 0);
+        return;
+    }
+    if (dh >= 0x29 && dh <= 0x2B) {         /* half-width kanji 8x16 */
+        buf[0] = 0x02;
+        buf[1] = 0x01;
+        for (i = 0; i < 16; i++)
+            buf[2 + i] = cg_fetch(dl, (uint8_t)(dh - 0x20),
+                                  (uint8_t)i, 0);
+        return;
+    }
+    /* Full-width kanji 16x16: the buffer order is
+     * row-interleaved (left, right per row); the CG window
+     * serves one half at a time, so fetch per row. */
+    buf[0] = 0x02;
+    buf[1] = 0x02;
+    for (i = 0; i < 16; i++) {
+        buf[2 + 2 * i] = cg_fetch(dl, (uint8_t)(dh - 0x20),
+                                  (uint8_t)i, 0);
+        buf[2 + 2 * i + 1] = cg_fetch(dl, (uint8_t)(dh - 0x20),
+                                      (uint8_t)i, 1);
+    }
+}
+
+static void h_gaiji_define(struct saved_regs __far *r)
+{
+    uint8_t dh = (uint8_t)(r->dx >> 8);
+    uint8_t dl = (uint8_t)(r->dx & 0xFF);
+    volatile uint8_t __far *buf = font_buffer(r);
+    int i;
+
+    if (dh != 0x76 && dh != 0x77)
+        return;                     /* only the gaiji rows take effect */
+    for (i = 0; i < 16; i++) {
+        cg_store(dl, (uint8_t)(dh - 0x20), (uint8_t)i, 0,
+                 buf[2 + 2 * i]);
+        cg_store(dl, (uint8_t)(dh - 0x20), (uint8_t)i, 1,
+                 buf[2 + 2 * i + 1]);
+    }
+}
+
 int display_dispatch(struct saved_regs __far *r, uint16_t seg)
 {
     switch ((uint8_t)(r->ax >> 8)) {
@@ -241,8 +350,10 @@ int display_dispatch(struct saved_regs __far *r, uint16_t seg)
     case 0x11: disp_cursor_start();                         return 1;
     case 0x12: h_cursor_stop();                             return 1;
     case 0x13: disp_cursor_pos(r->dx);                      return 1;
+    case 0x14: h_font_read(r);                              return 1;
     case 0x16: disp_vram_clear((uint8_t)(r->dx & 0xFF),
                                (uint8_t)(r->dx >> 8));     return 1;
+    case 0x1A: h_gaiji_define(r);                           return 1;
     default:                                                return 0;
     }
 }

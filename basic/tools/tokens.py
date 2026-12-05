@@ -52,3 +52,9 @@ FUNC = {
  0x4C:"AKCNV$",0x4D:"KACNV$",0x4E:"IEEE",0x4F:"STATUS",
 }
 FUNC2TOK = {n: t for t, n in FUNC.items()}
+# The manual's spelling of the 4Ah function is KEXT$; the
+# token table's canonical name is KNEXT$
+# (spec/basic/functions/knext-string.md records the question;
+# the in-tree decision is to accept the manual spelling as an
+# alias of the same token).
+FUNC2TOK["KEXT$"] = 0x4A

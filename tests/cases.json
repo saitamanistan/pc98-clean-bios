@@ -423,6 +423,36 @@
    "title": "INT 18h AH=1Bh KCG access mode: AL=0/1 switch CRT_MODE bit 3 and port 68h, AX preserved"
   },
   {
+   "id": "CORE-FONT-READ-ANK",
+   "layers": {
+    "core": {
+   "expect": "pass"
+  }
+   },
+   "spec": "spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=14h font read, ANK forms: DH=80h gives size 0102h and the 16 pattern bytes of the font image 8x16 glyph; DH=00h gives size 0101h and 8 pattern bytes; registers preserved"
+  },
+  {
+   "id": "CORE-FONT-READ-KANJI",
+   "layers": {
+    "core": {
+   "expect": "pass"
+  }
+   },
+   "spec": "spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=14h font read, kanji form: DX=467Ch (JIS row 46h, cell 7Ch) gives size 0202h and the 32 pattern bytes of the font image glyph, transposed from the image split-half storage to row-interleaved order; registers preserved"
+  },
+  {
+   "id": "CORE-FONT-GAIJI",
+   "layers": {
+    "core": {
+   "expect": "pass"
+  }
+   },
+   "spec": "spec/bios/spec-18-1a.md; spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=1Ah gaiji definition: a 32-byte pattern registered for a row-76h code is returned verbatim by an AH=14h read of the same code; an AH=1Ah call with a non-gaiji row registers nothing"
+  },
+  {
    "id": "CORE-BUZZER",
    "layers": {
     "core": {

@@ -98,7 +98,11 @@ def main(argv=None):
         return 2
 
     try:
-        source = args.program.read_text(encoding="ascii")
+        # Listings are byte streams (a kanji listing carries
+        # ESC K + JIS X 0208 + ESC H spans); read them as
+        # latin-1 so every byte survives, matching the
+        # tokenizer's convention.
+        source = args.program.read_bytes().decode("latin-1")
     except (OSError, UnicodeError) as exc:
         print(f"cannot read {args.program}: {exc}", file=sys.stderr)
         return 2
@@ -233,32 +237,72 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
 
 
 def _text_region_from_output(output):
-    """Place captured BASIC console bytes in the SDL renderer's text layout."""
+    """Place captured BASIC console bytes in the SDL renderer's text layout.
+
+    ESC K ... ESC H spans carry JIS X 0208 byte pairs: each
+    pair becomes a text-RAM kanji code word
+    (ten << 8 | (ku - 20h)) in the first cell, with the same
+    word in the paired right-half cell; JIS rows 29h-2Bh are
+    half-width and take one cell."""
     region = bytearray(0x4000)
     for cell in range(80 * 25):
         region[cell * 2] = 0x20
         region[0x2000 + cell * 2] = 0xE1
     row = col = 0
-    for byte in output:
+    i = 0
+    span = False
+    while i < len(output):
+        byte = output[i]
+        if span:
+            if byte == 0x1B and i + 1 < len(output) \
+                    and output[i + 1] == 0x48:      # ESC H: span ends
+                span = False
+                i += 2
+                continue
+            if byte == 0x1B:
+                # Any other escape ends the span; reprocess it
+                # as a single-byte-stream byte.
+                span = False
+                continue
+            if i + 1 >= len(output):
+                break
+            ku, ten = byte, output[i + 1]
+            i += 2
+            word = (ten << 8) | (ku - 0x20)
+            width = 1 if 0x29 <= ku <= 0x2B else 2
+            if col + width > 80:
+                row = min(row + 1, 24)
+                col = 0
+            cell = row * 80 + col
+            region[cell * 2] = word & 0xFF
+            region[cell * 2 + 1] = (word >> 8) & 0xFF
+            if width == 2:
+                region[(cell + 1) * 2] = word & 0xFF
+                region[(cell + 1) * 2 + 1] = (word >> 8) & 0xFF
+            col += width
+            continue
+        if byte == 0x1B and i + 1 < len(output) \
+                and output[i + 1] == 0x4B:          # ESC K: span starts
+            span = True
+            i += 2
+            continue
         if byte == 0x0D:
             col = 0
-            continue
-        if byte == 0x0A:
+        elif byte == 0x0A:
             row = min(row + 1, 24)
             col = 0
-            continue
-        if byte == 0x08:
+        elif byte == 0x08:
             col = max(0, col - 1)
-            continue
-        if byte == 0x09:
+        elif byte == 0x09:
             col = min(79, (col + 8) & ~7)
-            continue
-        if col >= 80:
-            row = min(row + 1, 24)
-            col = 0
-        cell = row * 80 + col
-        region[cell * 2] = byte if 0x20 <= byte <= 0x7E else 0x20
-        col += 1
+        else:
+            if col >= 80:
+                row = min(row + 1, 24)
+                col = 0
+            cell = row * 80 + col
+            region[cell * 2] = byte if 0x20 <= byte <= 0x7E else 0x20
+            col += 1
+        i += 1
     return bytes(region)
 
 

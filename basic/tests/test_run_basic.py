@@ -150,8 +150,47 @@ class RunBasicTests(unittest.TestCase):
             self.assertEqual(composite_pixels.shape, (640, 400, 3))
             self.assertEqual(graphics_pixels.shape, (640, 400, 3))
             self.assertGreater(numpy.count_nonzero(graphics_pixels), 0)
-            self.assertGreater(numpy.count_nonzero(composite_pixels),
-                               numpy.count_nonzero(graphics_pixels))
+            # The demo's console text is plotted on the graphics
+            # screen itself (the graphics console), so the
+            # composite's text overlay can coincide with the
+            # graphics content exactly; the composite never has
+            # fewer lit pixels than the graphics-only view.
+            self.assertGreaterEqual(numpy.count_nonzero(composite_pixels),
+                                    numpy.count_nonzero(graphics_pixels))
+
+    def test_kanji_listing_in_jis_form_runs(self):
+        # A listing carrying ESC K + JIS X 0208 + ESC H bytes
+        # is not ASCII; the runner reads listings as latin-1
+        # bytes, and the interpreter's output stream carries
+        # the span byte-exact (the genuine form, COMPARISON
+        # 2026-12-05).
+        stream = b"\x1bK\x4b\x4c\x33\x24\x46\x3b\x1bH"
+        with tempfile.TemporaryDirectory() as directory:
+            program = Path(directory) / "kanji.bas"
+            program.write_bytes(b'10 PRINT "' + stream + b'"\n20 END\n')
+            result = self.run_program(program, b"")
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.stdout, stream + b"\n")
+
+    def test_text_region_places_kanji_code_words(self):
+        sys.path.insert(0, str(BASIC / "tools"))
+        import run_basic
+
+        def word(region, cell):
+            return region[cell * 2] | (region[cell * 2 + 1] << 8)
+
+        region = run_basic._text_region_from_output(
+            b"\x1bK\x4b\x4c\x33\x24\x46\x3b\x1bH")
+        # HOKKAIDO: word = ten << 8 | (ku - 20h), two cells each
+        self.assertEqual(word(region, 0), 0x4C2B)
+        self.assertEqual(word(region, 2), 0x2413)
+        self.assertEqual(word(region, 4), 0x3B26)
+        # ANK text after a span lands after the pairs
+        region = run_basic._text_region_from_output(
+            b"A\x1bK\x4b\x4c\x1bHB")
+        self.assertEqual(word(region, 0), 0x41)
+        self.assertEqual(word(region, 1), 0x4C2B)
+        self.assertEqual(word(region, 3), 0x42)
 
     def test_program_without_input_does_not_wait_for_stdin_eof(self):
         process = subprocess.Popen(

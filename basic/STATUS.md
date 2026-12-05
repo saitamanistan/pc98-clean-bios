@@ -1,5 +1,62 @@
 # Status — ROM BASIC interpreter and verification
 
+## Kanji stage (2026-12-05, branch bios/kanji-display-spec)
+
+- Form correction first: the genuine canonical kanji form is
+  ESC K + JIS X 0208 (7-bit) + ESC H, NOT Shift_JIS (the
+  NP2kai comparison in ~/qemu-pc98-notes/kanji-compare/);
+  the interpreter was already correct, the loss was
+  bench-side. Fixtures converted SJIS -> JIS; expectations
+  unchanged.
+- BIOS font access: INT 18h AH=14h (font read) and AH=1Ah
+  (gaiji definition) implemented through the CG port window
+  (A1h/A3h/A5h/A9h, KCG mode via port 68h), serving the
+  project font image; the core harness gained the matching
+  CG model. CORE-FONT-READ-ANK, CORE-FONT-READ-KANJI and
+  CORE-FONT-GAIJI are active and passing. BIOS bank 5 image
+  is now 9,086 bytes.
+- BASIC kanji display: the MDL legs assemble ESC K .. ESC H
+  spans -- text screen writes the text-RAM kanji word
+  (ten << 8 | (ku - 20h)) in both cells (one cell for
+  half-width rows 29h-2Bh); the graphics screen plots the
+  glyph fetched through the font path (BIOS AH=14h on the
+  packaged leg, the font image on the harness leg), ANK 8
+  dots / kanji 16 dots advance, in the COLOR graphics
+  colour. The bench text extraction interprets the spans.
+  kanji_print_text_screen and kanji_print_graphics_screen
+  are active on both legs.
+- K-functions: KLEN, KMID$, KTYPE, KEXT$ (bench alias of
+  KNEXT$, token 4Ah) and KINSTR are implemented; the
+  character scanner lives in the extension bank behind the
+  fixed gate at F000:7700 (.kanji_ext is 2,195 of its
+  2,304-byte slot) because the main bank is full. KNJ$,
+  JIS$ and KACNV$ are NOT implemented -- the manual marks
+  them DISK mode and the decision is recorded in their
+  sheets; AKCNV$ is unimplemented (no pinned case, its
+  mapping table is not guessed). Active cases:
+  kanji_klen_counts, kanji_kmid_past_end,
+  kanji_kext_single_byte_class, kanji_kinstr_absent.
+- String READ from DATA is implemented (the DATA item
+  scanner is service 1 behind the same F000:7700 gate);
+  kanji_data_read_bytes is active. kanji_input_stores_
+  bracketed stays deferred: string INPUT is a separate
+  backlog item.
+- Sizes after the stage: BASIC main bank image ends at
+  0x7BDE (31,710 B), the harness image at 0x7D08
+  (32,008 B) with its workspace ending at 0xDFD6 -- only
+  42 bytes of stack margin remain in the harness link, so
+  further core growth must go behind extension-bank gates.
+  The extension bank file is 32,659 B.
+- Verification: root `make test` exit 0; BASIC suite CPU
+  harness 0/231 failed (23 skipped), packaged suite 0/172
+  failed (23 skipped). Genuine-diff: 12 match / 18
+  mismatch / 3 error against the merged-main baseline of
+  11 / 20 / 2 -- net one more match (eval_if_then_else);
+  the two adverse movements are genuine-leg capture
+  changes (mt03_sort_strings: both legs now produce the
+  identical "not reached" output; gd14_on_gosub moved
+  mismatch -> error), not in-tree output regressions.
+
 ## Numeric extension capacity work (2026-12-05)
 
 - Item 1, before: BASIC 32,226 B (542 B free), harness 32,176 B

@@ -53,6 +53,7 @@ int mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour);
 int mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border);
 void mdl_gfx_set_mode(int mode, int display_switch);
 void mdl_gfx_set_border(int colour);
+void mdl_gfx_set_foreground(int colour);
 int  mdl_com_open(void);
 void mdl_com_putc(int c);
 int  mdl_com_getc(void); /* received byte 0..255, or -1 on error/end */

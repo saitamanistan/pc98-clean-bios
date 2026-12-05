@@ -11,3 +11,15 @@
 ## Tests
 
 Test documented character classes and counts in DISK mode; ROM availability and invalid-kind behavior remain unverified.
+
+## In-tree decision (2026-12-05)
+
+Implemented in the ROM interpreter (basic/src/core.c)
+despite the manual's DISK marking: the project interpreter
+is the ROM-mode environment its cases run in, and the
+kanji case set pins the counts there. Genuine ROM
+availability stays UNVERIFIED (it settles with the
+differential rig, as the case record says). An invalid
+kind raises `Illegal function call` in-tree; the manual
+does not specify it, so that too is an implementation
+reading, not a measured behaviour.

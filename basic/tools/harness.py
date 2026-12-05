@@ -36,6 +36,11 @@ CMT_LEN = 0x3A002
 CMT_BUF = 0x3A010
 SER_LEN, SER_BUF = 0x3C000, 0x3C010
 SER_RX_PTR, SER_RX_LEN, SER_RX_BUF = 0x3E000, 0x3E002, 0x3E010
+# The project font image, loaded at segment 5000h as the MDL's
+# CG source for graphics-screen console plotting
+# (spec/basic/kanji-display.md); absent = glyphs fetch blank.
+FONT_PHYS = 0x50000
+FONT_IMAGE = os.path.join(ROOT, "..", "build", "font", "pc98font.bin")
 
 
 def frame_cmt(files):
@@ -106,6 +111,8 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
     if gfx_ext_image is None:
         gfx_ext_image = open(gfx_ext_path, "rb").read()
     uc.mem_write(0xF0000, gfx_ext_image)
+    if os.path.exists(FONT_IMAGE):
+        uc.mem_write(FONT_PHYS, open(FONT_IMAGE, "rb").read())
     uc.mem_write(0x10000, image)
     if keys is not None:
         uc.mem_write(KEY_PTR, struct.pack("<H", 0))
@@ -292,6 +299,51 @@ def run_cold(bank, syms, cfg):
     n = struct.unpack("<H", uc.mem_read(OUT_LEN, 2))[0]
     return uc, uc.mem_read(OUT_BUF, n)
 
+def gfx_pixel(snapshot, x, y):
+    """Colour value of a graphics pixel in a VRAM snapshot
+    (planes at A8000h/B0000h/B8000h, 80 bytes per line)."""
+    off = y * 80 + (x >> 3)
+    mask = 0x80 >> (x & 7)
+    colour = 0
+    for plane, base in enumerate((0x8000, 0x10000, 0x18000)):
+        if snapshot[base + off] & mask:
+            colour |= 1 << plane
+    return colour
+
+
+def check_vram(spec, snapshot):
+    """Assert a case's "vram" expectations against a VRAM
+    snapshot (run_case with capture_vram=True):
+      text_words: [cell-in-row, word] pairs - some row of the
+        text screen must carry exactly these code words at
+        these cells (the row is not pinned: the packaged leg
+        prints below its REPL banner);
+      gfx_set / gfx_clear: [x, y] pixels that must be plotted
+        (nonzero colour) / untouched (colour 0)."""
+    problems = []
+    words = spec.get("text_words", [])
+    if words:
+        found = False
+        for row in range(25):
+            base = row * 80
+            if all(struct.unpack_from("<H", snapshot,
+                                      (base + cell) * 2)[0] == word
+                   for cell, word in words):
+                found = True
+                break
+        if not found:
+            problems.append("text words %s not found at a row start"
+                            % (words,))
+    for x, y in spec.get("gfx_set", []):
+        if gfx_pixel(snapshot, x, y) == 0:
+            problems.append("gfx pixel (%d,%d) not plotted" % (x, y))
+    for x, y in spec.get("gfx_clear", []):
+        if gfx_pixel(snapshot, x, y) != 0:
+            problems.append("gfx pixel (%d,%d) plotted, want clear"
+                            % (x, y))
+    return problems
+
+
 def check_cold(case, bank, syms):
     cfg = case["cold"]
     uc, out = run_cold(bank, syms, cfg)
@@ -360,6 +412,18 @@ def main():
             ok = not problems
             passed += ok
             print("%s %s/cold" % ("PASS" if ok else "FAIL", case["name"]))
+            for p in problems: print("  " + p)
+            continue
+        if "vram" in case:
+            total += 1
+            image = tokenize(case["source"])
+            got, regs, serial, vram, mode = run_case(
+                bank, syms, image, syms["harness_run"],
+                capture_vram=True)
+            problems = check_vram(case["vram"], vram)
+            ok = not problems
+            passed += ok
+            print("%s %s/run" % ("PASS" if ok else "FAIL", case["name"]))
             for p in problems: print("  " + p)
             continue
         image = tokenize(case["source"])

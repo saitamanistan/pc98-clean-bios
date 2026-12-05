@@ -13,6 +13,43 @@ struct BasicNumericVariable {
     double double_value;
 };
 
+/* Kanji K-function / DATA-item resident service (extension
+   bank gate at F000:7700, basic/src/gfx_ext.c): the main
+   BASIC bank is full, so the kanji character scanner and
+   the DATA item scanner live in the extension bank behind
+   this one gate, in the pattern of the other resident
+   services.  Service 0 takes a BasicKanjiRequest, service 1
+   a BasicDataRequest. */
+struct BasicKanjiRequest {
+    unsigned char fn;   /* 47h KTYPE, 48h KLEN, 49h KMID$,
+                           4Ah KEXT$, 4Bh KINSTR */
+    unsigned char error;    /* out: 0 ok, 1 generic,
+                               2 illegal function call */
+    const unsigned char __far *s;
+    unsigned int slen;
+    const unsigned char __far *s2;  /* KINSTR pattern */
+    unsigned int s2len;
+    int a1;     /* KLEN kind / KTYPE byte position /
+                   KMID$ start / KEXT$ class / KINSTR start */
+    int a2;     /* KMID$ count (-1 = to the end) */
+    unsigned char __far *out;   /* KMID$/KEXT$ result */
+    unsigned int outlen;        /* out: result length */
+    int value;                  /* out: numeric result */
+};
+
+struct BasicDataRequest {
+    const unsigned char __far *rec; /* in/out: record cursor */
+    const unsigned char __far *pos; /* in/out: tail cursor,
+                                       0 = between records */
+    int status;         /* out: 1 item, 0 exhausted, -1 error */
+    int is_string;      /* out: the datum is a string */
+    unsigned long number;   /* out: integer datum magnitude */
+    int sign;           /* out: integer datum sign */
+    const unsigned char __far *text;    /* out: datum text,
+                                           in the program image */
+    unsigned int len;   /* out: datum text length */
+};
+
 const unsigned char __far *basic_prog_base(void);
 unsigned char __far *basic_near_far(void *pointer);
 void basic_prog_store(unsigned int number, const unsigned char *body, int length);

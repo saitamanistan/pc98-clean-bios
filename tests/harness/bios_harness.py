@@ -15,7 +15,10 @@ what the minimal BIOS touches:
     bank ports 43Dh/43Fh exactly as the emulator contract
     specifies (43Dh: 02h -> top bank, 00h/10h/18h -> ITF;
     43Fh with (v & F0h) == E0h -> bank (v >> 1) & 7).
-  - Port stubs: text GDC status read at 60h (FIFO empty;
+  - Port stubs: the CG window (A1h/A3h code, A5h line/half,
+    A9h pattern) serving the project font image with a RAM
+    gaiji store, the KCG mode tracked from port 68h writes,
+    text GDC status read at 60h (FIFO empty;
     the 62h read is FIFO data and returns 00h when empty),
     graphics GDC status read at A0h (FIFO empty; the A2h
     read is FIFO data and returns 00h when empty),
@@ -72,6 +75,41 @@ def load_banks():
             return None
         banks.append(data)
     return banks
+
+
+FONT_PATH = os.path.join(ROOT, "build", "font", "pc98font.bin")
+
+
+def load_font():
+    """The project font image (spec/font/font.md), the CG
+    source for the font-access cases; None when unbuilt."""
+    if not os.path.exists(FONT_PATH):
+        return None
+    data = open(FONT_PATH, "rb").read()
+    return data if len(data) == 0x46800 else None
+
+
+def font_ank(code, eight):
+    """The image's ANK pattern bytes for a code: the 8x8 set
+    (offset code*8) or the 8x16 set (0x800 + code*16)."""
+    font = load_font()
+    if eight:
+        return bytes(font[code * 8:code * 8 + 8])
+    return bytes(font[0x800 + code * 16:0x800 + code * 16 + 16])
+
+
+def font_kanji(row, cell):
+    """The image's 16x16 pattern for a JIS (row, cell), in
+    the AH=14h buffer order: row-interleaved (left, right)
+    per row, transposed from the image's split-half storage
+    (font.md section 3)."""
+    font = load_font()
+    off = 0x1800 + (row - 0x21) * 0xC00 + (cell - 0x20) * 32
+    raw = font[off:off + 32]
+    out = bytearray()
+    for r in range(16):
+        out += bytes((raw[r], raw[16 + r]))
+    return bytes(out)
 
 
 class FDStub:
@@ -213,6 +251,20 @@ class Machine:
         uc.mem_write(0xF8000, banks[4])
         self.fdc = FDStub(media)
         self.cmt = CMTStub(cmt)
+        # CG window model (spec/bios/spec-18-14.md): the code
+        # register (A1h high byte / A3h low byte), the line +
+        # half register (A5h) and the pattern port (A9h),
+        # serving the project font image; the gaiji rows are a
+        # RAM store, blank at reset.  The KCG mode (port 68h:
+        # 0Ah code access / 0Bh dot access) selects which ANK
+        # area the window serves, as in the machine's CG
+        # addressing.
+        self.font = load_font()
+        self.cg_code = 0
+        self.cg_line = 0
+        self.cg_right = 0
+        self.kcg_dot = 0
+        self.gaiji = bytearray(2 * 0xC00)
         self.kbd_rx = bytearray()
         self.com_rx = bytearray()
         self.stop_addrs = set()
@@ -261,11 +313,64 @@ class Machine:
             return self.fdc.status()
         if port == 0xBE:
             return 0xFC  # 1 MB interface selected
+        if port == 0xA9:
+            return self._cg_read()
         return 0xFF
+
+    # -- CG window ----------------------------------------------------
+    def _cg_offset(self, row, cell):
+        base = (row - 0x21) * 0xC00 + (cell - 0x20) * 32
+        return base + (16 if self.cg_right else 0) + (self.cg_line & 0x0F)
+
+    def _cg_read(self):
+        if self.font is None:
+            return 0xFF
+        hi = (self.cg_code >> 8) & 0xFF   # JIS cell (ten)
+        lo = self.cg_code & 0xFF          # JIS row (ku) - 20h
+        if hi == 0:                       # ANK: the low byte is the code
+            if self.kcg_dot:
+                return self.font[0x800 + lo * 16 + (self.cg_line & 0x0F)]
+            return self.font[lo * 8 + (self.cg_line & 0x07)]
+        row = lo + 0x20
+        if lo in (0x56, 0x57):            # gaiji rows 76h/77h: RAM store
+            off = self._cg_offset(row, hi) - (0x76 - 0x21) * 0xC00
+            return self.gaiji[off] if 0 <= off < len(self.gaiji) else 0
+        if not (0x21 <= row <= 0x7C and 0x21 <= hi <= 0x7E):
+            return 0
+        if lo in (0x09, 0x0A, 0x0B):      # half-width rows 29h-2Bh
+            if self.cg_right:
+                return 0
+            off = (row - 0x21) * 0xC00 + (hi - 0x20) * 32 \
+                + (self.cg_line & 0x0F)
+            return self.font[0x1800 + off]
+        return self.font[0x1800 + self._cg_offset(row, hi)]
+
+    def _cg_write(self, value):
+        # The window accepts pattern writes for the gaiji area
+        # only (code low byte 56h/57h, the hardware gate).
+        if (self.cg_code & 0x7E) != 0x56:
+            return
+        hi = (self.cg_code >> 8) & 0xFF
+        row = (self.cg_code & 0xFF) + 0x20
+        off = self._cg_offset(row, hi) - (0x76 - 0x21) * 0xC00
+        if 0 <= off < len(self.gaiji):
+            self.gaiji[off] = value
 
     def port_out(self, port, value):
         self.port_log.append(("out", port, value))
-        if port == 0x43D:
+        if port == 0x68:
+            if value in (0x0A, 0x0B):
+                self.kcg_dot = value & 1
+        elif port == 0xA1:
+            self.cg_code = (value << 8) | (self.cg_code & 0xFF)
+        elif port == 0xA3:
+            self.cg_code = (self.cg_code & 0xFF00) | value
+        elif port == 0xA5:
+            self.cg_line = value & 0x1F
+            self.cg_right = 0 if (value & 0x20) else 1
+        elif port == 0xA9:
+            self._cg_write(value)
+        elif port == 0x43D:
             if value in (0x02, 0x12):
                 self._set_window(7)
             elif value in (0x00, 0x10, 0x18):
@@ -614,6 +719,139 @@ def case_disp_start(banks):
     if ("out", 0x62, 0x6B) not in m.port_log:
         return "fail", "AH=0Ch did not issue GDC START (6Bh)"
     return "pass", "STOP and START command bytes observed"
+
+
+FONT_BUF_SEG, FONT_BUF_OFF = 0x0800, 0x0100
+FONT_BUF_PHYS = FONT_BUF_SEG * 16 + FONT_BUF_OFF
+
+
+def _font_setup(banks):
+    err = need_banks(banks)
+    if err:
+        return None, err
+    if load_font() is None:
+        return None, "font image not built (build/font/pc98font.bin missing)"
+    m = Machine(banks, media=None)
+    run_post(m)
+    return m, None
+
+
+def _font_call(m, dx, fill=0xEE):
+    """Invoke INT 18h AH=14h with the buffer at 0800:0100
+    pre-filled with a sentinel; return (size word, pattern
+    bytes, register dict after the call)."""
+    seg, off = ivt(m, 0x18)
+    m.uc.mem_write(FONT_BUF_PHYS, bytes([fill]) * 40)
+    regs = {UC_X86_REG_AX: 0x1400, UC_X86_REG_BX: FONT_BUF_SEG,
+            UC_X86_REG_CX: FONT_BUF_OFF, UC_X86_REG_DX: dx}
+    m.invoke(seg, off, regs=regs)
+    after = {name: m.uc.reg_read(reg) for name, reg in
+             (("AX", UC_X86_REG_AX), ("BX", UC_X86_REG_BX),
+              ("CX", UC_X86_REG_CX), ("DX", UC_X86_REG_DX))}
+    size = m.word(FONT_BUF_PHYS)
+    pattern = bytes(m.uc.mem_read(FONT_BUF_PHYS + 2, 32))
+    return size, pattern, after
+
+
+def _regs_preserved(after, dx):
+    want = {"AX": 0x1400, "BX": FONT_BUF_SEG, "CX": FONT_BUF_OFF,
+            "DX": dx}
+    return ["%s = %04x, want %04x (registers preserved)"
+            % (k, after[k], v) for k, v in want.items()
+            if after[k] != v]
+
+
+def case_font_read_ank(banks):
+    """AH=14h ANK forms (spec/bios/spec-18-14.md): DH=80h
+    returns size 0102h and the image's 8x16 glyph; DH=00h
+    returns 0101h and the image's 8x8 glyph (the form's
+    genuine byte selection is UNVERIFIED - the case follows
+    the project image's dedicated 8x8 set, font.md section
+    3).  Expectations are computed from the image, never
+    from the implementation."""
+    m, err = _font_setup(banks)
+    if err:
+        return "fail", err
+    problems = []
+    size, pattern, after = _font_call(m, 0x8041)   # DH=80h, 'A'
+    if size != 0x0102:
+        problems.append("DH=80h size word %04x, want 0102" % size)
+    if pattern[:16] != font_ank(0x41, eight=False):
+        problems.append("DH=80h pattern is not the image 8x16 glyph")
+    problems += _regs_preserved(after, 0x8041)
+    size, pattern, after = _font_call(m, 0x0041)   # DH=00h, 'A'
+    if size != 0x0101:
+        problems.append("DH=00h size word %04x, want 0101" % size)
+    if pattern[:8] != font_ank(0x41, eight=True):
+        problems.append("DH=00h pattern is not the image 8x8 glyph")
+    if pattern[8] != 0xEE:
+        problems.append("DH=00h wrote past its 8 pattern bytes")
+    problems += _regs_preserved(after, 0x0041)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "ANK 8x16 and 8x8 forms match the project font image"
+
+
+def case_font_read_kanji(banks):
+    """AH=14h kanji form (spec/bios/spec-18-14.md): DX=467Ch
+    (JIS row 46h, cell 7Ch) returns size 0202h and the
+    image's 32 pattern bytes transposed from split-half
+    storage to row-interleaved order."""
+    m, err = _font_setup(banks)
+    if err:
+        return "fail", err
+    problems = []
+    size, pattern, after = _font_call(m, 0x467C)
+    if size != 0x0202:
+        problems.append("size word %04x, want 0202" % size)
+    if pattern != font_kanji(0x46, 0x7C):
+        problems.append("pattern is not the image glyph in "
+                        "row-interleaved order")
+    problems += _regs_preserved(after, 0x467C)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "kanji form matches the image glyph, transposed"
+
+
+def case_font_gaiji(banks):
+    """AH=1Ah gaiji definition (spec/bios/spec-18-1a.md): a
+    pattern registered for a row-76h code reads back
+    verbatim through AH=14h; an unregistered gaiji cell
+    reads blank; an AH=1Ah call with a non-gaiji row
+    registers nothing (the ROM glyph still reads)."""
+    m, err = _font_setup(banks)
+    if err:
+        return "fail", err
+    seg, off = ivt(m, 0x18)
+    problems = []
+    # Blank until registered.
+    size, pattern, _ = _font_call(m, 0x7621)
+    if size != 0x0202 or pattern != bytes(32):
+        problems.append("unregistered gaiji cell not blank "
+                        "(size %04x)" % size)
+    # Register a distinctive pattern for row 76h, cell 21h.
+    pat = bytes(((i * 7 + 3) & 0xFF) for i in range(32))
+    m.uc.mem_write(FONT_BUF_PHYS, b"\x00\x00" + pat)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1A00,
+                             UC_X86_REG_BX: FONT_BUF_SEG,
+                             UC_X86_REG_CX: FONT_BUF_OFF,
+                             UC_X86_REG_DX: 0x7621})
+    size, pattern, _ = _font_call(m, 0x7621)
+    if pattern != pat:
+        problems.append("registered pattern did not read back verbatim")
+    # A non-gaiji row registers nothing: row 30h keeps its
+    # image glyph.
+    m.uc.mem_write(FONT_BUF_PHYS, b"\x00\x00" + bytes([0xA5]) * 32)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1A00,
+                             UC_X86_REG_BX: FONT_BUF_SEG,
+                             UC_X86_REG_CX: FONT_BUF_OFF,
+                             UC_X86_REG_DX: 0x3021})
+    size, pattern, _ = _font_call(m, 0x3021)
+    if pattern != font_kanji(0x30, 0x21):
+        problems.append("non-gaiji AH=1Ah disturbed the ROM glyph")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "gaiji register/read-back round-trips; other rows gated"
 
 
 def case_kbd_block(banks):
@@ -1975,6 +2213,9 @@ CASE_FUNCS = {
     "CORE-KBD-DEQUEUE": case_kbd_dequeue,
     "CORE-IPL-HANDOFF": case_ipl_handoff,
     "CORE-KCG-MODE": case_kcg_mode,
+    "CORE-FONT-READ-ANK": case_font_read_ank,
+    "CORE-FONT-READ-KANJI": case_font_read_kanji,
+    "CORE-FONT-GAIJI": case_font_gaiji,
     "CORE-BUZZER": case_buzzer,
     "CORE-DISP-AREA-MULT": case_disp_area_mult,
     "CORE-RS232C-SET": case_rs232c_set,

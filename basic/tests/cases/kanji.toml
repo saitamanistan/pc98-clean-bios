@@ -1,0 +1,122 @@
+# Kanji cases (spec/basic/kanji-strings.md, spec/basic/kanji-display.md).
+#
+# Fixture encoding: a kanji string in a listing is a byte stream --
+# the KI code (ESC K, 1Bh 4Bh), the JIS X 0208 bytes (two 7-bit
+# bytes per character), the KO code (ESC H, 1Bh 48h). TOML basic
+# strings below write one code point per byte as \u escapes, which
+# the bench tokenizer passes through byte-exact (its ESC K .. ESC H
+# span handling is byte-oriented; verified 2026-12-05). The kanji
+# used: NIPPON = JIS 467C 4B5C, HOKKAIDO = JIS 4B4C 3324 463B,
+# GO (the character not present in the test string) = JIS 386C.
+# The fixtures originally carried the Shift_JIS forms; the
+# 2026-12-05 genuine comparison (~/qemu-pc98-notes/kanji-compare/
+# COMPARISON.md) established the genuine bracketed form as JIS,
+# and the fixtures were converted -- every expectation below is
+# unchanged (both forms are two bytes per character, and the
+# text-RAM code words derive from the JIS code).
+
+[[case]]
+name = "kanji_len_counts_bytes"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT LEN(A$)
+30 END"""
+run = """ 8 
+"""
+
+[[case]]
+name = "kanji_left_byte_cut"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT LEN(LEFT$(A$,3))
+30 END"""
+run = """ 3 
+"""
+
+[[case]]
+name = "kanji_klen_counts"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT KLEN(A$)
+30 PRINT KLEN(A$,2)
+40 PRINT KLEN(A$,5)
+50 END"""
+run = """ 4 
+ 2 
+ 2 
+"""
+
+[[case]]
+name = "kanji_kmid_past_end"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT LEN(KMID$(A$,99))
+30 END"""
+run = """ 0 
+"""
+
+[[case]]
+name = "kanji_kext_single_byte_class"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bHAB"
+20 PRINT LEN(KEXT$(A$,0))
+30 PRINT LEN(KEXT$("AB",1))
+40 END"""
+run = """ 2 
+ 0 
+"""
+
+[[case]]
+name = "kanji_kinstr_absent"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT KINSTR(A$,"\u001bK\u0038\u006c\u001bH")
+30 END"""
+run = """ 0 
+"""
+
+[[case]]
+name = "kanji_data_read_bytes"
+source = """10 READ A$
+20 PRINT LEN(A$)
+30 DATA "\u001bK\u0046\u007c\u004b\u005c\u001bH"
+40 END"""
+run = """ 8 
+"""
+
+[[case]]
+name = "kanji_input_stores_bracketed"
+deferred = true
+deferred_reason = "Blocked twice: in-tree INPUT is numeric-only (string INPUT unimplemented), and the bench key-input fixture is ASCII-only, so no kanji key input can be expressed today. The expectation records the storage model of spec/basic/kanji-strings.md -- a kanji string entered at INPUT is stored with its KI/KO bracketing, so LEN is 8 for a two-kanji entry -- but genuine INPUT storage is UNVERIFIED (the sheet names the NP2kai measurement: enter kanji through the machine kana-kanji conversion and dump the stored bytes). If that measurement shows unbracketed storage (LEN 4), correct this case and the sheet together. Un-defer when string INPUT, a kanji-capable input fixture, and the measurement all exist."
+source = """10 INPUT A$
+20 PRINT LEN(A$)
+30 END"""
+run = """ 8 
+"""
+
+[[case]]
+name = "kanji_print_text_screen"
+# The contract (spec/basic/kanji-display.md): the PRINT writes
+# the CG code pairs into text RAM -- for HOKKAIDO the
+# first-cell words are 4C2Bh, 2413h, 3B26h
+# (word = ten << 8 | (ku - 20h)). The vram assertion checks
+# the words at cells 0/2/4 of whichever row the output lands
+# on (the packaged leg prints below its REPL banner). No run
+# field: there is no ASCII expectation.
+source = """10 PRINT "\u001bK\u004b\u004c\u0033\u0024\u0046\u003b\u001bH"
+20 END"""
+vram = { text_words = [[0, 0x4C2B], [2, 0x2413], [4, 0x3B26]] }
+
+[[case]]
+name = "kanji_print_graphics_screen"
+# The contract (spec/basic/kanji-display.md): on a graphics
+# screen the two kanji are plotted as 16x16 glyphs in
+# adjacent cells (16-dot advance) in the current drawing
+# colour, the patterns fetched through the font read. The
+# probes are read off the project font image's glyphs
+# (build/font/pc98font.bin): NICHI (JIS 467Ch) has set dots
+# at (8,1) and (4,2) of its cell and empty rows 0 and 15;
+# HON (JIS 4B5Ch) has set dots at local (8,0) and (1,4),
+# i.e. (24,0) and (17,4) in the second cell; (32,0) is past
+# the second cell and stays clear. No run field: the
+# expectation is in VRAM, not in console output. The
+# genuine geometry/colour measurement is still UNVERIFIED
+# (kanji-display.md); the case pins the manual geometry.
+source = """10 SCREEN 3
+20 PRINT "\u001bK\u0046\u007c\u004b\u005c\u001bH"
+30 END"""
+vram = { gfx_set = [[8, 1], [4, 2], [24, 0], [17, 4]], gfx_clear = [[0, 0], [32, 0], [15, 15]] }

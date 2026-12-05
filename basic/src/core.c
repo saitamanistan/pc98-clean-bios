@@ -665,6 +665,44 @@ static float decode_mbf_double(const unsigned char *p) {
     return negative ? -x : x;
 }
 
+/* ---- kanji string functions (spec/basic/kanji-strings.md) ----
+ * The character scanner and the K-function bodies live in
+ * the extension bank behind the F000:7700 gate (the main
+ * bank is full; basic/src/gfx_ext.c carries the model and
+ * the readings).  The wrappers below marshal the request. */
+typedef int __far (*basic_kanji_data_ext_fn)(int, void __far *);
+
+static int kanji_call(struct BasicKanjiRequest *req)
+{
+    basic_kanji_data_ext_fn svc =
+        (basic_kanji_data_ext_fn)0xf0007700UL;
+    req->error = 0;
+    svc(0, (void __far *)basic_near_far(req));
+    if (req->error == 2) { err = ERR_ILLEGAL_FUNCTION; return 0; }
+    if (req->error) { err = 1; return 0; }
+    return 1;
+}
+
+static int kanji_numeric(unsigned char fn, const struct BasicString *s,
+                         const struct BasicString *s2, int a1, int a2,
+                         int *value)
+{
+    struct BasicKanjiRequest req;
+    req.fn = fn;
+    req.s = (const unsigned char __far *)
+        basic_near_far((void *)s->data);
+    req.slen = s->len;
+    req.s2 = req.s;
+    req.s2len = s2 ? s2->len : 0;
+    if (s2) req.s2 = (const unsigned char __far *)
+        basic_near_far((void *)s2->data);
+    req.a1 = a1;
+    req.a2 = a2;
+    if (!kanji_call(&req)) return 0;
+    *value = req.value;
+    return 1;
+}
+
 static struct BasicString string_function(unsigned char fn) {
     struct BasicString in, out;
     float x, countf;
@@ -736,7 +774,8 @@ static struct BasicString string_function(unsigned char fn) {
              (txt[1] - 0x80) == 0x2f || (txt[1] - 0x80) == 0x30 ||
              (txt[1] - 0x80) == 0x31 || (txt[1] - 0x80) == 0x33 ||
              (txt[1] - 0x80) == 0x36 || (txt[1] - 0x80) == 0x3c ||
-             (txt[1] - 0x80) == 0x3d || (txt[1] - 0x80) == 0x3e))) {
+             (txt[1] - 0x80) == 0x3d || (txt[1] - 0x80) == 0x3e ||
+             (txt[1] - 0x80) == 0x49 || (txt[1] - 0x80) == 0x4a))) {
             in = string_value();
             if (!in.len) { err = 1; return alloc_string(0); }
             tmp[0] = in.data[0];
@@ -800,6 +839,39 @@ static struct BasicString string_function(unsigned char fn) {
         }
         return out;
     }
+    if (fn == 0x49 || fn == 0x4a) {    /* KMID$, KEXT$ */
+        struct BasicKanjiRequest req;
+        int a1 = 0, a2 = -1;
+        in = string_value();
+        function_comma();
+        x = expr();
+        if (fn == 0x49) {
+            a1 = (int)x;
+            skip_ws();
+            if (rd() == ',') {
+                adv();
+                a2 = (int)expr();
+                if (a2 < 0) a2 = 0;
+            }
+        } else {
+            a1 = (int)x;
+        }
+        function_close();
+        if (err) return alloc_string(0);
+        out = alloc_string(in.len + 4);
+        if (err) return alloc_string(0);
+        req.fn = fn;
+        req.s = (const unsigned char __far *)
+            basic_near_far((void *)in.data);
+        req.slen = in.len;
+        req.a1 = a1;
+        req.a2 = a2;
+        req.out = (unsigned char __far *)
+            basic_near_far((void *)out.data);
+        if (!kanji_call(&req)) return alloc_string(0);
+        out.len = req.outlen;
+        return out;
+    }
     err = 1;
     return alloc_string(0);
 }
@@ -837,7 +909,7 @@ static int is_string_function_token(void) {
     return fn == 0x01 || fn == 0x1c || fn == 0x24 || fn == 0x2d ||
            fn == 0x2f || fn == 0x30 || fn == 0x31 || fn == 0x33 ||
            fn == 0x36 || fn == 0x3c || fn == 0x3d || fn == 0x3e ||
-           fn == 0x44;
+           fn == 0x44 || fn == 0x49 || fn == 0x4a;
 }
 
 static int is_string_variable_token(void)
@@ -958,6 +1030,48 @@ static float numeric_function(unsigned char fn) {
         err = 1;
         return 0.0f;
     }
+    if (fn == 0x48) {                  /* KLEN */
+        int kind = 0, value;
+        s = string_value();
+        skip_ws();
+        if (rd() == ',') { adv(); kind = (int)expr(); }
+        function_close();
+        if (err) return 0.0f;
+        if (!kanji_numeric(0x48, &s, (const struct BasicString *)0,
+                           kind, 0, &value)) return 0.0f;
+        return (float)value;
+    }
+    if (fn == 0x47) {                  /* KTYPE */
+        float posf;
+        int value;
+        s = string_value();
+        function_comma();
+        posf = expr();
+        function_close();
+        if (err) return 0.0f;
+        if (!kanji_numeric(0x47, &s, (const struct BasicString *)0,
+                           (int)posf, 0, &value)) return 0.0f;
+        return (float)value;
+    }
+    if (fn == 0x4b) {                  /* KINSTR */
+        struct BasicString s1, s2;
+        float startf = 1.0f;
+        int value;
+        skip_ws();
+        if (!(rd() == '"' || is_string_function_token() ||
+              is_string_variable_token())) {
+            startf = expr();
+            function_comma();
+        }
+        s1 = string_value();
+        function_comma();
+        s2 = string_value();
+        function_close();
+        if (err) return 0.0f;
+        if (!kanji_numeric(0x4b, &s1, &s2, (int)startf, 0, &value))
+            return 0.0f;
+        return (float)value;
+    }
     if (fn == 0x12 || fn == 0x2c || fn == 0x40 ||
         fn == 0x18 || fn == 0x19 || fn == 0x1a) {
         s = string_value();
@@ -1065,7 +1179,7 @@ static float primary(void) {
     float v;
     skip_ws();
     c = rd();
-    if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xC0) {
+    if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xCF) {
         unsigned char fn; adv(); fn=(unsigned char)(adv()-0x80);
         skip_ws();
         if (fn == 0x37) {
@@ -1479,7 +1593,10 @@ static int st_color(void)
         value = expr();
         if (err) return 1;
         if (slot == 2) mdl_gfx_set_border((int)value);
-        else if (slot == 3) graphics_foreground = (int)value;
+        else if (slot == 3) {
+            graphics_foreground = (int)value;
+            mdl_gfx_set_foreground((int)value);
+        }
         skip_ws();
         if (rd() != ',') break;
         adv();
@@ -1613,60 +1730,71 @@ static const unsigned char __far *data_pos;
 static int read_lineref(unsigned int *out);
 static const unsigned char __far *find_line(unsigned int no);
 
-/* DATA stores its payload as source bytes after the DATA token.  This first
-   runtime slice accepts decimal integer constants only (see data/read SPEC). */
-static int next_data_integer(float *value)
+/* DATA stores its payload as source bytes after the DATA token
+   (spec/basic/statements/data.md, read.md).  The item scanner
+   lives in the extension bank behind the F000:7700 gate (the
+   main bank is full); the (rec, pos) cursor pair travels in
+   the request.  A datum is a quoted string, a decimal
+   integer, or an unquoted string; the type rules are
+   read.md's: a string datum into a numeric variable is an
+   error, a numeric datum into a string variable yields the
+   item's text as written. */
+static int next_data_item(struct BasicDataRequest *req)
 {
-    for (;;) {
-        if (data_pos) {
-            const unsigned char __far *q = data_pos;
-            unsigned long n = 0;
-            int sign = 1, digits = 0;
-            while (*q == ' ' || *q == '\t') q++;
-            if (*q == 0) { data_pos = 0; }
-            else {
-                if (*q == '+' || *q == '-') { if (*q == '-') sign = -1; q++; }
-                while (*q >= '0' && *q <= '9') {
-                    n = n * 10UL + (unsigned long)(*q++ - '0'); digits++;
-                }
-                if (!digits) { err = 1; return 0; }
-                while (*q == ' ' || *q == '\t') q++;
-                if (*q == ',') q++;
-                else if (*q != 0) { err = 1; return 0; }
-                data_pos = q;
-                *value = (float)((long)n * sign);
-                return 1;
-            }
-        }
-        if (!data_rec) return 0;
-        {
-            unsigned int link = (unsigned int)data_rec[0] |
-                                ((unsigned int)data_rec[1] << 8);
-            unsigned int i;
-            const unsigned char __far *p = data_rec + 4;
-            if (!link) { data_rec = 0; return 0; }
-            for (i = 0; i + 4 < link; i++) {
-                if (p[i] == 0xFF) break;
-                if (p[i] == 0x91) { data_pos = p + i + 1; break; }
-            }
-            data_rec += link;
-            if (data_pos) continue;
-        }
-    }
+    basic_kanji_data_ext_fn svc =
+        (basic_kanji_data_ext_fn)0xf0007700UL;
+    req->rec = data_rec;
+    req->pos = data_pos;
+    svc(1, (void __far *)basic_near_far(req));
+    data_rec = req->rec;
+    data_pos = req->pos;
+    return req->status;
 }
 
 static int st_read(void)
 {
     for (;;) {
-        float value;
-        float __far *vp;
-        char type;
+        struct BasicDataRequest req;
         skip_ws();
-        vp = variable_pointer();
-        type = variable_type;
-        if (err || !next_data_integer(&value)) { err = 1; return 1; }
-        store_numeric(vp, type, value);
-        if (err) return 1;
+        if (rd() >= 'A' && rd() <= 'Z') {
+            /* Peek the variable's type: a string variable
+               takes the string path. */
+            unsigned char __far *saved = txt;
+            char a, b, type;
+            read_name(&a, &b, &type);
+            txt = saved;
+            if (type == '$') {
+                struct BasicStringVariable *target;
+                unsigned int n, i;
+                read_name(&a, &b, &type);
+                if (err) return 1;
+                skip_ws();
+                if (rd() == '(') { err = 1; return 1; }
+                target = find_string_var(a, b, 1);
+                if (err) return 1;
+                if (next_data_item(&req) != 1) { err = 1; return 1; }
+                n = req.len;
+                if (n > 79) n = 79;
+                target->len = (unsigned char)n;
+                for (i = 0; i < n; i++) target->data[i] = req.text[i];
+                skip_ws();
+                if (rd() != ',') break;
+                adv();
+                continue;
+            }
+        }
+        {
+            float __far *vp;
+            char type;
+            vp = variable_pointer();
+            type = variable_type;
+            if (err) return 1;
+            if (next_data_item(&req) != 1) { err = 1; return 1; }
+            if (req.is_string) { err = 1; return 1; }
+            store_numeric(vp, type,
+                          (float)((long)req.number * req.sign));
+            if (err) return 1;
+        }
         skip_ws();
         if (rd() != ',') break;
         adv();
