@@ -172,6 +172,8 @@ typedef struct {
     size_t plot_len, plot_cap;
     uint64_t err_count;
     uint64_t emu_calls;
+    uint8_t *tape; /* bench cassette stream; NULL = not attached */
+    size_t tape_len, tape_pos;
 } gr_session;
 
 static uint64_t reg_read(gr_session *s, int reg)
@@ -300,6 +302,57 @@ static void cb_out(uc_engine *uc, uint32_t port, int size,
     port_out(s, port, value & (size == 1 ? 0xFFu : 0xFFFFu));
 }
 
+/* ---- bench cassette service (INT 1Ah cassette group) -------- */
+/* The VX-era genuine BIOS contains no cassette driver: its
+ * INT 1Ah handler answers the cassette group (AH bit 4 clear)
+ * from a ROM stub that reports AH=02h (not ready) for receive,
+ * so the genuine interpreter's LOAD "CAS1:" retries forever.
+ * When a tape stream is attached (gr_set_tape), the bench
+ * serves the group itself, honouring the contract measured
+ * from the interpreter's own driver code (investigation
+ * 2026-12-05, rig-cmt-loading-investigation.md SS2):
+ *   AH=01h close          -> AH=00h
+ *   AH=02h open receive   -> AH=00h, stream rewound
+ *                            (AL: 80h = CAS1:, 00h = CAS2:)
+ *   AH=03h open transmit  -> AH=00h
+ *   AH=04h transmit byte  -> AH=00h (byte accepted, discarded)
+ *   AH=05h receive byte   -> AH=00h + AL = byte; AH=02h when
+ *                            the stream is exhausted (not
+ *                            ready -- the interpreter retries)
+ * Serving a call means NOT dispatching through the IVT: the
+ * hook returns with AX set and execution continues after the
+ * INT instruction, exactly as the investigation's Python-side
+ * service did.  All other INT 1Ah functions, and every call
+ * with no tape attached, dispatch normally. */
+static int cmt_serve(gr_session *s, uint32_t intno)
+{
+    uint16_t ax;
+    uint8_t ah, al;
+    if (intno != 0x1A || !s->tape)
+        return 0;
+    ax = (uint16_t)reg_read(s, UC_X86_REG_AX);
+    ah = (uint8_t)(ax >> 8);
+    al = (uint8_t)ax;
+    if (ah < 1 || ah > 5)
+        return 0;
+    switch (ah) {
+    case 2: /* open receive: rewind */
+        s->tape_pos = 0;
+        reg_write(s, UC_X86_REG_AX, al);
+        break;
+    case 5: /* receive byte */
+        if (s->tape_pos < s->tape_len)
+            reg_write(s, UC_X86_REG_AX, s->tape[s->tape_pos++]);
+        else
+            reg_write(s, UC_X86_REG_AX, 0x0200);
+        break;
+    default: /* 1 close, 3 open transmit, 4 transmit byte */
+        reg_write(s, UC_X86_REG_AX, al);
+        break;
+    }
+    return 1;
+}
+
 static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
 {
     /* Mirror of Machine._intr_hook: Unicorn does not dispatch
@@ -307,6 +360,8 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
      * dispatch (push FLAGS/CS/IP, clear IF/TF, jump through
      * the vector; the handler's iret runs natively). */
     gr_session *s = user_data;
+    if (cmt_serve(s, intno))
+        return;
     uint16_t ss = (uint16_t)reg_read(s, UC_X86_REG_SS);
     uint16_t sp = (uint16_t)reg_read(s, UC_X86_REG_SP);
     uint16_t off, seg;
@@ -565,6 +620,7 @@ void gr_destroy(void *vs)
         return;
     uc_close(s->uc);
     free(s->plot);
+    free(s->tape);
     free(s);
 }
 
@@ -699,6 +755,44 @@ void gr_plot_copy(void *vs, uint32_t *out, uint32_t max_triples)
     gr_session *s = vs;
     size_t n = s->plot_len < max_triples ? s->plot_len : max_triples;
     memcpy(out, s->plot, n * 3 * sizeof(uint32_t));
+}
+
+/* Attach a cassette byte stream for the bench INT 1Ah
+ * service (see cmt_serve).  The bytes are copied; passing
+ * len == 0 detaches the stream. */
+void gr_set_tape(void *vs, const uint8_t *bytes, uint32_t len)
+{
+    gr_session *s = vs;
+    free(s->tape);
+    s->tape = NULL;
+    s->tape_len = 0;
+    s->tape_pos = 0;
+    if (len) {
+        s->tape = malloc(len);
+        if (!s->tape)
+            return;
+        memcpy(s->tape, bytes, len);
+        s->tape_len = len;
+    }
+}
+
+uint32_t gr_tape_pos(void *vs)
+{
+    return (uint32_t)((gr_session *)vs)->tape_pos;
+}
+
+/* Raw guest-memory access for the Python side (load readback
+ * verification and the end-pointer compensation). */
+void gr_mem_read(void *vs, uint32_t addr, uint8_t *out,
+                 uint32_t len)
+{
+    uc_mem_read(((gr_session *)vs)->uc, addr, out, len);
+}
+
+void gr_mem_write(void *vs, uint32_t addr, const uint8_t *bytes,
+                  uint32_t len)
+{
+    uc_mem_write(((gr_session *)vs)->uc, addr, bytes, len);
 }
 
 uint64_t gr_err_count(void *vs)

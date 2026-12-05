@@ -34,8 +34,11 @@ Pieces:
 
 - `genuine_run.py LISTING.bas` — the genuine leg: boots the
   genuine image on the bench stub machine and prints the
-  program's output.  `genuine_run.py --boot-check` runs the
-  boot check only (below).
+  program's output.  Program input is by cassette load by
+  default (see "Cassette input" below); `--type-input`
+  selects the typed route for diagnosis.
+  `genuine_run.py --boot-check` runs the boot check only
+  (below).
 - The in-tree leg is `basic/tools/run_basic.py LISTING.bas`
   (the batch runner): it tokenizes the listing and runs it in
   the Unicorn harness, printing the program output to stdout.
@@ -103,6 +106,78 @@ differ reproduces the baseline summary (33 programs,
 11 match, 20 mismatch, 2 error) in about 2 minutes of wall
 time, and the root `make test` exits 0.
 
+## Cassette input (2026-12-05)
+
+Program input for the genuine leg is a cassette load
+(`LOAD "CAS1:TEST"`) by default; typing remains the
+cache-build path, the `--type-input` diagnostic route and
+the automatic fallback.  Three measured facts shape the
+design (investigation in the project notes,
+`rig-cmt-loading-investigation.md` SS1/SS2/SS8):
+
+- The VX-era genuine BIOS contains **no cassette driver**.
+  Its INT 1Ah handler answers the cassette group from a
+  ROM stub (receive always reports AH=02h, not ready), and
+  nothing in the BIOS body or the BASIC bank touches the
+  cassette ports.  An earlier version of this README blamed
+  a missing POST registration behind the banked-module
+  dispatch; the investigation refuted that — the dispatch
+  exists only for the bit-4-set function family, the
+  cassette group never reaches it, and there is no
+  registration state that could change the stub.  The
+  bench therefore serves the group itself, in the C drive
+  (`cmt_serve` in genuine_run_c.c), honouring the contract
+  measured from the interpreter's own driver code:
+  AH=01h close, 02h open receive (AL=80h for CAS1:), 03h
+  open transmit, 04h transmit byte, 05h receive byte
+  (AH=02h = not ready; the interpreter retries).  The
+  interpreter's own LOAD logic — leader hunt, name search,
+  block reader, install — remains genuine code under test.
+- The payload must be genuine stored-format bytes; the
+  project tokenizer's format differs (record layout, a
+  record prefix, some constant encodings), so its output
+  cannot be framed directly.  Images live in a local-only
+  cache, `basic/tests/genuine-roms/cmt-cache/` (file name
+  = the listing's SHA-256; gitignored along with the ROMs,
+  never committed).  A cache miss builds the image once
+  with a typed, LIST-verified session and reads the stored
+  bytes back out of RAM via the chain pointers.  A program
+  the typed route cannot enter (LIST verification) thus
+  reports exactly what the typed route reports; the
+  cassette route accelerates entered programs, it does not
+  change verdicts.  The tape framing is leader (D3h x10),
+  the 6-byte name block, the stored image, 1Ah, and a
+  512-byte zero tail — the loader's block reader reads
+  past the payload and spins at end of stream without it.
+- After LOAD, the installed image is verified by RAM
+  readback against the cached image; this replaces the
+  chunked LIST verification on the cassette route.  One
+  compensation is then applied, recorded here because it
+  models a real difference between two genuine code
+  paths: the editor leaves the program-chain end pointer
+  [0060:06A6h] **at** the 0000h terminator word, while the
+  cassette loader leaves it **two bytes past** it, and the
+  chain walk behind RUN and LIST stops when its cursor
+  equals [06A6h] — with the loader's value the walk keeps
+  adding the terminator word (0000h) to its cursor and
+  never terminates (RUN spins in the walk; LIST falls back
+  into the cold start).  The bench subtracts the 2, but
+  only under a guard: the readback has proven the
+  installed bytes, so the terminator's address is known,
+  and [06A6h] must equal terminator + 2 with the 0000h
+  word at [06A6h] - 2.  Any other state raises, is
+  reported on stderr, and the run falls back to a fresh
+  typed session; nothing is patched blindly.
+
+Verified on the project VM: the full-corpus differ
+through the cassette route reproduces the typed route's
+results exactly — 33 programs, 11 match, 20 mismatch,
+2 error, per-program outputs identical.  Timings (shared
+VM, indicative; both legs, warm image cache): the full
+differ drops from 2m15s (typed route) to 35s; a single
+st01 run drops from ~3.7s to ~0.5s.  A cold cache pays
+one typed pass per program, once.
+
 ## Boot check (first-class result, 2026-12-05)
 
 **The genuine N88-BASIC(86) boots under the Unicorn stub
@@ -135,17 +210,12 @@ How it works (and what did not):
   stays clear here, so the screen uses 4-byte cells and logical
   lines land in 40-column cells; the runner's decoder mirrors
   both.  The setter of that bit on real hardware is UNVERIFIED.
-- The cassette route (LOAD "CAS1:") does **not** work in this
-  environment: the genuine interpreter's cassette calls return
-  "not ready" (INT 1Ah AH=04h/05h are answered AH=02h by the
-  BIOS body's stub; the real receive path sits behind the
-  banked-module dispatch, whose registration the missing POST
-  would have performed).  The interpreter retries the load
-  indefinitely and consumes no cassette bytes.  Programs are
-  therefore typed at the editor instead.  The files prompt is
-  answered "0", but the cold-start-phase key translation makes
-  the interpreter allocate a different file count; only the
-  banner's "Bytes free" figure changes, which is not compared.
+- Program input was originally typed at the editor; it is
+  by cassette load now (see "Cassette input" below).  The
+  files prompt is answered "0", but the cold-start-phase
+  key translation makes the interpreter allocate a
+  different file count; only the banner's "Bytes free"
+  figure changes, which is not compared.
 
 ## Reading results
 
