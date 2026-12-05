@@ -16,6 +16,8 @@ SECTIONS {
   .double_api : { *(.double_api) }
   .double_eval : { *(.double_eval) }
   .numeric_format_helpers : { *(.numeric_format_helpers) }
+  . = 0x7520;
+  .val_radix : { *(.text.val_radix) }
   . = 0x1000;
   .harness_entry : { *(.text.harness_entry) }
   . = 0x1220;
@@ -54,6 +56,8 @@ SECTIONS {
   .numeric_memcpy : { *(.numeric_memcpy) }
   . = 0x3500;
   .numeric_runtime : { *(.numeric_runtime) }
+  . = 0x35f0;
+  .val_ext : { *(.text.val_ext) }
   . = 0x3800;
   .numeric_store : { *(.numeric_store) }
   . = 0x3a00;
@@ -75,7 +79,8 @@ SECTIONS {
   ASSERT(SIZEOF(.resident_table) == 28, "resident library table size changed")
   ASSERT(SIZEOF(.fill_engine) <= 0x200, "fill services exceed their slot")
   ASSERT(SIZEOF(.clear_engine) <= 0x200, "clear service exceeds its slot")
-  ASSERT(SIZEOF(.numeric_runtime) <= 0x400, "numeric runtime exceeds its slot")
+  ASSERT(SIZEOF(.numeric_runtime) <= 0x100, "numeric runtime exceeds its slot")
+  ASSERT(ADDR(.val_ext) + SIZEOF(.val_ext) <= 0x3800, "val_ext exceeds its slot")
   ASSERT(ADDR(.numeric_shift) + SIZEOF(.numeric_shift) <= 0x1a00,
          "numeric shift exceeds its slot")
   ASSERT(ADDR(.numeric_slow) + SIZEOF(.numeric_slow) <= 0x1000,
@@ -112,8 +117,10 @@ SECTIONS {
          "numeric formatter gate address changed")
   ASSERT(mdl_numeric_eval_ext == 0x6452,
          "double evaluator gate address changed")
-  ASSERT(ADDR(.numeric_format_helpers) + SIZEOF(.numeric_format_helpers) <= 0x7700,
-         "packed extension sections exceed kanji gate at 0x7700")
+  ASSERT(ADDR(.numeric_format_helpers) + SIZEOF(.numeric_format_helpers) <= 0x7520,
+         "packed extension sections exceed val_radix gate at 0x7520")
+  ASSERT(ADDR(.val_radix) + SIZEOF(.val_radix) <= 0x7700,
+         "val_radix exceeds its slot")
   ASSERT(SIZEOF(.paint_engine) <= 0x200, "PAINT service exceeds its slot")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

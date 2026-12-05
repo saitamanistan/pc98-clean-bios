@@ -1631,6 +1631,91 @@ data_service(struct BasicDataRequest __far *r)
     }
 }
 
+static float __attribute__((section(".text.val_radix"), noinline))
+val_radix_ext(const unsigned char __far *data, unsigned int len,
+              unsigned int i, int sign, unsigned int base)
+{
+    unsigned long n = 0;
+    int seen = 0;
+    while (i < len) {
+        unsigned char c = data[i++];
+        unsigned int d;
+        if (c == ' ' || c == '\t') continue;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else break;
+        if (d >= base) break;
+        n = n * base + d;
+        seen = 1;
+    }
+    return seen ? (float)(sign * (long)n) : 0.0f;
+}
+
+static float __attribute__((section(".text.val_radix"), noinline))
+val_apply_exp(float value, int expsign, int exppower, int sign)
+{
+    while (exppower > 0 && exppower < 39) {
+        value = expsign > 0 ? value * 10.0f : value * 0.1f;
+        exppower--;
+    }
+    return sign < 0 ? -value : value;
+}
+
+static int __attribute__((section(".text.val_radix"), noinline))
+val_parse_exp(const unsigned char __far *data, unsigned int len,
+              unsigned int i, int *expsign, int *exppower)
+{
+    int esign = 1, exp = 0;
+    unsigned int j = i + 1;
+    if (j < len && (data[j] == '+' || data[j] == '-')) {
+        if (data[j++] == '-') esign = -1;
+    }
+    while (j < len && data[j] >= '0' && data[j] <= '9') {
+        exp = exp * 10 + data[j++] - '0';
+    }
+    if (j == i + 1 || (j == i + 2 &&
+        (data[i + 1] == '+' || data[i + 1] == '-'))) return 0;
+    *exppower = exp;
+    *expsign = esign;
+    return 1;
+}
+
+float __far __attribute__((section(".text.val_ext"), used))
+mdl_val_ext(const unsigned char __far *data, unsigned int len)
+{
+    unsigned int i = 0;
+    int sign = 1, seen = 0, decimal = 0, expsign = 1, exppower = 0;
+    long whole = 0;
+    float value = 0.0f, scale = 1.0f;
+    while (i < len && (data[i] == ' ' || data[i] == '\t')) i++;
+    if (i < len && (data[i] == '+' || data[i] == '-')) {
+        if (data[i++] == '-') sign = -1;
+    }
+    if (i < len && data[i] == '&') {
+        unsigned int base = 0;
+        i++;
+        if (i < len && (data[i] == 'H' || data[i] == 'h')) { base = 16; i++; }
+        else if (i < len && (data[i] == 'O' || data[i] == 'o')) { base = 8; i++; }
+        if (base) return val_radix_ext(data, len, i, sign, base);
+    }
+    for (; i < len; i++) {
+        unsigned char c = data[i];
+        if (c == ' ' || c == '\t') continue;
+        if (c >= '0' && c <= '9') {
+            if (!decimal) whole = whole * 10L + (c - '0');
+            else { scale *= 10.0f; value += (float)(c - '0') / scale; }
+            seen = 1;
+        } else if (c == '.' && !decimal) decimal = 1;
+        else if ((c == 'E' || c == 'e' || c == 'D' || c == 'd') && seen) {
+            val_parse_exp(data, len, i, &expsign, &exppower);
+            break;
+        } else break;
+    }
+    if (!seen) return 0.0f;
+    return val_apply_exp(value + (float)whole, expsign, exppower, sign);
+}
+
 float __far __attribute__((section(".text.mbf_ext"), used))
 mdl_mbf_ext(int op, float x, unsigned char __far *p)
 {

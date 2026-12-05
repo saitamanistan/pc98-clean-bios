@@ -309,9 +309,11 @@ static struct BasicStringVariable *find_string_var(char a, char b, int create)
 /* whitespace in the token stream: space runs 01h-08h, TAB 09h,
    space-run-of-10 0Ah */
 static void skip_ws(void) { while ((unsigned char)(*txt - 1) < 0x0A) txt++; }
+#define FAST_SKIP_WS() do { if ((unsigned char)(*txt - 1) < 0x0A) skip_ws(); } while (0)
 static float expr_single(void);
 static float expr(void);
 static int __attribute__((noinline)) try_int_expr(long *out);
+static int __attribute__((noinline)) expr_int(void);
 
 /* counted name: first char, count byte, that many chars, optional
    type suffix; variable identity is the first two chars (v1 scope) */
@@ -325,7 +327,7 @@ static void read_name(char *pa, char *pb, char *ptype) {
     *pa = a; *pb = b;
     *ptype = type;
 }
-static struct VarCache * __attribute__((noinline)) find_var_cache(unsigned long location)
+static struct VarCache *find_var_cache(unsigned long location)
 {
     unsigned int offset = (unsigned int)location;
     if ((unsigned int)(location >> 16) == g_prog_seg && offset)
@@ -909,7 +911,7 @@ static struct BasicString string_function(unsigned char fn) {
             skip_ws();
             if (rd() == ',') {
                 adv();
-                a2 = (int)expr();
+                a2 = expr_int();
                 if (a2 < 0) a2 = 0;
             }
         } else {
@@ -986,7 +988,7 @@ static int is_string_variable_token(void)
 
 static int relation_operator(void) {
     unsigned char first = adv(), second;
-    skip_ws();
+    FAST_SKIP_WS();
     second = rd();
     if (first == 0xF1) {
         if (second == 0xF2) { adv(); return 4; }
@@ -1029,10 +1031,6 @@ static float rnd_value(int command, float argument)
 static float numeric_function(unsigned char fn) {
     float x;
     struct BasicString s;
-    unsigned int i;
-    long whole = 0;
-    float value = 0.0f, scale = 1.0f;
-    int sign = 1, seen = 0, decimal = 0, expsign = 1, exppower = 0;
     if (fn == 0x34) {                  /* POS(dummy) */
         (void)expr(); function_close();
         return (float)col;
@@ -1107,7 +1105,7 @@ static float numeric_function(unsigned char fn) {
         int kind = 0, value;
         s = string_value();
         skip_ws();
-        if (rd() == ',') { adv(); kind = (int)expr(); }
+        if (rd() == ',') { adv(); kind = expr_int(); }
         function_close();
         if (err) return 0.0f;
         if (!kanji_numeric(0x48, &s, (const struct BasicString *)0,
@@ -1164,65 +1162,11 @@ static float numeric_function(unsigned char fn) {
             if (s.len < (fn == 0x19 ? 4U : 8U)) { err = 1; return 0.0f; }
             return fn == 0x19 ? decode_mbf(s.data) : decode_mbf_double(s.data);
         }
-        /* VAL: accept decimal, exponent, hexadecimal and octal prefixes;
-           stop at the first byte not part of the selected number. */
-        i = 0;
-        while (i < s.len && (s.data[i] == ' ' || s.data[i] == '\t')) i++;
-        if (i < s.len && (s.data[i] == '+' || s.data[i] == '-')) {
-            if (s.data[i++] == '-') sign = -1;
+        {
+            typedef float __far (*basic_val_ext_fn)(const unsigned char __far *, unsigned int);
+            basic_val_ext_fn val_fn = (basic_val_ext_fn)0xf00035f0UL;
+            return val_fn((const unsigned char __far *)basic_near_far(s.data), s.len);
         }
-        if (i < s.len && s.data[i] == '&') {
-            unsigned int base = 0;
-            i++;
-            if (i < s.len && (s.data[i] == 'H' || s.data[i] == 'h')) { base = 16; i++; }
-            else if (i < s.len && (s.data[i] == 'O' || s.data[i] == 'o')) { base = 8; i++; }
-            if (base) {
-                unsigned long n = 0;
-                while (i < s.len) {
-                    unsigned char c = s.data[i++];
-                    unsigned int d;
-                    if (c == ' ' || c == '\t') continue;
-                    if (c >= '0' && c <= '9') d = c - '0';
-                    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
-                    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
-                    else break;
-                    if (d >= base) break;
-                    n = n * base + d;
-                    seen = 1;
-                }
-                return seen ? (float)(sign * (long)n) : 0.0f;
-            }
-        }
-        for (; i < s.len; i++) {
-            unsigned char c = s.data[i];
-            if (c == ' ' || c == '\t') continue;
-            if (c >= '0' && c <= '9') {
-                if (!decimal) whole = whole * 10L + (c - '0');
-                else { scale *= 10.0f; value += (float)(c - '0') / scale; }
-                seen = 1;
-            } else if (c == '.' && !decimal) decimal = 1;
-            else if ((c == 'E' || c == 'e' || c == 'D' || c == 'd') && seen) {
-                int esign = 1, exp = 0, j = i + 1;
-                if (j < s.len && (s.data[j] == '+' || s.data[j] == '-')) {
-                    if (s.data[j++] == '-') esign = -1;
-                }
-                while (j < s.len && s.data[j] >= '0' && s.data[j] <= '9') {
-                    exp = exp * 10 + s.data[j++] - '0';
-                }
-                if (j == i + 1 || (j == i + 2 &&
-                    (s.data[i + 1] == '+' || s.data[i + 1] == '-'))) break;
-                exppower = exp;
-                expsign = esign;
-                i = j - 1;
-                break;
-            } else break;
-        }
-        value += (float)whole;
-        while (exppower > 0 && exppower < 39) {
-            value = expsign > 0 ? value * 10.0f : value * 0.1f;
-            exppower--;
-        }
-        return seen ? (float)sign * value : 0.0f;
     }
     x=expr();
     function_close();
@@ -1487,7 +1431,17 @@ static int try_int_atom(long *out, unsigned char *next)
     } else if (c == 0x1C) {
         *out = (short)(txt[1] | ((unsigned int)txt[2] << 8)); txt += 3;
     } else if (c >= 'A' && c <= 'Z') {
-        struct BasicNumericVariable *slot = try_scalar_var();
+        unsigned long location = (unsigned long)txt;
+        unsigned int offset = (unsigned int)location;
+        struct BasicNumericVariable *slot = 0;
+        if ((unsigned int)(location >> 16) == g_prog_seg && offset) {
+            struct VarCache *vc = &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
+            if (vc->offset == offset && !(vc->var_idx & 0x80)) {
+                txt += vc->len;
+                slot = &vars[vc->var_idx];
+            }
+        }
+        if (!slot) slot = try_scalar_var();
         if (slot) {
             if (slot->type == '%') *out = slot->int_value;
             else if (slot->type != '!' || !decode_exact_float_long(slot->v, out)) return 0;
@@ -1615,6 +1569,13 @@ static float expr(void)
     return expr_single();
 }
 
+static int __attribute__((noinline)) expr_int(void)
+{
+    long iv;
+    if (try_int_expr(&iv)) return (int)iv;
+    return (int)expr();
+}
+
 /* PRINT: items separated by ';' (no space) or ',' (zone 14). */
 static void st_print(void) {
     int tail_sep = 0;
@@ -1644,7 +1605,7 @@ static void st_print(void) {
             int target;
             adv(); skip_ws();
             if (rd() != '(') { err = 1; return; }
-            adv(); target = (int)expr(); function_close();
+            adv(); target = expr_int(); function_close();
             if (err) return;
             if (target < 0) target = 0;
             if (target >= 80) target %= 80;
@@ -1739,14 +1700,14 @@ static int st_screen(void)
     int mode = graphics_mode, display_switch = 1;
     skip_ws();
     if (rd() != ',' && rd() != 0 && rd() != ':') {
-        mode = (int)expr();
+        mode = expr_int();
         if (err) return 1;
     }
     skip_ws();
     if (rd() == ',') {
         adv(); skip_ws();
         if (rd() != ',' && rd() != 0 && rd() != ':') {
-            display_switch = (int)expr();
+            display_switch = expr_int();
             if (err) return 1;
         }
     }
@@ -1768,9 +1729,9 @@ static int view_pair(int *x, int *y)
 {
     skip_ws();
     if (rd() != '(') { err = 1; return 0; }
-    adv(); *x = (int)expr();
+    adv(); *x = expr_int();
     if (!function_comma()) return 0;
-    *y = (int)expr();
+    *y = expr_int();
     skip_ws();
     if (rd() != ')') { err = 1; return 0; }
     adv();
@@ -1788,9 +1749,9 @@ static int st_view(void)
     skip_ws();
     if (rd() == ',') {
         adv(); skip_ws();
-        if (rd() != ',') fill = (int)expr();
+        if (rd() != ',') fill = expr_int();
         skip_ws();
-        if (rd() == ',') { adv(); border = (int)expr(); }
+        if (rd() == ',') { adv(); border = expr_int(); }
     }
     if (err) return 1;
     if (x1 < 0 || y1 < 0 || x2 > 639 ||
@@ -1849,7 +1810,7 @@ static int st_def_seg(void)
     if (rd() != 0xE4) { err = 1; return 1; }
     adv(); skip_ws();
     if (rd() != 0xF1) { err = 1; return 1; }
-    adv(); def_segment = (uint16_t)(int)expr();
+    adv(); def_segment = (uint16_t)expr_int();
     return err != 0;
 }
 
@@ -1892,7 +1853,7 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
     float __far *vp;
     float value;
     char type;
-    skip_ws();
+    FAST_SKIP_WS();
     if (rd() >= 'A' && rd() <= 'Z' && txt[2 + txt[1]] == '$') {
         char a, b, source_type;
         struct BasicString s;
@@ -1912,7 +1873,16 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
         return;
     }
     {
-        struct BasicNumericVariable *slot = lookup_scalar_cached();
+        unsigned long location = (unsigned long)txt;
+        unsigned int offset = (unsigned int)location;
+        struct BasicNumericVariable *slot = 0;
+        if ((unsigned int)(location >> 16) == g_prog_seg && offset) {
+            struct VarCache *vc = &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
+            if (vc->offset == offset && !(vc->var_idx & 0x80)) {
+                txt += vc->len;
+                slot = &vars[vc->var_idx];
+            }
+        }
         if (slot) {
             vp = &slot->v;
             type = slot->type;
@@ -1920,7 +1890,7 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
             vp = variable_pointer();
             type = variable_type;
         }
-        skip_ws();
+        FAST_SKIP_WS();
         if (rd() == 0xF1 || rd() == '=') adv();
         if (type == '%') {
             long iv;
@@ -2074,7 +2044,9 @@ static int st_restore(void)
 #define MAXFOR 10
 static struct {
     float __far *vp;                  /* loop variable cell */
-    char type;
+    struct BasicNumericVariable *slot;
+    char type, is_int;
+    int ilimit, istep;
     float limit, step;
     const unsigned char __far *rec;   /* record holding the FOR */
     unsigned char __far *txt;         /* resume point just after FOR */
@@ -2252,8 +2224,28 @@ static int st_for(void) {               /* FOR token already consumed */
     forstk[for_sp].type = type;
     forstk[for_sp].limit = limit;
     forstk[for_sp].step = step;
-    forstk[for_sp].rec = cur_rec;
-    forstk[for_sp].txt = txt;
+    forstk[for_sp].is_int = 0;
+    if (type == '%') {
+        unsigned int off = (unsigned int)(unsigned long)vp - (unsigned int)(unsigned long)vars;
+        long il, is;
+        if (off < sizeof(vars) && decode_exact_float_long(limit, &il) &&
+            decode_exact_float_long(step, &is) &&
+            (((unsigned long)(il + 32768L) | (unsigned long)(is + 32768L)) <= 65535UL)) {
+            forstk[for_sp].slot = &vars[off / sizeof(vars[0])];
+            forstk[for_sp].ilimit = (int)il;
+            forstk[for_sp].istep = (int)is;
+            forstk[for_sp].is_int = 1;
+        }
+    }
+    skip_ws();
+    if (!rd()) {
+        unsigned int link = (unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8);
+        forstk[for_sp].rec = cur_rec + link;
+        forstk[for_sp].txt = (unsigned char __far *)(cur_rec + link + 4);
+    } else {
+        forstk[for_sp].rec = cur_rec;
+        forstk[for_sp].txt = txt;
+    }
     for_sp++;
     return 0;
 }
@@ -2262,8 +2254,8 @@ static int st_next(void) {              /* NEXT token already consumed */
     int idx = -1, i;
     skip_ws();
     if (rd() >= 'A' && rd() <= 'Z') {
-        float __far *vp;
-        vp = variable_pointer();
+        struct BasicNumericVariable *slot = lookup_scalar_cached();
+        float __far *vp = slot ? &slot->v : variable_pointer();
         if (err) return 1;
         for (i = for_sp - 1; i >= 0; i--)
             if (forstk[i].vp == vp) { idx = i; break; }
@@ -2271,19 +2263,28 @@ static int st_next(void) {              /* NEXT token already consumed */
         idx = for_sp - 1;
     }
     if (idx < 0) { out_str("?NF\n"); return 1; }
-    if (forstk[idx].type == '%') sync_var_ptr(forstk[idx].vp);
-    store_numeric(forstk[idx].vp, forstk[idx].type,
-                  *forstk[idx].vp + forstk[idx].step);
-    if (err) return 1;
-    if (forstk[idx].type == '%') sync_var_ptr(forstk[idx].vp);
-    /* STEP 0 takes the step >= 0 branch, so the loop repeats until
-       the body itself moves the variable past the limit (or control
-       leaves by GOTO/IF): the genuine family's behaviour. */
-    if ((forstk[idx].step >= 0 && *forstk[idx].vp > forstk[idx].limit) ||
-        (forstk[idx].step < 0 && *forstk[idx].vp < forstk[idx].limit)) {
-        for_sp = idx;                   /* finished: pop this frame and
-                                           any frames nested inside it */
-        return 0;
+    if (forstk[idx].is_int) {
+        struct BasicNumericVariable *slot = forstk[idx].slot;
+        long n = (long)slot->int_value + forstk[idx].istep;
+        if ((unsigned long)(n + 32768L) > 65535UL) { err = ERR_OVERFLOW; return 1; }
+        slot->int_value = (short)n;
+        slot->int_dirty = 1;
+        if ((forstk[idx].istep >= 0 && (int)n > forstk[idx].ilimit) ||
+            (forstk[idx].istep < 0 && (int)n < forstk[idx].ilimit)) {
+            for_sp = idx;
+            return 0;
+        }
+    } else {
+        if (forstk[idx].type == '%') sync_var_ptr(forstk[idx].vp);
+        store_numeric(forstk[idx].vp, forstk[idx].type,
+                      *forstk[idx].vp + forstk[idx].step);
+        if (err) return 1;
+        if (forstk[idx].type == '%') sync_var_ptr(forstk[idx].vp);
+        if ((forstk[idx].step >= 0 && *forstk[idx].vp > forstk[idx].limit) ||
+            (forstk[idx].step < 0 && *forstk[idx].vp < forstk[idx].limit)) {
+            for_sp = idx;
+            return 0;
+        }
     }
     for_sp = idx + 1;
     jump_rec = forstk[idx].rec;
@@ -2383,10 +2384,10 @@ static int st_if(void) {                /* IF token already consumed */
     unsigned int no;
     unsigned char __far *els;
     if (err) return 1;
-    skip_ws();
+    FAST_SKIP_WS();
     if (rd() == 0xD6) adv();            /* THEN */
     else { out_str("?SN\n"); return 1; }
-    skip_ws();
+    FAST_SKIP_WS();
     if (!c) {
         if (else_pair.if_txt == txt) {
             els = else_pair.else_txt;
@@ -2458,8 +2459,7 @@ static int st_window(void)
 
 static int gfx_coordinates(int allow_default, int *x, int *y)
 {
-    int relative = 0;
-    float fx, fy;
+    int relative = 0, ix, iy;
     skip_ws();
     if (rd() == 0xd5) { adv(); relative = 1; skip_ws(); } /* STEP */
     if (rd() != '(') {
@@ -2467,14 +2467,14 @@ static int gfx_coordinates(int allow_default, int *x, int *y)
         *x = last_point_x; *y = last_point_y;
         return 1;
     }
-    adv(); fx = expr();
+    adv(); ix = expr_int();
     if (!function_comma()) return 0;
-    fy = expr();
+    iy = expr_int();
     skip_ws();
     if (rd() != ')') { err = 1; return 0; }
     adv();
     if (err) return 0;
-    *x = (int)fx; *y = (int)fy;
+    *x = ix; *y = iy;
     if (relative) { *x += last_point_x; *y += last_point_y; }
     return 1;
 }
@@ -2504,7 +2504,7 @@ static int st_pset(int preset)
     int colour = preset ? 0 : graphics_foreground;
     if (!gfx_coordinates(1, &x, &y)) return 1;
     skip_ws();
-    if (rd() == ',') { adv(); colour = (int)expr(); }
+    if (rd() == ',') { adv(); colour = expr_int(); }
     if (err) return 1;
     if (gfx_map_point(x, y, &sx, &sy)) mdl_gfx_write_pixel(sx, sy, colour);
     last_point_x = x; last_point_y = y;
@@ -2550,7 +2550,7 @@ static int st_line(void)
             adv(); adv();
             if (fill) adv();
         } else {
-            colour = (int)expr();
+            colour = expr_int();
             skip_ws();
             if (rd() == ',') {
                 adv(); skip_ws();
@@ -2574,7 +2574,7 @@ static int st_line(void)
     if (fill) {
         fill_colour = colour;
         skip_ws();
-        if (rd() == ',') { adv(); fill_colour = (int)expr(); }
+        if (rd() == ',') { adv(); fill_colour = expr_int(); }
     }
     if (err) return 1;
     if (!window_active) {
@@ -2862,7 +2862,7 @@ static int st_circle(void)
             if (rd() == ',') {
                 adv(); skip_ws();
                 if (rd() != 0 && rd() != ':' && rd() != ',')
-                    fill_colour = (int)expr();
+                    fill_colour = expr_int();
             }
             break;
         }
@@ -2941,10 +2941,10 @@ static int st_paint(void)
         if (relative) { x += last_point_x; y += last_point_y; }
     }
     skip_ws();
-    if (rd() == ',') { adv(); fill = (int)expr(); }
+    if (rd() == ',') { adv(); fill = expr_int(); }
     border = fill;
     skip_ws();
-    if (rd() == ',') { adv(); border = (int)expr(); }
+    if (rd() == ',') { adv(); border = expr_int(); }
     if (err) return 1;
     if (!gfx_map_point(x, y, &sx, &sy)) return err_fc();
     return gfx_paint_fill(sx, sy, fill, border);
