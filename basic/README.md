@@ -77,6 +77,9 @@ genuine N88-BASIC(86) ROM instead (see
 `basic/tests/genuine_diff/README.md`), and `--rom --boot-check`
 runs the genuine boot check.
 
+[`tools/README.md`](../tools/README.md) is the user-facing
+guide to all the runnable tools, including `pc98-run`.
+
 Standard input is routed to the input device used by the program: keyboard
 `INPUT` or `INPUT$`, or COM1 `INPUT #` or `INPUT$(n,#1)`. This is batch input:
 pipe or redirect all bytes before starting the emulation. The COM1 subset
