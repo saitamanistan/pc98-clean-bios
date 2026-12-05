@@ -1487,22 +1487,30 @@ def case_fd_format_param(banks):
 
 
 def case_fd_modeset(banks):
-    """spec-1b-fdd.md, MODE SET: AH=0Eh / 8Eh on the floppy
-    classes succeed (AH=00h, CF=0); the mode bytes' values are
-    UNVERIFIED and not asserted."""
+    """spec-1b-fdd.md, MODE SET (Measured on genuine ROM): POST
+    seeds 0493h/05CAh with FFh; AH=0Eh writes AL&0Fh to the low
+    nibble of 0493h and AH=8Eh writes AL&0Fh to the high nibble,
+    returning AH=00h, CF=0."""
     m, err = _fd_machine(banks)
     if err:
         return "fail", err
     problems = []
-    for ah in (0x0E, 0x8E):
-        for al in (0x90, 0x70):
-            got, cf, _ = _fdx(m, ah, al=al)
-            if got != 0 or cf != 0:
-                problems.append("AH=%02xh AL=%02xh: AH=%02x CF=%d"
-                                % (ah, al, got, cf))
+    if m.byte(0x493) != 0xFF or m.byte(0x5CA) != 0xFF:
+        problems.append("init 0493=%02x 05CA=%02x, want ff ff"
+                        % (m.byte(0x493), m.byte(0x5CA)))
+    for ah, al, want in ((0x0E, 0x91, 0xF1),
+                         (0x8E, 0x92, 0x21),
+                         (0x0E, 0x30, 0x20)):
+        got, cf, _ = _fdx(m, ah, al=al)
+        if got != 0 or cf != 0:
+            problems.append("AH=%02x AL=%02x: AH=%02x CF=%d"
+                            % (ah, al, got, cf))
+        elif m.byte(0x493) != want:
+            problems.append("AH=%02x AL=%02x: 0493=%02x, want %02x"
+                            % (ah, al, m.byte(0x493), want))
     if problems:
         return "fail", "; ".join(problems)
-    return "pass", "MODE SET accepted on 2HD and 2DD classes"
+    return "pass", "MODE SET updates 0493h nibbles per genuine ROM contract"
 
 
 def case_fd_stack_overlap(banks):
@@ -1685,7 +1693,7 @@ def case_fd_format(banks):
     if got_ah != 0 or cf != 0:
         return "fail", "FORMAT AH=%02x CF=%d, want 00/0" % (got_ah, cf)
     m.uc.mem_write(0x3000 * 16, bytes(1024))
-    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0301, dx=0x0001)
+    got_ah, cf, _ = _fdx(m, 0x16, al=0x90, bx=1024, cx=0x0301, dx=0x0001)
     if got_ah != 0 or cf != 0:
         return "fail", "READ formatted sector AH=%02x CF=%d" % (got_ah, cf)
     if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != bytes([0xA5]) * 1024:
@@ -1739,6 +1747,85 @@ def case_post_biosflag1(banks):
         return "fail", "0501h=%02x (low 3 bits=%d), want 4 (640 KiB)" % (
             val, val & 0x07)
     return "pass", "0501h=%02x advertises 640 KiB conventional memory" % val
+
+
+
+def case_fd_pos_seek(banks):
+    """spec-1b-fdd.md, Transfers (Positional drive): SEEK (AH=10h)
+    records cylinder 2 for the unit; a subsequent READ without
+    the 10h bit (AH=06h, CL=0) issues at cylinder 2.  RECALIBRATE
+    resets the recorded cylinder to 0."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    p0 = bytes([0x11]) * 1024
+    p2 = bytes([0x22]) * 1024
+    media = {"n": 3, "sectors": {(0, 0, 1): p0, (2, 0, 1): p2}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    got_ah, cf, _ = _fdx(m, 0x10, al=0x90, bx=0, cx=0x0002, dx=0x0000)
+    if got_ah != 0 or cf != 0:
+        return "fail", "SEEK AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ after SEEK AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p2:
+        return "fail", "READ without 10h did not use recorded cylinder 2"
+    got_ah, cf, _ = _fdx(m, 0x07, al=0x90, bx=0, cx=0x0000, dx=0x0000)
+    if got_ah != 0 or cf != 0:
+        return "fail", "RECALIBRATE AH=%02x CF=%d" % (got_ah, cf)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ after RECAL AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p0:
+        return "fail", "READ after RECAL did not use cylinder 0"
+    return "pass", "SEEK/RECAL update recorded cylinder for non-seek transfers"
+
+
+def case_fd_head_xor(banks):
+    """spec-1b-fdd.md, Common inputs: AL bit 2 (04h) XORs the
+    issued head (DH XOR 1)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    h0 = b"\xeb\xfe" + bytes([0xAA]) * 1022
+    h1 = bytes([0xBB]) * 1024
+    media = {"n": 3, "sectors": {(0, 0, 1): h0, (0, 1, 1): h1}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x94, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AL=94h DH=0 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != h1:
+        return "fail", "AL=94h DH=0 did not select head 1"
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x94, bx=1024, cx=0x0300, dx=0x0101)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AL=94h DH=1 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != h0:
+        return "fail", "AL=94h DH=1 did not select head 0"
+    return "pass", "AL bit 2 XORs DH for head selection"
+
+
+def case_fd_mode144(banks):
+    """spec-1b-fdd.md, The 1-MiB FDC interface: AL=3xh selects
+    1.44 MB mode via port 4BEh (bit 4 enable + bit 0 mode), while
+    AL=9xh clears bit 0."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    del m.port_log[:]
+    got_ah, cf, _ = _fdx(m, 0x04, al=0x30)
+    if got_ah == 0x40 or cf != 0:
+        return "fail", "SENSE AL=30h AH=%02x CF=%d" % (got_ah, cf)
+    outs30 = [e[2] for e in m.port_log if e[0] == "out" and e[1] == 0x4BE]
+    if not any((v & 0x11) == 0x11 for v in outs30):
+        return "fail", "AL=30h did not enable 1.44 MB mode on 4BEh (saw %s)" % outs30
+    del m.port_log[:]
+    _fdx(m, 0x04, al=0x90)
+    outs90 = [e[2] for e in m.port_log if e[0] == "out" and e[1] == 0x4BE]
+    if not any((v & 0x11) == 0x10 for v in outs90):
+        return "fail", "AL=90h did not clear 1.44 MB mode on 4BEh (saw %s)" % outs90
+    return "pass", "4BEh 1.44 MB mode bit set for AL=3xh and cleared for AL=9xh"
 
 
 def case_int1f_noop(banks):
@@ -2777,6 +2864,9 @@ CASE_FUNCS = {
     "CORE-FD-WRITE": case_fd_write,
     "CORE-FD-FORMAT": case_fd_format,
     "CORE-FD-MIXED-N": case_fd_mixed_n,
+    "CORE-FD-POS-SEEK": case_fd_pos_seek,
+    "CORE-FD-HEAD-XOR": case_fd_head_xor,
+    "CORE-FD-MODE144": case_fd_mode144,
     "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,

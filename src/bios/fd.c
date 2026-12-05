@@ -122,10 +122,23 @@ static int fdc_sense_int(void)
  * controller from reset with the motor on and DMA off (94h).
  * Repeating it is harmless: the controller sees no reset edge
  * once nRESET is already set. */
-static void fd_if_init(void)
+static void fd_if_init(uint8_t al)
 {
+    uint8_t m144 = (uint8_t)(((al & 0x03) << 5) | 0x10 |
+                             (((al & 0xF0) == 0x30) ? 1 : 0));
     outb(0xBE, 0x07);
+    outb(0x4BE, m144);
     outb(0x94, 0x88);
+}
+
+static uint8_t fd_pos_get(uint8_t unit)
+{
+    return wa_rd8((uint16_t)(0x05F6u + (unit & 3u)));
+}
+
+static void fd_pos_set(uint8_t unit, uint8_t cyl)
+{
+    wa_wr8((uint16_t)(0x05F6u + (unit & 3u)), cyl);
 }
 
 /* SPECIFY (non-DMA: this core is PIO) + the settle that
@@ -255,7 +268,8 @@ static uint8_t fd_spt(uint8_t n, uint8_t al)
 
 static int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
                    uint8_t n, uint8_t spt, uint16_t count,
-                   uint8_t __far *buf, uint16_t keep, int fdc_write)
+                   uint8_t __far *buf, uint16_t keep, int fdc_write,
+                   uint8_t *end_c)
 {
     uint16_t size = (uint16_t)(128u << n);
     while (count) {
@@ -279,6 +293,8 @@ static int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
             }
         }
     }
+    if (end_c)
+        *end_c = c;
     return 0;
 }
 
@@ -309,7 +325,9 @@ void fd_probe_units(void)
 {
     uint8_t map = 0;
     uint8_t u;
-    fd_if_init();
+    wa_wr8(0x0493, 0xFF);
+    wa_wr8(0x05CA, 0xFF);
+    fd_if_init(0x90);
     for (u = 0; u < 4; u++) {
         uint8_t cmd[2];
         uint8_t st3;
@@ -344,7 +362,7 @@ int fd_try_ipl(void)
     uint16_t got = 0;
     uint8_t r = 1;
 
-    fd_if_init();
+    fd_if_init(0x90);
     if (!fd_ready(0))
         return -1;
     if (fdc_specify())
@@ -425,7 +443,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         (((uint32_t)r->es << 16) | r->bp);
     (void)seg;
 
-    fd_if_init();
+    fd_if_init(al);
     if (n > 3) {
         fd_fail(r, 0x20);
         return;
@@ -447,7 +465,14 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         fd_ok(r);
         return;
     }
-    if (cmd == 0x0E) {          /* MODE SET: accepted, no-op */
+    if (cmd == 0x0E) {          /* MODE SET (spec-1b-fdd.md) */
+        uint8_t mode = wa_rd8(0x0493);
+        uint8_t nib = (uint8_t)(al & 0x0Fu);
+        if (ah & 0x80u)
+            mode = (uint8_t)((mode & 0x0Fu) | (nib << 4));
+        else
+            mode = (uint8_t)((mode & 0xF0u) | nib);
+        wa_wr8(0x0493, mode);
         fd_ok(r);
         return;
     }
@@ -456,8 +481,14 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         return;
     }
     switch (cmd) {
-    case 0x00:                  /* SEEK */
-        if (fdc_seek(unit, head, cyl)) {
+    case 0x00:                  /* SEEK / INIT */
+        if (ah & 0x10) {
+            if (fdc_seek(unit, head, cyl)) {
+                fd_fail(r, 0xD0);
+                return;
+            }
+            fd_pos_set(unit, cyl);
+        } else if (fdc_specify()) {
             fd_fail(r, 0xD0);
             return;
         }
@@ -467,6 +498,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
             fd_fail(r, 0xD0);
             return;
         }
+        fd_pos_set(unit, 0);
         break;
     case 0x04: {                /* SENSE */
         uint8_t id[4];
@@ -485,9 +517,12 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     }
     case 0x0A: {                /* READ ID */
         uint8_t id[4];
-        if ((ah & 0x10) && fdc_seek(unit, head, cyl)) {
-            fd_fail(r, 0xD0);
-            return;
+        if (ah & 0x10) {
+            if (fdc_seek(unit, head, cyl)) {
+                fd_fail(r, 0xD0);
+                return;
+            }
+            fd_pos_set(unit, cyl);
         }
         if (fdc_read_id(unit, head, id)) {
             fd_fail(r, 0xD0);
@@ -497,28 +532,29 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         r->dx = (uint16_t)(((uint16_t)id[1] << 8) | id[2]);
         break;
     }
-    case 0x01:                  /* VERIFY: read and drain */
-        if (fd_walk(unit, cyl, head, sect, n, fd_spt(n, al), count,
-                    (uint8_t __far *)0, 0, 0)) {
-            fd_fail(r, 0xD0);
-            return;
-        }
-        break;
+    case 0x01:                  /* VERIFY */
     case 0x02:                  /* diagnostic READ */
     case 0x06:                  /* READ */
-        if (fd_walk(unit, cyl, head, sect, n, fd_spt(n, al), count,
-                    buf, 0xFFFF, 0)) {
+    case 0x05: {                /* WRITE */
+        uint8_t tcyl = (ah & 0x10) ? cyl : fd_pos_get(unit);
+        uint8_t thead = (uint8_t)(head ^ ((al & 0x04) >> 2));
+        uint8_t end_c = tcyl;
+        uint8_t __far *tbuf = (cmd == 0x01) ? (uint8_t __far *)0 : buf;
+        uint16_t tkeep = (cmd == 0x01) ? 0 : 0xFFFF;
+        int twrite = (cmd == 0x05) ? 1 : 0;
+        if ((ah & 0x10) && fdc_seek(unit, thead, tcyl)) {
             fd_fail(r, 0xD0);
             return;
         }
-        break;
-    case 0x05:                  /* WRITE */
-        if (fd_walk(unit, cyl, head, sect, n, fd_spt(n, al), count,
-                    buf, 0xFFFF, 1)) {
+        if (fd_walk(unit, tcyl, thead, sect, n, fd_spt(n, al), count,
+                    tbuf, tkeep, twrite, &end_c)) {
+            fd_pos_set(unit, end_c);
             fd_fail(r, 0xD0);
             return;
         }
+        fd_pos_set(unit, end_c);
         break;
+    }
     case 0x0D: {                /* FORMAT one track */
         uint8_t fcmd[6];
         uint8_t res[7];

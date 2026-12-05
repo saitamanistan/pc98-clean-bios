@@ -201,20 +201,25 @@ until measured otherwise:
 
 ## MODE SET (nibble Eh)
 
-- Success: AH=00h, CF=0, for the floppy classes — a loader
-  that issues MODE SET before its transfers must never get a
-  bad-command error.
-- Bookkeeping (Ref-observed, UNVERIFIED): one mode byte per
-  interface family — **0493h** (F2HD_MODE) for classes
-  10h/30h/40h/90h and **05CAh** (F2DD_MODE) for classes
-  00h/20h/50h/70h. POST seeds both bytes with FFh. AH bit 7
-  selects whether the call updates the byte's high nibble
-  (density, bit 7 set) or low nibble (surface, bit 7 clear).
-  The *source* of the nibble value (the AH low nibble is the
-  command code 0Eh itself, so the reference's literal
-  reading cannot be the whole contract) is **UNVERIFIED** and
-  no test asserts the byte's value; a probe is queued.
-- The transfer geometry does not depend on the byte.
+Measured on the genuine ROM (`pc9801`, 2026-12-05, probe IPL on
+`qemu-pc98`):
+
+- POST seeds both `0493h` (`F2HD_MODE`) and `05CAh`
+  (`F2DD_MODE`) with `FFh`.
+- On the 1-MiB classes (`AL=9xh`, `AL=3xh`), `MODE SET`
+  returns `AH=00h, CF=0` and updates `0493h` with the low
+  nibble of `AL` (the unit number `0..3` in `AL & 0Fh`):
+  - `AH` bit 7 clear (`0Eh`, `2Eh`, `4Eh`): writes `AL & 0Fh`
+    into the **low nibble** of `0493h`, preserving the high
+    nibble (measured: `FFh` + `0E/90` → `F0h`, `FFh` +
+    `0E/91` → `F1h`).
+  - `AH` bit 7 set (`8Eh`, `AEh`, `CEh`): writes `AL & 0Fh`
+    into the **high nibble** of `0493h`, preserving the low
+    nibble (measured: `FFh` + `8E/91` → `1Fh`, `00h` +
+    `CE/92` → `20h`).
+- `05CAh` is untouched by `9xh` calls. On `pc9801` with 2HD
+  drives, `AL=7xh` is unregistered and returns `AH=40h, CF=1`.
+- The transfer geometry does not depend on `0493h`.
 
 ## Unit map published by POST
 
