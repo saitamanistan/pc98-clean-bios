@@ -1200,6 +1200,61 @@ def case_fd_diagread(banks):
     return "pass", "diagnostic READ forms 02h/52h return AH=00h, CF=0 | " + detail
 
 
+def case_fd_shallow_stack(banks):
+    """INT 1Bh READ on the DOS IPL's stack layout
+    (spec/bios/spec-fd-ipl.md, section "The IPL's stack"):
+    the MS-DOS IPL calls INT 1Bh with SS:SP = 0000:028Ah and
+    live parameter words at 0000:0200h-0207h plus its retry
+    counter at 0208h.  A READ (the DOS form AH=D6h) issued on
+    that stack must succeed, deliver the sector, and leave
+    every byte at 0200h-0208h untouched: the handler's
+    working depth may not come out of the caller's stack."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    pattern = bytes(range(256)) * 4
+    media = {"n": 3, "sectors": {(0, 0, 1): pattern}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    problems = []
+    # The IPL's parameter table + retry counter, planted
+    # exactly where the DOS IPL keeps them.
+    table = struct.pack("<HHHHB", 0x0060, 0x0104, 0x1400, 0x2000, 0x0A)
+    m.uc.mem_write(0x200, table)
+    seg, off = 0x0800, 0x0100
+    m.uc.mem_write(seg * 16 + off, bytes([0xCD, 0x1B, 0xF4]))
+    m.uc.reg_write(UC_X86_REG_SS, 0x0000)
+    m.uc.reg_write(UC_X86_REG_SP, 0x028A)
+    m.uc.reg_write(UC_X86_REG_AX, 0xD690)
+    m.uc.reg_write(UC_X86_REG_BX, 1024)
+    m.uc.reg_write(UC_X86_REG_CX, 0x0300)
+    m.uc.reg_write(UC_X86_REG_DX, 0x0001)
+    m.uc.reg_write(UC_X86_REG_BP, 0x0000)
+    m.uc.reg_write(UC_X86_REG_ES, 0x3000)
+    m.uc.reg_write(UC_X86_REG_DS, 0x0000)
+    m.stop_addrs = {seg * 16 + off + 2}
+    m.run(seg, off)
+    m.stop_addrs = set()
+    if m.stopped is None:
+        return "fail", "probe did not reach the halt after INT 1Bh"
+    ax = m.uc.reg_read(UC_X86_REG_AX)
+    if ax >> 8 != 0x00:
+        problems.append("AH=%02x, want 00h" % (ax >> 8))
+    if m.uc.reg_read(UC_X86_REG_EFLAGS) & 1:
+        problems.append("CF=1, want 0")
+    if m.uc.reg_read(UC_X86_REG_SP) != 0x028A:
+        problems.append("SP=%04x, want 028ah restored"
+                        % m.uc.reg_read(UC_X86_REG_SP))
+    if bytes(m.uc.mem_read(0x200, len(table))) != table:
+        got = struct.unpack("<HHHHB", m.uc.mem_read(0x200, len(table)))
+        problems.append("IPL table overwritten: %04x %04x %04x %04x %02x, "
+                        "want 0060 0104 1400 2000 0a" % got)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != pattern:
+        problems.append("buffer does not hold the sector read")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ at SS:SP=0000:028ah succeeds and the table at 0200h-0208h survives"
+
 def case_int1f_noop(banks):
     """INT 1Fh AH=CDh (spec/bios/spec-1f-cd.md): for AH values
     outside the provided set {90h, 91h, 93h, CEh} the
@@ -2222,6 +2277,7 @@ CASE_FUNCS = {
     "CORE-RS232C-RECEIVE": case_rs232c_receive,
     "CORE-FD-VERIFY": case_fd_verify,
     "CORE-FD-DIAGREAD": case_fd_diagread,
+    "CORE-FD-SHALLOW-STACK": case_fd_shallow_stack,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,

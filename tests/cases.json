@@ -522,6 +522,17 @@
    "title": "INT 1Bh floppy diagnostic READ forms 02h/52h: AH=00h, CF=0 on a known-good sector"
   },
   {
+   "id": "CORE-FD-SHALLOW-STACK",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "the INT 1Bh path runs on the caller's stack and overwrites the DOS IPL's parameter table at 0000:0200h (measured 2026-12-05); the BIOS-stack switch of spec-fd-ipl.md section 'The IPL's stack' is not yet implemented"
+    }
+   },
+   "spec": "spec/bios/spec-fd-ipl.md (The IPL's stack); spec/bios/spec-1b-01.md",
+   "title": "INT 1Bh READ on the DOS IPL's shallow stack leaves the parameter table at 0000:0200h intact"
+  },
+  {
    "id": "CORE-FD-IPL-SNAPSHOT",
    "layers": {
     "core": {
