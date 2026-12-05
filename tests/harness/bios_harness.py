@@ -112,13 +112,69 @@ def font_kanji(row, cell):
     return bytes(out)
 
 
+def _sector_n(size):
+    return {128: 0, 256: 1, 512: 2, 1024: 3}.get(size, 3)
+
+
+def load_fdi(path):
+    """Load an Anex86 .fdi image into the FDStub media dict."""
+    raw = open(path, "rb").read()
+    hdr_size, _data_size, sec_size, spt, heads, cyls = struct.unpack_from(
+        "<IIIIII", raw, 0x08)
+    n = _sector_n(sec_size)
+    sectors = {}
+    off = hdr_size
+    for c in range(cyls):
+        for h in range(heads):
+            for r in range(1, spt + 1):
+                if off + sec_size <= len(raw):
+                    sectors[(c, h, r)] = raw[off:off + sec_size]
+                off += sec_size
+    return {"n": n, "sectors": sectors}
+
+
+def load_d88(path):
+    """Load a D88 image into the FDStub media dict, preserving
+    per-track/per-sector N for mixed-sector-size formats."""
+    raw = open(path, "rb").read()
+    disk_size = struct.unpack_from("<I", raw, 0x1C)[0]
+    sectors = {}
+    first_n = None
+    for trk_idx in range(164):
+        trk_off = struct.unpack_from("<I", raw, 0x20 + trk_idx * 4)[0]
+        if trk_off == 0 or trk_off >= disk_size or trk_off >= len(raw):
+            continue
+        pos = trk_off
+        while pos + 16 <= len(raw):
+            c, h, r, n, n_sec, _den, _del, _st = struct.unpack_from(
+                "<BBBBBBBB", raw, pos)
+            data_size = struct.unpack_from("<H", raw, pos + 14)[0]
+            pos += 16
+            if pos + data_size > len(raw):
+                break
+            sectors[(c, h, r)] = raw[pos:pos + data_size]
+            if first_n is None:
+                first_n = n
+            pos += data_size
+            if len([k for k in sectors if k[0] == c and k[1] == h]) >= n_sec:
+                break
+    return {"n": 3 if first_n is None else first_n, "sectors": sectors}
+
+
 class FDStub:
     """The 1 MB floppy interface, command level (ports 90h
-    MSR, 92h data, 94h status/control).  Media is a single
-    sector store: {(c, h, r): bytes} plus its size code N."""
+    MSR, 92h data, 94h status/control).  Media is a sector
+    store: {(c, h, r): bytes} plus default size code N."""
 
-    def __init__(self, media):
+    def __init__(self, media, drives=(0,)):
         self.media = media  # None = no disk
+        self.drives = tuple(drives)  # units with a drive attached
+        # NP21W-faithful interface model (spec/bios/spec-1b-fdd.md,
+        # "The 1-MiB FDC interface"): the 90h/92h/94h window answers
+        # only after BEh bit 0 selects it; 94h reads carry no READY
+        # bit on this window.
+        self.mode = 0
+        self.ctrl = 0
         self.reset()
 
     def reset(self):
@@ -126,28 +182,43 @@ class FDStub:
         self.params = []
         self.need = 0
         self.data_out = bytearray()
+        self.data_in = bytearray()
+        self.data_in_need = 0
+        self.data_in_ctx = None
         self.result = bytearray()
+        self.cyl = [0, 0, 0, 0]
+        self.last_unit = 0
         self.seek_done = False
 
     def msr(self):
+        if not (self.mode & 1):
+            return 0xFF      # window not selected
         if self.data_out or self.result:
-            return 0xD0  # RQM | DIO | BUSY
+            return 0xD0  # RQM | DIO | BUSY (FDC -> CPU)
+        if self.data_in_need:
+            return 0x90  # RQM | BUSY, DIO=0 (CPU -> FDC)
         return 0x80      # RQM
 
     def status(self):
-        val = 0x04 | 0x40
-        if self.media is not None:
-            val |= 0x10  # READY
-        return val
+        return 0x04 | 0x40   # type + interrupt line; no READY bit
 
     def write_data(self, byte):
+        if not (self.mode & 1):
+            return           # window not selected
+        if self.data_in_need:
+            self.data_in.append(byte)
+            if len(self.data_in) >= self.data_in_need:
+                self._finish_data_in()
+            return
         if self.cmd is None:
             self.cmd = byte
             self.params = []
-            self.need = {0x03: 2, 0x07: 1, 0x0F: 2, 0x08: 0,
-                         0x0A: 1, 0x4A: 1, 0x06: 8, 0x46: 8}.get(byte, 0)
+            self.need = {0x03: 2, 0x04: 1, 0x07: 1, 0x0F: 2, 0x08: 0,
+                         0x0A: 1, 0x4A: 1, 0x06: 8, 0x46: 8,
+                         0x05: 8, 0x45: 8, 0x0D: 5, 0x4D: 5}.get(byte, 0)
             if byte == 0x08:  # SENSE INTERRUPT completes at once
-                self.result = bytearray([0x20, 0x00])
+                u = self.last_unit
+                self.result = bytearray([0x20 | u, self.cyl[u]])
                 self.cmd = None
             elif self.need == 0:
                 self.cmd = None
@@ -159,18 +230,68 @@ class FDStub:
         self.cmd = None
         self.execute(cmd, p)
 
+    def _finish_data_in(self):
+        kind, info = self.data_in_ctx
+        buf = bytes(self.data_in)
+        self.data_in = bytearray()
+        self.data_in_need = 0
+        self.data_in_ctx = None
+        if kind == "write":
+            c, h, r, n = info
+            if self.media is None:
+                self.result = bytearray([0x40, 0x01, 0, c, h, r, n])
+                return
+            self.media["sectors"][(c, h, r)] = buf
+            self.result = bytearray([0, 0, 0, c, h, r, n])
+        elif kind == "format":
+            spt, fill = info
+            if self.media is None:
+                self.result = bytearray([0x40, 0x01, 0, 0, 0, 0, 0])
+                return
+            last = (0, 0, 0, 0)
+            for i in range(spt):
+                c, h, r, n = buf[i * 4:(i + 1) * 4]
+                self.media["sectors"][(c, h, r)] = bytes([fill]) * (128 << n)
+                last = (c, h, r, n)
+            self.result = bytearray([0, 0, 0, last[0], last[1], last[2], last[3]])
+
     def execute(self, cmd, p):
         if cmd == 0x03:      # SPECIFY: accept
             return
-        if cmd in (0x07, 0x0F):  # RECALIBRATE / SEEK: complete
+        if cmd == 0x04:      # SENSE DRIVE STATUS: ST3
+            unit = p[0] & 3
+            st3 = 0x08 | unit    # two-sided
+            if unit not in self.drives:
+                st3 |= 0x80      # FAULT: nothing attached
+            elif unit == 0 and self.media is not None:
+                st3 |= 0x20      # READY: a medium is in unit 0
+            self.result = bytearray([st3])
+            return
+        if cmd == 0x07:      # RECALIBRATE
+            unit = p[0] & 3
+            self.last_unit = unit
+            self.cyl[unit] = 0
+            self.seek_done = True
+            return
+        if cmd == 0x0F:      # SEEK
+            unit = p[0] & 3
+            self.last_unit = unit
+            self.cyl[unit] = p[1]
             self.seek_done = True
             return
         if cmd in (0x0A, 0x4A):  # READ ID
             if self.media is None:
                 self.result = bytearray([0x40, 0x01, 0, 0, 0, 0, 0])
-            else:
-                n = self.media["n"]
-                self.result = bytearray([0, 0, 0, 0, 0, 1, n])
+                return
+            unit = p[0] & 3
+            head = (p[0] >> 2) & 1
+            cur_c = self.cyl[unit]
+            for (c, h, r), data in self.media["sectors"].items():
+                if c == cur_c and h == head:
+                    self.result = bytearray([0, 0, 0, c, h, r, _sector_n(len(data))])
+                    return
+            n = self.media["n"]
+            self.result = bytearray([0, 0, 0, cur_c, head, 1, n])
             return
         if cmd in (0x06, 0x46):  # READ
             if self.media is None:
@@ -178,25 +299,34 @@ class FDStub:
                 return
             c, h, r, n = p[1], p[2], p[3], p[4]
             data = self.media["sectors"].get((c, h, r))
-            if data is None:
+            if data is None or _sector_n(len(data)) != n:
                 self.result = bytearray([0x40, 0x04, 0, c, h, r, n])
                 return
             self.data_out = bytearray(data)
             self.result = bytearray([0, 0, 0, c, h, r, n])
             return
+        if cmd in (0x05, 0x45):  # WRITE
+            c, h, r, n = p[1], p[2], p[3], p[4]
+            self.data_in = bytearray()
+            self.data_in_need = 128 << n
+            self.data_in_ctx = ("write", (c, h, r, n))
+            return
+        if cmd in (0x0D, 0x4D):  # FORMAT TRACK
+            n, spt, fill = p[1], p[2], p[4]
+            self.data_in = bytearray()
+            self.data_in_need = 4 * spt
+            self.data_in_ctx = ("format", (spt, fill))
+            return
         # anything else: no result, treated as accepted
 
     def read_data(self):
+        if not (self.mode & 1):
+            return 0xFF
         if self.data_out:
-            byte = self.data_out.pop(0)
-            if not self.data_out:
-                pass  # result bytes follow on the next reads
-            return byte
+            return self.data_out.pop(0)
         if self.result:
             return self.result.pop(0)
         return 0xFF
-
-
 
 class CMTStub:
     """The cassette interface board (PC-9801-03), port level:
@@ -239,7 +369,7 @@ class CMTStub:
 
 class Machine:
     def __init__(self, banks, media=None, verbose=False,
-                 cmt=None):
+                 cmt=None, fd_drives=(0,)):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -249,7 +379,7 @@ class Machine:
         uc.mem_write(0xE8000, banks[5] + banks[6] + banks[7])
         self.window = 4
         uc.mem_write(0xF8000, banks[4])
-        self.fdc = FDStub(media)
+        self.fdc = FDStub(media, fd_drives)
         self.cmt = CMTStub(cmt)
         # CG window model (spec/bios/spec-18-14.md): the code
         # register (A1h high byte / A3h low byte), the line +
@@ -387,8 +517,11 @@ class Machine:
         elif port == 0x92:
             self.fdc.write_data(value)
         elif port == 0x94:
+            self.fdc.ctrl = value
             if not (value & 0x80):
                 self.fdc.reset()
+        elif port == 0xBE:
+            self.fdc.mode = value
 
     def _in_hook(self, uc, port, size, _ud):
         val = self.port_in(port)
@@ -1198,6 +1331,501 @@ def case_fd_diagread(banks):
     if problems:
         return "fail", "; ".join(problems) + " | " + detail
     return "pass", "diagnostic READ forms 02h/52h return AH=00h, CF=0 | " + detail
+
+
+def case_fd_shallow_stack(banks):
+    """INT 1Bh READ on the DOS IPL's stack layout
+    (spec/bios/spec-fd-ipl.md, section "The IPL's stack"):
+    the MS-DOS IPL calls INT 1Bh with SS:SP = 0000:028Ah and
+    live parameter words at 0000:0200h-0207h plus its retry
+    counter at 0208h.  A READ (the DOS form AH=D6h) issued on
+    that stack must succeed, deliver the sector, and leave
+    every byte at 0200h-0208h untouched: the handler's
+    working depth may not come out of the caller's stack."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    pattern = bytes(range(256)) * 4
+    media = {"n": 3, "sectors": {(0, 0, 1): pattern}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    problems = []
+    # The IPL's parameter table + retry counter, planted
+    # exactly where the DOS IPL keeps them.
+    table = struct.pack("<HHHHB", 0x0060, 0x0104, 0x1400, 0x2000, 0x0A)
+    m.uc.mem_write(0x200, table)
+    seg, off = 0x0800, 0x0100
+    m.uc.mem_write(seg * 16 + off, bytes([0xCD, 0x1B, 0xF4]))
+    m.uc.reg_write(UC_X86_REG_SS, 0x0000)
+    m.uc.reg_write(UC_X86_REG_SP, 0x028A)
+    m.uc.reg_write(UC_X86_REG_AX, 0xD690)
+    m.uc.reg_write(UC_X86_REG_BX, 1024)
+    m.uc.reg_write(UC_X86_REG_CX, 0x0300)
+    m.uc.reg_write(UC_X86_REG_DX, 0x0001)
+    m.uc.reg_write(UC_X86_REG_BP, 0x0000)
+    m.uc.reg_write(UC_X86_REG_ES, 0x3000)
+    m.uc.reg_write(UC_X86_REG_DS, 0x0000)
+    m.stop_addrs = {seg * 16 + off + 2}
+    m.run(seg, off)
+    m.stop_addrs = set()
+    if m.stopped is None:
+        return "fail", "probe did not reach the halt after INT 1Bh"
+    ax = m.uc.reg_read(UC_X86_REG_AX)
+    if ax >> 8 != 0x00:
+        problems.append("AH=%02x, want 00h" % (ax >> 8))
+    if m.uc.reg_read(UC_X86_REG_EFLAGS) & 1:
+        problems.append("CF=1, want 0")
+    if m.uc.reg_read(UC_X86_REG_SP) != 0x028A:
+        problems.append("SP=%04x, want 028ah restored"
+                        % m.uc.reg_read(UC_X86_REG_SP))
+    if bytes(m.uc.mem_read(0x200, len(table))) != table:
+        got = struct.unpack("<HHHHB", m.uc.mem_read(0x200, len(table)))
+        problems.append("IPL table overwritten: %04x %04x %04x %04x %02x, "
+                        "want 0060 0104 1400 2000 0a" % got)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != pattern:
+        problems.append("buffer does not hold the sector read")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ at SS:SP=0000:028ah succeeds and the table at 0200h-0208h survives"
+
+
+def _fdx(m, ah, al=0x90, bx=1024, cx=0x0300, dx=0x0001, es=0x3000):
+    """One INT 1Bh call with explicit registers; returns
+    (AH, CF, exit register dict)."""
+    out = _call_int(m, 0x1B, {UC_X86_REG_AX: (ah << 8) | al,
+                              UC_X86_REG_BX: bx,
+                              UC_X86_REG_CX: cx,
+                              UC_X86_REG_DX: dx,
+                              UC_X86_REG_BP: 0,
+                              UC_X86_REG_DS: 0x0000,
+                              UC_X86_REG_ES: es})
+    cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
+    return out["AX"] >> 8, cf, out
+
+
+def case_fd_sense(banks):
+    """spec/bios/spec-1b-fdd.md, SENSE: the plain form returns
+    AH=01h, the media-check form (AH bit 7) returns AH=0Dh for
+    a 2HD medium, CF=0 and BX preserved in both."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah, want in ((0x04, 0x01), (0x84, 0x0D), (0xC4, 0x0D)):
+        got, cf, out = _fdx(m, ah, bx=0x1234)
+        if got != want or cf != 0:
+            problems.append("AH=%02xh: AH=%02x CF=%d, want AH=%02x CF=0"
+                            % (ah, got, cf, want))
+        if out["BX"] != 0x1234:
+            problems.append("AH=%02xh: BX=%04x, want 1234 preserved"
+                            % (ah, out["BX"]))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "SENSE plain=01h, media-check=0Dh, BX preserved"
+
+
+def case_fd_readid(banks):
+    """spec-1b-fdd.md, READ ID: CH=N, CL=C, DH=H, DL=R of the
+    first readable ID, AH=00h, CF=0."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    got, cf, out = _fdx(m, 0x0A, bx=0, cx=0x0000, dx=0x0000)
+    problems = []
+    if got != 0 or cf != 0:
+        problems.append("AH=%02x CF=%d, want 00/0" % (got, cf))
+    want = (3, 0, 0, 1)   # N, C, H, R of the stub medium's ID
+    have = (out["CX"] >> 8, out["CX"] & 0xFF, out["DX"] >> 8,
+            out["DX"] & 0xFF)
+    if have != want:
+        problems.append("CH,CL,DH,DL=%s, want %s" % (have, want))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ ID returns CH=N CL=C DH=H DL=R"
+
+
+def case_fd_badcmd(banks):
+    """spec-1b-fdd.md, error returns: nibbles 8/9/Bh/Ch/Fh are
+    bad commands (AH=40h, CF=1); a transfer with N>3 is a bad
+    parameter (AH=20h, CF=1)."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah in (0x08, 0x09, 0x0B, 0x0C, 0x0F, 0x48):
+        got, cf, _ = _fdx(m, ah)
+        if got != 0x40 or cf != 1:
+            problems.append("AH=%02xh: AH=%02x CF=%d, want 40/1"
+                            % (ah, got, cf))
+    for ah in (0x06, 0x05):
+        got, cf, _ = _fdx(m, ah, cx=0x0400)
+        if got != 0x20 or cf != 1:
+            problems.append("AH=%02xh N=4: AH=%02x CF=%d, want 20/1"
+                            % (ah, got, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "bad command 40h and bad parameter 20h returns"
+
+
+def case_fd_format_param(banks):
+    """spec-1b-fdd.md, FORMAT: a table smaller than 4 bytes per
+    sector (N=3: 8 sectors -> 32 bytes) or an unsupported N is a
+    bad parameter (AH=20h, CF=1) and nothing is formatted."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for label, bx, ch in (("short table", 31, 3), ("N=0", 32, 0),
+                          ("N=4", 32, 4)):
+        got, cf, _ = _fdx(m, 0x0D, bx=bx, cx=(ch << 8))
+        if got != 0x20 or cf != 1:
+            problems.append("%s: AH=%02x CF=%d, want 20/1"
+                            % (label, got, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "FORMAT parameter checks return AH=20h, CF=1"
+
+
+def case_fd_modeset(banks):
+    """spec-1b-fdd.md, MODE SET (Measured on genuine ROM): POST
+    seeds 0493h/05CAh with FFh; AH=0Eh writes AL&0Fh to the low
+    nibble of 0493h and AH=8Eh writes AL&0Fh to the high nibble,
+    returning AH=00h, CF=0."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    if m.byte(0x493) != 0xFF or m.byte(0x5CA) != 0xFF:
+        problems.append("init 0493=%02x 05CA=%02x, want ff ff"
+                        % (m.byte(0x493), m.byte(0x5CA)))
+    for ah, al, want in ((0x0E, 0x91, 0xF1),
+                         (0x8E, 0x92, 0x21),
+                         (0x0E, 0x30, 0x20)):
+        got, cf, _ = _fdx(m, ah, al=al)
+        if got != 0 or cf != 0:
+            problems.append("AH=%02x AL=%02x: AH=%02x CF=%d"
+                            % (ah, al, got, cf))
+        elif m.byte(0x493) != want:
+            problems.append("AH=%02x AL=%02x: 0493=%02x, want %02x"
+                            % (ah, al, m.byte(0x493), want))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "MODE SET updates 0493h nibbles per genuine ROM contract"
+
+
+def case_fd_stack_overlap(banks):
+    """spec-1b-fdd.md, Transfers: a READ whose buffer covers the
+    caller's own stack returns through its frame (AH=00h, CF=0,
+    SP restored) with the sector delivered outside the frame
+    area.  Loaders written for other machines read a whole track
+    over their stack."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    pattern = bytes(range(256)) * 4
+    media = {"n": 3, "sectors": {(0, 0, 1): pattern}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    seg, off = 0x0800, 0x0100
+    m.uc.mem_write(seg * 16 + off, bytes([0xCD, 0x1B, 0xF4]))
+    m.uc.mem_write(0x600, bytes(0x400))
+    m.uc.reg_write(UC_X86_REG_SS, 0x0000)
+    m.uc.reg_write(UC_X86_REG_SP, 0x0700)
+    m.uc.reg_write(UC_X86_REG_AX, 0xD690)
+    m.uc.reg_write(UC_X86_REG_BX, 1024)
+    m.uc.reg_write(UC_X86_REG_CX, 0x0300)
+    m.uc.reg_write(UC_X86_REG_DX, 0x0001)
+    m.uc.reg_write(UC_X86_REG_BP, 0x0600)
+    m.uc.reg_write(UC_X86_REG_ES, 0x0000)
+    m.uc.reg_write(UC_X86_REG_DS, 0x0000)
+    m.stop_addrs = {seg * 16 + off + 2}
+    m.run(seg, off)
+    m.stop_addrs = set()
+    if m.stopped is None:
+        return "fail", "did not return to the halt (frame lost)"
+    problems = []
+    ax = m.uc.reg_read(UC_X86_REG_AX)
+    if ax >> 8 != 0 or m.uc.reg_read(UC_X86_REG_EFLAGS) & 1:
+        problems.append("AH=%02x CF=%d, want 00/0"
+                        % (ax >> 8,
+                           m.uc.reg_read(UC_X86_REG_EFLAGS) & 1))
+    if m.uc.reg_read(UC_X86_REG_SP) != 0x0700:
+        problems.append("SP=%04x, want 0700"
+                        % m.uc.reg_read(UC_X86_REG_SP))
+    # the 30-byte frame lives at 06E2h-06FFh; the rest must
+    # hold the sector bytes
+    got = bytes(m.uc.mem_read(0x600, 0x400))
+    for lo, hi in ((0x600, 0x6E0), (0x700, 0xA00)):
+        if got[lo - 0x600:hi - 0x600] != pattern[lo - 0x600:hi - 0x600]:
+            problems.append("sector data wrong in %04x-%04x" % (lo, hi))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ over the caller's stack returns intact"
+
+
+def case_fd_unitmap(banks):
+    """spec-1b-fdd.md, Unit map: POST publishes DISK_EQUIP
+    (055Ch) with bit u set for every attached drive, medium
+    or not.  Here drives 0 and 2 are attached, bay empty."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, fd_drives=(0, 2))
+    run_post(m)
+    got = m.byte(0x55C) & 0x0F
+    if got != 0x05:
+        return "fail", "055Ch low nibble = %02x, want 05 (units 0 and 2)" % got
+    return "pass", "055Ch publishes the attached units, empty bays included"
+
+
+def case_fd_unreg(banks):
+    """spec-1b-fdd.md, Classes: a class with no registered
+    handler returns CF=1 (AH not asserted)."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    got, cf, _ = _fdx(m, 0x06, al=0xA0)
+    if cf != 1:
+        return "fail", "unregistered class returned CF=0 (AH=%02x)" % got
+    return "pass", "unregistered class returns CF=1 (AH=%02x recorded)" % got
+
+
+
+def case_fd_iface_init(banks):
+    """spec/bios/spec-1b-fdd.md, "The 1-MiB FDC interface": before
+    the first controller command the BIOS selects the 1-MiB
+    window (BEh bit 0) and releases the controller from reset
+    (94h bit 7); a medium in unit 0 is learned from SENSE DRIVE
+    STATUS, not from a READY bit at 94h.  Checked on the POST
+    boot attempt's port log."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    log = m.port_log
+    first_cmd = next((i for i, e in enumerate(log)
+                      if e[0] == "out" and e[1] == 0x92), None)
+    if first_cmd is None:
+        return "fail", "no FDC command was ever issued"
+    before = log[:first_cmd]
+    problems = []
+    if not any(e[0] == "out" and e[1] == 0xBE and (e[2] & 1)
+               for e in before):
+        problems.append("BEh bit 0 never set before the first command")
+    if not any(e[0] == "out" and e[1] == 0x94 and (e[2] & 0x80)
+               for e in before):
+        problems.append("94h nRESET never set before the first command")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "BEh window select and 94h reset release precede the first command"
+
+
+
+def case_fd_n1_walk(banks):
+    """spec-1b-fdd.md, Transfers (owner requirement): on a 1.2 MB
+    2HD medium with 256-byte sectors (N=1) a track holds 26
+    sectors; a 27-sector READ from C0/H0/S1 delivers sectors
+    1-26 of head 0 and then sector 1 of head 1."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    sectors = {(0, 0, r): bytes([r]) * 256 for r in range(1, 27)}
+    sectors[(0, 1, 1)] = bytes([0x81]) * 256
+    media = {"n": 1, "sectors": sectors}
+    m = Machine(banks, media=media)
+    run_post(m)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=27 * 256,
+                          cx=0x0100, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    buf = bytes(m.uc.mem_read(0x3000 * 16, 27 * 256))
+    want = b"".join(sectors[(0, 0, r)] for r in range(1, 27)) + \
+        sectors[(0, 1, 1)]
+    if buf != want:
+        bad = next(i for i in range(len(want)) if buf[i] != want[i])
+        return "fail", "data differs at byte %d (sector index %d)" % (
+            bad, bad // 256)
+    return "pass", "27-sector N=1 READ walks 26 sectors, then head 1"
+
+
+
+def case_fd_write(banks):
+    """spec-1b-fdd.md, Transfers: INT 1Bh WRITE (AH=05h) writes
+    the caller's buffer to the addressed sector and READ (AH=06h)
+    reads it back."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    pattern = bytes((i * 7 + 3) & 0xFF for i in range(1024))
+    m.uc.mem_write(0x3000 * 16, pattern)
+    got_ah, cf, _ = _fdx(m, 0x05, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "WRITE AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    m.uc.mem_write(0x3000 * 16, bytes(1024))
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ back AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != pattern:
+        return "fail", "read-back data does not match written pattern"
+    return "pass", "WRITE writes sector data and READ reads it back"
+
+
+def case_fd_format(banks):
+    """spec-1b-fdd.md, FORMAT TRACK: INT 1Bh FORMAT (AH=0Dh)
+    formats a track from the caller's ES:BP ID table and DL fill
+    byte."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    # 8 sectors on cylinder 1, head 0, N=3, fill=0xA5
+    id_tbl = b"".join(bytes([1, 0, r, 3]) for r in range(1, 9))
+    m.uc.mem_write(0x3000 * 16, id_tbl)
+    got_ah, cf, _ = _fdx(m, 0x0D, al=0x90, bx=len(id_tbl),
+                          cx=0x0301, dx=0x00A5)
+    if got_ah != 0 or cf != 0:
+        return "fail", "FORMAT AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    m.uc.mem_write(0x3000 * 16, bytes(1024))
+    got_ah, cf, _ = _fdx(m, 0x16, al=0x90, bx=1024, cx=0x0301, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ formatted sector AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != bytes([0xA5]) * 1024:
+        return "fail", "formatted sector does not hold fill byte A5h"
+    return "pass", "FORMAT creates sectors with ES:BP IDs and DL fill byte"
+
+
+def case_fd_mixed_n(banks):
+    """spec-1b-fdd.md, READ ID: on a mixed-sector-size disk
+    (cylinder 0 = 256B N=1, cylinder 1 = 512B N=2), SEEK + READ ID
+    reports the sector size of the addressed cylinder."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {
+        "n": 1,
+        "sectors": {
+            (0, 0, 1): bytes(256),
+            (1, 0, 1): bytes(512),
+        },
+    }
+    m = Machine(banks, media=media)
+    run_post(m)
+    problems = []
+    for cyl, want_n in ((0, 1), (1, 2)):
+        got_ah, cf, out = _fdx(m, 0x1A, al=0x90, bx=0,
+                               cx=cyl, dx=0x0000)
+        if got_ah != 0 or cf != 0:
+            problems.append("cyl %d: AH=%02x CF=%d" % (cyl, got_ah, cf))
+        elif (out["CX"] >> 8) != want_n or (out["CX"] & 0xFF) != cyl:
+            problems.append("cyl %d: CX=%04x, want N=%d C=%d"
+                            % (cyl, out["CX"], want_n, cyl))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ ID reports N=1 on cyl 0 and N=2 on cyl 1"
+
+
+
+def case_post_biosflag1(banks):
+    """spec/memory-map.md, 0501h (BIOS_FLAG1): bits 2:0 carry the
+    conventional memory size in 128 KiB units minus 1 (4 = 640 KiB
+    on the 1 MiB harness machine); bit 5 is the 5 MHz-series
+    clock bit (24h)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks)
+    run_post(m)
+    val = m.byte(0x501)
+    if (val & 0x07) != 4:
+        return "fail", "0501h=%02x (low 3 bits=%d), want 4 (640 KiB)" % (
+            val, val & 0x07)
+    return "pass", "0501h=%02x advertises 640 KiB conventional memory" % val
+
+
+
+def case_fd_pos_seek(banks):
+    """spec-1b-fdd.md, Transfers (Positional drive): SEEK (AH=10h)
+    records cylinder 2 for the unit; a subsequent READ without
+    the 10h bit (AH=06h, CL=0) issues at cylinder 2.  RECALIBRATE
+    resets the recorded cylinder to 0."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    p0 = bytes([0x11]) * 1024
+    p2 = bytes([0x22]) * 1024
+    media = {"n": 3, "sectors": {(0, 0, 1): p0, (2, 0, 1): p2}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    got_ah, cf, _ = _fdx(m, 0x10, al=0x90, bx=0, cx=0x0002, dx=0x0000)
+    if got_ah != 0 or cf != 0:
+        return "fail", "SEEK AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ after SEEK AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p2:
+        return "fail", "READ without 10h did not use recorded cylinder 2"
+    got_ah, cf, _ = _fdx(m, 0x07, al=0x90, bx=0, cx=0x0000, dx=0x0000)
+    if got_ah != 0 or cf != 0:
+        return "fail", "RECALIBRATE AH=%02x CF=%d" % (got_ah, cf)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ after RECAL AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p0:
+        return "fail", "READ after RECAL did not use cylinder 0"
+    return "pass", "SEEK/RECAL update recorded cylinder for non-seek transfers"
+
+
+def case_fd_head_xor(banks):
+    """spec-1b-fdd.md, Common inputs: AL bit 2 (04h) XORs the
+    issued head (DH XOR 1)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    h0 = b"\xeb\xfe" + bytes([0xAA]) * 1022
+    h1 = bytes([0xBB]) * 1024
+    media = {"n": 3, "sectors": {(0, 0, 1): h0, (0, 1, 1): h1}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x94, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AL=94h DH=0 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != h1:
+        return "fail", "AL=94h DH=0 did not select head 1"
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x94, bx=1024, cx=0x0300, dx=0x0101)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AL=94h DH=1 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != h0:
+        return "fail", "AL=94h DH=1 did not select head 0"
+    return "pass", "AL bit 2 XORs DH for head selection"
+
+
+def case_fd_mode144(banks):
+    """spec-1b-fdd.md, The 1-MiB FDC interface: AL=3xh selects
+    1.44 MB mode via port 4BEh (bit 4 enable + bit 0 mode), while
+    AL=9xh clears bit 0."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    del m.port_log[:]
+    got_ah, cf, _ = _fdx(m, 0x04, al=0x30)
+    if got_ah == 0x40 or cf != 0:
+        return "fail", "SENSE AL=30h AH=%02x CF=%d" % (got_ah, cf)
+    outs30 = [e[2] for e in m.port_log if e[0] == "out" and e[1] == 0x4BE]
+    if not any((v & 0x11) == 0x11 for v in outs30):
+        return "fail", "AL=30h did not enable 1.44 MB mode on 4BEh (saw %s)" % outs30
+    del m.port_log[:]
+    _fdx(m, 0x04, al=0x90)
+    outs90 = [e[2] for e in m.port_log if e[0] == "out" and e[1] == 0x4BE]
+    if not any((v & 0x11) == 0x10 for v in outs90):
+        return "fail", "AL=90h did not clear 1.44 MB mode on 4BEh (saw %s)" % outs90
+    return "pass", "4BEh 1.44 MB mode bit set for AL=3xh and cleared for AL=9xh"
 
 
 def case_int1f_noop(banks):
@@ -2222,6 +2850,24 @@ CASE_FUNCS = {
     "CORE-RS232C-RECEIVE": case_rs232c_receive,
     "CORE-FD-VERIFY": case_fd_verify,
     "CORE-FD-DIAGREAD": case_fd_diagread,
+    "CORE-FD-SHALLOW-STACK": case_fd_shallow_stack,
+    "CORE-FD-SENSE": case_fd_sense,
+    "CORE-FD-READID": case_fd_readid,
+    "CORE-FD-BADCMD": case_fd_badcmd,
+    "CORE-FD-FORMAT-PARAM": case_fd_format_param,
+    "CORE-FD-MODESET": case_fd_modeset,
+    "CORE-FD-STACK-OVERLAP": case_fd_stack_overlap,
+    "CORE-FD-UNITMAP": case_fd_unitmap,
+    "CORE-FD-UNREG": case_fd_unreg,
+    "CORE-FD-IFACE-INIT": case_fd_iface_init,
+    "CORE-FD-N1-WALK": case_fd_n1_walk,
+    "CORE-FD-WRITE": case_fd_write,
+    "CORE-FD-FORMAT": case_fd_format,
+    "CORE-FD-MIXED-N": case_fd_mixed_n,
+    "CORE-FD-POS-SEEK": case_fd_pos_seek,
+    "CORE-FD-HEAD-XOR": case_fd_head_xor,
+    "CORE-FD-MODE144": case_fd_mode144,
+    "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,

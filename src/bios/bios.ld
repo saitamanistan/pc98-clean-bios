@@ -4,13 +4,21 @@
  * bios.ld -- flat link of the minimal BIOS at offset 0 of
  * the E800h window (bank 5 of the container; see pack.py).
  * The POST entry section comes first so bios_entry lands at
- * offset 0.  Read-only data follows the code in the same
+ * offset 0, and the INT 1Bh FD class entry is pinned at
+ * offset 18h, where the class router's far call lands.  Read-only data follows the code in the same
  * flat image; there is no writable image data (all state
  * lives in the work area). */
 ENTRY(bios_entry)
 SECTIONS {
   . = 0x0000;
-  .text : { *(.text.entry) *(.text) }
+  .text : {
+    *(.text.entry)
+    . = 0x18;
+    *(.text.fdentry)
+    *(.text)
+  }
+  ASSERT(fd_entry == 0x18,
+         "fd_entry must sit at image offset 18h (the INT 1Bh class entry)")
   . = ALIGN(2);
   .rodata : { *(.rodata) *(.rodata.*) *(.data) *(.data.*) }
   __rom_end = .;

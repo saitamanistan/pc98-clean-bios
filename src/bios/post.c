@@ -17,7 +17,15 @@
  * through the same cores the INT 18h handlers use, and
  * hand over to the BASIC bank.  The M0 configuration has
  * no boot device (the FDD-less original model), so the
- * fallback is unconditional.
+ * fallback is unconditional there.
+ *
+ * The FDD generation delta (spec/bios/spec-fd-ipl.md)
+ * adds two steps: the FD class is registered in the
+ * INT 1Bh class table right after the vectors are
+ * installed, and before the BASIC trampoline the FD IPL
+ * is attempted -- a readable floppy takes control and
+ * POST does not return; any failure falls through to the
+ * BASIC fallback, as a no-disk boot does.
  */
 
 #include <stdint.h>
@@ -87,6 +95,14 @@ static void size_memory(void)
         blocks++;
     }
     wa_wr16(0x0401, (uint16_t)(blocks / 8));
+    /* Publish conventional memory size in BIOS_FLAG1 (0501h
+     * bits 2:0 = 128 KiB units minus 1, 4 = 640 KiB) plus
+     * bit 5 (5 MHz-series clock) per spec/memory-map.md. */
+    {
+        uint16_t units = (uint16_t)((blocks + 4u) / 8u);
+        uint8_t n = units ? (uint8_t)((units - 1u) & 0x07u) : 0;
+        wa_wr8(0x0501, (uint8_t)(0x20u | n));
+    }
 }
 
 /* The two 8259s: master vectors at 08h, IRQ1 (keyboard)
@@ -167,6 +183,16 @@ void post_main(uint16_t seg)
      * in the ROM window (the consumer's contract). */
     ivt_set(0x1E, 0xE800, 0x000A);
 
+    /* The FD class registration (FDD generation delta,
+     * spec/bios/spec-fd-ipl.md): class 9 in the table at
+     * 0000:04B0h, the segment of this image; the INT 1Bh
+     * router far-calls it at entry offset 18h. */
+    wa_wr16(0x04B0 + 2 * 9, 0xE800);
+    wa_wr16(0x04B0 + 2 * 7, 0xE800);
+    wa_wr16(0x04B0 + 2 * 3, 0xE800);
+    wa_wr16(0x04B0 + 2 * 1, 0xE800);
+    fd_probe_units();
+
     pic_init();
 
     /* Display initialisation (minimal-boot.md sections
@@ -187,6 +213,13 @@ void post_main(uint16_t seg)
 
     /* Keyboard initialisation (the AH=03h core). */
     kbd_init();
+
+    /* The FD IPL attempt (spec/bios/spec-fd-ipl.md): on
+     * success this does not return; on any failure the
+     * BASIC fallback below runs, as after a no-disk boot
+     * ([0584h] then stays 00h, as the work-area clear
+     * left it). */
+    fd_try_ipl();
 
     basic_trampoline(seg);
 }

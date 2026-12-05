@@ -121,6 +121,12 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg);
 void int1a_dispatch(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- INT 1Bh router (int1b.c) ---- */
-void int1b_dispatch(struct saved_regs __far *r, uint16_t seg);
+uint16_t int1b_classseg(struct saved_regs __far *r, uint16_t seg);
+
+/* ---- FD class (fd.c) ---- */
+int  fd_try_ipl(void);
+void fd_probe_units(void);
+void fd_dispatch(struct saved_regs __far *r, uint16_t seg);
+void fd_entry(void);
 
 #endif

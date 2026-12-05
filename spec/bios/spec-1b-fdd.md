@@ -1,0 +1,279 @@
+# Spec: INT 1Bh floppy class — command contracts (FDD delta)
+
+Companion to `spec-fd-ipl.md` (boot, stack rule, registration)
+and the VERIFY / diagnostic-READ sheets (`spec-1b-01.md`,
+`spec-1b-21.md`, `spec-1b-31.md`, `spec-1b-52.md`). This sheet
+collects the contract of the remaining floppy commands: SEEK/
+INITIALIZE, SENSE, READ ID, RECALIBRATE, READ, WRITE, FORMAT,
+MODE SET, and the error returns.
+
+Evidence grades used below (rule 6 of AGENTS.md):
+
+- **Ref-observed** — the register-level behaviour of the fork's
+  bundled free BIOS and of public documentation summaries of
+  the NEC disk BIOS. Established as *what the interface does*;
+  not yet measured against a genuine ROM. Every Ref-observed
+  item is therefore also **UNVERIFIED against the genuine set**
+  until a probe has measured it (§ Measurement queue).
+- **Measured** — already measured on the genuine set elsewhere
+  in `spec/` (cited).
+
+Public documentation summaries disagree with one another on
+several status-code assignments; the codes in § Status bytes
+are only those the project's own measurements already fix
+(`spec-1b-01.md`), the rest are listed as open.
+
+## The 1-MiB FDC interface (hardware facts the handler relies on)
+
+Register-level facts from NP21W (the reference emulator, with
+a long record of booting from this interface), from the
+open-source PC-98 port of QEMU 0.10.6 (2012 snapshot), both
+consulted for the interface's behaviour only (nothing
+transcribed), and from the project's own io-map (`../io-map.md`). **Ref-observed, UNVERIFIED
+against the genuine set.**
+
+| Port | Access | Meaning |
+|---|---|---|
+| 90h | R | uPD765 main status |
+| 92h | R/W | uPD765 data |
+| 94h | W | control: bit 7 nRESET (controller runs only while set), bit 6 FRDY (force-ready), bit 5 AIE, bit 4 DMAEN (clear = no-DMA/PIO transfers), bit 3 MTON (motor, honoured only when EMTON is set in BEh) |
+| 94h | R | interface status: bit 2/3 type (internal/external priority), bit 4 RDY, bit 5 DMA, bits 6/7 interrupt lines. **On the 1-MiB window (90h/92h/94h) the RDY and DMA bits are not set**: NP21W sets them only on the 640-KB alias window (C8h-CCh), and the 2012 QEMU port returns only constant type/interrupt bits. Hence a READY gate must not read bit 4 of 94h |
+| BEh | R/W | interface mode: **the 90h/92h/94h window answers only while bit 0 is set** (NP21W returns FFh and ignores writes otherwise); bit 1 also records the 2HD media class in NP21W. Bit 0 selects the 1-MiB interface (IRQ 11, DMA channel 2) vs the 640-KB interface (IRQ 10, DMA channel 3); bit 2 EMTON; bits 1/3 port/DIP-switch exchange |
+| 4BEh | R/W | 1.44 MB extension: bit 4 enables programming, bits 6:5 select the drive, bit 0 sets that drive's 1.44 MB mode |
+
+Consequences for the handler (contract, pending measurement):
+
+- **The controller must be brought out of reset by the BIOS**
+  (94h with nRESET set) and set to the 1-MiB interface (BEh
+  bit 0) before the first command; an emulator that models
+  the reset state faithfully keeps the controller silent
+  otherwise. PIO transfers require DMAEN clear.
+- The drive-ready gate may **not** depend on a RDY bit read
+  from 94h on every emulator; where the interface status
+  carries no RDY bit, readiness is learned from the
+  controller (SENSE DRIVE STATUS READY, a failed command's
+  ST0 NOT-READY). Which source the genuine BIOS uses is
+  UNVERIFIED (measurement queue item 8).
+- SENSE DRIVE STATUS for a unit with no drive attached sets
+  FAULT (ST3 bit 7); with a drive but no medium it answers
+  without READY.
+
+## Common inputs
+
+| Reg | Meaning |
+|---|---|
+| AL | device: high nibble = class (9xh / 1xh / 3xh / 7xh / 5xh / 0xh / 2xh, see § Classes), low 2 bits = unit 0–3; **bit 2 (04h) of AL is the head-select XOR** for transfers (Ref-observed) |
+| AH | low nibble = command; high bits are modifiers (10h seek-first, 40h DMA form, 80h media-check on SENSE; 20h/30h VERIFY forms, `spec-1b-21.md`/`-31.md`) |
+| CH | sector-size code N (0=128, 1=256, 2=512, 3=1024 bytes) |
+| CL | cylinder |
+| DH | head |
+| DL | first sector (R); for FORMAT the data fill byte |
+| BX | byte count |
+| ES:BP | buffer |
+
+Return convention (Measured, `spec-1b-01.md`): success AH=00h,
+CF=0; failure CF=1, AH = status byte. All other registers,
+including ES, DS, BP, SI, DI, are preserved except where a
+command below states an output.
+
+The handler's working data are addressed with **DS = 0000**
+(Ref-observed; the caller's DS is restored on return).
+
+## Classes
+
+- Class = high nibble of AL (`spec-fd-ipl.md`, router). The
+  floppy command set of this sheet serves the 1-MiB-interface
+  classes (10h, 30h, 70h, 90h in the reference; 90h is Measured
+  as the boot class). Whether 5xh/0xh/2xh floppy (640-KB
+  interface) classes are served by the same handler is
+  UNVERIFIED.
+- A class with no registered handler returns CF=1 (Measured,
+  `spec-fd-ipl.md`). The AH value on that exit is not asserted;
+  the reference leaves AH=40h.
+
+## Command table (low nibble of AH)
+
+| Nibble | Command | Outputs | Grade |
+|---|---|---|---|
+| 0h | SEEK / initialise | AH, CF. With the 10h modifier the drive is positioned on CL (head per DH); without it the command only (re)initialises the interface | Ref-observed |
+| 3h | INITIALIZE | AH, CF; same as 0h without positioning | Ref-observed |
+| 4h | SENSE | see § SENSE | Ref-observed |
+| 7h | RECALIBRATE | AH, CF; the drive's recorded position becomes cylinder 0 | Ref-observed |
+| Ah | READ ID | see § READ ID | Ref-observed |
+| 1h/2h | VERIFY / diagnostic READ | `spec-1b-01.md`, `spec-1b-52.md` | Measured provision |
+| 5h/6h | WRITE / READ | see § Transfers | Ref-observed |
+| Dh | FORMAT TRACK | see § FORMAT | Ref-observed |
+| Eh | MODE SET | see § MODE SET | Ref-observed |
+| 8h 9h Bh Ch Fh | — | AH=40h, CF=1 | Measured provision (`spec-1b-01.md`), 40h Ref-observed |
+
+## Status bytes
+
+Fixed by the project's measurements (`spec-1b-01.md`): 20h bad
+parameter, 40h bad command, 60h not ready, D0h I/O error.
+Rules the reference follows and this sheet adopts as contract
+until measured otherwise:
+
+- N greater than 3 on a transfer or FORMAT → **20h**.
+- A controller that does not answer or an unavailable unit →
+  **60h**.
+- A transfer or positioning that the controller reports as
+  failed → **D0h**. The finer-grained status values that
+  public summaries list for specific faults (write-protect,
+  CRC classes, sector-not-found) are **UNVERIFIED**; this
+  sheet does not assign them.
+
+## SENSE (nibble 4)
+
+- Outputs: CF=0, **BX preserved**, AH:
+  - plain form (AH=04h, bit 7 clear): **AH=01h** (ready).
+  - media-check form (AH bit 7 set, e.g. 84h/C4h): **AH=0Dh**
+    for a 2HD (1024-byte-sector) medium.
+  The AH values for other media kinds (2DD, 2D, 1.44 MB) in
+  the media-check form are UNVERIFIED.
+- No drive ready / controller silent: AH=60h, CF=1.
+- A readable ID whose N exceeds 3: AH=D0h, CF=1.
+- The medium kind is derived from the medium itself (its ID
+  field), not from a stored mode byte.
+
+## READ ID (nibble Ah)
+
+- Outputs on success: **CH = N, CL = C, DH = H, DL = R** of
+  the first readable ID on the track; AH=00h, CF=0. Other
+  registers preserved.
+- With the 10h modifier the drive is first positioned on
+  CL / DH from the call.
+- ID unreadable: AH=D0h, CF=1 (the finer fault classes are
+  UNVERIFIED).
+
+## Transfers (READ 6h, WRITE 5h, diagnostic READ 2h, VERIFY 1h)
+
+- The transfer starts at (CL, DH, DL) and runs BX bytes,
+  advancing sector, then head, then cylinder, by the medium's
+  geometry (see § Geometry).
+- N=3 → 1024-byte sectors, 8 per track. N=0 or N=2 →
+  **512-byte sectors** (the reference rounds N=0 up to 512;
+  Ref-observed), 18 per track. N greater than 3 → AH=20h.
+- **N=1 → 256-byte sectors, 26 per track on the 1.2 MB 2HD
+  media (classes 1xh/3xh/9xh) and 16 per track on the
+  640-KB-class media (class 7xh).** The 2HD figure is an
+  owner requirement (the 256-byte, 26-sector 2HD format must
+  be served; project owner, 2026-12-05); the 16-per-track
+  640-KB figure is Ref-observed. Both UNVERIFIED against the
+  genuine set. A multi-sector transfer on N=1 media walks
+  sectors 1-26, then the next head, then the next cylinder.
+- **Positional drive (Ref-observed).** The class keeps a
+  current cylinder per unit. With the 10h modifier the drive
+  is positioned on CL first; without it the transfer runs at
+  the recorded position and CL names only the sector ID
+  sought. After a transfer the recorded position is the last
+  cylinder used; RECALIBRATE sets it to 0. UNVERIFIED against
+  the genuine set (loaders written for other machines depend
+  on it).
+- The issued head is **DH XOR bit 2 of AL**.
+- A transfer's byte count that is not a whole number of
+  sectors transfers the tail partially (the last sector is
+  read whole, only the remainder is delivered).
+- **The buffer may overlap the caller's own stack.** A
+  loader may read a whole track over the memory its own stack
+  occupies; the call must still return through its frame:
+  AH/CF as for the transfer, SP restored, all registers
+  preserved. The BIOS therefore works from its own stack
+  (`spec-fd-ipl.md`, "The IPL's stack") and writes the
+  caller's frame back after the data phase (Ref-observed;
+  case CORE-FD-STACK-OVERLAP).
+
+## FORMAT TRACK (nibble Dh)
+
+- Inputs: CH=N, CL=cylinder, DH=head, DL=fill byte,
+  **ES:BP → ID table of 4 bytes (C, H, R, N) per sector**,
+  **BX = table size in bytes**.
+- N=3: 8 sectors per track; N=1: 26 (class 7xh: 16); N=2:
+  15 sectors per track (18 for the 1.44 MB class 30h); any
+  other N → AH=20h.
+- **BX smaller than 4 × sectors-per-track → AH=20h, CF=1**,
+  and nothing is formatted.
+- Failure of the controller: AH=D0h; not ready: AH=60h.
+- UNVERIFIED: the behaviour for write-protected media; the
+  geometry for N=2 on classes other than 30h (the reference's
+  15 vs 18 here is a reference-side figure, and the transfer
+  geometry above uses 18 for the same N; both are carried
+  as observed, neither is measured).
+
+## MODE SET (nibble Eh)
+
+Measured on the genuine ROM (`pc9801`, 2026-12-05, probe IPL on
+`qemu-pc98`):
+
+- POST seeds both `0493h` (`F2HD_MODE`) and `05CAh`
+  (`F2DD_MODE`) with `FFh`.
+- On the 1-MiB classes (`AL=9xh`, `AL=3xh`), `MODE SET`
+  returns `AH=00h, CF=0` and updates `0493h` with the low
+  nibble of `AL` (the unit number `0..3` in `AL & 0Fh`):
+  - `AH` bit 7 clear (`0Eh`, `2Eh`, `4Eh`): writes `AL & 0Fh`
+    into the **low nibble** of `0493h`, preserving the high
+    nibble (measured: `FFh` + `0E/90` → `F0h`, `FFh` +
+    `0E/91` → `F1h`).
+  - `AH` bit 7 set (`8Eh`, `AEh`, `CEh`): writes `AL & 0Fh`
+    into the **high nibble** of `0493h`, preserving the low
+    nibble (measured: `FFh` + `8E/91` → `1Fh`, `00h` +
+    `CE/92` → `20h`).
+- `05CAh` is untouched by `9xh` calls. On `pc9801` with 2HD
+  drives, `AL=7xh` is unregistered and returns `AH=40h, CF=1`.
+- The transfer geometry does not depend on `0493h`.
+
+## Unit map published by POST
+
+- `DISK_EQUIP` at 055Ch holds one bit per floppy unit
+  (bit 0 = unit 0 … bit 3 = unit 3) set when a drive is
+  **attached** to the unit, **independent of whether a
+  medium is inserted** (Ref-observed; the genuine word's
+  further bits are UNVERIFIED). A drive that is empty at
+  boot is published, so a medium inserted later is accepted.
+  Case CORE-FD-UNITMAP.
+
+## Work-area cells touched
+
+| Cell | Role | Grade |
+|---|---|---|
+| 0564h (DISK_RESULT) | per-unit result block: eight bytes per unit — ST0, ST1, ST2, C, H, R, N, NCN — holding the controller's last result for that unit | public summary; **UNVERIFIED** layout (this implementation currently stores only a one-byte AH copy at 0564h) |
+| 055Ch (DISK_EQUIP) | unit map above | Ref-observed |
+| 0493h / 05CAh | mode bytes above | Ref-observed |
+
+The 0564h layout is the largest open gap: a measurement must
+fix whether the block is written per call and which bytes a
+failed call leaves.
+
+## Measurement queue (probes to write against a genuine ROM)
+
+1. SENSE AH=04h/84h/C4h on 2HD, 2DD, 2D media: AH, BX.
+2. MODE SET: bytes 0493h/05CAh before/after, per AH form.
+3. DISK_RESULT block after success and after each failure
+   class; status byte for write-protect, CRC, no-sector.
+4. Positional drive: read without 10h after a seek to
+   another cylinder; effect of CL.
+5. FORMAT: sector count per N and class; BX shortfall.
+6. Unit map at 055Ch with 0–4 drives attached, empty bays.
+7. AH of the unregistered-class exit. 7b. N=1 sectors per
+   track on 2HD and 2DD media (owner requirement above).
+8. Interface bring-up: which of BEh / 94h / 4BEh the genuine
+   BIOS writes before the first command, in what order, and
+   how readiness is determined (94h RDY bit vs controller).
+
+## Test side
+
+New core cases (written red-first against the current
+`fd.c`, expectations in `tests/cases.json`):
+
+- CORE-FD-SENSE — AH=04h → 01h; AH=84h → 0Dh on 2HD; BX kept.
+- CORE-FD-READID — AH=0Ah returns CH/CL/DH/DL from the ID.
+- CORE-FD-BADCMD — nibbles 8/9/Bh/Ch/Fh → AH=40h, CF=1;
+  N>3 transfer → AH=20h, CF=1.
+- CORE-FD-FORMAT-PARAM — BX < 4 × spt and unsupported N →
+  AH=20h, CF=1.
+- CORE-FD-MODESET — AH=0Eh / 8Eh succeed, AH=00h CF=0.
+- CORE-FD-STACK-OVERLAP — a READ whose buffer covers the
+  caller's stack returns through its frame with the sector
+  delivered.
+- CORE-FD-UNITMAP — POST publishes 055Ch from attached
+  drives, empty bay included.
+- CORE-FD-UNREG — an unregistered class returns CF=1.

@@ -149,6 +149,37 @@ DI = 055Ch; `boot-sequence.md` II-A).
   returns with CF set (`src/bios/int1b.c` header). The class
   registration lands with this stage.
 
+
+## The IPL's stack — a handler-side constraint
+
+Measured 2026-12-05 (fork, NEC MS-DOS 3.3D disk 1,
+`DOS33D_1.D88`; the IPL disassembled and a live boot
+captured): the DOS IPL runs its INT 1Bh calls on a shallow
+stack of its own — **SS = 0000, SP = 028Ah** — and keeps
+live data immediately below it: its load-parameter table
+at **0000:0200h–0207h** (the next read's DX and BX values
+and the running buffer size, written before the first
+INT 1Bh READ and read back after it) and its retry counter
+at **0000:0208h**. A handler that consumes caller stack
+below roughly 0209h overwrites the table and corrupts the
+loader's next request. The genuine handler's footprint
+stays within the pushed frame; this implementation's
+first FD class did not (its router + C handler descended
+to SP = 01E4h, overwriting the table words at 0202h/0204h
+with stack debris — the IPL's second READ then went out
+with DX = 0400h, BX = 0400h and the boot looped on the
+correctly-reported no-such-sector error).
+
+The rule this stage therefore carries: **the INT 1Bh
+path runs on the BIOS-owned stack** (the POST stack,
+0030:FFFE), copying the saved-register frame across; the
+caller-stack cost of an INT 1Bh call is the CPU's
+interrupt frame plus the register pushes (24 bytes),
+never the handler's working depth. Case
+CORE-FD-SHALLOW-STACK pins the behaviour: a READ issued
+at SS:SP = 0000:028Ah must leave the words at
+0200h–0208h untouched.
+
 ## Test side
 
 All cases are registered `deferred` to this stage in
@@ -169,6 +200,9 @@ All cases are registered `deferred` to this stage in
 - CORE-FD-VERIFY / CORE-FD-DIAGREAD — the INT 1Bh pair
   units of § The INT 1Bh surface, deferred with the class
   registration.
+- CORE-FD-SHALLOW-STACK — a READ on the DOS IPL's stack
+  layout leaves the parameter table at 0000:0200h intact
+  (§ The IPL's stack).
 
 Case specifications: `tests/minimal-boot.md` MB-3/MB-4.
 

@@ -117,6 +117,7 @@ run against the baseline; result = red (expected) / green.
 | 15 | INT 1Ah AH=F0h / AH=F1h bank aliases | spec-1a-f0.md, spec-1a-f1.md ✓ | — | — |
 | 16 | INT 19h AH=05h RS-232C | spec-19-05.md ✓ | test-19-set.c ✓ | **red** (expected) |
 | 17 | INT 1Bh AH=52h diagnostic READ (+02h form) | spec-1b-52.md ✓ | test-1b-verify.c ✓ | **red** (expected) |
+| FDD | INT 1Bh floppy class: SENSE, READ ID, transfers, FORMAT, MODE SET, unit map, error returns | spec-1b-fdd.md ✓ (Ref-observed, UNVERIFIED vs genuine) | tests/harness CORE-FD-* | all pass |
 | CF | INT 1Fh AH=CDh CF=0 contract | spec-1f-cd.md ✓ | — | — |
 | CMT | INT 1Ah AH=00h-05h cassette group - cassette load item (original generation) | spec-1a-cmt.md ✓ (+ ../basic/statements/cassette-load.md) | - (item spec; test pair at implementation) | - |
 
