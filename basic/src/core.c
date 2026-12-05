@@ -1791,6 +1791,47 @@ static int st_return(void) {            /* RETURN token already consumed */
     return 2;
 }
 
+static int st_on(void) {                /* ON token already consumed */
+    float val = expr();
+    int idx, n = 0, found = 0;
+    unsigned int chosen = 0;
+    unsigned char tok;
+    if (err) return 1;
+    if (val < 0.0f || val > 255.0f) {
+        err = ERR_ILLEGAL_FUNCTION;
+        return 1;
+    }
+    idx = (int)(val + 0.5f);
+    skip_ws();
+    tok = rd();
+    if (tok != 0xA3 && tok != 0xA4) { out_str("?SN\n"); return 1; }
+    adv();
+    for (;;) {
+        unsigned int target;
+        if (!read_lineref(&target)) { out_str("?SN\n"); return 1; }
+        n++;
+        if (n == idx) { chosen = target; found = 1; }
+        skip_ws();
+        if (rd() != ',') break;
+        adv();
+    }
+    if (!found) return 0;
+    if (tok == 0xA3) {
+        if (do_goto(chosen)) return 1;
+        return 2;
+    }
+    {
+        const unsigned char __far *r = find_line(chosen);
+        if (!r) { out_str("?UL\n"); return 1; }
+        if (gosub_sp >= MAXGOSUB) { out_str("?OM\n"); return 1; }
+        gosubstk[gosub_sp].rec = cur_rec;
+        gosubstk[gosub_sp].txt = txt;
+        gosub_sp++;
+        jump_rec = r; jump_txt = 0;
+        return 2;
+    }
+}
+
 static int st_for(void) {               /* FOR token already consumed */
     float __far *vp;
     float init, limit, step = 1.0f; int i;
@@ -2655,6 +2696,7 @@ static int exec_line(void) {
         if (c == 0x9A) { return 1; }                                       /* END */
         if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
         if (c == 0xA4) { int r; adv(); r = st_gosub(); if (r == 1) return 1; return 0; }  /* GOSUB */
+        if (c == 0xB6 || c == 0xBD) { int r; adv(); r = st_on(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* ON */
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         if (c == 0x9E) { int r; adv(); r = st_for(); if (r) return 1; continue; }        /* FOR */
         if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
