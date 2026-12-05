@@ -16,16 +16,16 @@
 
 ## In-tree implementation boundary
 
-- Integer decimal constants and string constants (quoted or
-  unquoted) are the executable subset (string DATA/READ
-  implemented 2026-12-05). Floating-point DATA values are
-  out of scope: an item with a decimal point is a string
-  datum in-tree, so reading it into a numeric variable is
-  the type error below.
+- Integer decimal constants and string values (quoted, or
+  unquoted text that is not a plain integer) are implemented
+  (2026-12-05): the item scanner lives in the extension bank
+  behind the F000:7700 gate (basic/src/gfx_ext.c, service 1);
+  a quote byte inside an ESC K .. ESC H span is content, as
+  in string literals. Floating-point DATA values remain out
+  of scope.
 - The source-order, READ sequencing, and RESTORE positioning rules above apply
   to this subset. Error output for exhausted DATA and invalid target types
-  remains UNVERIFIED for the in-tree runtime (the runtime
-  reports both in its ?SN style).
+  remains UNVERIFIED for the in-tree runtime.
 
 ## Tests
 
