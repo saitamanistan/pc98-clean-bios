@@ -108,6 +108,38 @@ writing to, not by the string:
   placement on a graphics screen is limited to PRINT
   order and SPC/TAB.
 
+## Implementation (2026-12-05, kanji growth stage)
+
+Both paths are implemented, closing gap-list items 1–4
+(item 5, LOCATE, stays open and out of this stage):
+
+- The assembly lives in the MDL legs (basic/src/
+  mdl_qemu.c, mdl_harness.c): each tracks the KI/KO span
+  state of the console byte stream and assembles JIS
+  pairs. The interpreter is untouched — its stream was
+  already the genuine stream.
+- Text path: a pair becomes the text-RAM code word
+  (ten << 8 | (ku − 20h)) in the first cell and the same
+  word in the paired right-half cell, attribute E1h as
+  for ANK; rows 29h–2Bh take one cell. The harness leg
+  writes the same words into its VRAM shadow, so both
+  legs assert through the cases' vram mechanism.
+- Graphics path: SCREEN moves the console to the
+  graphics screen in both MDL legs. Characters plot
+  transparently (set dots only) in the current foreground
+  colour (COLOR's graphics field, default 7): ANK and
+  half-width pairs plot 8x16 with an 8-dot advance,
+  full-width pairs 16x16 with a 16-dot advance. The
+  packaged leg fetches glyphs through the BIOS font read
+  (INT 18h AH=14h, ../bios/spec-18-14.md); the harness
+  leg fetches from the project font image the harness
+  loads at segment 5000h. A BIOS without AH=14h leaves
+  the fetch buffer zeroed and the character plots blank.
+- Bench runner: run_basic.py reads listings as latin-1
+  bytes and its text extraction interprets ESC K … ESC H
+  spans, placing JIS pairs as kanji code words (the
+  renderer in tools/ then draws them from the region).
+
 ## Gap list (for japan_map-style kanji labels)
 
 An implementation that closes kanji display must provide,
@@ -164,10 +196,12 @@ in dependency order:
 
 ## Tests
 
-Deferred BASIC cases in basic/tests/cases/kanji.toml:
+BASIC cases in basic/tests/cases/kanji.toml:
 kanji_print_text_screen (the text-RAM code-pair
 expectation) and kanji_print_graphics_screen (the plotted
-cell expectation). Both are deferred with their bench
-blockers as the reasons; neither asserts a genuine glyph
-bitmap (../font/font.md §1: coverage is the requirement,
-shapes are not).
+cell expectation), both active since 2026-12-05 through
+the cases' vram assertion mechanism (text words on both
+bench legs; graphics probes read off the project font
+image's glyphs). Neither asserts a genuine glyph bitmap
+(../font/font.md §1: coverage is the requirement, shapes
+are not).

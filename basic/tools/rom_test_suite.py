@@ -14,6 +14,46 @@ from case_loader import load_cases
 from rom_serial_test import load_banks, run_program, serialise_source, type_line
 
 
+def check_vram(case, machine):
+    """Assert a case's "vram" expectations on the packaged
+    ROM leg: text_words are [cell-in-row, word] pairs that
+    some row of the machine's text RAM must carry (the REPL
+    banner occupies the rows above the program's output);
+    gfx_set / gfx_clear are [x, y] pixels that must be
+    plotted / untouched in the graphics planes."""
+    spec = case["vram"]
+    problems = []
+    words = spec.get("text_words", [])
+    if words:
+        region = machine.text_region()
+        found = False
+        for row in range(25):
+            base = row * 80
+            if all(region[(base + cell) * 2] |
+                   (region[(base + cell) * 2 + 1] << 8) == word
+                   for cell, word in words):
+                found = True
+                break
+        if not found:
+            problems.append("text words %s not found at a row start"
+                            % (words,))
+    planes = [machine.plane(i) for i in range(3)]
+
+    def pixel(x, y):
+        off = y * 80 + (x >> 3)
+        mask = 0x80 >> (x & 7)
+        return any(planes[p][off] & mask for p in range(3))
+
+    for x, y in spec.get("gfx_set", []):
+        if not pixel(x, y):
+            problems.append("gfx pixel (%d,%d) not plotted" % (x, y))
+    for x, y in spec.get("gfx_clear", []):
+        if pixel(x, y):
+            problems.append("gfx pixel (%d,%d) plotted, want clear"
+                            % (x, y))
+    return problems
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--banks", default=os.path.join(ROOT, "build", "banks"))
@@ -39,6 +79,16 @@ def main():
             skipped += 1
             reason = case.get("deferred_reason", "deferred")
             print("SKIP %s (%s)" % (case["name"], reason))
+            continue
+        if "vram" in case:
+            total += 1
+            machine = run_program(banks, case["source"])
+            problems = check_vram(case, machine)
+            ok = not problems
+            passed += ok
+            print("%s %s/run" % ("PASS" if ok else "FAIL", case["name"]))
+            for p in problems:
+                print("  " + p)
             continue
         if "run" in case:
             total += 1

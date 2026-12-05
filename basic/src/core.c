@@ -1479,7 +1479,10 @@ static int st_color(void)
         value = expr();
         if (err) return 1;
         if (slot == 2) mdl_gfx_set_border((int)value);
-        else if (slot == 3) graphics_foreground = (int)value;
+        else if (slot == 3) {
+            graphics_foreground = (int)value;
+            mdl_gfx_set_foreground((int)value);
+        }
         skip_ws();
         if (rd() != ',') break;
         adv();

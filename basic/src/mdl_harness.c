@@ -58,15 +58,170 @@ int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
         (uint16_t)(unsigned long)&request));
 }
 
+/* ---- console display assembly (spec/basic/kanji-display.md) ----
+ * The interpreter emits the genuine byte stream: single bytes,
+ * and double-byte characters bracketed by KI (ESC K) / KO
+ * (ESC H) as JIS X 0208 byte pairs.  The assembly lives here,
+ * in the display layer: on the text screen a pair becomes a
+ * text-RAM code word (ten << 8 | (ku - 20h); JIS rows
+ * 29h-2Bh are half-width and take one cell), on a graphics
+ * screen the glyph is fetched from the font image and
+ * plotted (ANK 8 dots advance, kanji 16).  The harness loads
+ * the project font image at segment 5000h; the fetch mirrors
+ * the BIOS AH=14h buffer form (spec/bios/spec-18-14.md). */
+#define FONT_SEG 0x5000
+static uint8_t con_col, con_row;
+static uint8_t con_esc, con_span, con_first, con_have_first;
+static uint8_t con_gfx;
+static int gfx_cur_x, gfx_cur_y;
+static int gfx_fg = 7;
+
+static uint8_t font_byte(uint32_t off)
+{
+    return *at((uint16_t)(FONT_SEG + (off >> 4)), (uint16_t)(off & 0xF));
+}
+
+static void plot_8(const uint8_t *rows)
+{
+    int r, b;
+    for (r = 0; r < 16; r++)
+        for (b = 0; b < 8; b++)
+            if (rows[r] & (0x80 >> b))
+                mdl_gfx_write_pixel(gfx_cur_x + b, gfx_cur_y + r, gfx_fg);
+    gfx_cur_x += 8;
+    if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
+}
+
+static void plot_16(const uint8_t *rows)
+{
+    int r, b;
+    for (r = 0; r < 16; r++)
+        for (b = 0; b < 8; b++) {
+            if (rows[2 * r] & (0x80 >> b))
+                mdl_gfx_write_pixel(gfx_cur_x + b, gfx_cur_y + r, gfx_fg);
+            if (rows[2 * r + 1] & (0x80 >> b))
+                mdl_gfx_write_pixel(gfx_cur_x + 8 + b, gfx_cur_y + r,
+                                    gfx_fg);
+        }
+    gfx_cur_x += 16;
+    if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
+}
+
+static void text_cell(uint16_t word)
+{
+    volatile uint8_t __far *chars = at(0xa000, 0);
+    volatile uint8_t __far *attrs = at(0xa000, 0x2000);
+    uint16_t cell = (uint16_t)con_row * 80 + con_col;
+    chars[cell * 2] = (uint8_t)word;
+    chars[cell * 2 + 1] = (uint8_t)(word >> 8);
+    attrs[cell * 2] = 0xe1;
+    if (++con_col >= 80) {
+        con_col = 0;
+        if (con_row < 24) con_row++;
+    }
+}
+
+static void emit_byte(uint8_t c)
+{
+    uint8_t rows[16];
+    int i;
+    if (c == '\n') {
+        if (con_gfx) { gfx_cur_x = 0; gfx_cur_y += 16; }
+        else { con_col = 0; if (con_row < 24) con_row++; }
+        return;
+    }
+    if (c == '\r') {
+        if (con_gfx) gfx_cur_x = 0; else con_col = 0;
+        return;
+    }
+    if (c == '\b') {
+        if (!con_gfx && con_col) con_col--;
+        return;
+    }
+    if (con_gfx) {
+        for (i = 0; i < 16; i++)
+            rows[i] = font_byte(0x800 + (uint32_t)c * 16 + (uint32_t)i);
+        plot_8(rows);
+    } else {
+        text_cell(c);
+    }
+}
+
+static void emit_pair(uint8_t ku, uint8_t ten)
+{
+    uint8_t rows[32];
+    uint32_t base = 0x1800 + (uint32_t)(ku - 0x21) * 0xC00 +
+                    (uint32_t)(ten - 0x20) * 32;
+    uint16_t word = (uint16_t)(((uint16_t)ten << 8) | (uint8_t)(ku - 0x20));
+    int i;
+    if (ku >= 0x29 && ku <= 0x2B) {         /* half-width: one cell */
+        if (con_gfx) {
+            for (i = 0; i < 16; i++) rows[i] = font_byte(base + (uint32_t)i);
+            plot_8(rows);
+        } else {
+            text_cell(word);
+        }
+        return;
+    }
+    if (con_gfx) {
+        for (i = 0; i < 16; i++) {
+            rows[2 * i] = font_byte(base + (uint32_t)i);
+            rows[2 * i + 1] = font_byte(base + 16 + (uint32_t)i);
+        }
+        plot_16(rows);
+    } else {
+        text_cell(word);
+        text_cell(word);                    /* the right-half cell */
+    }
+}
+
+static void display_putc(uint8_t c)
+{
+    if (con_esc) {
+        con_esc = 0;
+        if (c == 'K') { con_span = 1; con_have_first = 0; return; }
+        if (c == 'H') { con_span = 0; con_have_first = 0; return; }
+        emit_byte(0x1B);                    /* a stray ESC is a byte */
+    } else if (c == 0x1B) {
+        con_esc = 1;
+        return;
+    }
+    if (con_span) {
+        if (!con_have_first) {
+            con_first = c;
+            con_have_first = 1;
+            return;
+        }
+        con_have_first = 0;
+        emit_pair(con_first, c);
+        return;
+    }
+    emit_byte(c);
+}
+
 void mdl_putc(int c)
 {
     volatile uint8_t __far *mem = at(0x3000, 0);
     uint16_t n = *(volatile uint16_t __far *)mem;
     mem[0x10 + n] = (uint8_t)c;
     *(volatile uint16_t __far *)mem = n + 1;
+    display_putc((uint8_t)c);
 }
 
-void mdl_cls(void) { *(volatile uint16_t __far *)at(0x3000, 0) = 0; }
+void mdl_cls(void)
+{
+    volatile uint8_t __far *chars = at(0xa000, 0);
+    volatile uint8_t __far *attrs = at(0xa000, 0x2000);
+    int i;
+    *(volatile uint16_t __far *)at(0x3000, 0) = 0;
+    for (i = 0; i < 2000; i++) {
+        chars[i * 2] = 0x20;
+        chars[i * 2 + 1] = 0;
+        attrs[i * 2] = 0xe1;
+    }
+    con_col = 0;
+    con_row = 0;
+}
 
 void mdl_gfx_write_pixel(int x, int y, int colour)
 {
@@ -110,6 +265,16 @@ void mdl_gfx_set_mode(int mode, int display_switch)
 {
     (void)display_switch;
     *at(0x3000, 2) = (uint8_t)mode;
+    /* SCREEN moves the console to the graphics screen
+       (kanji-display.md, graphics path). */
+    con_gfx = 1;
+    gfx_cur_x = 0;
+    gfx_cur_y = 0;
+}
+
+void mdl_gfx_set_foreground(int colour)
+{
+    gfx_fg = colour & 7;
 }
 
 void mdl_gfx_set_border(int colour)

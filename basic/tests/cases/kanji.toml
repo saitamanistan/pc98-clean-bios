@@ -100,15 +100,33 @@ run = """ 8
 
 [[case]]
 name = "kanji_print_text_screen"
-deferred = true
-deferred_reason = "The display expectation cannot be expressed in the bench today: the BASIC harness compares console output as ASCII text, while this case is about text RAM. The contract it pins (spec/basic/kanji-display.md): on the packaged-ROM leg the PRINT writes the CG code pairs into text RAM at A0000h -- for HOKKAIDO the first-cell words are 4C2Bh, 2413h, 3B26h (word = ten << 8 | (ku - 20h)) -- and the CG renders the glyphs. In-tree the interpreter already emits the exact byte stream, but no bench leg populates or checks text RAM from console output, and the runner text extraction blanks non-ASCII bytes. Un-defer when a BASIC-layer text-RAM assertion exists. No run field: there is no ASCII expectation."
+# The contract (spec/basic/kanji-display.md): the PRINT writes
+# the CG code pairs into text RAM -- for HOKKAIDO the
+# first-cell words are 4C2Bh, 2413h, 3B26h
+# (word = ten << 8 | (ku - 20h)). The vram assertion checks
+# the words at cells 0/2/4 of whichever row the output lands
+# on (the packaged leg prints below its REPL banner). No run
+# field: there is no ASCII expectation.
 source = """10 PRINT "\u001bK\u004b\u004c\u0033\u0024\u0046\u003b\u001bH"
 20 END"""
+vram = { text_words = [[0, 0x4C2B], [2, 0x2413], [4, 0x3B26]] }
 
 [[case]]
 name = "kanji_print_graphics_screen"
-deferred = true
-deferred_reason = "No double-byte plotting exists in-tree (spec/basic/kanji-display.md): the interpreter passes output bytes to the MDL one at a time, INT 18h AH=14h is unimplemented (spec/bios/spec-18-14.md), and the bench exposes no graphics-VRAM assertion to BASIC cases. The contract it pins: on a graphics screen the two kanji are plotted as 16x16 glyphs in adjacent cells (16-dot advance) in the current drawing colour, the patterns fetched through the font read. The assertion design -- POINT probes for pixel presence inside the first cell and the advance into the second -- awaits the NP2kai geometry/colour measurement recorded as UNVERIFIED in kanji-display.md. Un-defer when the plotting path and the measurement exist. No run field: the expectation is in VRAM, not in console output."
+# The contract (spec/basic/kanji-display.md): on a graphics
+# screen the two kanji are plotted as 16x16 glyphs in
+# adjacent cells (16-dot advance) in the current drawing
+# colour, the patterns fetched through the font read. The
+# probes are read off the project font image's glyphs
+# (build/font/pc98font.bin): NICHI (JIS 467Ch) has set dots
+# at (8,1) and (4,2) of its cell and empty rows 0 and 15;
+# HON (JIS 4B5Ch) has set dots at local (8,0) and (1,4),
+# i.e. (24,0) and (17,4) in the second cell; (32,0) is past
+# the second cell and stays clear. No run field: the
+# expectation is in VRAM, not in console output. The
+# genuine geometry/colour measurement is still UNVERIFIED
+# (kanji-display.md); the case pins the manual geometry.
 source = """10 SCREEN 3
 20 PRINT "\u001bK\u0046\u007c\u004b\u005c\u001bH"
 30 END"""
+vram = { gfx_set = [[8, 1], [4, 2], [24, 0], [17, 4]], gfx_clear = [[0, 0], [32, 0], [15, 15]] }
