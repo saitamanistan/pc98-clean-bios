@@ -11,12 +11,26 @@ the authority for its function); display is
 ## Representation
 
 - A string value is a byte sequence. In Japanese character
-  mode, a run of double-byte (Shift_JIS) characters inside
-  a string is bracketed by the KI code (ESC K, 1Bh 4Bh)
-  before the run and the KO code (ESC H, 1Bh 48h) after
-  it. The bracketing is part of the string value: it is
-  stored in string literals, returned by INPUT, and
-  counted by the byte-level operations below.
+  mode, a run of double-byte characters inside a string is
+  bracketed by the KI code (ESC K, 1Bh 4Bh) before the run
+  and the KO code (ESC H, 1Bh 48h) after it. The bytes
+  between KI and KO are JIS X 0208 codes: two 7-bit bytes
+  per character, each in 21h–7Eh (the first byte is the
+  JIS row, ku; the second the JIS cell, ten). The
+  bracketing is part of the string value: it is stored in
+  string literals, returned by INPUT, and counted by the
+  byte-level operations below.
+- Correction (2026-12-05): an earlier draft of this sheet
+  named the bracketed form Shift_JIS. The genuine-vs-in-
+  tree comparison (~/qemu-pc98-notes/kanji-compare/
+  COMPARISON.md) settles it as JIS: on the genuine ROM,
+  ESC K + JIS renders kanji while ESC K + Shift_JIS
+  prints blanks, and a genuine tokenized specimen's ESC K
+  spans contain only 21h–7Eh bytes and decode as JIS.
+  The kanji case fixtures (basic/tests/cases/kanji.toml)
+  were converted to the JIS form; their expectations are
+  unchanged (the forms are both two bytes per character,
+  and the text-RAM code words derive from the JIS code).
 - Evidence: the K-function contracts presuppose the
   bracketing throughout (functions/klen.md counts KI/KO
   codes as a character class; functions/knj-string.md

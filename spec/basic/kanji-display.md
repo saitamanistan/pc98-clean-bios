@@ -78,16 +78,24 @@ writing to, not by the string:
 ## In-tree status (at fc6e212)
 
 - Text path, ANK: implemented (the M0 display set). Kanji:
-  the interpreter emits the exact Shift_JIS byte stream
-  for a kanji PRINT (verified 2026-12-05 during the
-  japan_map sample work: the bench tokenizer passes
-  ESC K … ESC H spans byte-exact and the interpreter
-  output carries the bytes unchanged), but no in-tree
-  layer renders double-byte text: the bench harness does
-  not populate text RAM from console output, and the
-  runner text extraction replaces every byte outside
-  20h–7Eh with a space. Kanji therefore does not display
-  in-tree on the text path today.
+  the interpreter emits the exact ESC K + JIS X 0208 byte
+  stream for a kanji PRINT — verified byte-identical to
+  the stream the genuine machine renders as kanji by the
+  2026-12-05 genuine-vs-in-tree comparison
+  (~/qemu-pc98-notes/kanji-compare/COMPARISON.md), which
+  also corrected the form itself: the canonical bracketed
+  form is JIS, not Shift_JIS (ESC K + Shift_JIS prints
+  blanks on the genuine ROM). The interpreter needs no
+  change and no Shift_JIS handling anywhere. What does
+  not exist yet is the display-side assembly: no in-tree
+  layer turns the byte stream into text-RAM code pairs
+  (the bench harness does not populate text RAM from
+  console output, the packaged leg's MDL writes bytes as
+  ANK cells), and the bench runner loses the text twice —
+  it reads listings as ASCII (a non-ASCII listing is
+  refused at load) and its text extraction replaces every
+  byte outside 20h–7Eh with a space, without interpreting
+  the ESC K … ESC H spans.
 - Graphics path, ANK: implemented — PRINT on a graphics
   screen plots ANK text (basic/examples/graphics_demo.bas
   renders on SCREEN 3 through the MDL). Kanji: no
@@ -109,18 +117,22 @@ in dependency order:
    (../bios/spec-18-14.md, ../bios/spec-18-1a.md), with a
    font source the BIOS can read (the project font image,
    ../font/font.md).
-2. Interpreter console output that assembles a
-   double-byte character from the output stream (KI/KO
-   bracketing, kanji-strings.md) instead of emitting
-   single bytes.
+2. Display-side assembly of a double-byte character from
+   the console byte stream (KI/KO bracketing,
+   kanji-strings.md) in the MDL legs — the interpreter's
+   stream itself is already the genuine stream (above),
+   so no interpreter change and no Shift_JIS handling.
 3. On the graphics path: glyph plotting for the assembled
    character — 16x16 fetch and plot, 16-dot advance — in
    the MDL graphics leg, beside the existing ANK plotting.
 4. On the text path: text-RAM code pairs for the
-   assembled character in the packaged-ROM leg, and a
-   bench leg that renders double-byte text RAM (the
-   renderer in tools/ is kanji-capable from a real text
-   RAM region; the bench does not feed it one today).
+   assembled character in the packaged-ROM leg, a bench
+   harness leg that populates text RAM from console
+   output, and the bench runner fixes (read listings as
+   latin-1 bytes; interpret ESC K … ESC H spans in the
+   text extraction, placing JIS pairs as kanji code
+   words). The renderer in tools/ is kanji-capable from
+   a real text RAM region; the bench did not feed it one.
 5. LOCATE (statements/locate.md) for label placement, or
    an accepted positioning substitute.
 
