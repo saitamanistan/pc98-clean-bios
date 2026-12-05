@@ -5,8 +5,24 @@
 
 Runs one plain-text BASIC listing under the genuine N88-BASIC(86)
 (the full 96 KiB genuine image, E8000h frame) on the project's
-Unicorn stub machine (tests/harness/bios_harness.py) and prints the
-program's PRINT output to stdout, one line per line.
+Unicorn stub machine and prints the program's PRINT output to
+stdout, one line per line.
+
+The stub machine and the emulation drive -- the emu slices,
+IRQ/keyboard delivery, screen waits and the RUN capture loop --
+are in C (genuine_run_c.c, libunicorn's C API, loaded through
+ctypes and built on demand; see the Makefile in this directory).
+The C code is a semantic mirror of the bench machine
+(tests/harness/bios_harness.py) and of this leg's original
+pure-Python drive, whose budgets, pacing and published state it
+copies exactly.  Profiling (2026-12-05) showed ~99% of the
+Python drive's wall time inside emu_start, throttled by a
+per-instruction Python code hook; the C loop reproduced the
+Python drive's output byte for byte (verified on the boot check,
+six corpus programs and the full-corpus differ), and the Python
+drive was then removed.  Python keeps the orchestration: boot
+sequencing, the published post-POST state construction below,
+LIST verification and output trimming.
 
 The genuine ROM images are LOCAL ONLY (see ../genuine-roms/README.md);
 they are never committed.  If they are not placed, this runner exits
@@ -52,31 +68,19 @@ returning Ok.  Programs must keep their printed lines short
 the 25-line screen; see the corpus README.
 """
 
+import ctypes
 import os
 import re
 import struct
+import subprocess
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.abspath(os.path.join(_HERE, "..", "..", ".."))
+sys.path.insert(0, _HERE)
 sys.path.insert(0, os.path.join(_REPO, "tests", "harness"))
 
-import bios_harness as bh  # noqa: E402
-from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
-from unicorn.x86_const import (  # noqa: E402
-    UC_X86_REG_AX, UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_CS,
-    UC_X86_REG_CX, UC_X86_REG_DS, UC_X86_REG_DX, UC_X86_REG_EFLAGS,
-    UC_X86_REG_ES, UC_X86_REG_DI, UC_X86_REG_IP, UC_X86_REG_SI,
-    UC_X86_REG_SP, UC_X86_REG_SS)
-
-# Registers saved/restored around a substituted interrupt delivery:
-# the full guest context, because Machine.invoke returns through a
-# halt cell and would otherwise leave CS:IP there.
-ALL_REGS = (UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX,
-            UC_X86_REG_DX, UC_X86_REG_SI, UC_X86_REG_DI,
-            UC_X86_REG_BP, UC_X86_REG_SP, UC_X86_REG_CS,
-            UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_SS,
-            UC_X86_REG_IP, UC_X86_REG_EFLAGS)
+import bios_harness as bh  # noqa: E402  (only _key_bytes is used)
 
 ROM_DIR = os.path.join(_REPO, "basic", "tests", "genuine-roms")
 BIOS_ROM = os.path.join(ROM_DIR, "bios.rom")
@@ -107,26 +111,104 @@ class RigError(Exception):
     pass
 
 
-class GenuineMachine(bh.Machine):
-    """The bench stub machine with a toggling VSYNC status bit:
-    the genuine ITF polls text-GDC status bit 0x20 and never
-    proceeds while it is constant."""
+# -- the C drive library ------------------------------------------
+#
+# libgenuine_run_c.so is a build artifact (see the Makefile in
+# this directory); it is built on demand if missing or stale.
+# It does not link libunicorn: the loader below loads the
+# libunicorn bundled with the installed unicorn package with
+# RTLD_GLOBAL first, and the .so's uc_* symbols resolve from it.
 
-    def __init__(self, banks):
-        super().__init__(banks)
-        self._p60 = 0
+def _load_lib():
+    import unicorn
+    pkg = os.path.dirname(unicorn.__file__)
+    for name in ("libunicorn.so.2", "libunicorn.so"):
+        path = os.path.join(pkg, "lib", name)
+        if os.path.exists(path):
+            ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+            break
+    so = os.path.join(_HERE, "libgenuine_run_c.so")
+    src = os.path.join(_HERE, "genuine_run_c.c")
+    if (not os.path.exists(so)
+            or os.path.getmtime(so) < os.path.getmtime(src)):
+        subprocess.run(
+            ["make", "-C", _HERE,
+             "PYTHON=" + sys.executable, "libgenuine_run_c.so"],
+            check=True)
+    lib = ctypes.CDLL(so)
+    lib.gr_create.restype = ctypes.c_void_p
+    lib.gr_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p,
+                              ctypes.c_uint32]
+    lib.gr_destroy.restype = None
+    lib.gr_destroy.argtypes = [ctypes.c_void_p]
+    lib.gr_boot_regs.restype = None
+    lib.gr_boot_regs.argtypes = [ctypes.c_void_p]
+    lib.gr_run_at.restype = None
+    lib.gr_run_at.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                              ctypes.c_uint32, ctypes.c_uint32]
+    lib.gr_slice.restype = None
+    lib.gr_slice.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.gr_idle.restype = None
+    lib.gr_idle.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.gr_wait_screen.restype = ctypes.c_int
+    lib.gr_wait_screen.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                   ctypes.c_uint32]
+    lib.gr_wait_stable.restype = ctypes.c_int
+    lib.gr_wait_stable.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.gr_screen_text.restype = ctypes.c_uint32
+    lib.gr_screen_text.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                   ctypes.c_uint32]
+    lib.gr_type_makes.restype = None
+    lib.gr_type_makes.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                  ctypes.c_uint32, ctypes.c_uint32]
+    lib.gr_run_capture.restype = ctypes.c_uint32
+    lib.gr_run_capture.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                   ctypes.c_uint32, ctypes.c_uint8]
+    lib.gr_plot_copy.restype = None
+    lib.gr_plot_copy.argtypes = [ctypes.c_void_p,
+                                 ctypes.POINTER(ctypes.c_uint32),
+                                 ctypes.c_uint32]
+    lib.gr_err_count.restype = ctypes.c_uint64
+    lib.gr_err_count.argtypes = [ctypes.c_void_p]
+    return lib
 
-    def port_in(self, port):
-        if port in (0x60, 0xA0):
-            self._p60 += 1
-            val = 0x04                    # FIFO empty
-            if (self._p60 // 64) % 2 == 0:
-                val |= 0x20               # VSYNC level, toggled
-            return val
-        return super().port_in(port)
+
+_LIB = None
+
+
+def lib():
+    global _LIB
+    if _LIB is None:
+        _LIB = _load_lib()
+    return _LIB
+
+
+def _writes_blob():
+    """The published post-POST state, as (addr, bytes) records:
+    the IVT image built from IVT above and the work-area cells
+    measured from the genuine set (see the module docstring),
+    byte for byte."""
+    ivt = bytearray(1024)
+    for vec, (seg, off) in IVT.items():
+        struct.pack_into("<HH", ivt, vec * 4, off, seg)
+    recs = [
+        (0x000, bytes(ivt)),
+        (0x401, struct.pack("<H", 120)),        # memory size
+        (0x500, bytes([0x23, 0x24])),           # machine, [0501]
+        (0x524, struct.pack("<HH", 0x0502, 0x0502)),
+        (0x53C, bytes([0x84])),                 # CRT_MODE
+        (0x597, bytes([0x84])),
+        (0x5C0, bytes([0x80])),                 # DIP result
+    ]
+    return b"".join(struct.pack("<II", addr, len(data)) + data
+                    for addr, data in recs)
 
 
 class GenuineRun:
+    """One genuine-leg session.  The drive primitives delegate
+    to the C library; the session logic (boot sequence, program
+    entry with LIST verification, output trimming) is here."""
+
     def __init__(self):
         img = open(BIOS_ROM, "rb").read()
         itf = open(ITF_ROM, "rb").read()
@@ -141,139 +223,68 @@ class GenuineRun:
         # 5..7 are the combined image itself in the E8000h frame,
         # bank 4 is the ITF.
         zero = bytes(32768)
-        m = GenuineMachine([zero, zero, img[0:32768], zero, itf,
-                            img[0:32768], img[32768:65536],
-                            img[65536:98304]])
-        m._set_window(7)
-        self.m = m
-        self.uc = m.uc
+        banks = b"".join([zero, zero, img[0:32768], zero, itf,
+                          img[0:32768], img[32768:65536],
+                          img[65536:98304]])
+        writes = _writes_blob()
+        self._sess = lib().gr_create(banks, writes, len(writes))
+        if not self._sess:
+            raise RigError("genuine_run_c: gr_create failed")
         self.errs = []
         self.plot = []          # (dx, cx, char) from the plot hook
-        self._plot_hook = None
-        uc = self.uc
-        for vec, (seg, off) in IVT.items():
-            uc.mem_write(vec * 4, struct.pack("<HH", off, seg))
-        # Post-POST work-area cells (measured; see module docstring).
-        uc.mem_write(0x401, struct.pack("<H", 120))   # memory size
-        uc.mem_write(0x500, bytes([0x23, 0x24]))      # machine, [0501]
-        uc.mem_write(0x524, struct.pack("<HH", 0x0502, 0x0502))
-        uc.mem_write(0x53C, bytes([0x84]))            # CRT_MODE
-        uc.mem_write(0x597, bytes([0x84]))
-        uc.mem_write(0x5C0, bytes([0x80]))            # DIP result
+
+    def close(self):
+        if getattr(self, "_sess", None):
+            lib().gr_destroy(self._sess)
+            self._sess = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     # -- screen ----------------------------------------------------
 
-    def _screen_rows(self):
-        """80x25 screen rows, honouring the [0060:0474] cell-stride
-        bit exactly as the interpreter's plot routine does."""
-        wide = self.m.word(0xA74) & 2 == 0
-        raw = bytes(self.uc.mem_read(0xA0000, 0x4000))
-        rows = []
-        for r in range(25):
-            chars = []
-            for c in range(80):
-                off = (r * 160 + c * 2) * (2 if wide else 1)
-                b = raw[off] if off < len(raw) else 0
-                chars.append(chr(b) if 32 <= b < 127 else " ")
-            rows.append("".join(chars))
-        return rows
+    def screen_text(self):
+        buf = ctypes.create_string_buffer(4096)
+        n = lib().gr_screen_text(self._sess, buf, 4096)
+        return buf.raw[:n].decode("ascii")
 
     def logical_lines(self):
-        """The interpreter lays logical lines out in 40-column
-        cells: split each screen row into two logical lines."""
-        out = []
-        for row in self._screen_rows():
-            if 'load "' in row or 'save "' in row:
-                continue                    # function-key guide row
-            out.append(row[:40].rstrip())
-            out.append(row[40:].rstrip())
-        while out and not out[-1]:
-            out.pop()
-        return out
-
-    def screen_text(self):
-        return "\n".join(self.logical_lines())
+        """The C screen decoder already applies the cell-stride
+        rule and splits the 40-column logical lines (see the
+        module docstring); screen_text returns them joined."""
+        return self.screen_text().split("\n")
 
     # -- drive -----------------------------------------------------
 
     def _run(self, cs, ip, budget=200000):
-        """emu_start with the error captured, mirroring the bench
-        probes: a stub fault stops the slice, never the rig."""
-        uc = self.uc
-        uc.reg_write(UC_X86_REG_CS, cs)
-        uc.reg_write(UC_X86_REG_IP, ip)
-        try:
-            uc.emu_start(cs * 16 + ip, 0, count=budget)
-        except Exception as exc:
-            self.errs.append("%r at %04x:%04x" % (
-                exc, uc.reg_read(UC_X86_REG_CS),
-                uc.reg_read(UC_X86_REG_IP)))
-
-    def _deliver_irq(self, vec):
-        uc = self.uc
-        if not (uc.reg_read(UC_X86_REG_EFLAGS) & 0x200):
-            return
-        seg, off = bh.ivt(self.m, vec)
-        if seg == 0:
-            return
-        saved = [uc.reg_read(r) for r in ALL_REGS]
-        try:
-            self.m.invoke(seg, off, budget=200000)
-        except Exception as exc:  # a stub fault must not kill the rig
-            self.errs.append("irq %02x: %r" % (vec, exc))
-        for r, v in zip(ALL_REGS, saved):
-            uc.reg_write(r, v)
+        lib().gr_run_at(self._sess, cs, ip, budget)
 
     def _slice(self, budget=60000):
-        self._deliver_irq(0x08)
-        self._deliver_irq(0x0A)
-        uc = self.uc
-        cs = uc.reg_read(UC_X86_REG_CS)
-        ip = uc.reg_read(UC_X86_REG_IP)
-        if uc.mem_read(cs * 16 + ip, 1) == b"\xf4":   # HLT: step past
-            ip += 1
-        self._run(cs, ip, budget=budget)
+        lib().gr_slice(self._sess, budget)
 
     def idle(self, slices):
-        for _ in range(slices):
-            self._slice()
+        lib().gr_idle(self._sess, slices)
 
     def wait_screen(self, needle, cap=600):
-        for _ in range(cap):
-            if needle in self.screen_text():
-                return True
-            self._slice()
-        return needle in self.screen_text()
+        return bool(lib().gr_wait_screen(
+            self._sess, needle.encode("ascii"), cap))
 
     def wait_stable(self, cap=500):
-        prev = None
-        stable = 0
-        for _ in range(cap):
-            text = self.screen_text()
-            if text == prev:
-                stable += 1
-                if stable >= 15:
-                    return True
-            else:
-                stable = 0
-                prev = text
-            self._slice()
-        return False
+        return bool(lib().gr_wait_stable(self._sess, cap))
 
     def type_text(self, text, gap=4):
         """One make code at a time; burst delivery loses keys in
         this stub environment."""
-        for make in bh._key_bytes(text):
-            bh._deliver_make(self.m, make)
-            self.idle(gap)
+        makes = bytes(bh._key_bytes(text))
+        lib().gr_type_makes(self._sess, makes, len(makes), gap)
 
     # -- session ---------------------------------------------------
 
     def boot(self):
-        uc = self.uc
-        uc.reg_write(UC_X86_REG_DS, 0x0060)
-        uc.reg_write(UC_X86_REG_SS, 0x0060)
-        uc.reg_write(UC_X86_REG_SP, 0xF000)
+        lib().gr_boot_regs(self._sess)
         self._run(0xE800, 0x0000, budget=100000)
         if not self.wait_screen("How many files", cap=300):
             raise RigError("files prompt never appeared\n"
@@ -447,15 +458,8 @@ class GenuineRun:
     # and DX the line slot.  Recording the stores gives the exact
     # console character stream in order -- immune to the screen
     # window's scrolling, cell pairing and in-place line growth
-    # that make snapshot decoding unreliable.
-    PLOT_ADDR = 0xF3200 + 0x171C
-
-    def _on_plot(self, uc, address, size, _ud):
-        from unicorn.x86_const import UC_X86_REG_AX as _AX
-        al = uc.reg_read(_AX) & 0xFF
-        cx = uc.reg_read(UC_X86_REG_CX)
-        dx = uc.reg_read(UC_X86_REG_DX)
-        self.plot.append((dx, cx, al))
+    # that make snapshot decoding unreliable.  The recording
+    # hook itself is in the C drive (a ranged hook on the store).
 
     def _plot_lines(self):
         """Group the recorded plot stores into logical lines: a
@@ -476,42 +480,24 @@ class GenuineRun:
 
     def run_program(self):
         """RUN and capture the output from the plot-store stream
-        (see PLOT_ADDR): polling the text screen is not reliable
-        here because the stub screen's scrolling window is short
-        and a PRINT line's number is completed in place after its
-        label, so snapshots tear."""
-        # The hook is enabled before typing, and the store list
-        # is reset right after the CR is delivered: the echo is
-        # plotted during typing (character by character, through
-        # varying line slots), and no guest execution happens
-        # between the CR delivery and the reset, so the stream
-        # then holds the program output proper.
-        self.plot = []
-        self._plot_hook = self.uc.hook_add(
-            UC_HOOK_CODE, self._on_plot,
-            begin=self.PLOT_ADDR, end=self.PLOT_ADDR)
-        try:
-            for make in bh._key_bytes("RUN"):
-                bh._deliver_make(self.m, make)
-                self.idle(2)
-            bh._deliver_make(self.m, bh._key_bytes("\r")[0])
-            self.plot = []
-            prev = None
-            stable = 0
-            for _ in range(6000):
-                self._slice(budget=3000)
-                text = self.screen_text()
-                if text == prev:
-                    stable += 1
-                    if stable >= 30:
-                        break
-                else:
-                    stable = 0
-                    prev = text
-        finally:
-            if self._plot_hook is not None:
-                self.uc.hook_del(self._plot_hook)
-                self._plot_hook = None
+        (see the PLOT_ADDR note above): polling the text screen
+        is not reliable here because the stub screen's scrolling
+        window is short and a PRINT line's number is completed
+        in place after its label, so snapshots tear.  The C
+        capture loop types RUN, resets the store list right
+        after the CR is delivered (the echo is plotted during
+        typing, and no guest execution happens between the CR
+        delivery and the reset, so the stream then holds the
+        program output proper), and runs until the screen is
+        stable."""
+        run_makes = bytes(bh._key_bytes("RUN"))
+        cr_make = bh._key_bytes("\r")[0]
+        n = lib().gr_run_capture(self._sess, run_makes,
+                                 len(run_makes), cr_make)
+        buf = (ctypes.c_uint32 * (n * 3))()
+        lib().gr_plot_copy(self._sess, buf, n)
+        self.plot = [(buf[i * 3], buf[i * 3 + 1], buf[i * 3 + 2])
+                     for i in range(n)]
         lines = [ln for ln in self._plot_lines()
                  if 'load "' not in ln and 'save "' not in ln]
         # The output ends at the returning "Ok" (exclusive).
@@ -547,14 +533,8 @@ def main(argv):
         return 3
     boot_check = "--boot-check" in argv
     args = [a for a in argv if not a.startswith("--")]
-    use_c = (os.environ.get("GENUINE_RUN_C") == "1"
-             or "--fast" in argv)
     try:
-        if use_c:
-            from genuine_fast import CGenuineRun
-            run = CGenuineRun()
-        else:
-            run = GenuineRun()
+        run = GenuineRun()
         if boot_check:
             out = run.run_listing(BOOT_CHECK_LISTING)
             if out == [" 42"]:
@@ -575,9 +555,6 @@ def main(argv):
         return 0
     except RigError as exc:
         print("genuine_run: %s" % exc, file=sys.stderr)
-        return 1
-    except UcError as exc:
-        print("genuine_run: unicorn error: %s" % exc, file=sys.stderr)
         return 1
 
 

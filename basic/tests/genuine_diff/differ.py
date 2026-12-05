@@ -83,9 +83,6 @@ def main(argv):
         print("differ: place bios.rom (98304 bytes) and itf.rom "
               "(32768 bytes) there; see that directory's README.md")
         return 0
-    if os.environ.get("GENUINE_RUN_C") == "1":
-        print("differ: genuine leg via the C runner "
-              "(GENUINE_RUN_C=1)")
     programs = corpus_files(argv)
     if not programs:
         print("differ: no corpus programs matched")

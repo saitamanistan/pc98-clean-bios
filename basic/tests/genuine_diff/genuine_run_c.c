@@ -3,22 +3,26 @@
  *
  * genuine_run_c: the emulation hot loop of the BASIC
  * genuine-diff rig's genuine leg, in C (libunicorn), driven
- * from Python through ctypes (see genuine_fast.py).
+ * from Python through ctypes (see genuine_run.py).
  *
- * This is a semantic mirror of the Python implementation
- * (tests/harness/bios_harness.py's Machine + the GenuineRun
- * drive layer in genuine_run.py) for the genuine leg's exact
+ * This is a semantic mirror of the bench machine
+ * (tests/harness/bios_harness.py's Machine) and of the
+ * genuine leg's original Python drive layer, for the genuine
+ * leg's exact
  * configuration: 1 MiB RAM, the 96 KiB genuine image in the
  * E8000h frame, the F8000h window switched by ports 43Dh/43Fh,
  * the stub port set, software-interrupt dispatch through the
  * IVT, substituted IRQ/keyboard delivery with full register
  * save/restore, and capture of the interpreter's character
  * plot store.  Every budget and pacing constant is copied
- * from the Python code; behaviour is defined by instruction
- * counts, so the mirror is exact, only faster.
+ * from the Python drive it replaced; behaviour is defined
+ * by instruction counts, so the mirror is exact, only
+ * faster.  The Python drive was removed (2026-12-05) once
+ * this loop had reproduced its output byte for byte, so
+ * this file is now the drive's implementation of record.
  *
- * The one deliberate mechanism difference: the Python harness
- * registers a UC_HOOK_CODE over the whole address space whose
+ * The one deliberate mechanism difference: the Python drive
+ * registered a UC_HOOK_CODE over the whole address space whose
  * only effect in this leg is stopping invoke() at its HLT
  * return cell (the stop set is empty everywhere else and the
  * magic stop is off).  Here that is a ranged hook on the stop

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Build the genuine leg's C hot loop (libgenuine_run_c.so,
-# loaded by genuine_fast.py through ctypes).  The library
-# deliberately does NOT link libunicorn: genuine_fast.py loads
+# loaded by genuine_run.py through ctypes).  The library
+# deliberately does NOT link libunicorn: genuine_run.py loads
 # the libunicorn bundled with the unicorn Python package with
 # RTLD_GLOBAL first, and the uc_* symbols resolve from it.
 # Only the headers are needed here.
