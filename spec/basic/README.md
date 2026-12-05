@@ -33,6 +33,8 @@ DRAW rotation reference: *N88-BASIC(86) DRAW命令*,
 - [`numeric-runtime.md`](numeric-runtime.md) — the in-house numeric runtime contract (the libgcc replacement): value model, required operations, conversion and edge behaviour, judged against genuine BASIC behaviour, not libgcc.
 - [`expressions.md`](expressions.md) — arithmetic expression behavior, precedence, division and remainder.
 - [`console.md`](console.md) — cursor model, control codes and keyboard interaction.
+- [`kanji-display.md`](kanji-display.md) — kanji display: the text path (codes to text RAM, hardware CG renders) and the graphics path (glyph fetch from the font ROM, dots plotted by software), with the in-tree gap list.
+- [`kanji-strings.md`](kanji-strings.md) — kanji strings: the KI/KO-bracketed representation, the K-functions, and how the ordinary byte operations treat double-byte text.
 - [`repl.md`](repl.md) — command level: direct mode, program lines and commands.
 - [`genuine-basic-bios-calls.md`](genuine-basic-bios-calls.md) — the genuine N88-BASIC(86) as a BIOS consumer: its measured interrupt, work-area and port surface, and the gap analysis against the minimal configuration.
 - Bench boot environment: the post-POST state, interrupt delivery and stub substitutions under which the genuine interpreter boots on the project's Unicorn bench — and why the full POST does not complete there — are recorded with the differential rig in [`../../basic/tests/genuine_diff/README.md`](../../basic/tests/genuine_diff/README.md).

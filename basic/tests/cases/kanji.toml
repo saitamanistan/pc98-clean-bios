@@ -1,0 +1,108 @@
+# Kanji cases (spec/basic/kanji-strings.md, spec/basic/kanji-display.md).
+#
+# Fixture encoding: a kanji string in a listing is a byte stream --
+# the KI code (ESC K, 1Bh 4Bh), the Shift_JIS bytes, the KO code
+# (ESC H, 1Bh 48h). TOML basic strings below write one code point
+# per byte as \u escapes, which the bench tokenizer passes through
+# byte-exact (its ESC K .. ESC H span handling is byte-oriented;
+# verified 2026-12-05). The kanji used: NIPPON = SJIS 93FA 967B,
+# HOKKAIDO = SJIS 966B 8A43 93B9, GO (the character not present
+# in the test string) = SJIS 8CEA.
+
+[[case]]
+name = "kanji_len_counts_bytes"
+source = """10 A$="\u001bK\u0093\u00fa\u0096\u007b\u001bH"
+20 PRINT LEN(A$)
+30 END"""
+run = """ 8 
+"""
+
+[[case]]
+name = "kanji_left_byte_cut"
+source = """10 A$="\u001bK\u0093\u00fa\u0096\u007b\u001bH"
+20 PRINT LEN(LEFT$(A$,3))
+30 END"""
+run = """ 3 
+"""
+
+[[case]]
+name = "kanji_klen_counts"
+deferred = true
+deferred_reason = "The K-functions are unimplemented in-tree (spec/basic/kanji-strings.md): the tokens exist but no basic/src code implements any of them, so the call fails today. The case pins the manual contract (spec/basic/functions/klen.md): kind 0 counts each KI/KO code as one character and each double-byte character as one (1+2+1 = 4), kind 2 counts the double-byte characters only (2), kind 5 counts the KI/KO codes (2). KLEN is marked DISK mode in the manual, so ROM availability is UNVERIFIED; it settles with a differential-rig run of this program on the genuine ROM leg. Un-defer when KLEN is implemented and the rig has confirmed availability."
+source = """10 A$="\u001bK\u0093\u00fa\u0096\u007b\u001bH"
+20 PRINT KLEN(A$)
+30 PRINT KLEN(A$,2)
+40 PRINT KLEN(A$,5)
+50 END"""
+run = """ 4 
+ 2 
+ 2 
+"""
+
+[[case]]
+name = "kanji_kmid_past_end"
+deferred = true
+deferred_reason = "KMID$ is unimplemented in-tree (spec/basic/kanji-strings.md). The case pins the one KMID$ clause that does not depend on the UNVERIFIED result-bracketing question: a start beyond the string length returns the null string (spec/basic/functions/kmid-string.md), observed through LEN so no kanji output is needed. ROM measurement of KMID$ is pending (its sheet: manual contract, ROM measurement pending). Un-defer when KMID$ is implemented."
+source = """10 A$="\u001bK\u0093\u00fa\u0096\u007b\u001bH"
+20 PRINT LEN(KMID$(A$,99))
+30 END"""
+run = """ 0 
+"""
+
+[[case]]
+name = "kanji_kext_single_byte_class"
+deferred = true
+deferred_reason = "KEXT$ is unimplemented in-tree (spec/basic/kanji-strings.md), and the token spelling is itself UNVERIFIED (the token table carries KNEXT$; spec/basic/functions/knext-string.md). The case pins the manual contract (spec/basic/functions/kext-string.md) through LEN only, avoiding the UNVERIFIED bracketing of a double-byte extraction: class 0 of a mixed string keeps exactly the two one-byte characters, and class 1 of a one-byte-only string is the null string. Un-defer when the function is implemented under a settled spelling."
+source = """10 A$="\u001bK\u0093\u00fa\u0096\u007b\u001bHAB"
+20 PRINT LEN(KEXT$(A$,0))
+30 PRINT LEN(KEXT$("AB",1))
+40 END"""
+run = """ 2 
+ 0 
+"""
+
+[[case]]
+name = "kanji_kinstr_absent"
+deferred = true
+deferred_reason = "KINSTR is unimplemented in-tree (spec/basic/kanji-strings.md). The case pins the manual clause that is independent of the UNVERIFIED question whether KI/KO codes occupy character positions: a substring that is not present returns 0 (spec/basic/functions/kinstr.md). The present-substring position case is deliberately not pinned until the rig measures the KI-position question. Un-defer when KINSTR is implemented."
+source = """10 A$="\u001bK\u0093\u00fa\u0096\u007b\u001bH"
+20 PRINT KINSTR(A$,"\u001bK\u008c\u00ea\u001bH")
+30 END"""
+run = """ 0 
+"""
+
+[[case]]
+name = "kanji_data_read_bytes"
+deferred = true
+deferred_reason = "In-tree, string READ from DATA is not functional yet (found 2026-12-05 during the examples work: string items read back empty), so the case fails today on the general string-DATA gap, not on a kanji-specific one. The genuine side is the ordinary assignment of the raw DATA bytes (spec/basic/kanji-strings.md): the stored item is the bracketed byte sequence as written, so LEN of the read value is 8. Un-defer when string DATA/READ works."
+source = """10 READ A$
+20 PRINT LEN(A$)
+30 DATA "\u001bK\u0093\u00fa\u0096\u007b\u001bH"
+40 END"""
+run = """ 8 
+"""
+
+[[case]]
+name = "kanji_input_stores_bracketed"
+deferred = true
+deferred_reason = "Blocked twice: in-tree INPUT is numeric-only (string INPUT unimplemented), and the bench key-input fixture is ASCII-only, so no kanji key input can be expressed today. The expectation records the storage model of spec/basic/kanji-strings.md -- a kanji string entered at INPUT is stored with its KI/KO bracketing, so LEN is 8 for a two-kanji entry -- but genuine INPUT storage is UNVERIFIED (the sheet names the NP2kai measurement: enter kanji through the machine kana-kanji conversion and dump the stored bytes). If that measurement shows unbracketed storage (LEN 4), correct this case and the sheet together. Un-defer when string INPUT, a kanji-capable input fixture, and the measurement all exist."
+source = """10 INPUT A$
+20 PRINT LEN(A$)
+30 END"""
+run = """ 8 
+"""
+
+[[case]]
+name = "kanji_print_text_screen"
+deferred = true
+deferred_reason = "The display expectation cannot be expressed in the bench today: the BASIC harness compares console output as ASCII text, while this case is about text RAM. The contract it pins (spec/basic/kanji-display.md): on the packaged-ROM leg the PRINT writes the CG code pairs into text RAM at A0000h -- for HOKKAIDO the first-cell words are 4C2Bh, 2413h, 3B26h (word = ten << 8 | (ku - 20h)) -- and the CG renders the glyphs. In-tree the interpreter already emits the exact byte stream, but no bench leg populates or checks text RAM from console output, and the runner text extraction blanks non-ASCII bytes. Un-defer when a BASIC-layer text-RAM assertion exists. No run field: there is no ASCII expectation."
+source = """10 PRINT "\u001bK\u0096\u006b\u008a\u0043\u0093\u00b9\u001bH"
+20 END"""
+
+[[case]]
+name = "kanji_print_graphics_screen"
+deferred = true
+deferred_reason = "No double-byte plotting exists in-tree (spec/basic/kanji-display.md): the interpreter passes output bytes to the MDL one at a time, INT 18h AH=14h is unimplemented (spec/bios/spec-18-14.md), and the bench exposes no graphics-VRAM assertion to BASIC cases. The contract it pins: on a graphics screen the two kanji are plotted as 16x16 glyphs in adjacent cells (16-dot advance) in the current drawing colour, the patterns fetched through the font read. The assertion design -- POINT probes for pixel presence inside the first cell and the advance into the second -- awaits the NP2kai geometry/colour measurement recorded as UNVERIFIED in kanji-display.md. Un-defer when the plotting path and the measurement exist. No run field: the expectation is in VRAM, not in console output."
+source = """10 SCREEN 3
+20 PRINT "\u001bK\u0093\u00fa\u0096\u007b\u001bH"
+30 END"""
