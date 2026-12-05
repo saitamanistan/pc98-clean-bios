@@ -46,6 +46,54 @@ Pieces:
   summary.  Exit status is 0 unless the rig itself cannot run.
 - `corpus/` — the three-part corpus; see its README.
 
+## The C hot loop (opt-in, 2026-12-05)
+
+Profiling the Python genuine leg (boot check + st01_for_next,
+2026-12-05) found ~99% of its wall time inside emu_start at
+~2.3M instructions/s.  The cause is the bench harness's
+UC_HOOK_CODE over the whole address space: the Python callback
+fires per instruction, yet in this leg it only ever serves
+invoke()'s stop cell (the stop set is empty everywhere else).
+Screen decoding and the rest of the Python orchestration are
+noise (<= 0.03 s per program).
+
+`genuine_fast.py` + `genuine_run_c.c` therefore move only the
+hot loop into C (libunicorn's C API, loaded through ctypes):
+the emu slices, IRQ/keyboard delivery, the screen waits and
+the RUN capture loop, with the port stubs, budgets and pacing
+mirrored exactly, and the published post-POST state handed
+over from genuine_run.py's tables.  There is no full-range
+code hook in C -- invoke()'s stop is a ranged hook on the
+stop cell and the plot capture a ranged hook on the plot
+store.  Boot sequencing, LIST verification and output
+trimming stay in Python (genuine_run.py), which is the
+convenient control point.
+
+Select it through the environment (the differ inherits it):
+
+```
+GENUINE_RUN_C=1 make -C basic genuine-diff
+genuine_run.py --fast LISTING.bas    # per invocation
+```
+
+The default remains the Python leg.  libgenuine_run_c.so is
+a build artifact (Makefile in this directory; built on
+demand by genuine_fast.py) and is not committed; it does not
+link libunicorn -- the loader resolves its symbols from the
+libunicorn bundled with the unicorn Python package.
+
+Verified 2026-12-05 on the project VM: byte-identical
+stdout to the Python leg on the boot check and on
+st01_for_next, st11_divzero_real, ops_arith_lit,
+ops_convert (stdout, stderr and exit status), mt01_primes
+and mt11_sort, and the full-corpus differ through the C leg
+reproduces the Python baseline summary exactly (33 programs,
+11 match, 20 mismatch, 2 error).  Timings (shared VM,
+indicative): boot check 11.2 s -> 0.6 s; the six gate
+programs 379.6 s -> 26.6 s in total (~14x), projecting the
+genuine legs of the ~26-minute full comparison to under
+2 minutes.
+
 ## Boot check (first-class result, 2026-12-05)
 
 **The genuine N88-BASIC(86) boots under the Unicorn stub
