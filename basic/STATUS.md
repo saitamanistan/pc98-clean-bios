@@ -57,6 +57,25 @@
   identical "not reached" output; gd14_on_gosub moved
   mismatch -> error), not in-tree output regressions.
 
+## Genuine BASIC mismatch fixes (2026-12-05)
+
+- Item 1, numeric output formatting: enabled `print_exponent_two_digit`
+  and `print_fraction_no_leading_zero`; updated `single_exponent_print`
+  and PRINT expectations pinned to genuine output. The main formatter and
+  F000:3A00 extension formatter now omit the leading zero below magnitude 1
+  and zero-pad one-digit exponents. `STR$` uses the measured fixed/scientific
+  examples documented in `spec/basic/functions/str-string.md`; unmeasured
+  notation boundaries remain UNVERIFIED. `list_real_literals_exact` remains
+  unchanged for finalization with item 7. CPU harness: 224/224 passed
+  (20 skipped). Bank payload: BASIC 30,665 ->
+  30,678 B (+13), harness 30,654 -> 30,668 B (+14), extension 30,423 ->
+  30,423 B. Root `make test` passed (all executed cases matched; environment-
+  dependent cases skipped). Genuine-diff: 33 programs, 11 -> 15 match,
+  20 -> 16 mismatch, 2 errors; `mt03_factorial` and `st08_print_fmt`
+  now match. `ops_arith_lit` still differs in numeric evaluation precision,
+  outside this formatting item. `mt01_primes` capture and the two LIST
+  verification errors remain the known rig limitations.
+
 ## Numeric extension capacity work (2026-12-05)
 
 - Item 1, before: BASIC 32,226 B (542 B free), harness 32,176 B
