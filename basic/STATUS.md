@@ -469,3 +469,20 @@ The full suite is **85/85**. The ELSE rule is from the NEC MS-DOS 6.0
 manual; exact behavior against the older ROM target remains unmeasured.
 
 libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linked libgcc helpers are inventoried in `tests/libgcc-inventory.md` (31 symbols / 3,519 bytes in the BASIC bank, 17 / 2,193 in the extension bank, 4 / 66 in the BIOS image), and `tests/libgcc_diff/` runs each driven helper against a renamed copy of the same libgcc under the CPU harness — 23 helpers, 9,614 cases, 0 mismatches (self-consistency) at the 7d91074 baseline. No helper has been replaced yet.
+
+- 2026-12-05: libgcc replacement Phase 1 (integer/bit helpers),
+  branch basic/libgcc-replacement.  Placement: the helpers are
+  compiler-emitted near calls inside each bank, so they cannot sit
+  behind far gates without replacing the callers; one shared source
+  set (src/rint_*.S) is built into src/runtime.a and linked into
+  each bank ahead of -lgcc, with -Wl,-u flags forcing the runtime
+  symbols undefined first so the runtime wins even where the only
+  references come from inside libgcc's own soft-float members
+  (verified per-helper in the link maps).  Each family is proven
+  in the differential runner as the repl_ side before linking in.
+  * div/mod family (__divsi3 __modsi3 __udivsi3 __umodsi3
+    __ia16_ldivmods __ia16_ldivmodu): own shift-subtract core, C
+    truncation semantics; 187 -> 182 bytes in the main bank.  The
+    extension bank links the unsigned half only (rint_divu.S):
+    106 -> 97 bytes.  Differential runner: the div/mod helpers run
+    from the replacement, 0 mismatches.

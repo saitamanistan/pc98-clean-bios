@@ -6,6 +6,7 @@ IA16LIB  := $(HOME)/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
 export LD_LIBRARY_PATH := $(IA16LIB)
 CC       := $(IA16BIN)/ia16-elf-gcc
 OBJCOPY  := $(IA16BIN)/ia16-elf-objcopy
+AR       := $(IA16BIN)/ia16-elf-ar
 BASIC_ENABLE_DRAW ?= 0
 CFLAGS   := -march=i8086 -Os -flto -fno-inline-functions-called-once -fno-ipa-cp -fno-reorder-blocks -fno-tree-dominator-opts -fno-tree-vrp -mregparmcall -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc -DBASIC_ENABLE_DRAW=$(BASIC_ENABLE_DRAW)
 LDFLAGS  := -T bank.ld
@@ -26,13 +27,30 @@ src/core.o src/list.o src/program.o src/entry.o: src/basic_internal.h
 src/core.o src/tokenizer.o: src/tokenizer.h
 src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o: src/mdl.h
 
-basic.elf: $(OBJS) src/mdl_qemu.o bank.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(OBJS) src/mdl_qemu.o -lgcc -o $@
-basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o bank.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o -lgcc -o $@
+# The in-house runtime (src/rint_*.S) replaces the libgcc integer
+# helpers.  The -u flags force the runtime symbols undefined before
+# any archive is scanned, so src/runtime.a -- not libgcc -- provides
+# them even where the only references come from inside libgcc's own
+# soft-float members.
+RUNTIME_USYMS  := __divsi3 __modsi3 __udivsi3 __umodsi3 \
+	__ia16_ldivmods __ia16_ldivmodu
+RUNTIME_UFLAGS := $(foreach s,$(RUNTIME_USYMS),-Wl,-u,$(s))
+# The extension bank uses only the unsigned division core of the
+# div/mod family; forcing the signed symbols there would pull dead
+# code into the bank.
+EXT_USYMS  := __udivsi3 __umodsi3 __ia16_ldivmodu
+EXT_UFLAGS := $(foreach s,$(EXT_USYMS),-Wl,-u,$(s))
 
-basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o gfx_ext.ld
-	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map src/gfx_ext.o src/kwtab.o src/resident_table.o -lgcc -o $@
+src/runtime.a: src/rint_divu.o src/rint_divs.o
+	$(AR) rcs $@ $^
+
+basic.elf: $(OBJS) src/mdl_qemu.o src/runtime.a bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_qemu.o src/runtime.a -lgcc -o $@
+basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a -lgcc -o $@
+
+basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a gfx_ext.ld
+	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a -lgcc -o $@
 
 %.bin: %.elf tools/fixbank.py
 	$(OBJCOPY) -O binary $< $@.raw
@@ -55,5 +73,5 @@ libgcc-diff:
 	$(PYTHON) tests/libgcc_diff/run_libgcc_diff.py
 
 clean:
-	rm -f src/*.o src/kwtab.c *.elf *.map *.bin *.raw
+	rm -f src/*.o src/*.a src/kwtab.c *.elf *.map *.bin *.raw
 .PHONY: all test clean libgcc-diff
