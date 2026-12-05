@@ -9,26 +9,47 @@ rest.
 Everything below is run from the repository root unless a
 command says otherwise.
 
-## One-time setup
+## Getting started — setup
 
-The Python tools run in the project's own environment:
+Two things have to happen before any of the tools run:
+the Python environment, then the built pieces the tools
+load. In the order you do them:
+
+**1. The Python environment — `uv sync`.** The tools are
+Python programs, and the project keeps their packages in
+its own environment (`.venv/` in the repository) rather
+than in your system Python. `uv` is the tool that
+manages that environment:
 
 ```sh
 uv sync
 ```
 
-Two builds are needed once (and again whenever the sources
-change):
+This creates `.venv/` and installs everything the tools
+need (the Unicorn bindings, Pygame, NumPy, ...). Run it
+once on a fresh clone, and again after pulling changes
+that touch the dependency files (`pyproject.toml`,
+`uv.lock`). You never activate the environment by hand —
+`pc98-run` and the other tools pick `.venv` themselves.
+
+**2. The builds.** Three build steps produce the files
+the tools load. Run them once, and again after pulling
+source changes:
 
 ```sh
-make -C basic basic_harness.bin basic_gfx_ext.bin   # for pc98-run
-make -C src banks                                   # for the SDL / GNOME tools
-make -C font                                        # the font image
+make -C font                                        # the font image, build/font/pc98font.bin
+make -C src banks                                   # the BIOS/BASIC bank set, build/banks/
+make -C basic basic_harness.bin basic_gfx_ext.bin   # the binaries pc98-run loads
 ```
 
-`make -C basic ...` needs the gcc-ia16 toolchain
-(`ia16-elf-gcc` and friends) on `PATH`; see
-`basic/STATUS.md` for the toolchain setup.
+The font image is needed for screenshots and by the SDL
+and GNOME tools; the bank set is what the SDL and GNOME
+tools boot; the harness binaries are what `pc98-run`
+runs the project's BASIC on.
+
+The builds need the gcc-ia16 toolchain (`ia16-elf-gcc`
+and friends) on `PATH`; see `basic/STATUS.md` for the
+toolchain setup.
 
 ## pc98-run — run a BASIC program from the command line
 
@@ -127,6 +148,63 @@ basic/tools/pc98-run --instructions 100000000 \
 
 See `basic/examples/japan_map.md` for where its outline
 data comes from.
+
+### How the samples were made
+
+Most samples are plain hand-written listings. Two are
+worth a note:
+
+**japan_map.bas is generated, not written by hand.** The
+generator is `gen_japan_map.py`, next to the sample
+(Python 3, standard library only — it reads the
+shapefile itself). Its data is Natural Earth, "Admin 1 —
+States, Provinces", 1:10m, version 5.1.1: public-domain
+data covering all 47 prefectures. (The 1:50m edition of
+the same dataset has no Japanese prefectures, which is
+why the 1:10m one is used.) The downloaded dataset is
+not committed; only the generator and the generated
+listing are.
+
+The generator simplifies each prefecture's outline with
+Douglas–Peucker (ε = 0.03°), projects it onto the
+640×400 screen with a cos(latitude) correction so the
+map is not stretched, and writes the BASIC program with
+the outlines and the PAINT seed points as DATA
+statements (1,506 outline points, 60 seeds). Each seed
+is checked inside the generator on a rasterised copy of
+the outlines: it must lie inside its prefecture with a
+bounded flood area, so a PAINT fill cannot leak into a
+neighbour. Colours are by the eight traditional regions;
+white (palette 7) is the outline colour, which leaves
+seven colours, so two distant regions share one. The
+south-west island chain (Amami, Okinawa, Sakishima) is
+drawn in the framed inset at the lower left, as on
+printed Japanese maps. To regenerate the listing:
+
+```sh
+curl -LO https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces.zip
+unzip ne_10m_admin_1_states_provinces.zip
+python3 basic/examples/gen_japan_map.py \
+    ne_10m_admin_1_states_provinces.shp \
+    ne_10m_admin_1_states_provinces.dbf \
+    basic/examples/japan_map.bas
+```
+
+Two limits come from the 640×400 canvas, not the data:
+very thin islands whose inside has no fillable pixel
+stay outline-only, and Okinawa's main island fills only
+its widest part. `basic/examples/japan_map.md` has the
+full colour table and the details.
+
+**mandelbrot.bas** is hand-written; the only trick is
+the geometry. One character cell is one point, and a
+cell is 8×16 dots — twice as tall as wide — so the
+imaginary step (0.1) is twice the real step (0.05) and
+the set keeps its true shape; the middle row of the 25
+sits exactly on the real axis. Points inside the
+cardioid or the period-2 bulb are skipped without
+iterating (they never escape), and the shading character
+comes from the escape count.
 
 ## pc98-basic — the interactive SDL window
 
