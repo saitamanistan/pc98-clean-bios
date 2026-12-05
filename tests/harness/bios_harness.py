@@ -1723,6 +1723,24 @@ def case_fd_mixed_n(banks):
     return "pass", "READ ID reports N=1 on cyl 0 and N=2 on cyl 1"
 
 
+
+def case_post_biosflag1(banks):
+    """spec/memory-map.md, 0501h (BIOS_FLAG1): bits 2:0 carry the
+    conventional memory size in 128 KiB units minus 1 (4 = 640 KiB
+    on the 1 MiB harness machine); bit 5 is the 5 MHz-series
+    clock bit (24h)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks)
+    run_post(m)
+    val = m.byte(0x501)
+    if (val & 0x07) != 4:
+        return "fail", "0501h=%02x (low 3 bits=%d), want 4 (640 KiB)" % (
+            val, val & 0x07)
+    return "pass", "0501h=%02x advertises 640 KiB conventional memory" % val
+
+
 def case_int1f_noop(banks):
     """INT 1Fh AH=CDh (spec/bios/spec-1f-cd.md): for AH values
     outside the provided set {90h, 91h, 93h, CEh} the
@@ -2759,6 +2777,7 @@ CASE_FUNCS = {
     "CORE-FD-WRITE": case_fd_write,
     "CORE-FD-FORMAT": case_fd_format,
     "CORE-FD-MIXED-N": case_fd_mixed_n,
+    "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,

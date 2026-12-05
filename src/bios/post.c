@@ -95,6 +95,14 @@ static void size_memory(void)
         blocks++;
     }
     wa_wr16(0x0401, (uint16_t)(blocks / 8));
+    /* Publish conventional memory size in BIOS_FLAG1 (0501h
+     * bits 2:0 = 128 KiB units minus 1, 4 = 640 KiB) plus
+     * bit 5 (5 MHz-series clock) per spec/memory-map.md. */
+    {
+        uint16_t units = (uint16_t)((blocks + 4u) / 8u);
+        uint8_t n = units ? (uint8_t)((units - 1u) & 0x07u) : 0;
+        wa_wr8(0x0501, (uint8_t)(0x20u | n));
+    }
 }
 
 /* The two 8259s: master vectors at 08h, IRQ1 (keyboard)

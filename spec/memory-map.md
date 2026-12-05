@@ -49,7 +49,7 @@ naming via the census). A field whose role is given as
 | 0493h | 1 | F2HD_MODE | 2HD floppy mode (name only). |
 | 04B0h | table | DISK_XROM | INT 1Bh device-class registration table: one segment word per device class, far-called at entry offset 18h. Empty in the POST/BASIC state; filled during boot-device setup. |
 | 0500h | 1 | BIOS_FLAG0 | BIOS flag 0. Bit 5 (20h) is set by the post-IPL hand-back continuation at E800:0002 (project-measured). |
-| 0501h | 1 | BIOS_FLAG1 | BIOS flag 1 (name only). |
+| 0501h | 1 | BIOS_FLAG1 | BIOS flag 1: bits 2:0 = conventional memory size in 128 KiB units minus 1 (`4` = 640 KiB); bit 5 (`20h`) = 5 MHz-series system clock (`24h` on a 640 KiB machine; Ref-observed in reference ITF and read by FreeDOS(98) kernel relocation). |
 | 0502h | 32 | KB_BUF | Keyboard code ring buffer (0502h–0521h). |
 | 0522h | 2 | KB_SHIFT_TBL | Keyboard buffer management cell; the census groups 0522h/0524h as the head/count region cleared by INT 18h AH = 03h. |
 | 0524h | 2 | KB_BUF_HEAD | Keyboard buffer head pointer. |
