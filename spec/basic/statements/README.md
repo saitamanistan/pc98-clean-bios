@@ -53,6 +53,7 @@ file commands and the directory commands are outside this tree.
 - [`write.md`](write.md) — `WRITE`
 - [`com.md`](com.md) — `COM ON/OFF/STOP`
 - [`serial-output.md`](serial-output.md) — COM1: serial output (project record)
+- [`serial-input.md`](serial-input.md) — COM1: serial input (project record)
 - [`help.md`](help.md) — `HELP ON/OFF/STOP`
 
 ## Errors
