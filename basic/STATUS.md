@@ -466,3 +466,5 @@ Harness: 6 ELSE cases cover both condition outcomes, a false line clause,
 colon-separated statements, nested pairing, and `ELSE` text inside a string.
 The full suite is **85/85**. The ELSE rule is from the NEC MS-DOS 6.0
 manual; exact behavior against the older ROM target remains unmeasured.
+
+libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linked libgcc helpers are inventoried in `tests/libgcc-inventory.md` (31 symbols / 3,519 bytes in the BASIC bank, 17 / 2,193 in the extension bank, 4 / 66 in the BIOS image), and `tests/libgcc_diff/` runs each driven helper against a renamed copy of the same libgcc under the CPU harness — 23 helpers, 9,614 cases, 0 mismatches (self-consistency) at the 7d91074 baseline. No helper has been replaced yet.
