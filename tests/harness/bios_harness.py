@@ -1467,6 +1467,52 @@ def case_fd_badcmd(banks):
     return "pass", "bad command 40h and bad parameter 20h returns"
 
 
+def case_fd_stale_n(banks):
+    """spec-1b-fdd.md, Status bytes: the AH=20h bad-parameter
+    return for N greater than 3 belongs to the transfer
+    commands (and FORMAT, which validates its own N) only.
+    The MS-DOS kernel loader issues RECALIBRATE and then
+    SENSE with whatever CH the previous state left behind
+    (CH=126 in the 3.3D boot trace, DL=96, BX=2C86h), and
+    the genuine BIOS answers both on their own terms;
+    AH=20h there makes IO.SYS print its MSDOS.SYS load
+    error and stop the boot.  Every non-transfer command
+    below is issued with that exact stale register pattern
+    and must behave as it does with a well-formed CH, while
+    the four transfer commands keep rejecting the same CH
+    with AH=20h, CF=1."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    stale = dict(cx=0x7E00, dx=0x0060, bx=0x2C86)
+    for ah, want in ((0x07, 0x00),    # RECALIBRATE
+                     (0x04, 0x01),    # SENSE, plain form
+                     (0x84, 0x0D),    # SENSE, media-check form
+                     (0x03, 0x00),    # INITIALIZE
+                     (0x00, 0x00),    # SEEK / initialise, plain
+                     (0x0E, 0x00)):   # MODE SET
+        got, cf, _ = _fdx(m, ah, **stale)
+        if got != want or cf != 0:
+            problems.append("AH=%02xh stale CH: AH=%02x CF=%d, "
+                            "want %02x/0" % (ah, got, cf, want))
+    got, cf, out = _fdx(m, 0x0A, **stale)   # READ ID
+    if got != 0 or cf != 0:
+        problems.append("AH=0ah stale CH: AH=%02x CF=%d, want 00/0"
+                        % (got, cf))
+    elif out["CX"] >> 8 != 3:
+        problems.append("AH=0ah stale CH: CH=%02x, want 03 (medium N)"
+                        % (out["CX"] >> 8))
+    for ah in (0x01, 0x02, 0x05, 0x06):
+        got, cf, _ = _fdx(m, ah, **stale)
+        if got != 0x20 or cf != 1:
+            problems.append("AH=%02xh stale CH: AH=%02x CF=%d, "
+                            "want 20/1" % (ah, got, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "non-transfer commands ignore stale CH=126; transfers still reject it with AH=20h"
+
+
 def case_fd_format_param(banks):
     """spec-1b-fdd.md, FORMAT: a table smaller than 4 bytes per
     sector (N=3: 8 sectors -> 32 bytes) or an unsupported N is a
@@ -2854,6 +2900,7 @@ CASE_FUNCS = {
     "CORE-FD-SENSE": case_fd_sense,
     "CORE-FD-READID": case_fd_readid,
     "CORE-FD-BADCMD": case_fd_badcmd,
+    "CORE-FD-STALE-N": case_fd_stale_n,
     "CORE-FD-FORMAT-PARAM": case_fd_format_param,
     "CORE-FD-MODESET": case_fd_modeset,
     "CORE-FD-STACK-OVERLAP": case_fd_stack_overlap,

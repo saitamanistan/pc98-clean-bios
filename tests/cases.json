@@ -572,6 +572,16 @@
    "title": "INT 1Bh floppy bad command (40h) and bad parameter (20h) returns"
   },
   {
+   "id": "CORE-FD-STALE-N",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Status bytes; SENSE)",
+   "title": "INT 1Bh non-transfer commands ignore a stale CH size code (MS-DOS kernel-load pattern: RECALIBRATE/SENSE with CH=126 must not return AH=20h)"
+  },
+  {
    "id": "CORE-FD-FORMAT-PARAM",
    "layers": {
     "core": {
