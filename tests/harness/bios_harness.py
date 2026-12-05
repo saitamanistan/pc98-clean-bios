@@ -27,6 +27,8 @@ what the minimal BIOS touches:
     floppy interface as a small command state machine
     (SPECIFY / RECALIBRATE / SEEK / SENSE INTERRUPT /
     READ ID / READ against a one-sector media store), the
+    printer's IEEE STD 1284 block at 140h-14Eh (a stateful
+    register model, absent unless a case installs it), the
     PIC/PIT and everything else as accept-and-forget.
   - No interrupts are delivered.  A case that needs the
     keyboard ISR runs it by invoking the IVT entry directly
@@ -437,6 +439,110 @@ class ClockStub:
         return 0
 
 
+
+class PP1284Stub:
+    """The printer interface's IEEE STD 1284 block (ports
+    140h-14Eh), register level (spec/bios/spec-parallel-
+    1284.md): 140h data, 141h status, 142h control, 149h
+    the mode register, 14Bh-14Eh the EPP/ECP side.  The
+    register semantics follow the NP2kai printif model:
+    the data port reads back the last written byte; the
+    status port composes the printer state (bit 7 = not
+    busy, bit 6 = nAck, bit 5 = paper end, bit 4 = select
+    while the control port's SELECTIN is set, bit 3 = no
+    error) and a status read restores the ACK line after
+    a strobe cleared it; a strobe rising edge on the
+    control port hands the data byte to the printer and
+    clears the ACK line; the mode register is a plain
+    latch whose bit 4 (1 = bidirectional/extended mode,
+    0 = simple Centronics) carries the presence test: it
+    must flip both ways under write/read-back (the
+    FreeBSD/pc98 ppc driver's probe).
+
+    present=False models a machine without the block:
+    the ports are an open bus (reads FFh, writes dropped)
+    and the bit-4 flip test fails, as on hardware without
+    the block.  The printer behind the block is
+    configurable: busy, paper_end, error and select
+    state, plus rx, the byte queue the printer delivers
+    on the bidirectional data path (consumed by data-port
+    reads while the control port's direction bit is
+    set); bytes printed through the block accumulate in
+    tx for the cases to assert."""
+
+    def __init__(self, present=False):
+        self.present = present
+        self.data = 0xFF
+        self.control = 0x00
+        self.mode = 0x00
+        self.r14b = 0xFF
+        self.r14d = 0x00
+        self.r14e = 0x01
+        self.ack = 1
+        self.busy = False
+        self.paper_end = False
+        self.error = False
+        self.select = True
+        self.rx = bytearray()
+        self.tx = bytearray()
+
+    def read(self, port):
+        if not self.present:
+            return 0xFF
+        if port == 0x140:
+            if (self.control & 0x20) and self.rx:
+                return self.rx.pop(0)
+            return self.data
+        if port == 0x141:
+            val = 0x00
+            if not self.busy:
+                val |= 0x80
+            if self.ack:
+                val |= 0x40
+            if self.paper_end:
+                val |= 0x20
+            if self.select and (self.control & 0x08):
+                val |= 0x10
+            if not self.error:
+                val |= 0x08
+            self.ack = 1      # a status read restores ACK
+            return val
+        if port == 0x142:
+            return self.control
+        if port == 0x149:
+            return self.mode
+        if port == 0x14B:
+            return self.r14b
+        if port == 0x14C:
+            return 0xFF
+        if port == 0x14D:
+            return self.r14d
+        if port == 0x14E:
+            return self.r14e
+        return 0xFF           # 143h-148h, 14Ah: no register
+
+    def write(self, port, value):
+        if not self.present:
+            return
+        if port == 0x140:
+            self.data = value
+        elif port == 0x142:
+            if not (self.control & 0x01) and (value & 0x01):
+                self.tx.append(self.data)   # strobe rising edge
+                self.ack = 0
+            self.control = value
+        elif port == 0x149:
+            self.mode = value
+        elif port == 0x14B:
+            self.r14b = value
+        elif port == 0x14D:
+            self.r14d = value
+        elif port == 0x14E:
+            self.r14e = (value & 0xFC) | (self.r14e & 0x03)
+        # 141h (status) and 14Ch writes have no register
+        # effect in the printif model.
+
+
 class Machine:
     def __init__(self, banks, media=None, verbose=False,
                  cmt=None, fd_drives=(0,)):
@@ -452,6 +558,7 @@ class Machine:
         self.fdc = FDStub(media, fd_drives)
         self.cmt = CMTStub(cmt)
         self.clock = ClockStub()
+        self.pp1284 = PP1284Stub()
         self.prt_ready = True
         self.prt_data = bytearray()
         self.pic1_mask = 0xFF
@@ -525,6 +632,8 @@ class Machine:
             return 0xFC  # 1 MB interface selected
         if port == 0xA9:
             return self._cg_read()
+        if 0x140 <= port <= 0x14E:
+            return self.pp1284.read(port)
         return 0xFF
 
     # -- CG window ----------------------------------------------------
@@ -608,6 +717,8 @@ class Machine:
                 self.fdc.reset()
         elif port == 0xBE:
             self.fdc.mode = value
+        elif 0x140 <= port <= 0x14E:
+            self.pp1284.write(port, value)
 
     def _in_hook(self, uc, port, size, _ud):
         val = self.port_in(port)
