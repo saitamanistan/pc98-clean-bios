@@ -39,8 +39,9 @@ implementation is transcribed or paraphrased into this tree.
   in-tree here. It was merged in from the former pc98-basic-rom
   repository on 2026-12-03, with its history preserved; see
   `basic/README.md` and `basic/STATUS.md`.
-- `tools/` — build scripts, image assembly, and the size and
-  checksum gates.
+- `tools/` — build scripts, image assembly, size and checksum
+  gates, and the interactive PC-98 BASIC runner at
+  `tools/pc98-basic/pc98_basic.py`.
 - `examples/` — sample projects for users to copy and modify;
   `examples/hello-rom/` is a minimal expansion ROM in C whose
   initialisation writes HELLO WORLD to the text RAM.

@@ -95,7 +95,7 @@ class GnomeBasic(Gtk.Application):
         self.server.setblocking(False)
 
         root = repo_root()
-        emulator = os.path.join(root, "tools", "unicorn-demo", "unicorn_demo.py")
+        emulator = os.path.join(root, "tools", "pc98-basic", "pc98_basic.py")
         command = [self.emulator_python, emulator,
                    "--banks", self.banks,
                    "--font", self.font,
@@ -179,18 +179,21 @@ class GnomeBasic(Gtk.Application):
 
 def main(argv=None):
     root = repo_root()
+    default_font = os.path.join(root, "build", "font", "pc98font.bin")
+    venv_python = os.path.join(root, ".venv", "bin", "python")
+    default_emulator_python = (venv_python if os.path.isfile(venv_python)
+                               else sys.executable)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--banks", default=os.path.join(root, "build", "banks"),
                         help="built PC-98 bank set (default: build/banks)")
-    parser.add_argument("--font", default=os.environ.get("PC98FONT"),
-                        help="compact PC-98 font image (or PC98FONT)")
+    parser.add_argument("--font",
+                        default=os.environ.get("PC98FONT", default_font),
+                        help="compact PC-98 font image (default: build/font/pc98font.bin; or PC98FONT)")
     parser.add_argument("--emulator-python",
-                        default=os.environ.get("PC98_UNICORN_PYTHON", "python3"),
+                        default=os.environ.get("PC98_UNICORN_PYTHON",
+                                               default_emulator_python),
                         help="Python with unicorn, pygame, and numpy installed")
     args = parser.parse_args(argv)
-    if not args.font:
-        parser.error("pass --font or set PC98FONT")
-
     app = GnomeBasic(os.path.abspath(args.banks), os.path.abspath(args.font),
                      args.emulator_python)
     return app.run([])

@@ -11,9 +11,9 @@ import os
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(ROOT, "tools", "unicorn-demo"))
+sys.path.insert(0, os.path.join(ROOT, "tools", "pc98-basic"))
 sys.path.insert(0, os.path.dirname(__file__))
-from unicorn_demo import Machine, key_bytes, load_banks
+from pc98_basic import Machine, key_bytes, load_banks
 from tokenize import tokenize
 
 

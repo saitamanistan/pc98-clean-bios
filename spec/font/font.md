@@ -335,7 +335,7 @@ is expected to carry none in required cells.
   in the genuine ROM and blank — or placeholder-only —
   in ours is a coverage failure; bitmap comparison is
   prohibited.
-- **Rendering check.** The Unicorn demo tool's text view
+- **Rendering check.** The PC-98 BASIC tool's text view
   renders a character chart from the built image —
   ASCII, ANK graphics, halfwidth kana, keisen, the NEC
   rows, and level 1 / level 2 kanji — and the chart is

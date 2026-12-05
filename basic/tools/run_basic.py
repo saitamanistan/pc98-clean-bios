@@ -175,11 +175,11 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
     import os
     import importlib.util
 
-    demo_dir = Path(__file__).resolve().parents[2] / "tools" / "unicorn-demo"
+    tool_dir = Path(__file__).resolve().parents[2] / "tools" / "pc98-basic"
     spec = importlib.util.spec_from_file_location(
-        "pc98_unicorn_demo", demo_dir / "unicorn_demo.py")
-    demo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(demo)
+        "pc98_basic", tool_dir / "pc98_basic.py")
+    pc98_basic = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pc98_basic)
 
     if font_path is None:
         candidates = (rom_dir / "pc98font.bin", rom_dir / "font.rom",
@@ -188,7 +188,7 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
                           if candidate.is_file()), None)
     font = None
     if font_path is not None:
-        font = demo.Font(Path(font_path).read_bytes())
+        font = pc98_basic.Font(Path(font_path).read_bytes())
     if view == "screen" and font is None:
         raise ValueError("screen composite needs --font or pc98font.bin/font.rom "
                          "in --rom-dir (or build/font/pc98font.bin)")
@@ -205,7 +205,7 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
     pygame.init()
     try:
         pygame.display.set_mode((1, 1))
-        graphics_renderer = demo.Renderer(pygame, font)
+        graphics_renderer = pc98_basic.Renderer(pygame, font)
 
         text_region = _text_region_from_output(text_output)
 
@@ -222,7 +222,7 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
         surface = graphics_renderer.render_gfx(
             machine, graphics_view, 0).copy()
         if view == "screen":
-            text_renderer = demo.Renderer(pygame, font)
+            text_renderer = pc98_basic.Renderer(pygame, font)
             text_surface = text_renderer.render_text(
                 machine.text_region()).copy()
             text_surface.set_colorkey((0, 0, 0))

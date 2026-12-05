@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
-r"""Interactive Unicorn demo for the clean-room BIOS.
+r"""Interactive PC-98 BIOS and BASIC runner using Unicorn and SDL.
 
 Boots the built bank set (the minimal BIOS + the in-tree
 BASIC) on the Unicorn Engine and shows the machine in an SDL
@@ -12,11 +12,10 @@ Host keystrokes are delivered to the guest as PC-98 keyboard
 make/break codes through a hardware-style IRQ1 frame, so the
 BASIC prompt is fully usable: type `print 8/2`, get `4`.
 
-This is a debugging/viewing tool, not a test: it is not wired
-into tests/ or `make test`.  The machine model (bank window,
-port stubs, interrupt dispatch) is a small standalone copy of
-the model the test harness uses, kept here so the tool runs
-on its own.
+This interactive tool is separate from the automated test
+suite. Its machine model (bank window, port stubs, interrupt
+dispatch) is a small standalone copy of the model the test
+harness uses, kept here so the tool runs on its own.
 
 Views (function keys, shown in the window title):
 
@@ -29,14 +28,15 @@ Views (function keys, shown in the window title):
 
 Usage:
 
-  python3 unicorn_demo.py --font PATH_TO_FONT [--banks DIR]
+  uv run tools/pc98-basic/pc98_basic.py [--font PATH] [--banks DIR]
           [--view NAME] [--page N] [--scale N]
           [--script "wait:Ok;keys:print 8/2\r;shot:out.png"]
 
 The font is the PC-98 CG image in the compact layout the
 project's font work targets (ANK 8x16 at 0800h, JIS X 0208
-16x16 at 1800h); pass it with --font or $PC98FONT.  The bank
-set defaults to the repository's build/banks directory.
+16x16 at 1800h). It defaults to build/font/pc98font.bin;
+override it with --font or $PC98FONT. The bank set defaults
+to the repository's build/banks directory.
 
 Script steps (separated by ';', '\;' is a literal semicolon):
 
@@ -270,7 +270,7 @@ class Machine:
         except UcError as exc:
             self.errors += 1
             if self.errors <= 3:
-                print("unicorn-demo: guest exception %r at %04x:%04x"
+                print("pc98-basic: guest exception %r at %04x:%04x"
                       % (exc, cs, ip), file=sys.stderr)
 
     def run_slice(self, count=60000):
@@ -314,7 +314,7 @@ def load_banks(banks_dir):
 # ---------------------------------------------------------------- keyboard
 
 # The BIOS translation tables (src/bios/keyboard.c): unshifted and
-# shifted ASCII per PC-98 make code, 00h-34h.  The demo sends
+# shifted ASCII per PC-98 make code, 00h-34h. The tool sends
 # make/break codes; the BIOS interrupt handler translates.
 KEYMAP_LO = [
     "\x1b", '1', '2', '3', '4', '5', '6', '7',
@@ -372,7 +372,7 @@ class Font:
 
     def __init__(self, data):
         if len(data) != 0x46800:
-            print("unicorn-demo: warning: font is %d bytes, "
+            print("pc98-basic: warning: font is %d bytes, "
                   "the compact layout is 288768" % len(data),
                   file=sys.stderr)
         self.data = data
@@ -681,12 +681,12 @@ def repo_root():
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Interactive Unicorn demo for the clean-room BIOS")
+        description="Interactive PC-98 BIOS and BASIC runner")
     ap.add_argument("--banks", default=None,
                     help="bank set directory (default: build/banks "
                          "of this repository)")
     ap.add_argument("--font", default=None,
-                    help="PC-98 CG font image (or $PC98FONT)")
+                    help="PC-98 CG font image (default: build/font/pc98font.bin; or $PC98FONT)")
     ap.add_argument("--view", default="text", choices=list(VIEWS),
                     help="initial view (default: text)")
     ap.add_argument("--page", type=int, default=0,
@@ -705,15 +705,16 @@ def main():
     args = ap.parse_args()
 
     banks_dir = args.banks or os.path.join(repo_root(), "build", "banks")
-    font_path = args.font or os.environ.get("PC98FONT")
+    font_path = (args.font or os.environ.get("PC98FONT")
+                 or os.path.join(repo_root(), "build", "font", "pc98font.bin"))
     if not font_path:
-        ap.error("no font: pass --font or set PC98FONT")
+        ap.error("no font: run 'make -C font', pass --font, or set PC98FONT")
     try:
         banks = load_banks(banks_dir)
         with open(font_path, "rb") as f:
             font = Font(f.read())
     except OSError as exc:
-        print("unicorn-demo: %s" % exc, file=sys.stderr)
+        print("pc98-basic: %s" % exc, file=sys.stderr)
         return 1
 
     os.environ.setdefault("SDL_VIDEO_X11_NETWM_BYPASS_COMPOSITOR", "1")
@@ -741,9 +742,9 @@ def main():
     def set_caption():
         label, screens = VIEWS[view]
         if view == "text":
-            text = "PC-98 unicorn demo - %s" % label
+            text = "PC-98 BASIC - %s" % label
         else:
-            text = "PC-98 unicorn demo - %s, screen %d/%d" \
+            text = "PC-98 BASIC - %s, screen %d/%d" \
                    % (label, page + 1, screens)
         pygame.display.set_caption(text)
 
@@ -920,7 +921,7 @@ def main():
     finally:
         pygame.quit()
     if machine.errors:
-        print("unicorn-demo: %d guest exception(s)" % machine.errors,
+        print("pc98-basic: %d guest exception(s)" % machine.errors,
               file=sys.stderr)
         if script is not None:
             rc = 1

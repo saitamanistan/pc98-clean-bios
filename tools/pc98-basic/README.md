@@ -1,14 +1,9 @@
-# tools/unicorn-demo/ — interactive Unicorn demo
+# PC-98 BASIC interactive tool
 
-A standalone viewing/debugging tool: it boots the built bank
-set (the minimal BIOS + the in-tree BASIC) on the Unicorn
-Engine and shows the machine in an SDL window, with working
-keyboard input. It is deliberately **not** part of the test
-suite — nothing here is wired into `tests/` or `make test`,
-and it passes or fails nothing. The machine model (bank
-window, port stubs, interrupt dispatch) is a small copy of
-the model the test harness uses, kept in this directory so
-the tool runs on its own.
+Run the in-tree PC-98 BIOS and BASIC interactively. The tool
+boots the built bank set in the Unicorn Engine, shows the
+guest display in an SDL window, and sends keyboard input to
+the guest. It is separate from the automated test suite.
 
 ## Views
 
@@ -41,21 +36,18 @@ RAM; the BASIC's own cursor is part of its text output.
 
 ## Running it
 
-Requirements: Python 3 with the `unicorn`, `pygame` and
-`numpy` packages, a built bank set (`build/banks`, from
-`make -C src`), and a PC-98 CG font image in the compact
-layout (ANK 8×16 at 0800h, JIS X 0208 16×16 at 1800h —
-288768 bytes). No path is baked in: the font is an argument
-(or `$PC98FONT`), the bank set defaults to this repository's
-`build/banks`.
+Requirements: project Python dependencies (`uv sync`), a
+built bank set (`build/banks`, from `make -C src`), and the
+font image (from `make -C font`). The font defaults to
+`build/font/pc98font.bin`; `--font` or `$PC98FONT` can select
+another image.
 
 ```sh
-python3 tools/unicorn-demo/unicorn_demo.py \
-    --font /path/to/pc98font.bin
+uv run tools/pc98-basic/pc98_basic.py
 ```
 
-Options: `--banks DIR`, `--view NAME` (initial view),
-`--page N`, `--scale N` (window scale, default 2).
+Options: `--banks DIR`, `--font PATH`, `--view NAME` (initial
+view), `--page N`, `--scale N` (window scale, default 2).
 
 Keyboard: printable ASCII, Enter, Backspace, Tab, Escape
 and Ctrl+letter are delivered to the guest as PC-98
@@ -86,8 +78,7 @@ Example — boot to the BASIC prompt, evaluate an expression,
 then capture the text screen and a graphics test card:
 
 ```sh
-python3 tools/unicorn-demo/unicorn_demo.py \
-    --font /path/to/pc98font.bin \
+uv run tools/pc98-basic/pc98_basic.py \
     --script 'wait:How many files;keys:\r;wait:Ok;keys:print 8/2\r;shot:text.png;view:gfx400c;pattern;shot:gfx.png'
 ```
 

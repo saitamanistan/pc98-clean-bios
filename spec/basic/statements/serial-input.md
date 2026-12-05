@@ -224,7 +224,7 @@ contract.)
 The deferred cases below were written against this
 prerequisite:
 
-- The Unicorn bench UART (`tools/unicorn-demo`) models
+- The Unicorn bench UART (`tools/pc98-basic`) models
   transmit only: status-port (32h) reads return TxRDY
   alone, data-port (30h) reads return the bench
   default, and there is no receive queue. The

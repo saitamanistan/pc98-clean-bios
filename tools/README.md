@@ -3,15 +3,16 @@
 Build scripts, firmware image assembly, and the gates
 (bank sizes, layout, checksums) that every build must pass.
 
-The unicorn-demo directory is a standalone interactive viewer: it boots
-the bank set on the Unicorn Engine and shows the text and
-graphics screens in an SDL window. It is a debugging aid,
-not part of the build or the test suite; see its own README.
+The pc98-basic directory contains the official interactive BASIC tool. It
+boots the built bank set on the Unicorn Engine, shows text and graphics in an
+SDL window, and accepts guest keyboard input. Start it with
+`uv run tools/pc98-basic/pc98_basic.py`; see its README for controls and
+scripted runs. It is not part of the build or automated test suite.
 
-The gnome-basic directory contains a GTK4 input panel for that
-emulator. Submitted BASIC lines go to the running guest as keyboard
-input; output remains in the SDL window rendered from guest VRAM.
-See its README for dependencies and launch options.
+The gnome-basic directory contains an optional GTK4 input panel for
+`pc98-basic`. Submitted BASIC lines go to the running guest as keyboard input;
+output remains in the SDL window rendered from guest VRAM. See its README for
+dependencies and launch options.
 
 ## cmt_wav.py
 
@@ -24,6 +25,6 @@ calibration, and the spec (spec/basic/statements/cassette-load.md)
 records them as such.
 
 The font-chart directory is a bench utility in the same spirit: it
-renders a character chart through the unicorn demo with a chosen
+renders a character chart through the PC-98 BASIC tool with a chosen
 font image and verifies every rendered cell against the font data
 (the rendering check of spec/font/font.md); see its own README.

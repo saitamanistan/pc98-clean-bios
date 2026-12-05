@@ -3,14 +3,14 @@
 
 (c) @saitamanistan
 
-Boots the Unicorn demo's machine model (tools/unicorn-demo),
+Boots the PC-98 BASIC tool's machine model (tools/pc98-basic),
 overwrites text RAM with a character chart, renders one frame
-with the demo's own Renderer, saves it as a PNG, and verifies
-every cell's pixels against the font data read through the
-demo's Font class.  This is the rendering check of
+with its own Renderer, saves it as a PNG, and verifies every
+cell's pixels against the font data read through the tool's
+Font class. This is the rendering check of
 spec/font/font.md section 7.
 
-This is a standalone bench utility, like the demo itself: it
+This is a standalone bench utility: it
 is NOT part of the test suite and is not wired into `make
 test`.
 
@@ -23,10 +23,10 @@ Charts:
 
 Usage:
     font_chart.py --font IMAGE --out PNG [--chart standard|extended]
-                  [--banks DIR] [--demo PATH]
+                  [--banks DIR] [--runner PATH]
 
---banks defaults to the repository's build/banks; --demo
-defaults to the sibling tools/unicorn-demo/unicorn_demo.py.
+--banks defaults to the repository's build/banks; --runner
+defaults to the sibling tools/pc98-basic/pc98_basic.py.
 Exits non-zero when any rendered cell disagrees with the font
 data (font-blank cells are reported as coverage information,
 not failures).
@@ -85,28 +85,28 @@ def main():
     ap.add_argument("--chart", choices=("standard", "extended"),
                     default="standard")
     ap.add_argument("--banks")
-    ap.add_argument("--demo")
+    ap.add_argument("--runner")
     args = ap.parse_args()
 
     here = os.path.dirname(os.path.abspath(__file__))
     repo = os.path.dirname(os.path.dirname(here))
-    demo_path = args.demo or os.path.join(
-        repo, "tools", "unicorn-demo", "unicorn_demo.py")
+    runner_path = args.runner or os.path.join(
+    repo, "tools", "pc98-basic", "pc98_basic.py")
     banks_dir = args.banks or os.path.join(repo, "build", "banks")
 
-    spec = importlib.util.spec_from_file_location("unicorn_demo",
-                                                  demo_path)
-    demo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(demo)
+    spec = importlib.util.spec_from_file_location("pc98_basic",
+                                                  runner_path)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
 
     pygame.init()
     pygame.display.set_mode((64, 64))
 
-    banks = demo.load_banks(banks_dir)
+    banks = runner.load_banks(banks_dir)
     with open(args.font, "rb") as f:
-        font = demo.Font(f.read())
+        font = runner.Font(f.read())
 
-    machine = demo.Machine(banks)
+    machine = runner.Machine(banks)
     machine.start()
     print("booted; guest exceptions:", machine.errors)
 
@@ -136,7 +136,7 @@ def main():
     print("chart: %d entries, rows 0..%d" % (len(manifest), row))
 
     machine.uc.mem_write(0xA0000, bytes(region))
-    renderer = demo.Renderer(pygame, font)
+    renderer = runner.Renderer(pygame, font)
     surf = renderer.render_text(machine.text_region())
     pygame.image.save(surf, args.out)
     print("saved", args.out, surf.get_size())

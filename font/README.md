@@ -53,4 +53,4 @@ cell is blank or a placeholder.
 
 The rendering check of spec section 7 lives in
 [tools/font-chart/](../tools/font-chart/), alongside the
-Unicorn demo tool it drives.
+PC-98 BASIC tool it drives.
