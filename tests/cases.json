@@ -842,6 +842,26 @@
    "title": "INT 1Ah device nibbles: absent no-ops, nibble-9 flag sense (00/01/81h), D=06h, 7/8/B returns, nibble-A device writes + printer initialize"
   },
   {
+   "id": "CORE-1A-PRESENT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-bank.md; spec/bios/spec-parallel-1284.md",
+   "title": "INT 1Ah device nibbles with the 1284 block present: adapter test, mode-set sequences, status transform, mode bookkeeping"
+  },
+  {
+   "id": "CORE-POST-1284",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-parallel-1284.md",
+   "title": "POST probes the 1284 mode register (bit-4 flip) and publishes [0458h] bit 1 / [05B3h] bit 7"
+  },
+  {
    "id": "CORE-1A-PNP",
    "layers": {
     "core": {

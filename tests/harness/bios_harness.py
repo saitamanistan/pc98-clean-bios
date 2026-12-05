@@ -3428,9 +3428,11 @@ def case_1a_gates(banks):
     """spec-1a-bank.md: the device nibbles' gates and
     returns.  Absent (both flags clear): 7, 8, 9, A, B, D
     are AH=00h no-ops.  Nibble 9 senses both flags
-    (00/01/81h); D returns 06h under [05B3h] bit 7; 7/8/B
-    return AH=04h, AL=4Dh under their gate (the 140h port
-    protocol is a deferred sub-part, spec-1a-bank.md);
+    (00/01/81h in the states set up here); D returns 06h
+    under [05B3h] bit 7; 7/8/B return AH=04h, AL=4Dh
+    under their gate -- on this harness's open bus every
+    status read is FFh and the transform of FFh is 044Dh
+    (the present-state protocol is CORE-1A-PRESENT);
     nibble A runs its two device writes and the printer
     initialize under [0458h] bit 1."""
     m, err = _census_machine(banks)
@@ -3459,6 +3461,10 @@ def case_1a_gates(banks):
     if ax != 0x044D:
         problems.append("8h present: AX=%04x, want 044D" % ax)
     m.uc.mem_write(0x05B3, bytes([0x80]))
+    # The 7h call above recorded the full mode ([0458h]
+    # bit 2), which the 9h readout also reports; reset the
+    # cell to the state this check sets up.
+    m.uc.mem_write(0x0458, bytes([0x02]))
     ax, _ = call(0x19)
     if ax != 0x8141:
         problems.append("9h both flags: AX=%04x, want 8141" % ax)
@@ -3489,6 +3495,190 @@ def case_1a_gates(banks):
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "gates, sense returns and nibble-A sequence"
+
+def case_1a_present(banks):
+    """spec-1a-bank.md (the 2026-12-06 present-state round)
+    and spec-parallel-1284.md: with the 1284 stub present,
+    the device nibbles run the measured protocol -- the
+    conversion-adapter test, the mode-set sequences, the
+    status transform, and the work-area mode bookkeeping
+    ([0458h] bit 2 = the recorded current mode, [05B3h]
+    bit 5 = I/O mode in effect)."""
+    problems = []
+
+    def machine(f1=0, f2=0):
+        m, err = _census_machine(banks)
+        if err:
+            return None, err
+        m.pp1284.present = True
+        if f1:
+            m.uc.mem_write(0x0458, bytes([f1]))
+        if f2:
+            m.uc.mem_write(0x05B3, bytes([f2]))
+        return m, None
+
+    def call(m, ah):
+        n0 = len(m.port_log)
+        out = _call_int(m, 0x1A, {UC_X86_REG_AX: (ah << 8) | 0x41})
+        outs = [(e[1], e[2]) for e in m.port_log[n0:]
+                if e[0] == "out" and 0x140 <= e[1] <= 0x14E]
+        return out["AX"], outs
+
+    TEST = [(0x149, 0x10), (0x14E, 0x00), (0x142, 0x04),
+            (0x140, 0x7F), (0x140, 0xFF), (0x142, 0x04),
+            (0x149, 0x00)]
+    SET7 = [(0x149, 0x10), (0x14E, 0x00), (0x142, 0x04),
+            (0x142, 0x00), (0x142, 0x04)]
+
+    # Nibble 7 from the simple mode: test + set sequence.
+    m, err = machine(f1=0x02)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x17)
+    if ax != 0x05FD:
+        problems.append("7h: AX=%04x, want 05FD" % ax)
+    if outs != TEST + SET7:
+        problems.append("7h: writes %s" % (outs,))
+    if m.pp1284.mode != 0x10 or not (m.byte(0x458) & 0x04):
+        problems.append("7h: mode=%02x [0458h]=%02x"
+                        % (m.pp1284.mode, m.byte(0x458)))
+    if m.pp1284.status_reads != 3:
+        problems.append("7h: %d status reads, want 3"
+                        % m.pp1284.status_reads)
+
+    # Nibble 7 with the full mode already recorded: the
+    # short sequence (no mode-register writes).
+    m, err = machine(f1=0x06)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x17)
+    if outs != [(0x142, 0x04), (0x140, 0x7F), (0x140, 0xFF),
+                (0x14E, 0x00), (0x142, 0x04), (0x142, 0x00),
+                (0x142, 0x04)]:
+        problems.append("7h short: writes %s" % (outs,))
+    if ax != 0x05FD:
+        problems.append("7h short: AX=%04x, want 05FD" % ax)
+
+    # The adapter signature (status bit 1 follows data
+    # bit 7): AH=06h, AL preserved, mode restored.
+    m, err = machine(f1=0x02)
+    if err:
+        return "fail", err
+    m.pp1284.status_script = [0x00, 0xFF]
+    ax, _ = call(m, 0x17)
+    if ax != 0x0641 or m.pp1284.mode != 0x00:
+        problems.append("7h adapter: AX=%04x mode=%02x"
+                        % (ax, m.pp1284.mode))
+
+    # Nibble 8 from the simple mode: switch, read, restore;
+    # the recorded mode is untouched.
+    m, err = machine(f1=0x02)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x18)
+    if ax != 0x05FD:
+        problems.append("8h: AX=%04x, want 05FD" % ax)
+    if outs != TEST + [(0x149, 0x10), (0x142, 0x04),
+                       (0x142, 0x04), (0x149, 0x00)]:
+        problems.append("8h: writes %s" % (outs,))
+    if m.pp1284.mode != 0x00 or m.byte(0x458) != 0x02:
+        problems.append("8h: mode=%02x [0458h]=%02x"
+                        % (m.pp1284.mode, m.byte(0x458)))
+
+    # Nibble 8 in the full mode already: one bare read.
+    m, err = machine(f1=0x06)
+    if err:
+        return "fail", err
+    m.pp1284.mode = 0x10
+    ax, outs = call(m, 0x18)
+    if ax != 0x05FD or outs or m.pp1284.status_reads != 1:
+        problems.append("8h full: AX=%04x writes %s reads %d"
+                        % (ax, outs, m.pp1284.status_reads))
+
+    # Nibble B: the I/O-mode set (ECR 20h, [05B3h] bit 5).
+    m, err = machine(f2=0x80)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x1B)
+    if ax != 0x05FD:
+        problems.append("Bh: AX=%04x, want 05FD" % ax)
+    if outs != TEST + [(0x149, 0x10), (0x14E, 0x20),
+                       (0x142, 0x04), (0x142, 0x00), (0x142, 0x04)]:
+        problems.append("Bh: writes %s" % (outs,))
+    if m.byte(0x5B3) != 0xA0 or not (m.byte(0x458) & 0x04):
+        problems.append("Bh: [05B3h]=%02x [0458h]=%02x"
+                        % (m.byte(0x5B3), m.byte(0x458)))
+
+    # The status transform at swept points (raw status).
+    for raw, want in ((0x00, 0x05B0), (0xFF, 0x044D),
+                      (0x02, 0x03A0), (0xDF, 0x006D),
+                      (0xC8, 0x05FD)):
+        m, err = machine(f1=0x02)
+        if err:
+            return "fail", err
+        m.pp1284.raw_status = raw
+        ax, _ = call(m, 0x17)
+        if ax != want:
+            problems.append("xform %02x: AX=%04x, want %04x"
+                            % (raw, ax, want))
+
+    # Nibble 9: the full readout (both cells' high bits).
+    m, err = machine(f1=0x06, f2=0xE0)
+    if err:
+        return "fail", err
+    ax, _ = call(m, 0x19)
+    if ax != 0xE341:
+        problems.append("9h full: AX=%04x, want E341" % ax)
+    m, err = machine(f1=0x02, f2=0x20)
+    if err:
+        return "fail", err
+    ax, _ = call(m, 0x19)
+    if ax != 0x2141:
+        problems.append("9h mode bit: AX=%04x, want 2141" % ax)
+
+    # Nibble C: an equipped block answers the mode error.
+    m, err = machine(f2=0x80)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x1C)
+    if ax != 0x0641 or outs:
+        problems.append("Ch: AX=%04x writes %s" % (ax, outs))
+
+    # Nibble A: the mode bookkeeping clears (full-mode bit
+    # and the I/O bit), the return is the initialize's.
+    m, err = machine(f1=0x06, f2=0xA0)
+    if err:
+        return "fail", err
+    ax, _ = call(m, 0x1A)
+    if ax != 0x0141 or m.byte(0x458) != 0x02 or m.byte(0x5B3) != 0x80:
+        problems.append("Ah: AX=%04x [0458h]=%02x [05B3h]=%02x"
+                        % (ax, m.byte(0x458), m.byte(0x5B3)))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "adapter test, mode sets, transform, bookkeeping"
+
+
+def case_post_1284(banks):
+    """spec-parallel-1284.md: POST probes the mode
+    register's bit 4 both ways; a present block publishes
+    [0458h] bit 1 and [05B3h] bit 7, an absent one leaves
+    both clear."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks)
+    m.pp1284.present = True
+    run_post(m)
+    if not (m.byte(0x458) & 0x02) or not (m.byte(0x5B3) & 0x80):
+        return "fail", "present: [0458h]=%02x [05B3h]=%02x, want bits set" \
+            % (m.byte(0x458), m.byte(0x5B3))
+    m = Machine(banks)
+    run_post(m)
+    if (m.byte(0x458) & 0x02) or (m.byte(0x5B3) & 0x80):
+        return "fail", "absent: [0458h]=%02x [05B3h]=%02x, want bits clear" \
+            % (m.byte(0x458), m.byte(0x5B3))
+    return "pass", "the bit-4 flip probe publishes both gate flags"
+
 
 CASE_FUNCS = {
     "CORE-SELFTEST": lambda banks: case_selftest(),
@@ -3562,6 +3752,8 @@ CASE_FUNCS = {
     "CORE-1A-DEFAULT": case_1a_default,
     "CORE-1A-STUBS": case_1a_stubs,
     "CORE-1A-GATES": case_1a_gates,
+    "CORE-1A-PRESENT": case_1a_present,
+    "CORE-POST-1284": case_post_1284,
 }
 
 
