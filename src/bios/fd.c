@@ -150,9 +150,9 @@ static int fdc_recal(uint8_t unit)
     return fdc_sense_int();
 }
 
-/* READ ID: on success *n_out carries the medium's sector
- * size code from the ID field. */
-static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t *n_out)
+/* READ ID: on success id[0..3] carry the ID field's C, H, R
+ * and N (spec/bios/spec-1b-fdd.md, READ ID). */
+static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t id[4])
 {
     uint8_t cmd[2];
     uint8_t res[7];
@@ -164,7 +164,10 @@ static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t *n_out)
         return -1;
     if (res[0] & 0xC0)
         return -1;
-    *n_out = res[6];
+    id[0] = res[3];
+    id[1] = res[4];
+    id[2] = res[5];
+    id[3] = res[6];
     return 0;
 }
 
@@ -232,9 +235,9 @@ static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
 static uint8_t fd_spt(uint8_t n)
 {
     switch (n & 3) {
-    case 0: return 26;
-    case 1: return 15;
-    case 2: return 9;
+    case 0: return 18;   /* N=0 is rounded up to 512 B */
+    case 1: return 16;
+    case 2: return 18;
     default: return 8;
     }
 }
@@ -276,6 +279,32 @@ static int fd_ready(void)
     return (inb(FDC_STAT) & STAT_RDY) != 0;
 }
 
+/* POST unit probe (spec/bios/spec-1b-fdd.md, Unit map):
+ * SENSE DRIVE STATUS on each unit; ST3's FAULT bit is set
+ * only when no drive is attached, whether or not a medium
+ * is inserted.  Bit u of DISK_EQUIP (055Ch) is set for each
+ * attached unit. */
+void fd_probe_units(void)
+{
+    uint8_t map = 0;
+    uint8_t u;
+    for (u = 0; u < 4; u++) {
+        uint8_t cmd[2];
+        uint8_t st3;
+        cmd[0] = 0x04;
+        cmd[1] = u;
+        if (fdc_cmd(cmd, 2))
+            continue;
+        if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                     (uint8_t)(MSR_RQM | MSR_DIO)))
+            continue;
+        st3 = inb(FDC_DATA);
+        if (!(st3 & 0x80))
+            map |= (uint8_t)(1u << u);
+    }
+    wa_wr8(0x055C, map);
+}
+
 /* ---- the POST IPL attempt ----
  * Load exactly 512 bytes to physical 1FE00h from
  * C0/H0/S1 and, on success only, publish the boot device
@@ -286,7 +315,8 @@ static int fd_ready(void)
  * nonzero and POST falls through to BASIC. */
 int fd_try_ipl(void)
 {
-    uint8_t n = 0;
+    uint8_t id[4];
+    uint8_t n;
     uint8_t __far *dst =
         (uint8_t __far *)((uint32_t)0x1FE0 << 16);
     uint16_t got = 0;
@@ -298,8 +328,9 @@ int fd_try_ipl(void)
         return -1;
     if (fdc_recal(0))
         return -1;
-    if (fdc_read_id(0, 0, &n))
+    if (fdc_read_id(0, 0, id))
         return -1;
+    n = id[3];
     if (n > 3)
         return -1;
     while (got < 512) {
@@ -349,6 +380,13 @@ static void fd_ok(struct saved_regs __far *r)
     fd_book(0);
 }
 
+static void fd_ok_ah(struct saved_regs __far *r, uint8_t ah)
+{
+    r->ax = (uint16_t)((r->ax & 0x00FF) | ((uint16_t)ah << 8));
+    ((uint16_t __far *)r)[11] &= 0xFFFE;
+    fd_book(0);
+}
+
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
 {
     uint8_t ah = (uint8_t)(r->ax >> 8);
@@ -368,6 +406,11 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         fd_fail(r, 0x20);
         return;
     }
+    /* Transfers round N=0 up to 512-byte sectors
+     * (spec-1b-fdd.md, Transfers). */
+    if (n == 0 && (cmd == 0x01 || cmd == 0x02 ||
+                   cmd == 0x05 || cmd == 0x06))
+        n = 2;
     /* The seek-first modifier (and the flag forms' other
      * bits) folds into the transfer commands: the walk
      * addresses its start sector explicitly either way.
@@ -401,14 +444,33 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
             return;
         }
         break;
-    case 0x04:                  /* SENSE: ready is the answer */
-        break;
-    case 0x0A: {                /* READ ID */
-        uint8_t got_n;
-        if (fdc_read_id(unit, head, &got_n)) {
+    case 0x04: {                /* SENSE */
+        uint8_t id[4];
+        if (fdc_read_id(unit, 0, id)) {
+            fd_fail(r, 0x60);
+            return;
+        }
+        if (id[3] > 3) {
             fd_fail(r, 0xD0);
             return;
         }
+        /* plain form: ready (01h); media-check form (AH bit
+         * 7): 0Dh for the 2HD medium.  BX is untouched. */
+        fd_ok_ah(r, (ah & 0x80) ? 0x0D : 0x01);
+        return;
+    }
+    case 0x0A: {                /* READ ID */
+        uint8_t id[4];
+        if ((ah & 0x10) && fdc_seek(unit, head, cyl)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        if (fdc_read_id(unit, head, id)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        r->cx = (uint16_t)(((uint16_t)id[3] << 8) | id[0]);
+        r->dx = (uint16_t)(((uint16_t)id[1] << 8) | id[2]);
         break;
     }
     case 0x01:                  /* VERIFY: read and drain */
@@ -434,8 +496,23 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     case 0x0D: {                /* FORMAT one track */
         uint8_t fcmd[6];
         uint8_t res[7];
-        uint8_t spt = fd_spt(n);
+        uint8_t spt;
         uint8_t i, rr;
+        /* N=3: 8 sectors; N=2: 15 (18 on the 1.44 MB class
+         * 30h); other N and a table shorter than 4 bytes per
+         * sector are bad parameters (spec-1b-fdd.md). */
+        if (n == 3)
+            spt = 8;
+        else if (n == 2)
+            spt = ((al & 0xF0) == 0x30) ? 18 : 15;
+        else {
+            fd_fail(r, 0x20);
+            return;
+        }
+        if (count < (uint16_t)(4u * spt)) {
+            fd_fail(r, 0x20);
+            return;
+        }
         fcmd[0] = 0x4D;
         fcmd[1] = (uint8_t)((head << 2) | unit);
         fcmd[2] = n;

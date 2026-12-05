@@ -545,8 +545,7 @@
    "id": "CORE-FD-SENSE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "SENSE currently returns AH=00h in every form; the spec-1b-fdd.md contract (01h plain, 0Dh media-check) is not implemented. Reference-observed, UNVERIFIED against a genuine ROM."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (SENSE)",
@@ -556,8 +555,7 @@
    "id": "CORE-FD-READID",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "READ ID succeeds but does not return the ID in CX/DX (registers come back zero); implement per spec-1b-fdd.md."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (READ ID)",
@@ -577,8 +575,7 @@
    "id": "CORE-FD-FORMAT-PARAM",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "FORMAT does not check the ID-table size or reject N=0 (returns D0h from the controller instead of 20h); implement per spec-1b-fdd.md."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (FORMAT TRACK)",
@@ -588,8 +585,7 @@
    "id": "CORE-FD-MODESET",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "only the 9xh class is registered, so MODE SET on class 70h takes the unregistered-class exit; the 640-KB class registration of spec-1b-fdd.md (Classes) is not implemented."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (MODE SET)",
@@ -609,8 +605,7 @@
    "id": "CORE-FD-UNITMAP",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "POST does not publish 055Ch; implement the unit probe of spec-1b-fdd.md (Unit map)."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (Unit map)",

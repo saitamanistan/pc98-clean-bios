@@ -125,6 +125,7 @@ uint16_t int1b_classseg(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- FD class (fd.c) ---- */
 int  fd_try_ipl(void);
+void fd_probe_units(void);
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg);
 void fd_entry(void);
 

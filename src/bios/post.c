@@ -180,6 +180,10 @@ void post_main(uint16_t seg)
      * 0000:04B0h, the segment of this image; the INT 1Bh
      * router far-calls it at entry offset 18h. */
     wa_wr16(0x04B0 + 2 * 9, 0xE800);
+    wa_wr16(0x04B0 + 2 * 7, 0xE800);
+    wa_wr16(0x04B0 + 2 * 3, 0xE800);
+    wa_wr16(0x04B0 + 2 * 1, 0xE800);
+    fd_probe_units();
 
     pic_init();
 
