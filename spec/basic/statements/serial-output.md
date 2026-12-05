@@ -53,12 +53,24 @@ pointer at 0000:0556h (segment word at 0558h).
 | 07h–FFh | Defined compatibility return | AH=0 |
 
 The AH=01h "close" assignment is a project invention and
-sits in tension with the genuine structure (next section):
-on the genuine side AH=00h, 01h and 06h share one
-AH-parameterised routine, so 01h is not a close there. The
-assignment is kept because the BASIC path needs an explicit
-close, and the tension is recorded here rather than papered
-over.
+diverges from the genuine structure (next section).
+Decision (2026-12-05, deviation D3): the assignment is
+**kept, deliberately, as a project-only definition** —
+not as a claim about the genuine AH=01h. What the census
+settled is only the structure: genuine AH=00h, 01h and
+06h share one AH-parameterised routine, AH=01h is not
+gated on the channel state, and nothing in that settled
+structure corresponds to a channel close. What
+distinguishes the three AH values inside the shared
+routine — AH=01h's individual role, parameters and
+returns — is UNVERIFIED (`spec/bios/spec-19-01.md`: it
+needs a caller-driven measurement on the genuine ROM),
+so re-reading AH=01h as an init-family variant would
+mean inventing its parameterisation. The assignment
+stands because the benchable BASIC path requires an
+explicit close (`CLOSE #n` reaches INT 19h AH=01h via
+`mdl_com_close`), and it must be revisited if the
+genuine per-AH roles are ever measured.
 
 ## The genuine contract (census-settled part)
 
@@ -104,10 +116,17 @@ Recorded at the serial implementation's review
   behaviour measured during the 2026-12-04 serial review. Both
   `serial_print_text_and_number` and `serial_print_crlf_line_ends`
   in `basic/tests/cases/serial.toml` are active with CRLF.
-- **D3 — the AH=01h close assignment** vs the genuine
-  shared-init structure (§ Project assignments). A role
-  tension, recorded; no behavioural pin until the genuine
-  AH=01h role is measured.
+- **D3 — KEPT AS A PROJECT ASSIGNMENT (decision
+  2026-12-05): the AH=01h close assignment** vs the
+  genuine shared-init structure (§ Project assignments).
+  The evidence settles the structure but not AH=01h's
+  individual role, so the assignment is neither aligned
+  to a guessed genuine role nor removed: it is retained
+  as a documented, deliberate divergence that the BASIC
+  close path depends on. No behavioural pin until the
+  genuine AH=01h role is measured; the measurement that
+  would settle it is the caller-driven genuine-ROM
+  measurement named in `spec/bios/spec-19-01.md`.
 
 Review observations with no spec contract either way:
 the AH=02h TxRDY poll has no timeout, and `OPEN` does not

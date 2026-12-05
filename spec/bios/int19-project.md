@@ -8,7 +8,7 @@ UNVERIFIED in the individual `spec-19-*.md` sheets.
 | AH | Project behavior | Inputs | Result |
 |---|---|---|---|
 | 00h | Initialize COM1 at 8N1, enable transmit and receive, mark channel open | none | AH=0; 0000:0556h = 0000:0001h |
-| 01h | Disable transmit and receive; mark channel closed | none | AH=0; 0000:0556h = 0000:0000h |
+| 01h | Disable transmit and receive; mark channel closed (project-only assignment, deviation D3 in spec/basic/statements/serial-output.md: the genuine AH=01h belongs to the shared 00h/01h/06h routine and its individual role is UNVERIFIED; this close is retained deliberately because the BASIC CLOSE # path depends on it) | none | AH=0; 0000:0556h = 0000:0000h |
 | 02h | Wait for TxRDY, transmit one byte | AL = byte; channel must be open | AH=0 when open; AH=1 when closed |
 | 03h, 05h, 06h | Channel-state gate (genuine closed-channel contract, spec-19-03/05/06); open-channel bodies UNVERIFIED and not implemented | channel state | AH=1 when closed; registers unchanged when open |
 | 04h | Wait for RxRDY, receive one byte | channel must be open | AL = received byte, AH=0; AH=1 when closed |
