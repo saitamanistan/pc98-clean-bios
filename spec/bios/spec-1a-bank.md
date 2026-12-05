@@ -97,3 +97,160 @@ image. The contract is the dispatch semantics — the
 physical banking is the genuine set's layout, not a
 caller-visible fact (the INT 1Bh class drivers are served
 the same way, fd.c).
+
+## Identification addendum (2026-12-06): the device is the printer interface's IEEE STD 1284 block
+
+The open question above — which device nibbles 7h/8h/Bh
+serve — is resolved by published PC-98 references,
+cross-checked against this project's measurements and the
+NP21W-family emulator model. The "device" is not a
+separate peripheral: it is the later-generation register
+block of the same printer interface whose legacy block
+sits at 40h–46h — the IEEE STD 1284 parallel port block
+at 140h–14Eh, fitted to the IEEE-1284-equipped models
+(PC-9801BA2/BS2/BX2/NS/A, PC-9821Ap2/As2/Bf/Bp/Bs/Be/Ts/
+Cs2/Ce2 and their successors). Nibbles 7h–Dh are the
+printer BIOS's mode and input functions for that block:
+
+| Nibble | Published name (Undocumented 9801/9821 Vol.1, INT 1Ah) | Fit with the measured behaviour |
+|---|---|---|
+| 7h | Printer interface full Centronics (switch to full Centronics mode + initialize) | gate [0458h] bit 1; 140h-block activity; status return |
+| 8h | Status acquisition (full-Centronics status, any current mode) | same return shape as 7h |
+| 9h | Get printer mode | the measured flag sense (below) |
+| Ah | Printer interface simplified Centronics (+ initialize) | measured: 149h <- 00h (mode register: simple Centronics), 142h <- 04h, then the nibble-0 initialize |
+| Bh | Printer interface I/O (set I/O mode; enables 1Ch/1Dh) | gate [05B3h] bit 7 alone; 140h-block activity; status return |
+| Ch | Check the transfer function of the connected device (published) | stub on this ROM (AH = 00h no-op) — a per-ROM difference; stays not-provided here |
+| Dh | Data input (nibble/byte mode) | gate [05B3h] bit 7; the measured AH = 06h with no I/O is the published mode error: input attempted while not in I/O mode |
+
+The two gate cells are the POST-published capability
+flags for this facility, and nibble 9h's sense is their
+published readout (INT 1Ah function 19h: bit 0 = full
+Centronics available, bit 7 = IEEE STD 1284 usable /
+I/O possible):
+
+- [0458h] bit 1 = full Centronics available — the
+  machine's printer interface can do full Centronics
+  (PC-H98 normal, which implements it through port
+  0448h, or an IEEE-1284-equipped machine, through the
+  140h block). It gates the full-Centronics family
+  7h/8h/Ah. The same source's function-17h entry also
+  names [0458h] bit 2; the natural reading is bit 2 =
+  current mode (full vs simple), mirroring function
+  19h's bit 1 — that bit assignment is an inference
+  from the published layout, not separately measured.
+- [05B3h] bit 7 = IEEE STD 1284 equipped / I/O
+  possible. It gates the I/O family Bh/Dh. The
+  published source annotates the whole 05B3h byte
+  "[IEEE STD 1284 equipped machine]".
+
+The measured states exercised only bits 0 and 7 of the
+function-19h readout; bits 6–5 (IEEE 1284 mode) follow
+the same published layout.
+
+POST sets the flags when it finds the hardware; in this
+project's measurement environment the 140h block is not
+modelled, so both stay clear and the device-absent
+contract above is the operative one. The canonical
+presence test for the block is the mode register at
+149h: bit 4 must flip both ways under write/read-back
+(FreeBSD's ppc probe performs exactly this test;
+writing 10h to 149h selects the bidirectional/extended
+mode, 00h the simple Centronics mode). That POST's own
+probe is this test is an inference — settling it needs
+a genuine POST run in a rig that models the block
+(e.g. NP2kai in a 9821-class configuration) with the
+two cells observed.
+
+The device-present return AH = 04h, AL = 4Dh also
+resolves: it is not a signature. AH is the
+full-Centronics end status (04h = paper end) and AL is
+the printer port status byte (the function-12h layout,
+read from I/O 0141h on IEEE machines) — the values the
+handler computed against the probe's stub device
+answering FFh. The 'M' (4Dh) reading is discarded. One
+correction to the text above: the 140h/141h pair is
+not "8251-style"; it is the standard parallel port's
+data/status pair (140h data, 141h status, 142h
+control), with 149h the mode register and 14Bh–14Eh
+the EPP/ECP-side registers (14Ch FIFO data, 14Eh the
+extended control register) in the emulator model.
+
+Candidates weighed and rejected:
+
+- A serial / modem / MIDI device at 140h: the port
+  pair's layout suggested a USART, but nibble Ah runs
+  the printer initialize after its two device writes,
+  the census classes the neighbouring nibbles 5h/6h as
+  printer functions (the published file gives them as
+  the Hi-Res printer outputs AH = 15h/16h, inert in
+  this ROM's normal regime — their likely activating
+  condition), and every published port map assigns
+  140h to the parallel port. No published source puts
+  a serial device at 140h on this machine class (the
+  later-generation FIFO serial block is at 130h,
+  ../io-map.md).
+- A separate add-on device behind a generic dispatch:
+  the bank's other members are the printer functions
+  themselves (0h/1h/2h, and the legacy family's print
+  string), and the published INT 1Ah file classifies
+  17h–1Dh as PRINTER BIOS throughout.
+
+Confidence: high for the identification and for the
+two flags' meanings — the published function file, the
+FreeBSD/pc98 driver (which treats 0x140 as "the
+default IEEE-1284 port of NEC PC-98x1" and probes it
+on real hardware), the Japanese port-map literature
+and the NP2kai model (io/printif.c, "IEEE standard
+parallel port") all agree with the measured gates,
+traces and returns. The per-nibble names rest on the
+Undocumented file, a reverse-engineered public source
+whose 1Bh–1Dh entries are themselves marked
+"Undocumented"; those three names sit one notch below
+the rest.
+
+What a protocol implementation still needs (not done
+here):
+
+- The mode-set sequences measured against a stateful
+  model of the block (NP2kai's printif) rather than an
+  FFh stub: 17h's write sequence (149h mode bit +
+  initialize), 1Bh's I/O-mode entry sequence, and the
+  resulting current-mode state ([0458h] bit 2, if that
+  inference holds).
+- Nibble Dh probed with I/O mode pre-set (via 1Bh), to
+  capture the actual input handshake (nibble/byte)
+  beyond the mode-error path; the published file
+  itself records the input details as unknown.
+- How the BIOS detects the simple-Centronics
+  conversion adapter behind the AH = 06h mode error
+  on 17h/18h/1Bh (the published file states the
+  condition, not the detection).
+- POST's flag publication observed directly (above).
+
+Sources (accessed 2026-12-06):
+
+- Kodaka & Kono, "Undocumented 9801/9821 Vol.1
+  (BIOS / Interrupts)", (C)1994–1997 — INT 1Ah
+  printer BIOS file (functions 10h–1Dh, 30h), English
+  translation: http://hackipedia.org/browse.cgi/.cnv:txt2html/Computer/Platform/PC, NEC PC-98/Collections/Undocumented 9801, 9821 Volume 1 English translation/INT1A10.TXT
+- FreeBSD-5.3 sys/pc98/pc98/ppc.c (2004-06-07):
+  PC98_IEEE_1284_PORT 0x140 and the 149h bit-4 flip
+  test ("IEEE STD 1284 Function Check and Enable").
+  Real-hardware boot evidence: FreeBSD/pc98 on a
+  PC-9821V13 (kernel of 2010-02-13) — "ppc0: <Parallel
+  port> at port 0x140-0x147 irq 14", "SMC-like chipset
+  (ECP/EPP/PS2/NIBBLE)", with olpt0 on the legacy
+  40h/42h/44h/46h block.
+- "Parallel port memo No.2" (2010-06-26, diarywind):
+  PC-9821 (bidirectional) registers 140h–142h, 149h,
+  14Bh–14Eh; 149h <- 10h = bidirectional mode, 00h =
+  simple Centronics mode; cites WebTech's
+  Undocumented 9801/9821 Vol.2 (memory / I/O ports).
+- NP2kai io/printif.c (reference emulator source on
+  this machine): the 140h block modelled as the IEEE
+  1284 printer port (data/status/control at
+  140h/141h/142h, mode at 149h citing the same "Undoc"
+  bit-4 rule, 14Bh–14Eh registers).
+- Project measurements, 2026-12-05: this sheet and
+  spec-1a-17.md / spec-1a-19.md / spec-1a-1a.md
+  (gates, port traces, returns).
