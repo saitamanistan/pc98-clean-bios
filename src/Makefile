@@ -16,7 +16,7 @@ endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
 BIOS_DIR := bios
-BIOS_OBJS := post.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o fd.o div32.o
+BIOS_OBJS := post.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o fd.o div32.o int1c.o
 OBJS     := $(addprefix $(BIOS_DIR)/,$(BIOS_OBJS))
 
 all: banks

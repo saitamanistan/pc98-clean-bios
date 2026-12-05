@@ -715,8 +715,7 @@
    "id": "CORE-CAL-READ",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1c-00.md",
@@ -726,8 +725,7 @@
    "id": "CORE-CAL-WRITE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1c-01.md",
@@ -737,8 +735,7 @@
    "id": "CORE-TIMER-SET",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1c-02.md",
@@ -748,8 +745,7 @@
    "id": "CORE-TIMER-CONT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1c-03.md",
@@ -759,8 +755,7 @@
    "id": "CORE-TIMER-IRQ",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1c-02.md",
@@ -780,8 +775,7 @@
    "id": "CORE-PRT-INIT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-10.md",
@@ -791,8 +785,7 @@
    "id": "CORE-PRT-WRITE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-11.md",
@@ -802,8 +795,7 @@
    "id": "CORE-PRT-STATUS",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-12.md",
@@ -813,8 +805,7 @@
    "id": "CORE-PRT-STRING",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-30.md",
@@ -824,8 +815,7 @@
    "id": "CORE-1A-DEFAULT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-bank.md",
@@ -835,8 +825,7 @@
    "id": "CORE-1A-STUBS",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-bank.md",
@@ -846,8 +835,7 @@
    "id": "CORE-1A-GATES",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch / the INT 1Ah banked module are not implemented in this BIOS yet (INT 1Ch is a bare IRET stub; INT 1Ah falls through outside the cassette group). Case written from the measured spec (test-first); flip to pass in the commit that implements the functions."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1a-bank.md; spec/bios/spec-1a-17.md; spec/bios/spec-1a-19.md; spec/bios/spec-1a-1a.md",

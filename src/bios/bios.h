@@ -85,12 +85,17 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 #define WA_PRXDUPD    0x054D  /* PRXDUPD: drawing/mode state */
 #define WA_PRXGLS     0x054E  /* PRXGLS: pattern work (8 bytes) */
 #define WA_DISK_BOOT  0x0584  /* DISK_BOOT: 00h when no disk boot */
+#define WA_DEV_FLAG1  0x0458  /* device-present flag: bit 1 (INT 1Ah bank) */
+#define WA_CA_TIM_CNT 0x058A  /* CA_TIM_CNT: interval timer count */
+#define WA_DEV_FLAG2  0x05B3  /* device-present flag: bit 7 (INT 1Ah bank) */
 
 /* ---- entry points (inline-asm stubs) ---- */
 extern void bios_entry(void);    /* E800:0000, the POST entry */
 extern void int18_entry(void);   /* INT 18h */
 extern void int1b_entry(void);   /* INT 1Bh */
 extern void int1a_entry(void);   /* INT 1Ah */
+extern void int1c_entry(void);   /* INT 1Ch */
+extern void timer_isr_entry(void); /* INT 08h, the timer IRQ */
 extern void int19_entry(void);   /* INT 19h RS-232C */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
 extern void iret_stub(void);     /* bare IRET for unserved vectors */
@@ -119,6 +124,10 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- INT 1Ah cassette group (int1a.c) ---- */
 void int1a_dispatch(struct saved_regs __far *r, uint16_t seg);
+
+/* ---- INT 1Ch calendar / timer (int1c.c) ---- */
+void int1c_dispatch(struct saved_regs __far *r, uint16_t seg);
+void timer_isr_c(void);
 
 /* ---- INT 1Bh router (int1b.c) ---- */
 uint16_t int1b_classseg(struct saved_regs __far *r, uint16_t seg);
