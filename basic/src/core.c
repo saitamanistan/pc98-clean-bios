@@ -134,7 +134,7 @@ typedef int __far (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char 
 static unsigned char string_pool[1024];
 static struct BasicStringVariable string_vars[MAXVAR];
 
-#define EXPR_CACHE_SLOTS 32
+#define EXPR_CACHE_SLOTS 16
 static unsigned int expr_cache[EXPR_CACHE_SLOTS];
 #define VAR_CACHE_SLOTS 64
 static struct VarCache {
@@ -147,18 +147,19 @@ static struct {
     const unsigned char __far *wend_rec;
     unsigned char __far *wend_txt;
 } while_pair;
+#define ELSE_CACHE_SLOTS 4
 static struct {
-    unsigned char __far *if_txt;
-    unsigned char __far *else_txt;
-} else_pair;
+    unsigned int if_off;
+    unsigned int else_off;
+} else_cache[ELSE_CACHE_SLOTS];
 
 static void clear_caches(void)
 {
     int i;
     for (i = 0; i < EXPR_CACHE_SLOTS; i++) expr_cache[i] = 0;
     for (i = 0; i < VAR_CACHE_SLOTS; i++) var_cache[i].offset = 0;
+    for (i = 0; i < ELSE_CACHE_SLOTS; i++) else_cache[i].if_off = 0;
     while_pair.while_token = 0;
-    else_pair.if_txt = 0;
 }
 static unsigned char numeric_format_buffer[32];
 static float numeric_format_value;
@@ -1411,91 +1412,108 @@ static struct BasicNumericVariable * __attribute__((noinline)) try_scalar_var(vo
     }
 }
 
-static int try_int_atom(long *out, unsigned char *next)
+static int __attribute__((noinline)) try_int_atom(long *out, unsigned char *next)
 {
+    unsigned char __far *p = txt;
     unsigned char c;
-    if ((unsigned char)(*txt - 1) < 0x0A) skip_ws();
-    c = rd();
-    if (c == 0xF4) {
-        adv();
-        if (!try_int_atom(out, next)) return 0;
-        *out = -*out;
-        return 1;
-    }
-    if (c == '(') {
-        adv();
-        if (!try_int_add(out, next) || *next != ')') return 0;
-        adv();
-    } else if (c >= 0x10 && c <= 0x1A) {
-        adv(); *out = c - 0x10;
-    } else if (c == 0x1C) {
-        *out = (short)(txt[1] | ((unsigned int)txt[2] << 8)); txt += 3;
-    } else if (c >= 'A' && c <= 'Z') {
-        unsigned long location = (unsigned long)txt;
+    while ((unsigned char)(*p - 1) < 0x0A) p++;
+    c = *p;
+    if (c >= 'A' && c <= 'Z') {
+        unsigned long location = (unsigned long)p;
         unsigned int offset = (unsigned int)location;
         struct BasicNumericVariable *slot = 0;
         if ((unsigned int)(location >> 16) == g_prog_seg && offset) {
             struct VarCache *vc = &var_cache[(offset ^ (offset >> 6)) & (VAR_CACHE_SLOTS - 1)];
             if (vc->offset == offset && !(vc->var_idx & 0x80)) {
-                txt += vc->len;
+                p += vc->len;
                 slot = &vars[vc->var_idx];
             }
         }
-        if (!slot) slot = try_scalar_var();
+        if (!slot) {
+            txt = p;
+            slot = try_scalar_var();
+            p = txt;
+        }
         if (slot) {
             if (slot->type == '%') *out = slot->int_value;
             else if (slot->type != '!' || !decode_exact_float_long(slot->v, out)) return 0;
-        } else if (txt[2 + txt[1]] == '%') {
-            float __far *vp = variable_pointer();
+        } else if (p[2 + p[1]] == '%') {
+            float __far *vp;
+            txt = p;
+            vp = variable_pointer();
+            p = txt;
             if (err || !decode_exact_float_long(*vp, out)) return 0;
         } else {
             return 0;
         }
+    } else if (c >= 0x10 && c <= 0x1A) {
+        p++; *out = c - 0x10;
+    } else if (c == 0x1C) {
+        *out = (short)(p[1] | ((unsigned int)p[2] << 8)); p += 3;
+    } else if (c == '(') {
+        txt = p + 1;
+        if (!try_int_add(out, next) || *next != ')') return 0;
+        p = txt + 1;
+    } else if (c == 0xF4) {
+        txt = p + 1;
+        if (!try_int_atom(out, next)) return 0;
+        *out = -*out;
+        return 1;
     } else {
         return 0;
     }
-    if ((unsigned char)(*txt - 1) < 0x0A) skip_ws();
-    *next = rd();
+    while ((unsigned char)(*p - 1) < 0x0A) p++;
+    txt = p;
+    *next = *p;
     return *next != 0xF7;
 }
 
 static int __attribute__((noinline)) try_int_mul_tail(long *out, unsigned char *next)
 {
-    long r;
+    long v = *out, r;
     while (*next == 0xF5) {
         adv();
         if (!try_int_atom(&r, next)) return 0;
-        if (((unsigned long)(*out + 4095L) | (unsigned long)(r + 4095L)) > 8190UL) return 0;
-        *out = (long)(int)*out * (int)r;
+        if (((unsigned long)(v + 4095L) | (unsigned long)(r + 4095L)) > 8190UL) return 0;
+        v = (long)(int)v * (int)r;
     }
+    *out = v;
     return *next != 0xF6;
 }
 
 static int __attribute__((noinline)) try_int_idiv_tail(long *out, unsigned char *next)
 {
-    long r;
-    if (!try_int_mul_tail(out, next)) return 0;
+    long v = *out, r;
+    if (*next == 0xF5 || *next == 0xF6) {
+        if (!try_int_mul_tail(&v, next)) return 0;
+    }
     while (*next == 0xFE) {
         adv();
-        if (!try_int_atom(&r, next) || !try_int_mul_tail(&r, next)) return 0;
-        if (!r || (((unsigned long)(*out + 32768L) | (unsigned long)(r + 32768L)) > 65535UL))
+        if (!try_int_atom(&r, next)) return 0;
+        if ((*next == 0xF5 || *next == 0xF6) && !try_int_mul_tail(&r, next)) return 0;
+        if (!r || (((unsigned long)(v + 32768L) | (unsigned long)(r + 32768L)) > 65535UL))
             return 0;
-        *out = (int)*out / (int)r;
+        v = (int)v / (int)r;
     }
+    *out = v;
     return *next != 0xFD;
 }
 
 static int __attribute__((noinline)) try_int_add_tail(long *out, unsigned char *next)
 {
-    long r;
-    if (!try_int_idiv_tail(out, next)) return 0;
+    long v = *out, r;
+    if (*next >= 0xF5 && !try_int_idiv_tail(&v, next)) return 0;
     while (*next == 0xF3 || *next == 0xF4) {
         unsigned char op = *next;
+        int hi;
         adv();
-        if (!try_int_atom(&r, next) || !try_int_idiv_tail(&r, next)) return 0;
-        *out = (op == 0xF3) ? (*out + r) : (*out - r);
-        if ((unsigned long)(*out + 16777215L) > 33554430UL) return 0;
+        if (!try_int_atom(&r, next)) return 0;
+        if (*next >= 0xF5 && !try_int_idiv_tail(&r, next)) return 0;
+        v = (op == 0xF3) ? (v + r) : (v - r);
+        hi = (int)(v >> 16);
+        if ((unsigned int)(hi + 255) > 510U) return 0;
     }
+    *out = v;
     return 1;
 }
 
@@ -2389,12 +2407,21 @@ static int st_if(void) {                /* IF token already consumed */
     else { out_str("?SN\n"); return 1; }
     FAST_SKIP_WS();
     if (!c) {
-        if (else_pair.if_txt == txt) {
-            els = else_pair.else_txt;
+        unsigned long loc = (unsigned long)txt;
+        unsigned int off = (unsigned int)loc;
+        if ((unsigned int)(loc >> 16) == g_prog_seg && off) {
+            unsigned int idx = off & (ELSE_CACHE_SLOTS - 1);
+            if (else_cache[idx].if_off == off) {
+                els = else_cache[idx].else_off
+                    ? (unsigned char __far *)((loc & 0xFFFF0000UL) | else_cache[idx].else_off)
+                    : 0;
+            } else {
+                els = scan_control(txt, 0);
+                else_cache[idx].if_off = off;
+                else_cache[idx].else_off = els ? (unsigned int)(unsigned long)els : 0;
+            }
         } else {
             els = scan_control(txt, 0);
-            else_pair.if_txt = txt;
-            else_pair.else_txt = els;
         }
         if (!els) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 2; }
         txt = els;
