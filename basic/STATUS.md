@@ -543,3 +543,28 @@ libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linke
     operand is NaN, the gt/ge family -1).  Bit-exact against
     libgcc over the full driven set (0 mismatches); main bank
     payload 31,252 -> 31,176 (-76).
+  * conversions (__fixsfsi __fixunssfsi __floatsisf
+    __floatunsisf, src/rsf_conv.c): float->integer truncates
+    toward zero with libgcc's probed saturation (NaN -> 0,
+    out-of-range clamps; the unsigned form reinterprets the
+    signed result for negative inputs).  Integer->float keeps
+    round-to-nearest-EVEN: no genuine measurement pins the tie
+    direction for this conversion, the language evaluator
+    converts integers through double precision, and keeping the
+    conversions bit-exact isolates the recorded spec
+    differences to the arithmetic family.  Bit-exact against
+    libgcc over the full driven set (0 mismatches).  With this
+    family in, libgcc's float framework (_fpadd_parts,
+    __pack_f, __unpack_f, __fpcmp_parts_f, __thenan_sf) is no
+    longer pulled into the main bank at all (verified in the
+    link map).
+  Phase 2 totals (payload text+data): basic 30,924 -> 30,665
+  (-259), basic_harness 30,913 -> 30,654 (-259); the extension
+  bank is unchanged (text 22,545, .bin 30,423) per the
+  placement note above.  Differential runner: 9,614 cases, 83
+  mismatches, all classified as the recorded spec differences,
+  0 unexplained; root make test exit 0.  Phase 3 (the
+  extension bank's double apparatus) is not started: the
+  evaluator there computes in C double throughout, so replacing
+  the apparatus means rewriting the evaluator to MBF-double
+  arithmetic -- a semantics project, not a helper swap.
