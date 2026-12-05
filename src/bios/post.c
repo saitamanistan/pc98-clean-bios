@@ -104,6 +104,34 @@ static void size_memory(void)
     }
 }
 
+
+/* The IEEE STD 1284 printer block probe
+ * (spec-parallel-1284.md): the mode register's bit 4
+ * must follow writes both ways (the published canonical
+ * presence test).  A present block publishes [0458h]
+ * bit 1 (full Centronics available) and [05B3h] bit 7
+ * (1284 equipped) -- the two flags the INT 1Ah banked
+ * module's device functions gate on.  The genuine POST's
+ * own probe sequence is not observable in the current
+ * rig; this is the published test, and the publication
+ * itself is the measured flag contract. */
+static void pp1284_probe(void)
+{
+    uint8_t v = inb(0x149);
+    uint8_t hi, lo;
+    outb(0x149, (uint8_t)(v | 0x10));
+    hi = inb(0x149);
+    outb(0x149, (uint8_t)(v & ~0x10));
+    lo = inb(0x149);
+    outb(0x149, v);
+    if ((hi & 0x10) && !(lo & 0x10)) {
+        wa_wr8(WA_DEV_FLAG1,
+               (uint8_t)(wa_rd8(WA_DEV_FLAG1) | 0x02));
+        wa_wr8(WA_DEV_FLAG2,
+               (uint8_t)(wa_rd8(WA_DEV_FLAG2) | 0x80));
+    }
+}
+
 /* The two 8259s: master vectors at 08h, IRQ1 (keyboard)
  * unmasked, everything else masked; the slave is initialised
  * and fully masked (no minimal-set device hangs off it). */
@@ -161,6 +189,8 @@ void post_main(uint16_t seg)
         wa_wr8(i, 0);
 
     size_memory();
+
+    pp1284_probe();
 
     /* The vectors the minimal set serves.  The unserved
      * vectors (1Dh/1Fh, outside the minimal set) point at

@@ -40,11 +40,13 @@
  * genuine set serves the nibbles from a
  * banked module; this image serves the same dispatch from
  * the resident bank (the contract is the dispatch
- * semantics, as with the INT 1Bh class drivers).  For the
- * device nibbles 7/8/B the gates and the measured returns
- * are implemented, but the port protocol of the
- * unidentified device at 140h-14Eh is NOT reproduced -
- * its semantics are UNVERIFIED (spec-1a-bank.md).
+ * semantics, as with the INT 1Bh class drivers).  The
+ * device at 140h-14Eh is the printer interface's IEEE STD
+ * 1284 block (spec-parallel-1284.md); its present-state
+ * protocol -- the adapter test, the mode-set sequences,
+ * the status transform, the mode bookkeeping -- was
+ * measured against the genuine handler on 2026-12-06 and
+ * is implemented below (spec-1a-bank.md).
  */
 
 #include <stdint.h>
@@ -221,6 +223,158 @@ static void prt_string(struct saved_regs __far *r)
 
 /* ---- the banked low-nibble module (spec-1a-bank.md) ----- */
 
+/* ---- the IEEE STD 1284 block (ports 140h-14Eh) ---------
+ * The device model is spec-parallel-1284.md; the contracts
+ * below are spec-1a-bank.md, measured against the genuine
+ * handler on 2026-12-06 with the harness stub present.
+ * (The gate-only returns this code replaces were the
+ * open-bus special case of these sequences: every status
+ * read is FFh there, and the transform of FFh is 044Dh.) */
+
+/* The return the device functions build from a status
+ * read: AH the end status, AL the port status in the
+ * legacy layout.  The boolean form was verified against
+ * the genuine handler at all 256 status bytes. */
+static uint16_t prt1284_xform(uint8_t s)
+{
+    uint8_t ah = 0;
+    uint8_t al;
+    if (!(s & 0x02) || (s & 0x20))
+        ah |= 0x04;
+    if ((s & 0x02) && !(s & 0x20) && !(s & 0x08))
+        ah |= 0x02;
+    if (!((s & 0x02) && ((s & 0x20) || ((s & 0x08) && (s & 0x80)))))
+        ah |= 0x01;
+    al = (uint8_t)((!(s & 0x10) ? 0x80 : 0) | ((s & 0x08) ? 0x40 : 0) |
+                   (!(s & 0x20) ? 0x20 : 0) | (!(s & 0x02) ? 0x10 : 0) |
+                   ((s & 0x80) ? 0x0C : 0) | ((s & 0x40) ? 0x01 : 0));
+    return (uint16_t)(((uint16_t)ah << 8) | al);
+}
+
+/* The conversion-adapter test on the data path: data
+ * bit 7 is driven low (7Fh), then high (FFh); if status
+ * bit 1 (the +5V line) is low for the first read and
+ * high for the second, the line followed the data
+ * through the loopback of the simple-Centronics
+ * conversion adapter and the call fails with the mode
+ * error.  A first read with bit 1 already high skips
+ * the second write/read.  Returns 1 on the signature. */
+static int prt1284_adapter_test(void)
+{
+    uint8_t s;
+    outb(0x140, 0x7F);
+    s = inb(0x141);
+    if (s & 0x02)
+        return 0;
+    outb(0x140, 0xFF);
+    s = inb(0x141);
+    return (s & 0x02) != 0;
+}
+
+/* The adapter test in the mode-switch wrapper the mode
+ * functions share while the recorded current mode
+ * ([0458h] bit 2) is simple: enter the extended mode,
+ * test, and drop back to simple before returning. */
+static int prt1284_mode_test(void)
+{
+    int err;
+    outb(0x149, 0x10);
+    outb(0x14E, 0x00);
+    outb(0x142, 0x04);
+    err = prt1284_adapter_test();
+    outb(0x142, 0x04);
+    outb(0x149, 0x00);
+    return err;
+}
+
+static void prt1284_mode_error(struct saved_regs __far *r)
+{
+    r->ax = (uint16_t)((r->ax & 0x00FF) | 0x0600);
+}
+
+/* Nibble 7: set the full Centronics mode.  The set ends
+ * with an INIT pulse and a status read; the call records
+ * the full mode ([0458h] bit 2) and leaves I/O mode
+ * ([05B3h] bit 5 clear). */
+static void prt1284_full_set(struct saved_regs __far *r)
+{
+    uint8_t s;
+    if (wa_rd8(WA_DEV_FLAG1) & 0x04) {
+        outb(0x142, 0x04);
+        if (prt1284_adapter_test()) {
+            prt1284_mode_error(r);
+            return;
+        }
+    } else {
+        if (prt1284_mode_test()) {
+            prt1284_mode_error(r);
+            return;
+        }
+        outb(0x149, 0x10);
+    }
+    outb(0x14E, 0x00);
+    outb(0x142, 0x04);
+    outb(0x142, 0x00);
+    outb(0x142, 0x04);
+    s = inb(0x141);
+    wa_wr8(WA_DEV_FLAG1, (uint8_t)(wa_rd8(WA_DEV_FLAG1) | 0x04));
+    wa_wr8(WA_DEV_FLAG2, (uint8_t)(wa_rd8(WA_DEV_FLAG2) & ~0x20));
+    r->ax = prt1284_xform(s);
+}
+
+/* Nibble 8: acquire the full Centronics status.  In the
+ * full mode already, the status port reads directly;
+ * otherwise the call switches, reads and restores, and
+ * leaves the recorded mode untouched. */
+static void prt1284_status_get(struct saved_regs __far *r)
+{
+    uint8_t s;
+    if (wa_rd8(WA_DEV_FLAG1) & 0x04) {
+        r->ax = prt1284_xform(inb(0x141));
+        return;
+    }
+    if (prt1284_mode_test()) {
+        prt1284_mode_error(r);
+        return;
+    }
+    outb(0x149, 0x10);
+    outb(0x142, 0x04);
+    s = inb(0x141);
+    outb(0x142, 0x04);
+    outb(0x149, 0x00);
+    r->ax = prt1284_xform(s);
+}
+
+/* Nibble B: set the I/O (bidirectional) mode; the set
+ * sequence writes 20h to the ECR instead of 00h, and
+ * the call records both the full mode and the I/O state
+ * ([05B3h] bit 5). */
+static void prt1284_io_set(struct saved_regs __far *r)
+{
+    uint8_t s;
+    if (wa_rd8(WA_DEV_FLAG1) & 0x04) {
+        outb(0x142, 0x04);
+        if (prt1284_adapter_test()) {
+            prt1284_mode_error(r);
+            return;
+        }
+    } else {
+        if (prt1284_mode_test()) {
+            prt1284_mode_error(r);
+            return;
+        }
+        outb(0x149, 0x10);
+    }
+    outb(0x14E, 0x20);
+    outb(0x142, 0x04);
+    outb(0x142, 0x00);
+    outb(0x142, 0x04);
+    s = inb(0x141);
+    wa_wr8(WA_DEV_FLAG1, (uint8_t)(wa_rd8(WA_DEV_FLAG1) | 0x04));
+    wa_wr8(WA_DEV_FLAG2, (uint8_t)(wa_rd8(WA_DEV_FLAG2) | 0x20));
+    r->ax = prt1284_xform(s);
+}
+
 static void bank_dispatch(struct saved_regs __far *r)
 {
     uint8_t ah;
@@ -229,51 +383,74 @@ static void bank_dispatch(struct saved_regs __far *r)
     case 0x1: prt_write(r);  break;
     case 0x2: prt_status(r); break;
     case 0x7:
-    case 0x8:
-        /* Device functions gated on [0458h] bit 1: the
-         * measured present-state return, without the
-         * unidentified device's port protocol. */
+        /* Full Centronics mode set (spec-1a-17.md). */
         if (wa_rd8(WA_DEV_FLAG1) & 0x02)
-            r->ax = 0x044D;
+            prt1284_full_set(r);
+        else
+            r->ax = (uint16_t)(r->ax & 0x00FF);
+        break;
+    case 0x8:
+        /* Full Centronics status acquisition. */
+        if (wa_rd8(WA_DEV_FLAG1) & 0x02)
+            prt1284_status_get(r);
         else
             r->ax = (uint16_t)(r->ax & 0x00FF);
         break;
     case 0x9:
-        /* The flag sense over both gate cells, no I/O. */
+        /* The printer-mode readout over both cells, no
+         * I/O (spec-1a-19.md): bit 0 = full Centronics
+         * available, bit 1 = the recorded current mode,
+         * bits 7:5 = [05B3h] bits 7:5 as recorded. */
         ah = 0;
         if (wa_rd8(WA_DEV_FLAG1) & 0x02) {
-            ah = 0x01;
-            if (wa_rd8(WA_DEV_FLAG2) & 0x80)
-                ah = (uint8_t)(ah | 0x80);
+            ah = (uint8_t)(0x01 |
+                 ((wa_rd8(WA_DEV_FLAG1) & 0x04) ? 0x02 : 0) |
+                 (wa_rd8(WA_DEV_FLAG2) & 0xE0));
         }
         r->ax = (uint16_t)((r->ax & 0x00FF) | ((uint16_t)ah << 8));
         break;
     case 0xA:
         /* Two fixed device writes, then the printer
-         * initialize (whose return this call shares). */
+         * initialize (whose return this call shares);
+         * selecting the simple mode clears the recorded
+         * full mode and the I/O state. */
         if (wa_rd8(WA_DEV_FLAG1) & 0x02) {
             outb(0x142, 0x04);
             outb(0x149, 0x00);
             prt_init(r);
+            wa_wr8(WA_DEV_FLAG1,
+                   (uint8_t)(wa_rd8(WA_DEV_FLAG1) & ~0x04));
+            wa_wr8(WA_DEV_FLAG2,
+                   (uint8_t)(wa_rd8(WA_DEV_FLAG2) & ~0x20));
         } else {
             r->ax = (uint16_t)(r->ax & 0x00FF);
         }
         break;
     case 0xB:
-        /* Gated on [05B3h] bit 7; as nibbles 7/8. */
+        /* I/O mode set, gated on [05B3h] bit 7. */
         if (wa_rd8(WA_DEV_FLAG2) & 0x80)
-            r->ax = 0x044D;
+            prt1284_io_set(r);
         else
             r->ax = (uint16_t)(r->ax & 0x00FF);
         break;
+    case 0xC:
+        /* Transfer-function check: with the block
+         * equipped the genuine handler answers the
+         * AH=06h mode error, no I/O (measured
+         * 2026-12-06); without it, the AH=00h stub. */
+        ah = (uint8_t)((wa_rd8(WA_DEV_FLAG2) & 0x80) ? 0x06 : 0x00);
+        r->ax = (uint16_t)((r->ax & 0x00FF) | ((uint16_t)ah << 8));
+        break;
     case 0xD:
-        /* Gated on [05B3h] bit 7: the AH=06h return, no
-         * I/O in the measured state. */
+        /* Data input: gated on [05B3h] bit 7, the AH=06h
+         * mode error, no I/O -- in every measured state,
+         * including I/O mode armed by nibble B; this ROM
+         * provides no input handshake (spec-1a-bank.md). */
         ah = (uint8_t)((wa_rd8(WA_DEV_FLAG2) & 0x80) ? 0x06 : 0x00);
         r->ax = (uint16_t)((r->ax & 0x00FF) | ((uint16_t)ah << 8));
         break;
     default:
-        /* Nibbles 3, 4, C are stubs; 5, 6, E, F return
+        /* Nibbles 3, 4 are stubs; 5, 6, E, F return
          * AH=00h with no effect in the measured reference
          * state (5/6's activating condition is
          * UNVERIFIED, spec-1a-bank.md). */
