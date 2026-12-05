@@ -45,3 +45,20 @@ honoured either).
 
 - The served device, its parameter registers, outputs and
   side effects when present (phase-3 §4).
+
+
+## Measured refinement (2026-12-05)
+
+Direct probes on the genuine set (2026-12-05) show nibble
+9 is not a device operation at all but a flag sense over
+the two gate cells, with no I/O in any state:
+
+- [0458h] bit 1 clear -> AH = 00h (either state of
+  [05B3h] bit 7).
+- [0458h] bit 1 set -> AH = 01h, plus 80h when [05B3h]
+  bit 7 is also set (AH = 81h).
+
+AL and every other register are preserved. The "device
+present: UNVERIFIED" gap above is thereby closed for this
+nibble: the table above is the whole contract. Fully
+implemented in this tree; pair coverage CORE-1A-GATES.

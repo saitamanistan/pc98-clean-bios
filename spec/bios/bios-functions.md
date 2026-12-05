@@ -208,6 +208,22 @@ caller intended.
 - AH values with bit 4 clear other than 00h–05h and 30h are not
   routed to any handler in the measured dispatch. Class **S**.
 
+**Measured refinement (2026-12-05, direct handler probes;
+sheets spec-1a-10.md … spec-1a-30.md and spec-1a-bank.md).**
+The bit-4-clear default returns AH = 00h (measured for
+06h, 07h, 0Eh, 20h, 40h). The device-nibble gates split by
+nibble: 7h/8h/Ah read [0458h] bit 1 alone, Bh/Dh read
+[05B3h] bit 7 alone, 9h senses both (AH = 00h / 01h / 81h,
+no I/O). Nibbles Eh/Fh return AH = 00h with no effect.
+Nibbles 5h/6h return AH = 00h with no effect in the
+measured reference state; their activating condition is
+UNVERIFIED. Device-present returns for 7h/8h/Bh are
+AH = 04h, AL = 4Dh (the 140h port protocol stays
+UNVERIFIED); Dh present returns AH = 06h; Ah present runs
+two device writes and the printer initialize. AH = B4h’s
+delegation walks into the banked PnP module — a
+separate-bank item; its contract stays UNVERIFIED here.
+
 ## INT 1Bh — fixed/floppy disk, via a class router
 
 The genuine entry does not dispatch on AH. It takes the device
@@ -255,6 +271,21 @@ with no contradictory ROM evidence).
 | 02h | Set interval timer, single-shot (callback ES:BX and count CX are stored to work-area cells — offsets 001Ch/001Eh and the timer-count cell, as recorded in the census — and the timer IRQ is unmasked) | P |
 | 03h | Continue interval timer | P |
 | 04h and above | — (immediate return) | S |
+
+Measured refinement (2026-12-05, direct handler probes;
+sheets spec-1c-00.md … spec-1c-03.md). The entry preserves
+every register except the documented effects. AH = 00h/01h
+move a 6-byte BCD block over the µPD4990A serial protocol
+on ports 20h/33h (the chip sends the second first; the
+block is stored reversed). AH = 02h stores CX at
+CA_TIM_CNT [058Ah] and the callback in the INT 07h vector
+slot (the offsets 001Ch/001Eh above), programs PIT
+channel 0 to a 10 ms tick (divisor 24576) and unmasks
+IRQ0; the IRQ0 handler counts down, continues via the
+AH = 03h sequence on non-final ticks, and on the final
+tick masks IRQ0, issues EOI and invokes the callback
+through vector 07h. No timer active cell exists in the
+genuine design ([058Eh] is a free-BIOS-only cell).
 
 ## INT 1Dh — no service
 

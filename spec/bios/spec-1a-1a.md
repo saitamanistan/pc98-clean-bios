@@ -45,3 +45,22 @@ registers unchanged.
 
 - The served device, its parameter registers, outputs and
   side effects when present (phase-3 §4).
+
+
+## Measured refinement (2026-12-05)
+
+Direct probes on the genuine set (2026-12-05) resolve
+this nibble:
+
+- The gate is [0458h] bit 1 ALONE (all four gate states
+  probed; [05B3h] bit 7 is not consulted).
+- Device absent: AH = 00h, no I/O, registers preserved.
+- Device present: port 142h <- 04h and port 149h <- 00h
+  (two fixed device writes), then the full nibble-0
+  printer-initialize sequence of spec-1a-10.md. The
+  return is that sequence's: AH = 01h with a ready
+  printer (the final status sense), AL preserved.
+
+Fully implemented in this tree; pair coverage
+CORE-1A-GATES (the two device writes and the initialize
+sequence are part of the asserted trace).

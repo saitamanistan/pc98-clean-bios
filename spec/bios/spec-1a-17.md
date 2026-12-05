@@ -61,3 +61,28 @@ through with registers unchanged.
   device-absent contract (AH=00h return) once an implementer
   confirms which installed-device state the test machine
   presents.
+
+
+## Measured refinement (2026-12-05)
+
+Direct handler probes on the genuine set (the INT 1Ah/1Ch
+measurement round for the int1a-1c item) resolved the gate
+and the return shape:
+
+- The gate is [0458h] bit 1 ALONE: the function activates
+  with [05B3h] bit 7 in either state, and stays a no-op
+  while [0458h] bit 1 is clear (all four gate states
+  probed). The two-flag description above is the census's
+  summary; the per-nibble split is in spec-1a-bank.md.
+- Device absent: AH = 00h, no I/O, all other registers
+  preserved (as above).
+- Device present (gate set; measured against a stub
+  device answering FFh): activity at ports 140h–14Eh —
+  an 8251-style data/status pair at 140h/141h plus control
+  ports 142h, 149h, 14Eh — and the return AH = 04h,
+  AL = 4Dh, other registers preserved.
+- Still UNVERIFIED: the device's identity and its
+  protocol semantics. This tree implements the gate and
+  the measured returns; the 140h port protocol is a
+  deferred sub-part (spec-1a-bank.md). Pair coverage:
+  CORE-1A-GATES (core layer).

@@ -55,3 +55,14 @@ Missing: AH=F0h falls through the free INT 1Ah dispatch.
   the bank is unsettled and may interact with how an
   implementer structures the dispatch; B1h itself is not in
   the defect list (never called in the corpus).
+
+
+## Measured refinement (2026-12-05)
+
+The nibble-0 handler's contract is now isolated in
+spec-1a-10.md, and direct probes on the genuine set
+(2026-12-05) measured AH = F0h as identical to AH = 10h:
+the same ordered port sequence (37h/46h writes, the long
+5Fh delay, the closing status read) and AH = 01h with a
+ready printer. The "UNVERIFIED for this call form" gaps
+above are closed. Pair coverage: CORE-PRT-INIT.

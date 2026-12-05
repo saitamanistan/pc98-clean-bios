@@ -35,3 +35,12 @@ Missing, with AH=17h.
 
 - Same as spec-1a-17.md (the served device and its semantics
   when present).
+
+
+## Measured refinement (2026-12-05)
+
+Direct probes on the genuine set (2026-12-05) confirm the
+alias by measurement: AH = 97h in the device-absent state
+returns AH = 00h with no I/O and all other registers
+preserved, exactly as AH = 17h; the gate refinement of
+spec-1a-17.md applies unchanged.

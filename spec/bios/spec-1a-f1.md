@@ -43,3 +43,17 @@ Missing: AH=F1h falls through the free INT 1Ah dispatch.
 ## UNVERIFIED
 
 - Same open points as spec-1a-f0.md, for the nibble-1 handler.
+
+
+## Measured refinement (2026-12-05)
+
+The nibble-1 handler's contract is now isolated in
+spec-1a-11.md, and direct probes on the genuine set
+(2026-12-05) measured AH = F1h as identical to AH = 11h
+(status poll, data write, strobe pair, AX = 010Fh).
+AH = B1h was measured identically, which settles the
+B1h routing caveat of spec-1a-f0.md for the measured
+state: B1h lands on the nibble-1 handler and behaves as
+the printer write; no PCI-style distinction was observed
+(whether some machine state distinguishes it remains
+UNVERIFIED, spec-1a-11.md). Pair coverage: CORE-PRT-WRITE.
