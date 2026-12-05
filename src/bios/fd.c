@@ -209,7 +209,7 @@ static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
         return -1;
     for (i = 0; i < size; i++) {
         if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
-                     (uint8_t)(MSR_RQM | MSR_DIO)))
+                     fdc_write ? MSR_RQM : (uint8_t)(MSR_RQM | MSR_DIO)))
             return -1;
         if (fdc_write) {
             outb(FDC_DATA, i < keep ? buf[i] : 0);
@@ -546,24 +546,18 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         fcmd[2] = n;
         fcmd[3] = spt;
         fcmd[4] = 0x1B;
-        fcmd[5] = 0xE5;         /* filler byte */
+        fcmd[5] = sect;         /* DL = data fill byte */
         if (fdc_cmd(fcmd, 6)) {
             fd_fail(r, 0xD0);
             return;
         }
         for (i = 0; i < spt; i++) {
-            uint8_t idf[4];
-            idf[0] = cyl;
-            idf[1] = head;
-            idf[2] = (uint8_t)(i + 1);
-            idf[3] = n;
             for (rr = 0; rr < 4; rr++) {
-                if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
-                             (uint8_t)(MSR_RQM | MSR_DIO))) {
+                if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO), MSR_RQM)) {
                     fd_fail(r, 0xD0);
                     return;
                 }
-                outb(FDC_DATA, idf[rr]);
+                outb(FDC_DATA, buf[(uint16_t)(i * 4u + rr)]);
             }
         }
         if (fdc_result(res) || (res[0] & 0xC0)) {

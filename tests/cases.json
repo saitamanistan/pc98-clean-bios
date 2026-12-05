@@ -640,6 +640,36 @@
    },
    "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
    "title": "INT 1Bh floppy READ on 256-byte-sector 2HD media walks 26 sectors per track"
+  },
+  {
+   "id": "CORE-FD-WRITE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh floppy WRITE (AH=05h) writes sector data and READ reads it back"
+  },
+  {
+   "id": "CORE-FD-FORMAT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (FORMAT TRACK)",
+   "title": "INT 1Bh floppy FORMAT (AH=0Dh) uses ES:BP ID table and DL fill byte"
+  },
+  {
+   "id": "CORE-FD-MIXED-N",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (READ ID)",
+   "title": "INT 1Bh READ ID on a mixed-sector-size disk reports per-cylinder N"
   }
  ],
  "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), record (values recorded, never asserted), or deferred (out of the current milestone's scope; never executed, never a failure). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."

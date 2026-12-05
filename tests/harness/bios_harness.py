@@ -112,10 +112,59 @@ def font_kanji(row, cell):
     return bytes(out)
 
 
+def _sector_n(size):
+    return {128: 0, 256: 1, 512: 2, 1024: 3}.get(size, 3)
+
+
+def load_fdi(path):
+    """Load an Anex86 .fdi image into the FDStub media dict."""
+    raw = open(path, "rb").read()
+    hdr_size, _data_size, sec_size, spt, heads, cyls = struct.unpack_from(
+        "<IIIIII", raw, 0x08)
+    n = _sector_n(sec_size)
+    sectors = {}
+    off = hdr_size
+    for c in range(cyls):
+        for h in range(heads):
+            for r in range(1, spt + 1):
+                if off + sec_size <= len(raw):
+                    sectors[(c, h, r)] = raw[off:off + sec_size]
+                off += sec_size
+    return {"n": n, "sectors": sectors}
+
+
+def load_d88(path):
+    """Load a D88 image into the FDStub media dict, preserving
+    per-track/per-sector N for mixed-sector-size formats."""
+    raw = open(path, "rb").read()
+    disk_size = struct.unpack_from("<I", raw, 0x1C)[0]
+    sectors = {}
+    first_n = None
+    for trk_idx in range(164):
+        trk_off = struct.unpack_from("<I", raw, 0x20 + trk_idx * 4)[0]
+        if trk_off == 0 or trk_off >= disk_size or trk_off >= len(raw):
+            continue
+        pos = trk_off
+        while pos + 16 <= len(raw):
+            c, h, r, n, n_sec, _den, _del, _st = struct.unpack_from(
+                "<BBBBBBBB", raw, pos)
+            data_size = struct.unpack_from("<H", raw, pos + 14)[0]
+            pos += 16
+            if pos + data_size > len(raw):
+                break
+            sectors[(c, h, r)] = raw[pos:pos + data_size]
+            if first_n is None:
+                first_n = n
+            pos += data_size
+            if len([k for k in sectors if k[0] == c and k[1] == h]) >= n_sec:
+                break
+    return {"n": 3 if first_n is None else first_n, "sectors": sectors}
+
+
 class FDStub:
     """The 1 MB floppy interface, command level (ports 90h
-    MSR, 92h data, 94h status/control).  Media is a single
-    sector store: {(c, h, r): bytes} plus its size code N."""
+    MSR, 92h data, 94h status/control).  Media is a sector
+    store: {(c, h, r): bytes} plus default size code N."""
 
     def __init__(self, media, drives=(0,)):
         self.media = media  # None = no disk
@@ -133,14 +182,21 @@ class FDStub:
         self.params = []
         self.need = 0
         self.data_out = bytearray()
+        self.data_in = bytearray()
+        self.data_in_need = 0
+        self.data_in_ctx = None
         self.result = bytearray()
+        self.cyl = [0, 0, 0, 0]
+        self.last_unit = 0
         self.seek_done = False
 
     def msr(self):
         if not (self.mode & 1):
             return 0xFF      # window not selected
         if self.data_out or self.result:
-            return 0xD0  # RQM | DIO | BUSY
+            return 0xD0  # RQM | DIO | BUSY (FDC -> CPU)
+        if self.data_in_need:
+            return 0x90  # RQM | BUSY, DIO=0 (CPU -> FDC)
         return 0x80      # RQM
 
     def status(self):
@@ -149,13 +205,20 @@ class FDStub:
     def write_data(self, byte):
         if not (self.mode & 1):
             return           # window not selected
+        if self.data_in_need:
+            self.data_in.append(byte)
+            if len(self.data_in) >= self.data_in_need:
+                self._finish_data_in()
+            return
         if self.cmd is None:
             self.cmd = byte
             self.params = []
             self.need = {0x03: 2, 0x04: 1, 0x07: 1, 0x0F: 2, 0x08: 0,
-                         0x0A: 1, 0x4A: 1, 0x06: 8, 0x46: 8}.get(byte, 0)
+                         0x0A: 1, 0x4A: 1, 0x06: 8, 0x46: 8,
+                         0x05: 8, 0x45: 8, 0x0D: 5, 0x4D: 5}.get(byte, 0)
             if byte == 0x08:  # SENSE INTERRUPT completes at once
-                self.result = bytearray([0x20, 0x00])
+                u = self.last_unit
+                self.result = bytearray([0x20 | u, self.cyl[u]])
                 self.cmd = None
             elif self.need == 0:
                 self.cmd = None
@@ -166,6 +229,31 @@ class FDStub:
         cmd, p = self.cmd, self.params
         self.cmd = None
         self.execute(cmd, p)
+
+    def _finish_data_in(self):
+        kind, info = self.data_in_ctx
+        buf = bytes(self.data_in)
+        self.data_in = bytearray()
+        self.data_in_need = 0
+        self.data_in_ctx = None
+        if kind == "write":
+            c, h, r, n = info
+            if self.media is None:
+                self.result = bytearray([0x40, 0x01, 0, c, h, r, n])
+                return
+            self.media["sectors"][(c, h, r)] = buf
+            self.result = bytearray([0, 0, 0, c, h, r, n])
+        elif kind == "format":
+            spt, fill = info
+            if self.media is None:
+                self.result = bytearray([0x40, 0x01, 0, 0, 0, 0, 0])
+                return
+            last = (0, 0, 0, 0)
+            for i in range(spt):
+                c, h, r, n = buf[i * 4:(i + 1) * 4]
+                self.media["sectors"][(c, h, r)] = bytes([fill]) * (128 << n)
+                last = (c, h, r, n)
+            self.result = bytearray([0, 0, 0, last[0], last[1], last[2], last[3]])
 
     def execute(self, cmd, p):
         if cmd == 0x03:      # SPECIFY: accept
@@ -179,15 +267,31 @@ class FDStub:
                 st3 |= 0x20      # READY: a medium is in unit 0
             self.result = bytearray([st3])
             return
-        if cmd in (0x07, 0x0F):  # RECALIBRATE / SEEK: complete
+        if cmd == 0x07:      # RECALIBRATE
+            unit = p[0] & 3
+            self.last_unit = unit
+            self.cyl[unit] = 0
+            self.seek_done = True
+            return
+        if cmd == 0x0F:      # SEEK
+            unit = p[0] & 3
+            self.last_unit = unit
+            self.cyl[unit] = p[1]
             self.seek_done = True
             return
         if cmd in (0x0A, 0x4A):  # READ ID
             if self.media is None:
                 self.result = bytearray([0x40, 0x01, 0, 0, 0, 0, 0])
-            else:
-                n = self.media["n"]
-                self.result = bytearray([0, 0, 0, 0, 0, 1, n])
+                return
+            unit = p[0] & 3
+            head = (p[0] >> 2) & 1
+            cur_c = self.cyl[unit]
+            for (c, h, r), data in self.media["sectors"].items():
+                if c == cur_c and h == head:
+                    self.result = bytearray([0, 0, 0, c, h, r, _sector_n(len(data))])
+                    return
+            n = self.media["n"]
+            self.result = bytearray([0, 0, 0, cur_c, head, 1, n])
             return
         if cmd in (0x06, 0x46):  # READ
             if self.media is None:
@@ -195,11 +299,23 @@ class FDStub:
                 return
             c, h, r, n = p[1], p[2], p[3], p[4]
             data = self.media["sectors"].get((c, h, r))
-            if data is None:
+            if data is None or _sector_n(len(data)) != n:
                 self.result = bytearray([0x40, 0x04, 0, c, h, r, n])
                 return
             self.data_out = bytearray(data)
             self.result = bytearray([0, 0, 0, c, h, r, n])
+            return
+        if cmd in (0x05, 0x45):  # WRITE
+            c, h, r, n = p[1], p[2], p[3], p[4]
+            self.data_in = bytearray()
+            self.data_in_need = 128 << n
+            self.data_in_ctx = ("write", (c, h, r, n))
+            return
+        if cmd in (0x0D, 0x4D):  # FORMAT TRACK
+            n, spt, fill = p[1], p[2], p[4]
+            self.data_in = bytearray()
+            self.data_in_need = 4 * spt
+            self.data_in_ctx = ("format", (spt, fill))
             return
         # anything else: no result, treated as accepted
 
@@ -207,15 +323,10 @@ class FDStub:
         if not (self.mode & 1):
             return 0xFF
         if self.data_out:
-            byte = self.data_out.pop(0)
-            if not self.data_out:
-                pass  # result bytes follow on the next reads
-            return byte
+            return self.data_out.pop(0)
         if self.result:
             return self.result.pop(0)
         return 0xFF
-
-
 
 class CMTStub:
     """The cassette interface board (PC-9801-03), port level:
@@ -1531,6 +1642,87 @@ def case_fd_n1_walk(banks):
     return "pass", "27-sector N=1 READ walks 26 sectors, then head 1"
 
 
+
+def case_fd_write(banks):
+    """spec-1b-fdd.md, Transfers: INT 1Bh WRITE (AH=05h) writes
+    the caller's buffer to the addressed sector and READ (AH=06h)
+    reads it back."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    pattern = bytes((i * 7 + 3) & 0xFF for i in range(1024))
+    m.uc.mem_write(0x3000 * 16, pattern)
+    got_ah, cf, _ = _fdx(m, 0x05, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "WRITE AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    m.uc.mem_write(0x3000 * 16, bytes(1024))
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ back AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != pattern:
+        return "fail", "read-back data does not match written pattern"
+    return "pass", "WRITE writes sector data and READ reads it back"
+
+
+def case_fd_format(banks):
+    """spec-1b-fdd.md, FORMAT TRACK: INT 1Bh FORMAT (AH=0Dh)
+    formats a track from the caller's ES:BP ID table and DL fill
+    byte."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    # 8 sectors on cylinder 1, head 0, N=3, fill=0xA5
+    id_tbl = b"".join(bytes([1, 0, r, 3]) for r in range(1, 9))
+    m.uc.mem_write(0x3000 * 16, id_tbl)
+    got_ah, cf, _ = _fdx(m, 0x0D, al=0x90, bx=len(id_tbl),
+                          cx=0x0301, dx=0x00A5)
+    if got_ah != 0 or cf != 0:
+        return "fail", "FORMAT AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    m.uc.mem_write(0x3000 * 16, bytes(1024))
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0301, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ formatted sector AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != bytes([0xA5]) * 1024:
+        return "fail", "formatted sector does not hold fill byte A5h"
+    return "pass", "FORMAT creates sectors with ES:BP IDs and DL fill byte"
+
+
+def case_fd_mixed_n(banks):
+    """spec-1b-fdd.md, READ ID: on a mixed-sector-size disk
+    (cylinder 0 = 256B N=1, cylinder 1 = 512B N=2), SEEK + READ ID
+    reports the sector size of the addressed cylinder."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {
+        "n": 1,
+        "sectors": {
+            (0, 0, 1): bytes(256),
+            (1, 0, 1): bytes(512),
+        },
+    }
+    m = Machine(banks, media=media)
+    run_post(m)
+    problems = []
+    for cyl, want_n in ((0, 1), (1, 2)):
+        got_ah, cf, out = _fdx(m, 0x1A, al=0x90, bx=0,
+                               cx=cyl, dx=0x0000)
+        if got_ah != 0 or cf != 0:
+            problems.append("cyl %d: AH=%02x CF=%d" % (cyl, got_ah, cf))
+        elif (out["CX"] >> 8) != want_n or (out["CX"] & 0xFF) != cyl:
+            problems.append("cyl %d: CX=%04x, want N=%d C=%d"
+                            % (cyl, out["CX"], want_n, cyl))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ ID reports N=1 on cyl 0 and N=2 on cyl 1"
+
+
 def case_int1f_noop(banks):
     """INT 1Fh AH=CDh (spec/bios/spec-1f-cd.md): for AH values
     outside the provided set {90h, 91h, 93h, CEh} the
@@ -2564,6 +2756,9 @@ CASE_FUNCS = {
     "CORE-FD-UNREG": case_fd_unreg,
     "CORE-FD-IFACE-INIT": case_fd_iface_init,
     "CORE-FD-N1-WALK": case_fd_n1_walk,
+    "CORE-FD-WRITE": case_fd_write,
+    "CORE-FD-FORMAT": case_fd_format,
+    "CORE-FD-MIXED-N": case_fd_mixed_n,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,
