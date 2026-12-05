@@ -58,7 +58,7 @@
      "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
-   "spec": "spec/bios/boot-sequence.md I-3; spec/bios/minimal-boot.md (boot entry contract)",
+   "spec": "spec/bios/boot-sequence.md I-3; spec/bios/spec-fd-ipl.md; spec/bios/minimal-boot.md (boot entry contract)",
    "title": "FD IPL hand-off on the bare core (measured entry contract, 512-byte load)"
   },
   {
@@ -103,7 +103,7 @@
      "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
-   "spec": "tests/minimal-boot.md MB-3a; spec/bios/boot-sequence.md II-A",
+   "spec": "tests/minimal-boot.md MB-3a; spec/bios/boot-sequence.md II-A; spec/bios/spec-fd-ipl.md",
    "title": "FD IPL hand-off state, later-generation configuration (asserted)"
   },
   {
@@ -118,7 +118,7 @@
      "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
-   "spec": "tests/minimal-boot.md MB-3b",
+   "spec": "tests/minimal-boot.md MB-3b; spec/bios/spec-fd-ipl.md",
    "title": "FD IPL hand-off state, original-generation configuration (record-only)"
   },
   {
@@ -133,7 +133,7 @@
      "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
-   "spec": "tests/minimal-boot.md MB-4a",
+   "spec": "tests/minimal-boot.md MB-4a; spec/bios/spec-fd-ipl.md",
    "title": "Unreadable FD falls through to BASIC within the bounded time"
   },
   {
@@ -148,7 +148,7 @@
      "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     }
    },
-   "spec": "tests/minimal-boot.md MB-4b",
+   "spec": "tests/minimal-boot.md MB-4b; spec/bios/spec-fd-ipl.md",
    "title": "A bootable FD suppresses the BASIC fallback"
   },
   {
@@ -410,6 +410,94 @@
    },
    "spec": "spec/basic/cassette-load.md (capacity: oversize is an error)",
    "title": "Oversize cassette image: ?IO, nothing installed"
+  },
+  {
+   "id": "CORE-KCG-MODE",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 18h AH=1Bh is not implemented in this BIOS yet: the dispatch falls through, so CRT_MODE bit 3 never changes and port 68h is never written. Case written from spec/bios/spec-18-1b.md (test-first); flip to pass in the commit that implements the function."
+    }
+   },
+   "spec": "spec/bios/spec-18-1b.md",
+   "title": "INT 18h AH=1Bh KCG access mode: AL=0/1 switch CRT_MODE bit 3 and port 68h, AX preserved"
+  },
+  {
+   "id": "CORE-BUZZER",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 18h AH=17h/18h are not implemented in this BIOS yet: the dispatch falls through, so the BSR writes to PPI control port 37h never happen. Case written from spec/bios/spec-18-17.md and spec-18-18.md (test-first); flip to pass in the commit that implements the pair."
+    }
+   },
+   "spec": "spec/bios/spec-18-17.md; spec/bios/spec-18-18.md",
+   "title": "INT 18h AH=17h/18h buzzer start/stop: BSR 06h/07h to port 37h, registers preserved"
+  },
+  {
+   "id": "CORE-DISP-AREA-MULT",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 18h AH=0Fh is not implemented in this BIOS yet: the dispatch falls through, so the parameter cells at 0053Dh/0053Eh/00540h/00547h keep their sentinels. Case written from spec/bios/spec-18-0f.md (test-first); flip to pass in the commit that implements the function."
+    }
+   },
+   "spec": "spec/bios/spec-18-0f.md",
+   "title": "INT 18h AH=0Fh display area multiple: CX/BX/DH/DL published to the work-area cells"
+  },
+  {
+   "id": "CORE-RS232C-SET",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "Deviation D1 (spec/basic/statements/serial-output.md): the project INT 19h assignments leave AH=03h-06h as silent no-ops returning the caller's AH, where the genuine gated contract returns AH=01h while the channel is closed. AH=07h (AH=00h) and AH=02h (AH=01h) already match. Case written from spec/bios/spec-19-00.md .. spec-19-06.md (test-first); flip to pass in the commit that resolves D1."
+    }
+   },
+   "spec": "spec/bios/spec-19-00.md; spec/bios/spec-19-02.md; spec/bios/spec-19-03.md; spec/bios/spec-19-04.md; spec/bios/spec-19-05.md; spec/bios/spec-19-06.md",
+   "title": "INT 19h RS-232C set, channel closed: AH=02h-06h return AH=01h, AH=07h returns AH=00h"
+  },
+  {
+   "id": "CORE-INT1F-NOOP",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 1Fh is a bare IRET stub in this BIOS, so the carry the caller entered with comes back unchanged; the genuine contract forces CF=0 for AH outside {90h, 91h, 93h, CEh}. Case written from spec/bios/spec-1f-cd.md (test-first); flip to pass in the commit that implements the CF=0 no-op contract."
+    }
+   },
+   "spec": "spec/bios/spec-1f-cd.md",
+   "title": "INT 1Fh AH=CDh no-op contract: CF forced to 0 (probe enters with CF set)"
+  },
+  {
+   "id": "CORE-FD-VERIFY",
+   "layers": {
+    "core": {
+     "expect": "deferred",
+     "reason": "FD stage deferred (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FDD generation delta (spec/bios/spec-fd-ipl.md): the INT 1Bh FD class registration lands with that stage; until then every INT 1Bh call returns CF set (src/bios/int1b.c). The case function is written and fails on exactly that today."
+    }
+   },
+   "spec": "spec/bios/spec-1b-01.md; spec/bios/spec-1b-21.md; spec/bios/spec-1b-31.md; spec/bios/spec-fd-ipl.md",
+   "title": "INT 1Bh floppy VERIFY forms 01h/21h/31h: AH=00h, CF=0 on readable media"
+  },
+  {
+   "id": "CORE-FD-DIAGREAD",
+   "layers": {
+    "core": {
+     "expect": "deferred",
+     "reason": "FD stage deferred (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FDD generation delta (spec/bios/spec-fd-ipl.md): the INT 1Bh FD class registration lands with that stage; until then every INT 1Bh call returns CF set (src/bios/int1b.c). The case function is written and fails on exactly that today."
+    }
+   },
+   "spec": "spec/bios/spec-1b-52.md; spec/bios/spec-fd-ipl.md",
+   "title": "INT 1Bh floppy diagnostic READ forms 02h/52h: AH=00h, CF=0 on a known-good sector"
+  },
+  {
+   "id": "CORE-FD-IPL-SNAPSHOT",
+   "layers": {
+    "core": {
+     "expect": "deferred",
+     "reason": "FD stage deferred (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FDD generation delta (spec/bios/spec-fd-ipl.md). Record-only companion to CORE-IPL-HANDOFF: reports the full entry state including the class-dependent leftovers, asserted against nothing."
+    }
+   },
+   "spec": "spec/bios/spec-fd-ipl.md; spec/bios/boot-sequence.md II-A",
+   "title": "FD IPL full entry-state snapshot (record-only, leftovers included)"
   }
  ],
  "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), record (values recorded, never asserted), or deferred (out of the current milestone's scope; never executed, never a failure). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."

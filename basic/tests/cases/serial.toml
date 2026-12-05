@@ -8,3 +8,14 @@ serial = '''VALUE= 5
 '''
 run = ""
 
+
+[[case]]
+name = "serial_print_crlf_line_ends"
+deferred = true
+deferred_reason = "DEVIATION D2 (spec/basic/statements/serial-output.md): the genuine PRINT # terminates output lines with CRLF (measured on the genuine side during the 2026-12-04 serial review), but the current implementation emits LF only -- the same program as serial_print_text_and_number, whose fixture pins the LF behaviour of the current build. This case pins the genuine CRLF expectation. Un-defer when the serial output path writes CRLF (and update the LF fixture in the same commit)."
+source = '''10 OPEN "COM1:" AS #1
+20 PRINT #1,"VALUE=";2+3
+30 CLOSE #1
+40 END'''
+serial = "VALUE= 5 \r\n"
+run = ""

@@ -17,7 +17,8 @@ and the working loop is spec, then tests, then implementation.
 - `bios/` — the main BIOS: the per-function sheets
   (`spec-*.md`, indexed by `bios/INDEX.md`), the full function
   inventory (`bios/bios-functions.md`), the boot sequence
-  (`bios/boot-sequence.md`), and the minimal bootable
+  (`bios/boot-sequence.md`), the FD IPL stage sheet
+  (`bios/spec-fd-ipl.md`), and the minimal bootable
   configuration (`bios/minimal-boot.md`).
 - `itf/` — the ITF. Not yet specified.
 - `option-rom/` — the IDE, SASI, SCSI and PCI option ROMs.
