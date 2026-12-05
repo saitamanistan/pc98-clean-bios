@@ -1,0 +1,6 @@
+10 S=0: F=1
+20 FOR I=0 TO 15
+30 IF I>0 THEN F=F*I
+40 S=S+1/F
+50 PRINT "E"; I; ":"; S
+60 NEXT I

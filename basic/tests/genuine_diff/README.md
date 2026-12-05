@@ -1,0 +1,109 @@
+# Genuine-ROM differential rig for the BASIC interpreter
+
+A research instrument for closing the project's UNVERIFIED
+backlog: it runs the same BASIC listings (the corpus in
+`corpus/`) under the in-tree interpreter and under the genuine
+N88-BASIC(86), both on Unicorn, and diffs their PRINT output.
+Mismatches are findings to record, not test failures.
+
+## Placing the genuine ROM (local only)
+
+The genuine ROM images live in `basic/tests/genuine-roms/` and
+are **never committed** (the directory's `.gitignore` excludes
+everything except its README and the `.gitignore` itself; check
+`git status` if in doubt).  Place:
+
+- `bios.rom` — the combined 96 KiB genuine image (98,304 bytes)
+- `itf.rom` — the 32 KiB ITF image (32,768 bytes)
+
+On the project VM these are the local NP2kai set in
+`~/.config/sdlnp21kai/`.  See `../genuine-roms/README.md`.
+
+## Running
+
+```
+make -C basic genuine-diff            # the whole corpus
+make -C basic genuine-diff ARGS=mt03  # name-filtered subset
+```
+
+`genuine-diff` is a separate target: `make test` never runs it.
+With no ROM placed, the differ prints a "genuine leg skipped"
+message and exits 0.
+
+Pieces:
+
+- `genuine_run.py LISTING.bas` — the genuine leg: boots the
+  genuine image on the bench stub machine and prints the
+  program's output.  `genuine_run.py --boot-check` runs the
+  boot check only (below).
+- `intree_run.py LISTING.bas` — the in-tree leg, through the
+  bench's own cold-start CMT load path
+  (`basic/tools/harness.py`).
+- `differ.py [filters]` — runs both legs per corpus program and
+  prints MATCH / MISMATCH (both outputs verbatim) / ERROR, plus a
+  summary.  Exit status is 0 unless the rig itself cannot run.
+- `corpus/` — the three-part corpus; see its README.
+
+## Boot check (first-class result, 2026-12-05)
+
+**The genuine N88-BASIC(86) boots under the Unicorn stub
+environment.**  Verified end to end: the cold start completes,
+the interpreter answers the files prompt, and a typed program
+runs — `10 PRINT 6*7` prints ` 42`, and the multi-line FOR/NEXT
+probe prints its full trace.  `genuine_run.py --boot-check`
+re-runs this check.
+
+How it works (and what did not):
+
+- The full POST from the reset vector does **not** complete in
+  the stub: the ITF first waits for a toggling VSYNC status bit
+  (satisfied by the runner's port stub), then stops at "SET THE
+  SOFTWARE DIP-SWITCH" because the battery-backed CG-RAM store
+  (software DIP / memory-switch cells) is not emulated.
+- The runner therefore enters the genuine cold start directly at
+  E800:0000 with the post-POST state published by hand (interrupt
+  vectors and work-area cells measured from the genuine set
+  running under the project's QEMU fork).  Entering the main
+  BIOS at FD80:0000 does not bypass the ITF phase.
+- Two stub substitutions matter: the VSYNC status toggle above,
+  and periodic invocation of the timer/VSYNC interrupt handlers
+  from the drive loop — the cold start's display setup waits for
+  a VSYNC interrupt to clear a work-area flag.
+- Keys are fed one make code at a time through the genuine
+  keyboard ISR; burst delivery loses keys in this environment.
+  Program entry is verified with LIST before RUN.
+- The interpreter's text-cell stride bit ([0060:0474] bit 1)
+  stays clear here, so the screen uses 4-byte cells and logical
+  lines land in 40-column cells; the runner's decoder mirrors
+  both.  The setter of that bit on real hardware is UNVERIFIED.
+- The cassette route (LOAD "CAS1:") does **not** work in this
+  environment: the genuine interpreter's cassette calls return
+  "not ready" (INT 1Ah AH=04h/05h are answered AH=02h by the
+  BIOS body's stub; the real receive path sits behind the
+  banked-module dispatch, whose registration the missing POST
+  would have performed).  The interpreter retries the load
+  indefinitely and consumes no cassette bytes.  Programs are
+  therefore typed at the editor instead.  The files prompt is
+  answered "0", but the cold-start-phase key translation makes
+  the interpreter allocate a different file count; only the
+  banner's "Bytes free" figure changes, which is not compared.
+
+## Reading results
+
+- MATCH — both legs produced identical output (after the
+  documented normalisation: CRLF→LF, per-line trailing spaces
+  stripped, empty edge lines dropped; leading spaces are kept —
+  they are numeric formatting signal).
+- MISMATCH — a finding.  The differ prints both outputs verbatim
+  with `G|` (genuine) and `I|` (in-tree) prefixes.  Record
+  interesting ones in the project's UNVERIFIED inventory /
+  numeric-runtime deviation list.
+- ERROR — a leg failed to run the program at all (boot failure,
+  LIST verification failure, runner error); the message says
+  which leg and why.
+
+Known sensitivity: transcendental functions may differ in the
+last printed digit (see the corpus README); the corpus is
+deterministic (no RND/INKEY$/time) and screen-sized (printed
+lines ≤ 38 chars, ≤ ~30 lines per program), because the genuine
+leg reads output from the 25-line text screen.

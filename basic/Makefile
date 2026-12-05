@@ -53,6 +53,13 @@ test: basic_harness.bin basic_gfx_ext.bin
 libgcc-diff:
 	$(PYTHON) tests/libgcc_diff/run_libgcc_diff.py
 
+# Genuine-ROM differential rig (tests/genuine_diff/): a separate
+# research target, NOT part of "test".  Without the local genuine
+# ROM images (tests/genuine-roms/, never committed) the differ
+# prints a skip message and exits 0.  ARGS passes name filters.
+genuine-diff: basic_harness.bin basic_gfx_ext.bin
+	$(PYTHON) tests/genuine_diff/differ.py $(ARGS)
+
 clean:
 	rm -f src/*.o src/kwtab.c *.elf *.map *.bin *.raw
-.PHONY: all test clean libgcc-diff
+.PHONY: all test clean libgcc-diff genuine-diff

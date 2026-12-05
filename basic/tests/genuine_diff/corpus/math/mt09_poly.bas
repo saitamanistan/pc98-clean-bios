@@ -1,0 +1,9 @@
+10 FOR K=1 TO 4
+20 READ X
+30 C=2
+40 C=C*X-3: D=C
+50 C=C*X+5: E=C
+60 C=C*X-7
+70 PRINT "P"; X; ":"; D; E; C
+80 NEXT K
+90 DATA 0.5, 1, 2, 3.5
