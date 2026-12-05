@@ -178,6 +178,9 @@ def _load_lib():
     lib.gr_plot_copy.argtypes = [ctypes.c_void_p,
                                  ctypes.POINTER(ctypes.c_uint32),
                                  ctypes.c_uint32]
+    lib.gr_run_until.restype = ctypes.c_int
+    lib.gr_run_until.argtypes = [ctypes.c_void_p, ctypes.c_uint8,
+                                 ctypes.c_char_p, ctypes.c_uint32]
     lib.gr_err_count.restype = ctypes.c_uint64
     lib.gr_err_count.argtypes = [ctypes.c_void_p]
     lib.gr_set_tape.restype = None
@@ -585,6 +588,11 @@ class GenuineRun:
         by RAM readback against the expected stored image,
         compensate the end pointer, and RUN as in the typed
         route."""
+        self.load_cmt_program(image)
+        return self.run_program()
+
+    def load_cmt_program(self, image):
+        """Install and verify a cassette program without running it."""
         self.boot()
         self.set_tape(_frame_tape(image))
         self.type_text('LOAD "CAS1:%s"\r' % CMT_NAME)
@@ -605,7 +613,12 @@ class GenuineRun:
         self._cmt_end_pointer_fix(start, len(image))
         self.type_text("CLS\r")
         self.idle(15)
-        return self.run_program()
+
+    def prepare_run_until(self, marker, max_slices):
+        """Type RUN and return the operation that submits it and waits."""
+        self.type_text("RUN")
+        return lambda: lib().gr_run_until(
+            self._sess, bh._key_bytes("\r")[0], marker, max_slices)
 
     def _cmt_end_pointer_fix(self, start, image_len):
         """Compensate a genuine loader/editor convention

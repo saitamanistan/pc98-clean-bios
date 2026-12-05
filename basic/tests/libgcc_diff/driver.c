@@ -148,7 +148,13 @@ static const u32 v64[][2] = {   /* {lo, hi} */
 };
 #define NV64 (sizeof(v64) / sizeof(v64[0]))
 
-static const int shift_counts[] = { 0, 1, 15, 16, 31, 32, 33, 63 };
+static const int shift_counts[] = {
+     0,  1,  2,  3,  4,  5,  6,  7,
+     8,  9, 10, 11, 12, 13, 14, 15,
+    16, 17, 18, 19, 20, 21, 22, 23,
+    24, 25, 26, 27, 28, 29, 30, 31,
+    32, 33, 63
+};
 #define NSC (sizeof(shift_counts) / sizeof(shift_counts[0]))
 
 /* IEEE-754 single bit patterns: zeros, ones, range edges, smallest

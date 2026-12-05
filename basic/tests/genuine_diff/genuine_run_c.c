@@ -757,6 +757,77 @@ void gr_plot_copy(void *vs, uint32_t *out, uint32_t max_triples)
     memcpy(out, s->plot, n * 3 * sizeof(uint32_t));
 }
 
+/* The benchmark may draw for a long time without touching text VRAM.
+ * Wait for its final PRINT and the following prompt, within the slice budget. */
+int gr_run_until(void *vs, uint8_t cr_make, const char *marker,
+                 uint32_t max_slices)
+{
+    gr_session *s = vs;
+    char buf[4096], *line, *next;
+    uint32_t i;
+    deliver_make(s, cr_make);
+    for (i = 0; i < max_slices; i++) {
+        int printed = 0;
+        do_slice(s, 60000);
+        screen_text(s, buf);
+        for (line = buf; line; line = next) {
+            next = strchr(line, '\n');
+            if (next)
+                *next++ = '\0';
+            if (strcmp(line, marker) == 0)
+                printed = 1;
+            if (printed && strcmp(line, "Ok") == 0)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+/* Local comparison harness profiler. The caller maps BASIC record offsets
+ * to phase indices and supplies the address of its current-record pointer. */
+struct profile_state {
+    const uint8_t *phases;
+    uint64_t *counts;
+    unsigned phase;
+};
+
+static void profile_line(uc_engine *uc, uc_mem_type type, uint64_t addr,
+                         int size, int64_t value, void *opaque)
+{
+    struct profile_state *p = opaque;
+    (void)uc; (void)type; (void)addr; (void)size;
+    p->phase = p->phases[(uint16_t)value];
+}
+
+static void profile_instruction(uc_engine *uc, uint64_t addr, uint32_t size,
+                                void *opaque)
+{
+    struct profile_state *p = opaque;
+    (void)uc; (void)addr; (void)size;
+    p->counts[p->phase]++;
+}
+
+int gr_profile_run(uc_engine *uc, uint64_t start, uint64_t end, size_t budget,
+                   uint64_t record_pointer, const uint8_t *phases,
+                   uint64_t *counts)
+{
+    struct profile_state p = { phases, counts, 0 };
+    uc_hook line_hook, code_hook;
+    uc_err err = uc_hook_add(uc, &line_hook, UC_HOOK_MEM_WRITE,
+                             (void *)profile_line, &p,
+                             record_pointer, record_pointer);
+    if (err)
+        return err;
+    err = uc_hook_add(uc, &code_hook, UC_HOOK_CODE,
+                      (void *)profile_instruction, &p, 1, 0);
+    if (!err) {
+        err = uc_emu_start(uc, start, end, 0, budget);
+        uc_hook_del(uc, code_hook);
+    }
+    uc_hook_del(uc, line_hook);
+    return err;
+}
+
 /* Attach a cassette byte stream for the bench INT 1Ah
  * service (see cmt_serve).  The bytes are copied; passing
  * len == 0 detaches the stream. */

@@ -42,7 +42,7 @@ NAMES = [
 # copy is self-contained.
 RENAME = NAMES + ["__pack_f", "__unpack_f", "__fpcmp_parts_f",
                   "__thenan_sf", "__clz_tab",
-                  "__ia16_ldivmods", "__ia16_ldivmodu"]
+                  "__ia16_ldivmods", "__ia16_ldivmodu", "__ashldi3"]
 
 # In-house replacement sources (relative to the basic/ directory).
 # When present, they are compiled, renamed with the same repl_
@@ -51,7 +51,7 @@ RENAME = NAMES + ["__pack_f", "__unpack_f", "__fpcmp_parts_f",
 # fills the helpers not yet replaced.  An empty list restores the
 # foundation behaviour (both sides are libgcc).
 REPL_SRCS = ["src/rint_divu.S", "src/rint_divs.S",
-             "src/rint_shift.S", "src/rint_clz.S", "src/rint_di.S",
+             "src/rint_shift.c", "src/rint_clz.S", "src/rint_di.S",
              "src/rsf_arith.c", "src/rsf_cmp.c", "src/rsf_conv.c"]
 
 DONE_MAGIC = 0x600D600D
@@ -119,7 +119,7 @@ def build(prefix, env, work):
     elf = os.path.join(work, "driver.elf")
     run([gcc] + cflags + ["-T", os.path.join(HERE, "driver.ld"),
                           "-Wl,-Map=" + os.path.join(work, "driver.map")] +
-        objs + ["-lgcc"] + repl_objs + [repl_a, "-o", elf], env)
+        objs + [libgcc] + repl_objs + [repl_a, "-o", elf], env)
     binpath = os.path.join(work, "driver.bin")
     run([objcopy, "-O", "binary", elf, binpath], env)
 

@@ -27,11 +27,10 @@ src/core.o src/list.o src/program.o src/entry.o: src/basic_internal.h
 src/core.o src/tokenizer.o: src/tokenizer.h
 src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o: src/mdl.h
 
-# The in-house runtime (src/rint_*.S) replaces the libgcc integer
+# The in-house runtime (src/rint_*) replaces the libgcc integer
 # helpers.  The -u flags force the runtime symbols undefined before
 # any archive is scanned, so src/runtime.a -- not libgcc -- provides
-# them even where the only references come from inside libgcc's own
-# soft-float members.
+# them even when references are generated during LTO.
 RUNTIME_USYMS  := __divsi3 __modsi3 __udivsi3 __umodsi3 \
 	__ia16_ldivmods __ia16_ldivmodu __ashlsi3 __lshrsi3 \
 	__clzsi2 __muldi3 __lshrdi3 \
@@ -55,21 +54,14 @@ EXT_UFLAGS := $(foreach s,$(EXT_USYMS),-Wl,-u,$(s))
 # The C runtime sources are built as fat LTO objects: a slim-LTO
 # object has no real symbol table, so the archive index would not
 # list its helpers and the linker could never pull the member.
-src/rsf_arith.o src/rsf_cmp.o src/rsf_conv.o src/rdf_arith.o src/rdf_cmp.o src/rdf_conv.o: CFLAGS := $(CFLAGS) -ffat-lto-objects
+src/rint_shift.o src/rsf_arith.o src/rsf_cmp.o src/rsf_conv.o src/rdf_arith.o src/rdf_cmp.o src/rdf_conv.o: CFLAGS := $(CFLAGS) -ffat-lto-objects
 
-src/runtime.a: src/rint_divu.o src/rint_divs.o src/rint_shift.o src/rint_clz.o src/rint_di.o
-	$(AR) rcs $@ $^
+src/runtime.a: src/rint_divu.o src/rint_divs.o src/rint_shift.o src/rint_clz.o src/rint_di.o Makefile
+	$(AR) rcs $@.new $(filter %.o,$^)
+	mv $@.new $@
 
-# The single-precision family lives in its own archive, linked
-# into the main and harness banks only.  The extension bank is at
-# capacity around its pinned gates (the flowing region ahead of
-# the 0x6552 double-evaluator gate had ~360 bytes free at the
-# Phase 1 landing, and the rsf family needs ~460 bytes more than
-# the libgcc float surface it would displace there), so the
-# extension bank keeps the libgcc float helpers until the Phase 3
-# double-apparatus replacement frees room there.  Its float use
-# is internal to the transcendental kernels and the formatter;
-# the language-visible single-precision path is the main bank's.
+# All BASIC banks link the in-tree single-precision helpers.
+# The extension bank also links the double-precision helpers.
 src/runtime_sf.a: src/rsf_arith.o src/rsf_cmp.o src/rsf_conv.o
 	$(AR) rcs $@ $^
 

@@ -104,7 +104,7 @@ def symbols(map_path=MAPF):
 
 def run_case(bank, syms, image, entry, break_at=None, count=4000000,
              memory=None, keys=None, serial_input=None, gfx_ext_path=GFX_EXT,
-             gfx_ext_image=None, capture_vram=False):
+             gfx_ext_image=None, capture_vram=False, execute=None):
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x100000)
     uc.mem_write(0xE8000, bank)
@@ -140,7 +140,11 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
                     state[name] = uc.reg_read(reg)
                 uc.emu_stop()
         uc.hook_add(UC_HOOK_CODE, hook)
-    uc.emu_start(0xE8000 + entry, 0xE8000 + syms["mdl_halt"], count=count)
+    start, end = 0xE8000 + entry, 0xE8000 + syms["mdl_halt"]
+    if execute is None:
+        uc.emu_start(start, end, count=count)
+    else:
+        execute(uc, start, end, count)
     n = struct.unpack("<H", uc.mem_read(OUT_LEN, 2))[0]
     sn = struct.unpack("<H", uc.mem_read(SER_LEN, 2))[0]
     result = (uc.mem_read(OUT_BUF, n), state, uc.mem_read(SER_BUF, sn))

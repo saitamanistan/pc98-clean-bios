@@ -149,6 +149,27 @@ basic/tools/pc98-run --instructions 100000000 \
 See `basic/examples/japan_map.md` for where its outline
 data comes from.
 
+### Mexican hat benchmark
+
+Use the original listing from the example branch (revision `f1ac339`).
+After building the BASIC banks, run the benchmark with the project Python:
+
+```sh
+git show f1ac339:basic/examples/mexican_hat.bas > /tmp/mexican_hat.bas
+.venv/bin/python basic/tools/bench_mexican_hat.py /tmp/mexican_hat.bas
+.venv/bin/python basic/tools/bench_mexican_hat.py /tmp/mexican_hat.bas --genuine
+.venv/bin/python basic/tools/bench_mexican_hat.py /tmp/mexican_hat.bas --profile
+```
+
+Each invocation executes the drawing once and requires the final title and
+normal return. The genuine leg needs the local ROMs used by the differential
+rig. Both timers exclude program entry and loading. For comparisons between
+in-tree builds, save the harness BIN, MAP and ELF plus the graphics extension
+BIN in one directory and pass it with `--rom-dir`. Check that the display
+hash matches between builds. The separate profile reports guest instruction
+counts grouped by the original BASIC line numbers. It needs the matching
+ELF, `readelf` and the native helper used by the differential rig.
+
 ### How the samples were made
 
 Most samples are plain hand-written listings. Two are

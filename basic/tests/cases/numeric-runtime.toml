@@ -150,6 +150,81 @@ run = '''-1
 '''
 
 [[case]]
+name = "numeric_fast_path_preserves_double_operands_and_token_payloads"
+source = '''10 PRINT 1.000000000000001#>1
+20 A#=1.000000000000001#
+30 PRINT (1)+A#>2
+40 ABCDE%=17:PRINT ABCDE%+&H2300
+50 CLEAR
+60 PRINT ((2+3)*4)+35
+70 PRINT 1.000000000000001#>1
+80 END'''
+run = """-1\u0020
+-1\u0020
+ 8977\u0020
+ 55\u0020
+-1\u0020
+"""
+
+[[case]]
+name = "repeated_scalar_expressions_keep_double_literals_and_updates"
+source = '''10 A%=0
+20 FOR I%=1 TO 4
+30 A%=A%+I%*2
+40 IF A% > = 12 THEN B%=B%+1
+50 C%=C%-(1.000000000000001# > 1)
+60 NEXT I%
+70 PRINT A%;B%;C%
+80 END'''
+run = " 20  2  4 \n"
+
+[[case]]
+name = "single_integer_operations_keep_exact_results_and_rounding"
+source = '''10 A=-401:B=402
+20 PRINT A+B;A-B;A*B
+30 A=4095:B=2049
+40 PRINT A*B=8390655#
+50 A=4097:B=4097
+60 PRINT A*B=16785410#
+70 A=1:B=0.000000059604644775390625
+80 PRINT A+B>1;(-A-B)<-1
+90 END'''
+run = """ 1 -803 -161202\u0020
+-1\u0020
+-1\u0020
+-1 -1\u0020
+"""
+
+[[case]]
+name = "single_integer_fast_path_preserves_word_sum_and_product_boundaries"
+source = '''10 A=32767:B=32767
+20 PRINT A+B;(0-A)-B
+30 A=1024:B=-16384
+40 PRINT A*B=-16777216#
+50 A=4097:B=-4097
+60 PRINT A*B=-16785410#
+70 A=32768:B=1
+80 PRINT A+B;A-B
+90 END'''
+run = """ 65534 -65534\u0020
+-1\u0020
+-1\u0020
+ 32769  32767\u0020
+"""
+
+[[case]]
+name = "integer_operand_rounding_adjacent_to_half_and_power_of_two"
+source = '''10 A%=8191.5:B%=-8191.5:C%=16383.5:D%=-16383.5
+20 PRINT A%;B%;C%;D%
+30 PRINT 12.499999\1;12.5\1;-12.499999\1;-12.5\1
+40 PRINT 0.49999997\1;0.5\1;-0.49999997\1;-0.5\1
+50 END'''
+run = """ 8192 -8192  16384 -16384\u0020
+ 12  13 -12 -13\u0020
+ 1  1 -1 -1\u0020
+"""
+
+[[case]]
 name = "runtime_single_overflow"
 source = '''10 PRINT 1E38*10
 20 END'''
