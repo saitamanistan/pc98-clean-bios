@@ -81,20 +81,14 @@ exact implementation of the operation the C code requests):
   matching the compiler's expectation is correct, precisely because
   no language semantics pass through these helpers.
 
-No double-precision helpers are linked today: the evaluator reduces
-double values to single precision ([`numeric-model.md`](numeric-model.md),
-ROM implementation status). Whether the runtime must grow double
-operations was left open pending the promotion rules below; those
-are now MEASURED, and the genuine evaluator additionally preserves
-double precision inside expression evaluation (genuine numeric
-measurement note, 2026-12-05): a double literal assigned to a single
-variable is stored rounded to single (B=1.23456789D0 prints
-1.23457), yet the comparison B=1.23456789 is false, because the
-multi-digit literal is a double constant carrying more precision
-than the stored single, and a double variable keeps its precision
-(A#=1.000000000000001# compares greater than 1). Double operations
-are therefore a genuine requirement of the runtime; the in-tree
-reduction to single is an implementation gap, not the contract.
+Double precision is a genuine runtime requirement. The implementation
+now evaluates MBF double literals and keeps double precision through
+supported arithmetic, relations, and scalar `#` variables. Measured
+examples include a double literal assigned to a single variable being
+stored rounded to single (B=1.23456789D0 prints 1.23457), while the
+comparison B=1.23456789 is false, and a double variable retaining
+precision (A#=1.000000000000001# compares greater than 1). Double
+function and array expressions remain outside the implemented subset.
 
 ## Conversion rules
 
@@ -238,27 +232,31 @@ digits where the manual gives single precision 7; that is a recorded
 display-layer subset gap in [`numeric-model.md`](numeric-model.md),
 not a runtime rule.)
 
-## Deviations of the current (libgcc-based) build
+## Deviations observed in the pre-implementation build
 
 Recorded from running [`../../basic/tests/cases/numeric-runtime.toml`](../../basic/tests/cases/numeric-runtime.toml)
-against the current build; see that file for the cases. Deviations
-are findings against this contract, not failures of the test run:
-the affected cases are marked deferred with the deviation in their
-reason until the runtime replacement (or a measured spec change)
-closes them.
+against the then-current build; see that file for the cases. Deviations
+are findings against this contract, not failures of the test run.
 
-Measured 2026-12-05 by running the cases against the current build
-(main `a61f288`, CPU harness; the packaged-ROM run skips deferred
-cases identically):
+The tables below are the pre-implementation baseline recorded on
+2026-12-05. The implementation has since changed for integer assignment
+conversion, numeric error reporting, positive single overflow,
+division-by-zero recovery, underflow flushing, single-operation tie
+rounding, and double-precision evaluation. The observations below are
+historical snapshots from before those changes.
 
-| Case | Spec-expected (source) | Current build | Reading |
+Historical measurement from 2026-12-05 against build `a61f288`
+(CPU harness; the packaged-ROM run skipped the cases deferred at that
+time):
+
+| Case | Spec-expected (source) | Build at measurement | Reading |
 | --- | --- | --- | --- |
 | `runtime_assignment_conversion_halves` | `3 4 5 -3 -4 -5 4 -4` (MEASURED) | `2.5 3.5 4.5 -2.5 -3.5 -4.5 3.7 -3.7` | The integer-array store performs no conversion at all: elements are plain float storage, so the measured genuine conversion is absent from the store path, not merely rounded differently. |
 | `runtime_scalar_int_assignment_halves` | `3 -3 5` (MEASURED) | `2.5 -2.5 4.5` | Same absence for scalar `%` variables: the in-tree variable model ignores the type suffix for storage and keeps every scalar as float. |
 | `runtime_cint_overflow` | `Overflow in 10` (MANUAL error name; display form measured 2026-12-05 and matching, genuine numeric measurement note) | *(no output)* | `CINT` detects the range error internally (err flag) but the program-run path reports nothing: the run ends silently instead of printing the error. |
 | `runtime_logical_operand_overflow` | `Overflow in 10` (MANUAL) | *(no output)* | Same silent exit for the logical-operand range error. |
 
-Passing as specified on the current build: `CINT` itself implements
+Passing as specified at that baseline: `CINT` itself implements
 the measured conversion including negative halves
 (`runtime_cint_negative_halves` passes), the 24-bit mantissa
 representability identities hold (`runtime_mantissa_representability`),
@@ -273,13 +271,12 @@ with libgcc: two of the four deviations would be invisible to a
 libgcc differential test, because libgcc is not involved in either
 path.
 
-A second batch was recorded 2026-12-05, after the genuine numeric
-measurements closed the UNVERIFIED items above: the cases pinning
-the measured behaviours were activated, run against the current
-build, and — where the build deviates — deferred again with the
-deviation recorded in the case file.
+A second historical batch was recorded 2026-12-05, after genuine
+numeric measurements closed the UNVERIFIED items above. The cases
+pinning the measured behaviours were activated and run against the
+then-current build; deviations were recorded in the case file.
 
-| Case | Spec-expected (source) | Current build | Reading |
+| Case | Spec-expected (source) | Build at measurement | Reading |
 | --- | --- | --- | --- |
 | `runtime_division_by_zero_real` | `/0` warning, then ` 1.70141E+38 ` (MEASURED) | *(no output)* | 1/0 evaluates to IEEE +Inf inside the evaluator and the run ends silently; the genuine warning-plus-saturation path does not exist in the runtime. |
 | `runtime_intdiv_by_zero` | `Division by Zero in 10` (MEASURED) | *(no output)* | Same silent exit for the integer zero divisor. |
@@ -291,11 +288,14 @@ deviation recorded in the case file.
 
 Passing as specified in this batch: integer promotion
 (`runtime_integer_overflow_promotion`) and the exact-comparison
-probe (`runtime_mbf_rounding_probe`). The pattern across both
-batches is the same: the deviations sit in the evaluator's
-precision model and in the missing warning/saturation and
-error-reporting paths, not in the arithmetic the float helpers
-perform.
+probe (`runtime_mbf_rounding_probe`).
+
+Current verification after the implementation changes: the CPU harness
+passes all 212 active cases, including `runtime_half_ulp_tie_probe` and
+`runtime_double_precision_evaluation` (9 DRAW cases are skipped by the
+configured build). The packaged-ROM suite passes all 159 active cases
+with the same 9 DRAW skips. These results supersede the historical
+“Current build” observations in the tables above.
 
 
 ## Tests
@@ -308,10 +308,10 @@ operand conversion and its range rule; 24-bit mantissa
 representability identities that hold under any rounding mode.
 The behaviours that were UNVERIFIED when this sheet was written
 (division by zero, overflow, promotion, MBF rounding, double
-evaluation, underflow, power edges) were measured on the genuine
-ROM on 2026-12-05; their cases are active where the current build
-conforms (promotion, the (0.1+0.2)=0.3 comparison probe) and
-deferred as recorded deviations where it does not.
+evaluation, underflow, power edges) were measured on the genuine ROM
+on 2026-12-05. Their cases are active where the implementation has
+been verified; cases without implementations remain deferred or
+UNVERIFIED as recorded above.
 
 ## Evidence
 

@@ -25,11 +25,11 @@ specify `PRINT USING`, file/printer output, `TAB`, or `SPC`.
   by `LIST` it appears as `PRINT`.
 
 The manual does not make exact exponent thresholds or all rounding cases
-clear in its OCR text. Exact formatting, zone behavior on the target ROM,
-screen width/mode interaction, and control-character handling are UNVERIFIED.
-The current evaluator emits up to 6 significant digits and uses a `%g`-like
-fixed/exponent threshold; exact ROM exponent spelling and switching thresholds
-have not been measured.
+clear in its OCR text. The genuine ROM's numeric-overflow output uses an
+uppercase `E` exponent marker (MEASURED; see
+[`numeric-runtime.md`](../numeric-runtime.md)). Exponent spelling for other
+values, exact switching thresholds, zone behavior, screen width/mode
+interaction, and control-character handling remain UNVERIFIED.
 
 ## Required runtime coverage when implementation begins
 

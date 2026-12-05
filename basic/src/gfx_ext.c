@@ -2,22 +2,605 @@
    SPDX-License-Identifier: GPL-2.0-or-later */
 /* BASIC's clipped graphics fallback, placed in the spare firmware bank. */
 #include <stdint.h>
+#include <stddef.h>
 #include "mdl.h"
+#include "basic_internal.h"
 
 #define ARRAY_SLOTS 24
 #define ARRAY_DIMS 64
 #define ARRAY_CELLS 3072
+#define MAXVAR 32
+
+static float float_next_up(float value)
+{
+    union { float f; uint32_t u; } bits;
+    bits.f = value;
+    if (value == 0.0f) bits.u = 1;
+    else if (value > 0.0f) bits.u++;
+    else bits.u--;
+    return bits.f;
+}
+
+static float float_next_down(float value)
+{
+    union { float f; uint32_t u; } bits;
+    bits.f = value;
+    if (value == 0.0f) bits.u = 0x80000001UL;
+    else if (value > 0.0f) bits.u--;
+    else bits.u++;
+    return bits.f;
+}
+
+float __far __attribute__((section(".numeric_runtime"), used))
+mdl_numeric_operation_ext(float left, float right, unsigned char op)
+{
+    double exact;
+    float rounded, lower, upper;
+    union { float f; uint32_t u; } bits;
+    if (op == 0xF3) exact = (double)left + (double)right;
+    else if (op == 0xF4) exact = (double)left - (double)right;
+    else if (op == 0xF5) exact = (double)left * (double)right;
+    else exact = (double)left / (double)right;
+    rounded = (float)exact;
+    bits.f = rounded;
+    if ((bits.u & 0x7f800000UL) == 0x7f800000UL ||
+        exact == (double)rounded) return rounded;
+    if ((double)rounded < exact) {
+        lower = rounded;
+        upper = float_next_up(rounded);
+    } else {
+        lower = float_next_down(rounded);
+        upper = rounded;
+    }
+    if (exact - (double)lower == (double)upper - exact)
+        return exact < 0.0 ? lower : upper;
+    return rounded;
+}
+
+void *__attribute__((section(".numeric_memcpy"), used))
+memcpy(void *destination, const void *source, size_t length)
+{
+    unsigned char *out = (unsigned char *)destination;
+    const unsigned char *in = (const unsigned char *)source;
+    size_t i;
+    for (i = 0; i < length; i++) out[i] = in[i];
+    return destination;
+}
+
+int __far __attribute__((section(".numeric_store"), used))
+mdl_numeric_store_double_ext(struct BasicNumericVariable __far *variables,
+    float __far *target, float single_value,
+    const double __far *double_value, float projection, int use_double)
+{
+    unsigned int i;
+    for (i = 0; i < MAXVAR; i++) {
+        if (&variables[i].v == target) {
+            variables[i].double_value = use_double ? *double_value :
+                                                      (double)single_value;
+            variables[i].v = projection;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+#define NUMERIC_FORMAT_HELPER \
+    __attribute__((section(".numeric_format_helpers"), noinline, used))
+
+static unsigned int NUMERIC_FORMAT_HELPER
+numeric_format_put(unsigned char __far *buffer,
+                                      unsigned int length, int value)
+{
+    buffer[length++] = (unsigned char)value;
+    return length;
+}
+
+static unsigned int NUMERIC_FORMAT_HELPER
+numeric_format_unsigned(unsigned char __far *buffer,
+    unsigned int length, unsigned int value)
+{
+    unsigned char digits[6];
+    unsigned int count = 0;
+    do { digits[count++] = (unsigned char)('0' + value % 10); value /= 10; }
+    while (value && count < sizeof(digits));
+    while (count) length = numeric_format_put(buffer, length, digits[--count]);
+    return length;
+}
+
+static unsigned char numeric_format_digits[280];
+
+static int NUMERIC_FORMAT_HELPER numeric_decimal_from_uint(unsigned int value)
+{
+    int length = 0;
+    if (!value) { numeric_format_digits[0] = 0; return 1; }
+    while (value) {
+        numeric_format_digits[length++] = (unsigned char)(value % 10);
+        value /= 10;
+    }
+    return length;
+}
+
+static int NUMERIC_FORMAT_HELPER numeric_decimal_mul_add(int length, unsigned int multiplier,
+                                   unsigned int addend)
+{
+    unsigned int carry = addend;
+    int i;
+    for (i = 0; i < length; i++) {
+        unsigned int current = (unsigned int)numeric_format_digits[i] *
+                               multiplier + carry;
+        numeric_format_digits[i] = (unsigned char)(current % 10);
+        carry = current / 10;
+    }
+    while (carry) {
+        numeric_format_digits[length++] = (unsigned char)(carry % 10);
+        carry /= 10;
+    }
+    return length;
+}
+
+static unsigned int NUMERIC_FORMAT_HELPER
+numeric_format_mbf(const unsigned char __far *bytes,
+    int is_double, unsigned char __far *buffer)
+{
+    int precision = is_double ? 15 : 7;
+    int sign, exponent, length, point, effective, decimal_exp, i;
+    unsigned int out = 0;
+    if (is_double) {
+        if (bytes[7] == 0) { buffer[0] = '0'; return 1; }
+        sign = (bytes[6] & 0x80) != 0;
+        length = numeric_decimal_from_uint((bytes[6] & 0x7f) | 0x80);
+        for (i = 5; i >= 0; i--)
+            length = numeric_decimal_mul_add(length, 256, bytes[i]);
+        exponent = bytes[7] - 184;
+    } else {
+        if (bytes[3] == 0) { buffer[0] = '0'; return 1; }
+        sign = (bytes[2] & 0x80) != 0;
+        length = numeric_decimal_from_uint((bytes[2] & 0x7f) | 0x80);
+        length = numeric_decimal_mul_add(length, 256, bytes[1]);
+        length = numeric_decimal_mul_add(length, 256, bytes[0]);
+        exponent = bytes[3] - 152;
+    }
+    if (exponent >= 0) {
+        for (i = 0; i < exponent; i++)
+            length = numeric_decimal_mul_add(length, 2, 0);
+        point = length;
+    } else {
+        for (i = 0; i < -exponent; i++)
+            length = numeric_decimal_mul_add(length, 5, 0);
+        point = length + exponent;
+    }
+    {
+        int original = length;
+        effective = original > precision ? precision : original;
+        if (original > precision &&
+            numeric_format_digits[original - precision - 1] >= 5) {
+            int carry = 1;
+            i = original - precision;
+            while (carry && i < original) {
+                int current = numeric_format_digits[i] + carry;
+                numeric_format_digits[i] = (unsigned char)(current % 10);
+                carry = current / 10;
+                i++;
+            }
+            if (carry) {
+                for (i = 0; i < original; i++) numeric_format_digits[i] = 0;
+                numeric_format_digits[original - 1] = 1;
+                point++;
+            }
+        }
+        while (effective > 1 &&
+               numeric_format_digits[original - effective] == 0) effective--;
+        decimal_exp = point - 1;
+        if (sign) buffer[out++] = '-';
+        if (decimal_exp >= -4 && decimal_exp < precision) {
+            if (point >= effective) {
+                for (i = 0; i < effective; i++)
+                    buffer[out++] = '0' + numeric_format_digits[original - 1 - i];
+                for (i = 0; i < point - effective; i++) buffer[out++] = '0';
+            } else if (point > 0) {
+                for (i = 0; i < point; i++)
+                    buffer[out++] = '0' + numeric_format_digits[original - 1 - i];
+                buffer[out++] = '.';
+                for (i = point; i < effective; i++)
+                    buffer[out++] = '0' + numeric_format_digits[original - 1 - i];
+            } else {
+                buffer[out++] = '0'; buffer[out++] = '.';
+                for (i = 0; i < -point; i++) buffer[out++] = '0';
+                for (i = 0; i < effective; i++)
+                    buffer[out++] = '0' + numeric_format_digits[original - 1 - i];
+            }
+            return out;
+        }
+        buffer[out++] = '0' + numeric_format_digits[original - 1];
+        if (effective > 1) {
+            buffer[out++] = '.';
+            for (i = 1; i < effective; i++)
+                buffer[out++] = '0' + numeric_format_digits[original - 1 - i];
+        }
+    }
+    buffer[out++] = 'e';
+    buffer[out++] = decimal_exp < 0 ? '-' : '+';
+    if (decimal_exp < 0) decimal_exp = -decimal_exp;
+    if (decimal_exp < 10) buffer[out++] = '0';
+    return numeric_format_unsigned(buffer, out, (unsigned int)decimal_exp);
+}
+
+unsigned int __far __attribute__((section(".numeric_format"), used, noinline))
+mdl_numeric_format_ext(const float __far *value,
+                       const unsigned char __far *mbf, int is_double,
+                       unsigned char __far *buffer)
+{
+    if (mbf) return numeric_format_mbf(mbf, is_double, buffer);
+    unsigned long sig, scale = 100000UL;
+    unsigned int length = 0;
+    char digs[6];
+    float x = *value;
+    int neg = x < 0.0f, exp10 = 0, i, n = 6, point;
+    if (neg) x = -x;
+    if (x == 0.0f) {
+        length = numeric_format_put(buffer, length, neg ? '-' : ' ');
+        length = numeric_format_put(buffer, length, '0');
+        length = numeric_format_put(buffer, length, ' ');
+        return length;
+    }
+    while (x >= 10.0f) { x /= 10.0f; exp10++; }
+    while (x < 1.0f) { x *= 10.0f; exp10--; }
+    sig = (unsigned long)(x * (float)scale + 0.5f);
+    if (sig >= 1000000UL) { sig /= 10UL; exp10++; }
+    scale = 100000UL;
+    for (i = 0; i < 6; i++) {
+        digs[i] = (char)(sig / scale);
+        sig %= scale;
+        scale /= 10UL;
+    }
+    length = numeric_format_put(buffer, length, neg ? '-' : ' ');
+    point = exp10 + 1;
+    if (exp10 >= -4 && exp10 < 6) {
+        if (point <= 0) {
+            length = numeric_format_put(buffer, length, '0');
+            length = numeric_format_put(buffer, length, '.');
+            for (i = 0; i < -point; i++) length = numeric_format_put(buffer, length, '0');
+            while (n > 1 && digs[n - 1] == 0) n--;
+            for (i = 0; i < n; i++) length = numeric_format_put(buffer, length, '0' + digs[i]);
+        } else {
+            for (i = 0; i < point && i < 6; i++) length = numeric_format_put(buffer, length, '0' + digs[i]);
+            for (i = 6; i < point; i++) length = numeric_format_put(buffer, length, '0');
+            n = 6 - point;
+            while (n > 0 && digs[point + n - 1] == 0) n--;
+            if (n > 0) {
+                length = numeric_format_put(buffer, length, '.');
+                for (i = 0; i < n; i++) length = numeric_format_put(buffer, length, '0' + digs[point + i]);
+            }
+        }
+    } else {
+        length = numeric_format_put(buffer, length, '0' + digs[0]);
+        while (n > 1 && digs[n - 1] == 0) n--;
+        if (n > 1) {
+            length = numeric_format_put(buffer, length, '.');
+            for (i = 1; i < n; i++) length = numeric_format_put(buffer, length, '0' + digs[i]);
+        }
+        length = numeric_format_put(buffer, length, 'E');
+        length = numeric_format_put(buffer, length, exp10 < 0 ? '-' : '+');
+        if (exp10 < 0) exp10 = -exp10;
+        length = numeric_format_unsigned(buffer, length, (unsigned int)exp10);
+    }
+    length = numeric_format_put(buffer, length, ' ');
+    return length;
+}
+
+#define NUMERIC_MATH_BODY \
+    __attribute__((section(".numeric_math_body"), noinline, used))
+
+static float NUMERIC_MATH_BODY numeric_atanf(float x)
+{
+    float x2, term, sum;
+    int negative = x < 0.0f;
+    if (negative) x = -x;
+    if (x > 1.0f) {
+        float angle = 1.57079632f - numeric_atanf(1.0f / x);
+        return negative ? -angle : angle;
+    }
+    if (x > 0.5f) {
+        float angle = 0.78539816f +
+                      numeric_atanf((x - 1.0f) / (x + 1.0f));
+        return negative ? -angle : angle;
+    }
+    x2 = x * x; term = x; sum = x;
+    term *= -x2 / 3.0f; sum += term;
+    term *= -x2 * 3.0f / 5.0f; sum += term;
+    term *= -x2 * 5.0f / 7.0f; sum += term;
+    term *= -x2 * 7.0f / 9.0f; sum += term;
+    term *= -x2 * 9.0f / 11.0f; sum += term;
+    term *= -x2 * 11.0f / 13.0f; sum += term;
+    return negative ? -sum : sum;
+}
+
+static float NUMERIC_MATH_BODY numeric_sinf(float x)
+{
+    float x2, term, sum;
+    while (x > 3.14159265f) x -= 6.28318530f;
+    while (x < -3.14159265f) x += 6.28318530f;
+    x2 = x * x; term = x; sum = x;
+    term = -term * x2 / 6.0f; sum += term;
+    term = -term * x2 / 20.0f; sum += term;
+    term = -term * x2 / 42.0f; sum += term;
+    term = -term * x2 / 72.0f; sum += term;
+    term = -term * x2 / 110.0f; sum += term;
+    return sum;
+}
+
+float __far __attribute__((section(".numeric_math_entry"), used, noinline))
+mdl_numeric_math_ext(unsigned char operation, float left, float right)
+{
+    (void)right;
+    if (operation == 0) return numeric_atanf(left);
+    if (operation == 1) return numeric_sinf(left);
+    return 0.0f;
+}
+
+#define DOUBLE_EVAL __attribute__((section(".double_eval"), used))
+struct NumericParser {
+    const unsigned char __far *p;
+    struct BasicNumericVariable __far *variables;
+    int found_double;
+    int error;
+};
+
+static void DOUBLE_EVAL numeric_skip_space(struct NumericParser *parser)
+{
+    while (*parser->p >= 1 && *parser->p <= 10) parser->p++;
+}
+
+static double DOUBLE_EVAL numeric_expression(struct NumericParser *parser);
+
+static double DOUBLE_EVAL numeric_from_integer(long integer)
+{
+    union { uint64_t u; double d; } value;
+    unsigned long magnitude;
+    unsigned int exponent = 0;
+    if (integer < 0) magnitude = (unsigned long)(-integer);
+    else magnitude = (unsigned long)integer;
+    if (!magnitude) { value.u = 0; return value.d; }
+    {
+        unsigned long scan = magnitude;
+        while (scan >>= 1) exponent++;
+    }
+    value.u = ((uint64_t)(integer < 0) << 63) |
+        ((uint64_t)(exponent + 1023) << 52) |
+        (((uint64_t)(magnitude - (1UL << exponent))) << (52 - exponent));
+    return value.d;
+}
+
+static double DOUBLE_EVAL numeric_mbf_single(const unsigned char __far **cursor)
+{
+    union { uint32_t u; float f; } value;
+    const unsigned char __far *p = *cursor;
+    if (p[3] == 0) { *cursor += 4; return 0.0; }
+    value.u = ((uint32_t)(p[2] & 0x80) << 24) |
+              ((uint32_t)(p[3] - 2) << 23) |
+              ((uint32_t)(p[2] & 0x7f) << 16) |
+              ((uint32_t)p[1] << 8) | (uint32_t)p[0];
+    *cursor += 4;
+    return (double)value.f;
+}
+
+static double DOUBLE_EVAL numeric_mbf_double(const unsigned char __far **cursor)
+{
+    union { uint64_t u; double d; } value;
+    uint64_t fraction, mantissa;
+    unsigned int exponent;
+    const unsigned char __far *p = *cursor;
+    if (p[7] == 0) { *cursor += 8; return 0.0; }
+    fraction = (uint64_t)p[0] | ((uint64_t)p[1] << 8) |
+               ((uint64_t)p[2] << 16) | ((uint64_t)p[3] << 24) |
+               ((uint64_t)p[4] << 32) | ((uint64_t)p[5] << 40) |
+               ((uint64_t)(p[6] & 0x7f) << 48);
+    mantissa = fraction >> 3;
+    if ((fraction & 7) > 4 || ((fraction & 7) == 4 && (mantissa & 1)))
+        mantissa++;
+    exponent = (unsigned int)p[7] + 894;
+    if (mantissa == ((uint64_t)1 << 52)) {
+        mantissa = 0;
+        exponent++;
+    }
+    value.u = ((uint64_t)((p[6] & 0x80) != 0) << 63) |
+              ((uint64_t)exponent << 52) |
+              (mantissa & ((((uint64_t)1 << 52) - 1)));
+    *cursor += 8;
+    return value.d;
+}
+
+static double DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
+{
+    unsigned char token;
+    double value = 0.0;
+    numeric_skip_space(parser);
+    token = *parser->p;
+    if (token == '(') {
+        parser->p++;
+        value = numeric_expression(parser);
+        numeric_skip_space(parser);
+        if (*parser->p == ')') parser->p++;
+        else parser->error = 1;
+        return value;
+    }
+    if (token == 0x1f) {
+        parser->p++;
+        parser->found_double = 1;
+        return numeric_mbf_double(&parser->p);
+    }
+    if (token == 0x1d) {
+        parser->p++;
+        return numeric_mbf_single(&parser->p);
+    }
+    if (token >= 0x10 && token <= 0x1a) {
+        parser->p++;
+        return numeric_from_integer((long)(token - 0x10));
+    }
+    if (token == 0x0f) {
+        parser->p++;
+        return numeric_from_integer((long)*parser->p++);
+    }
+    if (token == 0x1c) {
+        unsigned int raw;
+        parser->p++;
+        raw = (unsigned int)*parser->p++;
+        raw |= (unsigned int)*parser->p++ << 8;
+        return numeric_from_integer((long)(int)(short)raw);
+    }
+    if (token == 0x0c) {
+        unsigned int raw;
+        parser->p++;
+        raw = (unsigned int)*parser->p++;
+        raw |= (unsigned int)*parser->p++ << 8;
+        return numeric_from_integer((long)raw);
+    }
+    if (token >= 'A' && token <= 'Z') {
+        char a = (char)*parser->p++, b = 0, type = '!';
+        unsigned int count = *parser->p++;
+        unsigned int i;
+        for (i = 0; i < count; i++) {
+            char c = (char)*parser->p++;
+            if (i == 0) b = c;
+        }
+        if (*parser->p == '%' || *parser->p == '!' ||
+            *parser->p == '#' || *parser->p == '$')
+            type = (char)*parser->p++;
+        if (type == '#') parser->found_double = 1;
+        if (*parser->p == '(') { parser->error = -1; return 0.0; }
+        if (type == '$') { parser->error = -1; return 0.0; }
+        for (i = 0; i < MAXVAR; i++) {
+            if (parser->variables[i].n0 == a && parser->variables[i].n1 == b &&
+                parser->variables[i].type == type)
+                return type == '#' ? parser->variables[i].double_value :
+                                     (double)parser->variables[i].v;
+        }
+        return 0.0;
+    }
+    parser->error = -1;
+    return 0.0;
+}
+
+static double DOUBLE_EVAL numeric_power(struct NumericParser *parser)
+{
+    double value = numeric_primary(parser);
+    numeric_skip_space(parser);
+    if (*parser->p == 0xf7) {
+        unsigned int count, i;
+        double exponent, base = value;
+        parser->p++;
+        exponent = numeric_power(parser);
+        if (exponent < 0.0 || exponent > 127.0 || exponent != (long)exponent) {
+            parser->error = -1;
+            return 0.0;
+        }
+        count = (unsigned int)exponent;
+        value = 1.0;
+        for (i = 0; i < count; i++) value *= base;
+    }
+    return value;
+}
+
+static double DOUBLE_EVAL numeric_factor(struct NumericParser *parser)
+{
+    numeric_skip_space(parser);
+    if (*parser->p == 0xf4) { parser->p++; return -numeric_factor(parser); }
+    if (*parser->p == 0xf3) { parser->p++; return numeric_factor(parser); }
+    return numeric_power(parser);
+}
+
+static double DOUBLE_EVAL numeric_term(struct NumericParser *parser)
+{
+    double value = numeric_factor(parser);
+    for (;;) {
+        unsigned char op;
+        double right;
+        numeric_skip_space(parser);
+        op = *parser->p;
+        if (op != 0xf5 && op != 0xf6) return value;
+        parser->p++;
+        right = numeric_factor(parser);
+        if (op == 0xf5) value *= right;
+        else {
+            if (right == 0.0) { parser->error = -1; return 0.0; }
+            value /= right;
+        }
+    }
+}
+
+static double DOUBLE_EVAL numeric_sum(struct NumericParser *parser)
+{
+    double value = numeric_term(parser);
+    for (;;) {
+        unsigned char op;
+        double right;
+        numeric_skip_space(parser);
+        op = *parser->p;
+        if (op != 0xf3 && op != 0xf4) return value;
+        parser->p++;
+        right = numeric_term(parser);
+        value = op == 0xf3 ? value + right : value - right;
+    }
+}
+
+static int relation_parse(const unsigned char __far *start,
+                          unsigned int *consumed);
+
+static double DOUBLE_EVAL numeric_expression(struct NumericParser *parser)
+{
+    unsigned int consumed = 0;
+    int relation;
+    double value = numeric_sum(parser);
+    numeric_skip_space(parser);
+    relation = relation_parse(parser->p, &consumed);
+    if (relation > 0) {
+        double right;
+        parser->p += consumed;
+        right = numeric_sum(parser);
+        if (relation == 1) return value == right ? -1.0 : 0.0;
+        if (relation == 2) return value < right ? -1.0 : 0.0;
+        if (relation == 3) return value > right ? -1.0 : 0.0;
+        if (relation == 4) return value <= right ? -1.0 : 0.0;
+        if (relation == 5) return value >= right ? -1.0 : 0.0;
+        return value != right ? -1.0 : 0.0;
+    }
+    return value;
+}
+
+int __far __attribute__((section(".double_api"), used))
+mdl_numeric_eval_ext(unsigned char __far *tokens,
+    struct BasicNumericVariable __far *variables, double __far *double_result,
+    float __far *single_result, unsigned int *consumed)
+{
+    struct NumericParser parser;
+    double result;
+    parser.p = tokens;
+    parser.variables = variables;
+    parser.found_double = 0;
+    parser.error = 0;
+    result = numeric_expression(&parser);
+    if (parser.error) return parser.error;
+    numeric_skip_space(&parser);
+    if (*parser.p != 0 && *parser.p != ':' && *parser.p != ';' &&
+        *parser.p != ',' && *parser.p != ')') return 0;
+    if (!parser.found_double) return 0;
+    *double_result = result;
+    *single_result = (float)result;
+    *consumed = (unsigned int)(parser.p - tokens);
+    return 1;
+}
+
 struct BasicArrayMeta {
-    char n0, n1;
+    char n0, n1, type;
     unsigned int first, count, rank, dims[ARRAY_DIMS];
 };
 
-static int array_slot(char a, char b, unsigned char __far *raw)
+static int array_slot(char a, char b, char type, unsigned char __far *raw)
 {
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int i;
     for (i = 0; i < ARRAY_SLOTS; i++)
-        if (m[i].n0 == a && m[i].n1 == b) return (int)i;
+        if (m[i].n0 == a && m[i].n1 == b && m[i].type == type) return (int)i;
     return -1;
 }
 
@@ -30,19 +613,19 @@ static int array_free_slot(unsigned char __far *raw)
 }
 
 float __far *__far __attribute__((section(".text.array_ref"), used))
-mdl_basic_array_ref_ext(char a, char b, unsigned int __far *indices,
+mdl_basic_array_ref_ext(char a, char b, char type, unsigned int __far *indices,
     unsigned int rank,
     unsigned char __far *raw, float __far *cells,
     unsigned int __far *used, int implicit)
 {
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int i, n, offset = 0;
-    int slot = array_slot(a, b, raw);
+    int slot = array_slot(a, b, type, raw);
     if (slot < 0) {
         if (!implicit || rank != 1 || (slot = array_free_slot(raw)) < 0 ||
             *used + 11 > ARRAY_CELLS) return 0;
         i = (unsigned int)slot;
-        m[i].n0 = a; m[i].n1 = b; m[i].first = *used;
+        m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].first = *used;
         m[i].count = 11; m[i].rank = 1; m[i].dims[0] = 11;
         for (n = 0; n < 11; n++) cells[*used + n] = 0.0f;
         *used += 11;
@@ -64,10 +647,10 @@ mdl_basic_array_dim_ext(char a, char b, unsigned int count,
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int i;
     int slot;
-    if (array_slot(a, b, raw) >= 0 || count > ARRAY_CELLS - *used ||
+    if (array_slot(a, b, '%', raw) >= 0 || count > ARRAY_CELLS - *used ||
         (slot = array_free_slot(raw)) < 0) return -1;
     i = (unsigned int)slot;
-    m[i].n0 = a; m[i].n1 = b; m[i].first = *used;
+    m[i].n0 = a; m[i].n1 = b; m[i].type = '%'; m[i].first = *used;
     m[i].count = count;
     while (count--) cells[(*used)++] = 0.0f;
     return 0;
@@ -82,14 +665,14 @@ mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
     for (;;) {
         unsigned int count = 1, value, i, rank = 0;
         unsigned int dims[ARRAY_DIMS];
-        char a, b = 0;
+        char a, b = 0, type = '!';
         int slot;
         while (p[pos] >= 1 && p[pos] <= 10) pos++;
         a = (char)p[pos++];
         i = p[pos++];
         if (i) { b = (char)p[pos++]; i--; while (i--) pos++; }
-        if (p[pos] != '%') return -1;
-        pos++;
+        if (p[pos] == '$') return -1;
+        if (p[pos] == '%' || p[pos] == '#' || p[pos] == '!') type = (char)p[pos++];
         while (p[pos] >= 1 && p[pos] <= 10) pos++;
         if (p[pos++] != '(') return -1;
         for (;;) {
@@ -108,9 +691,9 @@ mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
             pos++;
         }
         if (p[pos++] != ')') return -1;
-        if (array_slot(a, b, raw) >= 0 || count > ARRAY_CELLS - *used ||
+        if (array_slot(a, b, type, raw) >= 0 || count > ARRAY_CELLS - *used ||
             (slot = array_free_slot(raw)) < 0) return -1;
-        m[slot].n0 = a; m[slot].n1 = b; m[slot].first = *used;
+        m[slot].n0 = a; m[slot].n1 = b; m[slot].type = type; m[slot].first = *used;
         m[slot].count = count; m[slot].rank = rank;
         for (i = 0; i < rank; i++) m[slot].dims[i] = dims[i];
         while (count--) cells[(*used)++] = 0.0f;

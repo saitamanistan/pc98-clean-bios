@@ -288,8 +288,20 @@ name = "single_exponent_print"
 source = '''10 PRINT 123456789.5
 20 PRINT 0.00001
 30 END'''
-run = ''' 1.23457e+8 
- 1e-5 
+run = ''' 1.23457E+8 
+ 1E-5 
+'''
+
+[[case]]
+name = "list_real_literals_exact"
+source = '''10 PRINT 1.234567
+20 PRINT 0.00001
+30 PRINT 123456789012345#
+40 PRINT -0.000000000123456#'''
+list = '''10 PRINT 1.234567
+20 PRINT 1e-05
+30 PRINT 123456789012345
+40 PRINT -1.23456e-10
 '''
 
 [[case]]

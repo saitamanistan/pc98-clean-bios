@@ -333,14 +333,14 @@ name = "repl_err"
 
 [case.cold]
 entry = 0
-keys = "\rPRINT 1/0\r10 GOTO 99\rRUN\r"
+keys = "\rPRINT )\r10 GOTO 99\rRUN\r"
 out = '''Disk version
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
-PRINT 1/0
+PRINT )
 ?SN
 Ok
 10 GOTO 99
