@@ -21,8 +21,15 @@
 - **Nesting:** loops may be nested; each nested loop uses a different variable
   and each `FOR` is wholly inside the enclosing loop.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `FOR…TO…STEP～NEXT`
-  entry, printed p. 110.
-- **ROM applicability:** manual contract; ROM measurement pending.
+  entry, printed p. 110. The skipping rule is additionally MEASURED on
+  the genuine ROM (genuine-diff rig capture, 2026-12-05, corpus
+  `st01_for_next`: in `FOR K=1 TO 0` the body does not execute and the
+  statements after `NEXT` run).
+- **ROM applicability:** manual contract; the skipping rule is measured
+  on the genuine ROM (see Evidence). The current in-tree build deviates
+  — it executes a zero-trip body once — pinned by the deferred case
+  `for_zero_trip_skips_body` in
+  [`../../../basic/tests/cases/control-flow.toml`](../../../basic/tests/cases/control-flow.toml).
 
 ## Tests
 
@@ -30,7 +37,11 @@
   holds the first value that fails the test afterwards.
 - Descending loop with a negative step behaves symmetrically.
 - Skipped loop: the body runs zero times and the variable equals the initial
-  value afterwards.
+  value afterwards. (The zero-trip expectation is pinned by the deferred
+  case `for_zero_trip_skips_body`; the older active case
+  `for_initial_outside_limit` pins the current build's body-once output
+  for the same construct and is to be corrected when the deviation is
+  fixed.)
 - `NEXT` naming a variable continues that loop; `NEXT a,b` closes nested
   loops — pairing rules beyond nesting are UNVERIFIED.
 - Nested loops with distinct variables iterate correctly.

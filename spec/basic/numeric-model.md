@@ -79,10 +79,21 @@ need measurement.
 Single values are displayed in fixed notation when this can preserve up to 6
 digits; double values similarly use fixed notation up to 16 digits. Otherwise
 the manual describes exponent notation. The measured numeric-overflow output
-uses an uppercase `E` exponent marker (see [`numeric-runtime.md`](numeric-runtime.md));
-exact exponent switching thresholds, rounding edge cases, and the ROM's
-numeric output for other magnitudes remain UNVERIFIED. If a number will not
-fit before the line ends, PRINT starts it on the next line.
+uses an uppercase `E` exponent marker (see [`numeric-runtime.md`](numeric-runtime.md)).
+
+Two points of the number spelling are now MEASURED on the genuine ROM
+(genuine-diff rig capture, 2026-12-05):
+
+- **The exponent is written with at least two digits, zero-padded**:
+  `3.6288E+06` (for 3628800), `3E+08` (for 30000×10000), `5E-39`. An
+  exponent that already has two digits is unchanged (`1E+10`).
+- **A value whose magnitude is below 1 prints no leading zero before the
+  decimal point**: `.333333` (for 1/3), `-.75`, `.666667`,
+  `.6666666666666667`.
+
+Exact exponent switching thresholds and rounding edge cases remain
+UNVERIFIED. If a number will not fit before the line ends, PRINT starts it
+on the next line.
 
 `PRINT USING`, `TAB`, `SPC`, file output, and printer output are not specified
 by this initial console PRINT contract.
