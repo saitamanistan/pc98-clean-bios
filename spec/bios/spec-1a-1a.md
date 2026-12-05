@@ -64,3 +64,13 @@ this nibble:
 Fully implemented in this tree; pair coverage
 CORE-1A-GATES (the two device writes and the initialize
 sequence are part of the asserted trace).
+
+
+## Mode bookkeeping (measured 2026-12-06)
+
+Selecting the simple mode also updates the recorded
+state: [0458h] bit 2 (the recorded current mode) is
+cleared and [05B3h] bit 5 (I/O mode in effect) is
+cleared — the call leaves I/O mode as well as the full
+mode. Implemented in this tree; pair coverage
+CORE-1A-PRESENT.

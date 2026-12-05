@@ -62,3 +62,22 @@ AL and every other register are preserved. The "device
 present: UNVERIFIED" gap above is thereby closed for this
 nibble: the table above is the whole contract. Fully
 implemented in this tree; pair coverage CORE-1A-GATES.
+
+
+## Readout completed (measured 2026-12-06)
+
+The two-cell sweeps are complete (every bit of both
+cells, alone and in combination; no I/O in any state,
+the mode register's value irrelevant):
+
+- [0458h] bit 1 clear -> AH = 00h.
+- [0458h] bit 1 set -> AH = 01h, plus 02h when [0458h]
+  bit 2 (the recorded current mode) is set, plus
+  [05B3h] bits 7:5 verbatim at AH bits 7:5 (80h/40h/
+  20h — bit 7 is the 1284-equipped flag, bits 6:5 the
+  published IEEE 1284 mode field; bit 5 is also the
+  I/O-mode state nibble Bh sets).
+
+AL and every other register are preserved. Implemented
+in this tree (the bit-2 and bits 6:5 terms are new);
+pair coverage CORE-1A-GATES, CORE-1A-PRESENT.

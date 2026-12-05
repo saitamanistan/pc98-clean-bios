@@ -86,3 +86,43 @@ and the return shape:
   the measured returns; the 140h port protocol is a
   deferred sub-part (spec-1a-bank.md). Pair coverage:
   CORE-1A-GATES (core layer).
+
+
+## Present-state protocol (measured 2026-12-06)
+
+The "Still UNVERIFIED" item above is closed: with a
+stateful model of the 140h block attached (the harness
+PP1284Stub; the device is the printer interface's IEEE
+STD 1284 block, spec-parallel-1284.md), the genuine
+handler's full sequence was measured. Nibble 7 is the
+full Centronics mode set:
+
+- Gate clear ([0458h] bit 1): AH = 00h no-op, as before.
+- Recorded mode simple ([0458h] bit 2 clear): the
+  conversion-adapter test in its mode-switch wrapper —
+  149h <- 10h, 14Eh <- 00h, 142h <- 04h; 140h <- 7Fh,
+  read 141h; if status bit 1 (+5V) is clear,
+  140h <- FFh and read again — if bit 1 is now set,
+  the adapter signature: the wrapper restores
+  142h <- 04h, 149h <- 00h and the call returns
+  AH = 06h, AL preserved. On pass: 142h <- 04h,
+  149h <- 00h, then the set: 149h <- 10h, 14Eh <- 00h,
+  INIT pulse 142h <- 04h, 00h, 04h, final status read.
+- Recorded mode already full: the same data test
+  without the mode writes (142h <- 04h, then the test),
+  then 14Eh <- 00h, the INIT pulse and the final read;
+  the adapter error returns at once after the second
+  read.
+- The return is the transform of the final status byte
+  (spec-1a-bank.md): a ready printer (status C8h) gives
+  AX = 05FDh; the open bus (FFh) gives the 044Dh the
+  2026-12-05 round measured. Verified at all 256
+  status bytes.
+- Side effects: [0458h] bit 2 set (the mode is now
+  recorded full), [05B3h] bit 5 clear (I/O mode left),
+  the mode register left at 10h. No legacy-port
+  activity, no other register changes.
+
+Fully implemented in this tree; pair coverage
+CORE-1A-PRESENT (and CORE-1A-GATES for the absent /
+open-bus contracts).

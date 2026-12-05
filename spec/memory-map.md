@@ -42,7 +42,7 @@ naming via the census). A field whose role is given as
 | Offset | Size | Name | Role |
 |---|---|---|---|
 | 0401h | 1 | EXPMMSZ | Expanded-memory size indicator (name only). |
-| 0458h | 1 | — | Device-present flag: bit 1 gates the INT 1Ah nibbles 7h/8h/Ah and is sensed by 9h (measured 2026-12-05, spec/bios/spec-1a-bank.md; no NP21W name). |
+| 0458h | 1 | — | Device-present flag: bit 1 gates the INT 1Ah nibbles 7h/8h/Ah and is sensed by 9h; bit 2 records the current 1284 mode (full vs simple), set by 7h/Bh, cleared by Ah, read by 8h/9h (measured 2026-12-05/06, spec/bios/spec-1a-bank.md; no NP21W name). |
 | 0480h | 1 | SYS_TYPE | System type (name only). |
 | 0481h | 1 | BIOS_FLAG3 | BIOS flag (name only). |
 | 0482h | 1 | DISK_EQUIPS | Disk equipment flags (name only). |
@@ -76,7 +76,7 @@ naming via the census). A field whose role is given as
 | 058Ah | 2 | CA_TIM_CNT | Timer-count cell: INT 1Ch AH = 02h stores the count CX here. |
 | 0597h | 1 | CRT_BIOS | Bit 7 selects the INT 18h banked extension regime (measured 84h under DOS on the 9821 class). |
 | 05AEh | 1 | F144_SUP | 1.44 MB floppy support flag (name only). |
-| 05B3h | 1 | — | Device-present flag: bit 7 gates the INT 1Ah nibbles Bh/Dh and is sensed by 9h (measured 2026-12-05, spec/bios/spec-1a-bank.md; no NP21W name). |
+| 05B3h | 1 | — | Device-present flag: bit 7 gates the INT 1Ah nibbles Bh/Ch/Dh and is sensed by 9h; bit 5 records the 1284 I/O-mode state, set by Bh, cleared by 7h/Ah; bits 7:5 are read out by 9h (measured 2026-12-05/06, spec/bios/spec-1a-bank.md; no NP21W name). |
 | 05C1h | 1 | RS_D_FLAG | RS-232C flag (name only). |
 | 05C6h | 4 | KB_CODE_OFF / KB_CODE_SEG | Keyboard code table far pointer (name only). |
 | 05CAh | 1 | F2DD_MODE | 2DD floppy mode (name only). |
