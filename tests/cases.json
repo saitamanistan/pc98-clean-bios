@@ -54,8 +54,7 @@
    "id": "CORE-IPL-HANDOFF",
    "layers": {
     "core": {
-     "expect": "deferred",
-     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/boot-sequence.md I-3; spec/bios/spec-fd-ipl.md; spec/bios/minimal-boot.md (boot entry contract)",
@@ -95,8 +94,7 @@
      "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage; it supersedes the baseline-divergence red recorded earlier for the FD stage"
     },
     "fork-new": {
-     "expect": "deferred",
-     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+     "expect": "pass"
     },
     "oracle": {
      "expect": "deferred",
@@ -114,8 +112,7 @@
      "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     },
     "fork-new": {
-     "expect": "deferred",
-     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+     "expect": "record"
     }
    },
    "spec": "tests/minimal-boot.md MB-3b; spec/bios/spec-fd-ipl.md",
@@ -130,7 +127,7 @@
     },
     "fork-new": {
      "expect": "deferred",
-     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+     "reason": "Determined at the FD stage (2026-12-05): the fork attaches the image as format=raw, so the unformatted D88 reads back successfully (its header bytes plus zero fill) and a faithful IPL loader boots it; the genuine BIOS on the fork behaves identically (publishes [0584]=90h and never reaches the files prompt). The case cannot pass on this leg without diverging from genuine behaviour, so it stays deferred pending a medium the raw backend reports as unreadable."
     }
    },
    "spec": "tests/minimal-boot.md MB-4a; spec/bios/spec-fd-ipl.md",
@@ -144,8 +141,7 @@
      "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
     },
     "fork-new": {
-     "expect": "deferred",
-     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+     "expect": "pass"
     }
    },
    "spec": "tests/minimal-boot.md MB-4b; spec/bios/spec-fd-ipl.md",
@@ -158,8 +154,7 @@
      "expect": "pass"
     },
     "fork-new": {
-     "expect": "red",
-     "reason": "FD IPL stage deferred (kaz, 2026-12-03): the fork-leg probe is delivered through the FD boot path; the keyboard contract itself is in M0 scope and is exercised on the core layer (CORE-KBD-READ, CORE-KBD-BLOCK)"
+     "expect": "pass"
     },
     "oracle": {
      "expect": "record"
@@ -510,8 +505,7 @@
    "id": "CORE-FD-VERIFY",
    "layers": {
     "core": {
-     "expect": "deferred",
-     "reason": "FD stage deferred (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FDD generation delta (spec/bios/spec-fd-ipl.md): the INT 1Bh FD class registration lands with that stage; until then every INT 1Bh call returns CF set (src/bios/int1b.c). The case function is written and fails on exactly that today."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1b-01.md; spec/bios/spec-1b-21.md; spec/bios/spec-1b-31.md; spec/bios/spec-fd-ipl.md",
@@ -521,8 +515,7 @@
    "id": "CORE-FD-DIAGREAD",
    "layers": {
     "core": {
-     "expect": "deferred",
-     "reason": "FD stage deferred (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FDD generation delta (spec/bios/spec-fd-ipl.md): the INT 1Bh FD class registration lands with that stage; until then every INT 1Bh call returns CF set (src/bios/int1b.c). The case function is written and fails on exactly that today."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1b-52.md; spec/bios/spec-fd-ipl.md",
@@ -532,8 +525,7 @@
    "id": "CORE-FD-IPL-SNAPSHOT",
    "layers": {
     "core": {
-     "expect": "deferred",
-     "reason": "FD stage deferred (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FDD generation delta (spec/bios/spec-fd-ipl.md). Record-only companion to CORE-IPL-HANDOFF: reports the full entry state including the class-dependent leftovers, asserted against nothing."
+     "expect": "record"
     }
    },
    "spec": "spec/bios/spec-fd-ipl.md; spec/bios/boot-sequence.md II-A",
