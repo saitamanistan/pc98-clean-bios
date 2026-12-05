@@ -60,15 +60,25 @@ the interpreter allocates a different file count than 0.  The count
 only changes the banner's "Bytes free" figure, which is not part of
 the extracted program output.
 
-Program entry is by typing the listing at the editor (verified with
-LIST before RUN; a mistyped line is re-entered by number).  Output
-extraction takes the logical lines between the RUN echo and the
-returning Ok.  Programs must keep their printed lines short
-(<= 38 characters) and few (<= ~30 lines) so nothing scrolls off
-the 25-line screen; see the corpus README.
+Program input is by cassette load (LOAD "CAS1:"): the bench
+serves the INT 1Ah cassette group itself -- the VX-era genuine
+BIOS contains no cassette driver, only a ROM stub that answers
+"not ready" -- and the payload is the genuine stored-format
+image of the listing, cached locally (see cmt_image).  The
+installed image is verified by RAM readback, and a measured
+loader/editor end-pointer difference is compensated under a
+guard (see _cmt_end_pointer_fix).  Typing the listing at the
+editor (verified with LIST before RUN; a mistyped line is
+re-entered by number) remains as the cache-build path, the
+--type-input diagnostic route and the automatic fallback.
+Output extraction takes the logical lines between the RUN echo
+and the returning Ok.  Programs must keep their printed lines
+short (<= 38 characters) and few (<= ~30 lines) so nothing
+scrolls off the 25-line screen; see the corpus README.
 """
 
 import ctypes
+import hashlib
 import os
 import re
 import struct
@@ -170,6 +180,17 @@ def _load_lib():
                                  ctypes.c_uint32]
     lib.gr_err_count.restype = ctypes.c_uint64
     lib.gr_err_count.argtypes = [ctypes.c_void_p]
+    lib.gr_set_tape.restype = None
+    lib.gr_set_tape.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                ctypes.c_uint32]
+    lib.gr_tape_pos.restype = ctypes.c_uint32
+    lib.gr_tape_pos.argtypes = [ctypes.c_void_p]
+    lib.gr_mem_read.restype = None
+    lib.gr_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                ctypes.c_char_p, ctypes.c_uint32]
+    lib.gr_mem_write.restype = None
+    lib.gr_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                 ctypes.c_char_p, ctypes.c_uint32]
     return lib
 
 
@@ -207,7 +228,9 @@ def _writes_blob():
 class GenuineRun:
     """One genuine-leg session.  The drive primitives delegate
     to the C library; the session logic (boot sequence, program
-    entry with LIST verification, output trimming) is here."""
+    entry -- cassette load with readback verification, or typed
+    entry with LIST verification -- and output trimming) is
+    here."""
 
     def __init__(self):
         img = open(BIOS_ROM, "rb").read()
@@ -280,6 +303,25 @@ class GenuineRun:
         this stub environment."""
         makes = bytes(bh._key_bytes(text))
         lib().gr_type_makes(self._sess, makes, len(makes), gap)
+
+    # -- bench cassette stream + raw guest memory ---------------
+
+    def set_tape(self, data):
+        """Attach a cassette byte stream; the C drive then
+        serves the INT 1Ah cassette group from it (see
+        cmt_serve in genuine_run_c.c)."""
+        lib().gr_set_tape(self._sess, data, len(data))
+
+    def tape_pos(self):
+        return lib().gr_tape_pos(self._sess)
+
+    def mem_read(self, addr, n):
+        buf = ctypes.create_string_buffer(n)
+        lib().gr_mem_read(self._sess, addr, buf, n)
+        return buf.raw
+
+    def mem_write(self, addr, data):
+        lib().gr_mem_write(self._sess, addr, data, len(data))
 
     # -- session ---------------------------------------------------
 
@@ -513,14 +555,201 @@ class GenuineRun:
         return out
 
     def run_listing(self, source):
+        """The typed route: enter the listing at the editor
+        (LIST-verified), clear the screen so the RUN echo and
+        the program output cannot scroll off before extraction,
+        and RUN."""
         self.boot()
         lines = [ln for ln in source.splitlines() if ln.strip()]
         self.enter_program(lines)
-        # Clear the screen so the RUN echo and the program output
-        # cannot scroll off before extraction.
         self.type_text("CLS\r")
         self.idle(15)
         return self.run_program()
+
+    def _cmt_run(self, image):
+        """The cassette route: boot, attach the framed tape
+        stream, let the genuine interpreter's own loader install
+        the program (LOAD "CAS1:"), verify the installed bytes
+        by RAM readback against the expected stored image,
+        compensate the end pointer, and RUN as in the typed
+        route."""
+        self.boot()
+        self.set_tape(_frame_tape(image))
+        self.type_text('LOAD "CAS1:%s"\r' % CMT_NAME)
+        self.wait_stable(400)
+        start = None
+        for _attempt in range(3):
+            start = _u16(self.mem_read(_PTR_START_ADDR, 2))
+            if self.mem_read(_PROG_BASE + start,
+                             len(image)) == image:
+                break
+            self.wait_stable(200)
+        else:
+            raise RigError(
+                "CMT load: installed image differs from the "
+                "expected stored image (chain start %04Xh, "
+                "tape pos %d)\n%s"
+                % (start, self.tape_pos(), self.screen_text()))
+        self._cmt_end_pointer_fix(start, len(image))
+        self.type_text("CLS\r")
+        self.idle(15)
+        return self.run_program()
+
+    def _cmt_end_pointer_fix(self, start, image_len):
+        """Compensate a genuine loader/editor convention
+        difference, measured by the CMT investigation
+        (2026-12-05, rig-cmt-loading-investigation.md SS8):
+        the editor leaves the program-chain end pointer
+        [0060:06A6h] AT the 0000h terminator word, but the
+        cassette loader leaves it two bytes PAST the
+        terminator.  The chain walk behind RUN and LIST stops
+        when its cursor equals [06A6h], so with the loader's
+        value it keeps adding the terminator word (0000h) to
+        the cursor and never terminates -- RUN spins in the
+        walk, LIST falls back into the cold start.
+
+        Guarded: the correction is applied only when the
+        post-load state matches the investigated pattern
+        exactly -- [06A6h] == terminator + 2 and the word at
+        [06A6h] - 2 is the 0000h terminator (the readback in
+        _cmt_run has already proven the installed bytes, so
+        the terminator's offset is known).  Anything else
+        raises; the caller then falls back to typed input.
+        Nothing is patched blindly."""
+        end = _u16(self.mem_read(_PTR_END_ADDR, 2))
+        term = start + image_len - 2
+        at_term = (_u16(self.mem_read(_PROG_BASE + end - 2, 2))
+                   if end >= 2 else None)
+        if end != term + 2 or at_term != 0:
+            raise RigError(
+                "CMT load: end-pointer guard failed "
+                "([06A6h]=%04Xh, terminator at %04Xh, word "
+                "there %s); not patching"
+                % (end, term, "unreadable" if at_term is None
+                   else "%04Xh" % at_term))
+        self.mem_write(_PTR_END_ADDR, struct.pack("<H", end - 2))
+
+
+# -- cassette input ---------------------------------------------
+#
+# The interpreter's data segment is 0060h; its program-chain
+# pointers live at [0060:06A4h] (first line) and [0060:06A6h]
+# (chain end), linear 0CA4h / 0CA6h.
+_PROG_BASE = 0x600
+_PTR_START_ADDR = _PROG_BASE + 0x6A4
+_PTR_END_ADDR = _PROG_BASE + 0x6A6
+
+CMT_CACHE_DIR = os.path.join(ROM_DIR, "cmt-cache")
+CMT_NAME = "TEST"
+
+
+def _u16(data):
+    return struct.unpack("<H", data)[0]
+
+
+def _frame_tape(image):
+    """The tape framing the genuine loader expects: leader
+    (D3h x 10), the 6-byte name block, the stored image, 1Ah,
+    and a >= 512-byte zero tail -- the loader's block reader
+    reads past the payload, and with only a short tail it
+    spins at end of stream (measured, investigation SS3)."""
+    return (b"\xD3" * 10
+            + CMT_NAME.encode("ascii").ljust(6, b"\x00")
+            + image + b"\x1A" + b"\x00" * 512)
+
+
+def _validate_stored_image(image):
+    """Walk the stored program chain: each record's first word
+    is its byte length, and the walk must land exactly on the
+    0000h terminator word that ends the image."""
+    if len(image) < 4:
+        return False
+    pos = 0
+    while pos <= len(image) - 2:
+        word = _u16(image[pos:pos + 2])
+        if word == 0:
+            return pos == len(image) - 2
+        pos += word
+    return False
+
+
+def _extract_stored_image(run):
+    """Read the stored image of the program currently entered
+    in a typed session back out of RAM, via the chain
+    pointers."""
+    start = _u16(run.mem_read(_PTR_START_ADDR, 2))
+    end = _u16(run.mem_read(_PTR_END_ADDR, 2))
+    if not 0 < start <= end or end - start + 2 > 0x8000:
+        raise RigError("stored-image extraction: implausible "
+                       "chain pointers %04Xh..%04Xh"
+                       % (start, end))
+    image = run.mem_read(_PROG_BASE + start, end - start + 2)
+    if not _validate_stored_image(image):
+        raise RigError("stored-image extraction: chain walk "
+                       "does not terminate at the image end")
+    return image
+
+
+def cmt_image(source):
+    """The genuine stored-format image for a listing, from the
+    local cache (basic/tests/genuine-roms/cmt-cache/, keyed by
+    the listing's SHA-256; the directory is gitignored along
+    with the ROMs and is never committed).
+
+    On a cache miss the image is built once by a typed
+    session: the listing is typed at the genuine editor
+    through the typed route's own LIST-verified entry, and
+    the stored bytes are read back out of RAM.  The payload
+    must be genuine stored-format bytes -- the project
+    tokenizer's format differs (record layout, a record
+    prefix, some constant encodings), so its output cannot
+    be framed directly."""
+    key = hashlib.sha256(
+        source.encode("utf-8", "surrogateescape")).hexdigest()
+    path = os.path.join(CMT_CACHE_DIR, key + ".img")
+    if os.path.exists(path):
+        with open(path, "rb") as fh:
+            image = fh.read()
+        if _validate_stored_image(image):
+            return image
+        # A corrupt cache entry is rebuilt below.
+    run = GenuineRun()
+    try:
+        run.boot()
+        lines = [ln for ln in source.splitlines() if ln.strip()]
+        run.enter_program(lines)
+        image = _extract_stored_image(run)
+    finally:
+        run.close()
+    os.makedirs(CMT_CACHE_DIR, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(image)
+    os.replace(tmp, path)
+    return image
+
+
+def run_listing(source, use_cmt=True):
+    """Run one listing on the genuine interpreter and return
+    its output lines.  Cassette input is the default; a CMT
+    failure is reported on stderr and falls back to a fresh
+    typed session, so a rig result never depends on the
+    input route."""
+    if use_cmt:
+        image = cmt_image(source)
+        run = GenuineRun()
+        try:
+            return run._cmt_run(image)
+        except RigError as exc:
+            print("genuine_run: CMT input failed (%s); falling "
+                  "back to typed input" % exc, file=sys.stderr)
+        finally:
+            run.close()
+    run = GenuineRun()
+    try:
+        return run.run_listing(source)
+    finally:
+        run.close()
 
 
 BOOT_CHECK_LISTING = "10 PRINT 6*7\n"
@@ -532,25 +761,32 @@ def main(argv):
               % ROM_DIR, file=sys.stderr)
         return 3
     boot_check = "--boot-check" in argv
+    use_cmt = "--type-input" not in argv
     args = [a for a in argv if not a.startswith("--")]
     try:
-        run = GenuineRun()
         if boot_check:
-            out = run.run_listing(BOOT_CHECK_LISTING)
-            if out == [" 42"]:
-                print("BOOT OK: genuine N88-BASIC(86) cold start "
-                      "completed; 10 PRINT 6*7 -> ' 42'")
-                return 0
-            print("BOOT CHECK FAILED: expected [' 42'], got %r"
-                  % (out,))
-            print(run.screen_text())
-            return 1
+            # The boot check stays on the typed route (it is
+            # the recorded first-class result).
+            run = GenuineRun()
+            try:
+                out = run.run_listing(BOOT_CHECK_LISTING)
+                if out == [" 42"]:
+                    print("BOOT OK: genuine N88-BASIC(86) cold "
+                          "start completed; 10 PRINT 6*7 -> "
+                          "' 42'")
+                    return 0
+                print("BOOT CHECK FAILED: expected [' 42'], "
+                      "got %r" % (out,))
+                print(run.screen_text())
+                return 1
+            finally:
+                run.close()
         if len(args) != 1:
-            print("usage: genuine_run.py [--boot-check] LISTING.bas",
-                  file=sys.stderr)
+            print("usage: genuine_run.py [--boot-check] "
+                  "[--type-input] LISTING.bas", file=sys.stderr)
             return 2
         source = open(args[0]).read()
-        for line in run.run_listing(source):
+        for line in run_listing(source, use_cmt=use_cmt):
             print(line)
         return 0
     except RigError as exc:
