@@ -17,6 +17,8 @@ void int19_dispatch(struct saved_regs __far *r, uint16_t seg)
     (void)seg;
     switch (ah) {
     case 0x00:
+        outb(0x77, 0xB6);
+        outb(0x75, 0x10); outb(0x75, 0x00);
         outb(COM_STAT, 0x00); outb(COM_STAT, 0x00);
         outb(COM_STAT, 0x00); outb(COM_STAT, 0x40);
         outb(COM_STAT, 0x4E); outb(COM_STAT, 0x37);

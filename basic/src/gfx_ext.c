@@ -1068,41 +1068,55 @@ mdl_console_ext(int op)
     return 0;
 }
 
-/* Bank 6 serial line reader for LOAD "COM1:":
- * op=0: open COM1: (INT 19h AH=00h), return 0 on success
+static inline void com_outb(uint16_t port, uint8_t val)
+{
+    __asm__ volatile ("outb %0, %1" : : "a" (val), "Nd" (port));
+}
+
+static inline uint8_t com_inb(uint16_t port)
+{
+    uint8_t val;
+    __asm__ volatile ("inb %1, %0" : "=a" (val) : "Nd" (port));
+    return val;
+}
+
+/* Serial line reader for LOAD "COM1:":
+ * op=0: open COM1: (8251A on 30h/32h + PIT CH2), return 0 on success, -1 if not COM1:
  * op=1: read one line into DS:buf (max 127 chars), return len or -1 on EOF/1Ah
- * op=2: close COM1: (INT 19h AH=01h) */
+ * op=2: close COM1: */
 int __attribute__((section(".text.com_load_ext"), used))
 mdl_com_load_ext(int op, char *buf)
 {
-    uint16_t ax;
     if (op == 0) {
         if ((buf[0] | 0x20) != 'c' || (buf[1] | 0x20) != 'o' ||
             (buf[2] | 0x20) != 'm' || buf[3] != '1' || buf[4] != ':' || buf[5])
             return -1;
-        ax = 0x0000;
-        __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
-        return ax & 0xff;
+        com_outb(0x77, 0xB6);
+        com_outb(0x75, 0x10); com_outb(0x75, 0x00);
+        com_outb(0x32, 0x00); com_outb(0x32, 0x00);
+        com_outb(0x32, 0x00); com_outb(0x32, 0x40);
+        com_outb(0x32, 0x4E); com_outb(0x32, 0x37);
+        return 0;
     }
     if (op == 2) {
-        ax = 0x0100;
-        __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
+        com_outb(0x32, 0x00);
         return 0;
     }
     {
         int n = 0;
         for (;;) {
-            ax = 0x0400;
-            __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
-            if ((ax >> 8) != 0 || (ax & 0xff) == 0x1a) {
+            uint8_t ch;
+            while ((com_inb(0x32) & 0x02) == 0) { }
+            ch = com_inb(0x30);
+            if (ch == 0x1a) {
                 buf[n] = 0;
                 return n > 0 ? n : -1;
             }
-            if ((ax & 0xff) == '\r' || (ax & 0xff) == '\n') {
+            if (ch == '\r' || ch == '\n') {
                 buf[n] = 0;
                 return n;
             }
-            if (n < 127) buf[n++] = (char)(ax & 0xff);
+            if (n < 127) buf[n++] = (char)ch;
         }
     }
 }
