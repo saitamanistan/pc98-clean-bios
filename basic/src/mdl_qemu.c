@@ -424,31 +424,43 @@ void mdl_cmt_close(void)
     __asm__ volatile ("int $0x1a" : "+a" (ax) : : "cc", "memory");
 }
 
+static inline void q_outb(uint16_t port, uint8_t val)
+{
+    __asm__ volatile ("outb %%al, %%dx" : : "a" (val), "d" (port));
+}
+
+static inline uint8_t q_inb(uint16_t port)
+{
+    uint8_t val;
+    __asm__ volatile ("inb %%dx, %%al" : "=a" (val) : "d" (port));
+    return val;
+}
+
 int mdl_com_open(void)
 {
-    uint16_t ax = 0;
-    __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
-    return ax & 0xff;
+    q_outb(0x77, 0xB6);
+    q_outb(0x75, 0x10); q_outb(0x75, 0x00);
+    q_outb(0x32, 0x00); q_outb(0x32, 0x00);
+    q_outb(0x32, 0x00); q_outb(0x32, 0x40);
+    q_outb(0x32, 0x4E); q_outb(0x32, 0x37);
+    return 0;
 }
 
 void mdl_com_putc(int c)
 {
-    uint16_t ax = ((uint8_t)c) | 0x0200;
-    __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
+    while ((q_inb(0x32) & 0x01) == 0) { }
+    q_outb(0x30, (uint8_t)c);
 }
 
 int mdl_com_getc(void)
 {
-    uint16_t ax = 0x0400;
-    __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
-    if ((ax >> 8) != 0) return -1;
-    return ax & 0xff;
+    while ((q_inb(0x32) & 0x02) == 0) { }
+    return q_inb(0x30);
 }
 
 void mdl_com_close(void)
 {
-    uint16_t ax = 0x0100;
-    __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
+    q_outb(0x32, 0x00);
 }
 
 void mdl_halt(void)

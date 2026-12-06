@@ -1829,7 +1829,9 @@ static int st_open(void) {
     if (rd() != '"') { out_str("?SN\n"); return 1; }
     adv(); for (i=0; i<5 && rd() && rd()!='"'; i++) name[i]=(char)adv();
     name[i]=0;
-    if (rd()!='"' || i!=5 || name[0]!='C' || name[1]!='O' || name[2]!='M' || name[3]!='1' || name[4]!=':') { out_str("?SN\n"); return 1; }
+    while (rd() && rd()!='"') adv();
+    if (rd()!='"' || (name[0]|0x20)!='c' || (name[1]|0x20)!='o' || (name[2]|0x20)!='m' ||
+        !(name[3]==':' || (name[3]=='1' && name[4]==':'))) { out_str("?SN\n"); return 1; }
     adv(); skip_ws();
     if (rd()!='A' || txt[1]!=1 || txt[2]!='S') { out_str("?SN\n"); return 1; }
     adv(); adv(); adv(); skip_ws();
