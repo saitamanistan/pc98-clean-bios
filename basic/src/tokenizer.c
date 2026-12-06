@@ -80,10 +80,10 @@ int basic_tokenize(const char *s, unsigned char *out, int cap) {
             break;
         }
         if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '^' ||
-            ch == '=' || ch == '<' || ch == '>') {
+            ch == '=' || ch == '<' || ch == '>' || ch == '\\') {
             TOKPUT(ch == '+' ? 0xF3 : ch == '-' ? 0xF4 : ch == '*' ? 0xF5 :
                    ch == '/' ? 0xF6 : ch == '^' ? 0xF7 : ch == '=' ? 0xF1 :
-                   ch == '<' ? 0xF2 : 0xF0);
+                   ch == '<' ? 0xF2 : ch == '>' ? 0xF0 : 0xFE);
             i++; lineref = 0; continue;
         }
         if (ch == '&' && (s[i + 1] == 'H' || s[i + 1] == 'h')) {
