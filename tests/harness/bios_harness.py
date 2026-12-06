@@ -3249,6 +3249,42 @@ def case_ide_ipl(banks):
     return "pass", "fixed-disk IPL1 loaded to 1FC0:0000 with [0584]=80h"
 
 
+def case_kbd_special(banks):
+    """Non-ASCII make code 3Ah (Up arrow) enqueues as (AL=00h, AH=3Ah)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    m.kbd_rx += b"\x3a"
+    seg, off = ivt(m, 0x09)
+    m.invoke(seg, off)
+    seg18, off18 = ivt(m, 0x18)
+    m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0x0000})
+    ax = m.uc.reg_read(UC_X86_REG_AX) & 0xFFFF
+    if ax != 0x3A00:
+        return "fail", "AH=00h returned AX=%04x, want 3a00" % ax
+    return "pass", "make code 3Ah read back as AX=3A00h"
+
+
+def case_int1c_read(banks):
+    """INT 1Ch AH=00h reads 6 bytes from uPD4990A RTC into ES:BX."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    m.uc.mem_write(0x30000, b"\xAA" * 6)
+    seg1c, off1c = ivt(m, 0x1C)
+    m.invoke(seg1c, off1c, regs={UC_X86_REG_AX: 0x0000,
+                                 UC_X86_REG_ES: 0x3000,
+                                 UC_X86_REG_BX: 0x0000})
+    got = bytes(m.uc.mem_read(0x30000, 6))
+    if got == b"\xAA" * 6:
+        return "fail", "INT 1Ch AH=00h did not write to ES:BX"
+    return "pass", "INT 1Ch AH=00h wrote 6 RTC bytes to ES:BX"
+
+
 def _case_selftest_entry(banks):
     return case_selftest()
 
@@ -3300,6 +3336,8 @@ CASE_FUNCS = {
     "CORE-IDE-WRITE-ERRORS": case_ide_write_and_errors,
     "CORE-IDE-ATA-ERRORS": case_ide_ata_errors,
     "CORE-IDE-IPL": case_ide_ipl,
+    "CORE-KBD-SPECIAL": case_kbd_special,
+    "CORE-INT1C-READ": case_int1c_read,
     "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
