@@ -2,6 +2,11 @@
 
 Updated: 2026-12-06
 
+## Next session (P0) ? POST protected-mode extended memory check
+
+- [ ] Specify and test A20 enable + protected-mode extended memory probe above 1 MiB during POST, publishing `0000:0401h` / `0000:0594h` and displaying `MEMORY 640KB + xxxxKB OK`.
+- [ ] Implement in POST (`src/bios/post.c` + small `.S` helper) and verify on NP21W real-ROM mode.
+
 ## P1 ? IDE primary-master recognition and DOS service
 
 - [x] Specify IDENTIFY POST detection and add paired present/absent Unicorn cases.

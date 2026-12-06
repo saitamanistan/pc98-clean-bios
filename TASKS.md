@@ -4,6 +4,12 @@ Updated: 2026-12-06
 
 Priorities follow dependencies. Recheck the SPEC and case ledger before taking an item.
 
+## P0 ? POST protected-mode extended memory check (next session)
+
+- [ ] Specify A20 gate enable, temporary protected-mode (or unreal-mode) extended memory probe above 1 MiB, work-area publication (`0000:0401h` / `0000:0594h`), and POST display (`MEMORY 640KB + xxxxKB OK`).
+- [ ] Add paired unit tests for extended memory sizing and POST work-area publication.
+- [ ] Implement protected-mode extended memory scan in POST and verify under NP21W real-ROM mode and core tests.
+
 ## P1 ? IDE BIOS
 
 - [x] Specify bounded primary-master IDENTIFY probing and the project presence bit.
