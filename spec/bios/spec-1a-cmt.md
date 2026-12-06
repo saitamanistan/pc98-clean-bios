@@ -284,3 +284,31 @@ motivating use of the whole item.
   (checked); the absence is consistent with the group's later
   degeneration.
 - Specimen: basic-rom-spec §9.3 (project note).
+
+## Code-derived records (reverse audit, 2026-12-06)
+
+Recorded from the implementation at main `d54ca4b`
+(`src/bios/int1a.c`); project assignments, not genuine
+measurements.
+
+- **Open rate default.** Any AL other than 02h — including 00h and
+  03h-FFh — selects the 1200 bit/s latch value (`int1a.c:51`). The
+  Project assignment above defines only AL=01h (CAS1:) and AL=02h
+  (CAS2:); the behaviour for other AL values was not stated.
+- **Receive error path discards the latched byte.** On a PE/OE/FE
+  status, if RxRDY is set the data byte is read and thrown away
+  before the error-reset command and the AH=01h return
+  (`int1a.c:70-77`). The assignment above requires only that the
+  error flags are reset before returning.
+
+## Divergence note (reverse audit, 2026-12-06)
+
+The Project assignment above states for AH=02h transmit: "AH=00h
+once it has been taken, 01h on an error seen while waiting." The
+implementation never reports a transmit error: `cmt_xmit` waits on
+TxRDY alone and always returns AH=00h, and the code comment states
+this is deliberate ("The error flags are receive-side state;
+transmit waits on TxRDY alone", `src/bios/int1a.c:86-95`). The
+SPEC's project assignment and the code's project choice contradict
+each other; recorded as a divergence for an owner decision,
+neither side changed.
