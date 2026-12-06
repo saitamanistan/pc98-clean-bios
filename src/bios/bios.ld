@@ -2,7 +2,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * bios.ld -- flat link of the minimal BIOS at offset 0 of
- * the E800h window (bank 5 of the container; see pack.py).
+ * the F800h window (bank 7 of the 96 KiB BIOS.ROM; see pack.py).
+ * F800:0000..3FFF holds BIOS code/data; F800:4000..7FEF is reserved
+ * for optional cold-path overflow (e.g. basic_cold.bin) via far calls,
+ * and F800:7FF0..7FFF holds the reset vector.
  * The POST entry section comes first so bios_entry lands at
  * offset 0, and the INT 1Bh FD class entry is pinned at
  * offset 18h, where the class router's far call lands.  Read-only data follows the code in the same
