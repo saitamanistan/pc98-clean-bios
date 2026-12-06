@@ -661,13 +661,13 @@ def case_selftest():
 
 def run_post(m):
     """Run from the reset vector until POST hands over to the
-    BASIC bank (F8000h reached with bank 2 in the window).
+    BASIC bank (F8000h reached with bank 7 in the window).
     The machine's own code hook stays registered alongside;
     this adds the hand-over stop condition."""
     def hook(uc, address, size, ud):
         if getattr(m, "_post_done", False):
             return          # fired already: a case may run on
-        if address == 0xF8000 and m.window == 2:
+        if address == 0xF8000 and m.window == 7:
             m._post_done = True
             m.stopped = "basic"
             uc.emu_stop()

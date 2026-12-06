@@ -462,8 +462,7 @@
    "id": "CORE-DISP-AREA-MULT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 18h AH=0Fh is not implemented in this BIOS yet: the dispatch falls through, so the parameter cells at 0053Dh/0053Eh/00540h/00547h keep their sentinels. Case written from spec/bios/spec-18-0f.md (test-first); flip to pass in the commit that implements the function."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-0f.md",

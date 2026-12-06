@@ -78,7 +78,7 @@
 
 #define GDC_RESET        0x00
 #define GDC_VSYNC_MASTER 0x0D
-#define GDC_SYNC         0x6F
+#define GDC_SYNC         0x0E
 #define GDC_START        0x6B
 #define GDC_STOP         0x6D
 #define GDC_PRAM         0x70   /* | slot * 4 */
@@ -96,9 +96,9 @@
 /* SYNC parameter blocks (uPD7220 format, 8 bytes) for the
  * two column modes of the standard text screen. */
 static const uint8_t sync_80[8] =
-    { 0x38, 0x4F, 0x5F, 0x0B, 0x63, 0x90, 0x64, 0x0C };
+    { 0x10, 0x4E, 0x07, 0x25, 0x07, 0x07, 0x90, 0x65 };
 static const uint8_t sync_40[8] =
-    { 0x38, 0x27, 0x37, 0x0B, 0x63, 0x90, 0x64, 0x0C };
+    { 0x10, 0x26, 0x07, 0x25, 0x07, 0x07, 0x90, 0x65 };
 
 /* Character-cell raster heights by screen line count
  * (data book, AH=10h table).  Indexed [hires][lines == 20];
@@ -121,25 +121,28 @@ static void gdc_param(uint8_t v)
 static void pram_load_area(uint8_t slot, uint16_t start_chars,
                            uint16_t lines_raster)
 {
+    uint16_t len = (uint16_t)(lines_raster << 4);
     gdc_cmd((uint8_t)(GDC_PRAM | (slot * 4)));
     gdc_param((uint8_t)(start_chars & 0xFF));
     gdc_param((uint8_t)(start_chars >> 8));
-    gdc_param((uint8_t)(lines_raster & 0xFF));
-    gdc_param((uint8_t)((lines_raster >> 8) | 0x10));
+    gdc_param((uint8_t)(len & 0xFF));
+    gdc_param((uint8_t)((len >> 8) | 0x40));
 }
 
-/* CSRFORM from the work-area state.  With the cursor off,
- * the top line is placed past the bottom line, which the
- * GDC renders as no cursor. */
+/* CSRFORM from the work-area state (uPD7220 3-byte form):
+ *   byte 0: DC (bit 7) | LR (lines per row - 1, bits 4..0)
+ *   byte 1: BL/BR (bits 7..5) | SC (cursor top line, bits 4..0)
+ *   byte 2: EC (cursor bottom line, bits 7..3) | BR (bits 2..0) */
 static void csrform_apply(void)
 {
-    uint8_t top = 0;
-    uint8_t bottom = (uint8_t)(wa_rd8(WA_CRT_LINES) - 1);
-    if (!wa_rd8(WA_CRT_CURON))
-        top = 0x1F;
+    uint8_t lines = wa_rd8(WA_CRT_LINES);
+    uint8_t lr = (uint8_t)((lines > 0 ? lines - 1 : 15) & 0x1F);
+    uint8_t dc = wa_rd8(WA_CRT_CURON) ? 0x80 : 0x00;
+    uint8_t bl = (uint8_t)((wa_rd8(WA_CRT_BLINK) ? 0x80 : 0x00) | ((12 & 3) << 5));
     gdc_cmd(GDC_CSRFORM);
-    gdc_param((uint8_t)(top | (wa_rd8(WA_CRT_BLINK) ? 0x40 : 0x20)));
-    gdc_param((uint8_t)(bottom | (12 << 5)));
+    gdc_param((uint8_t)(dc | lr));
+    gdc_param((uint8_t)(bl | 0));
+    gdc_param((uint8_t)((lr << 3) | (12 >> 2)));
 }
 
 /* CURS from the work-area state: the GDC cursor address is
@@ -171,11 +174,12 @@ void disp_mode_set(uint8_t al, uint16_t seg)
         syncp = IMG_PTR(seg, sync_80, const uint8_t);
 
     gdc_cmd(GDC_RESET);
-    gdc_param(0x01);            /* character mode, no interlace */
     gdc_cmd(GDC_SYNC);
     for (i = 0; i < 8; i++)
         gdc_param(syncp[i]);
     gdc_cmd(GDC_VSYNC_MASTER);
+    gdc_cmd(0x47);  /* GDC_PITCH */
+    gdc_param((al & MODE_40COL) ? 40 : 80);
 
     outb(PORT_GDC_MODE1, (al & MODE_KCG_DOT) ? 0x0B : 0x0A);
 
@@ -240,6 +244,28 @@ static void h_area_set(struct saved_regs __far *r)
     pram_load_area(1, 0, 0);
     pram_load_area(2, 0, 0);
     pram_load_area(3, 0, 0);
+}
+
+static void h_area_set_multi(struct saved_regs __far *r)
+{
+    uint8_t dh = (uint8_t)(r->dx >> 8);
+    uint8_t dl = (uint8_t)(r->dx & 0xFF);
+    const uint16_t __far *tbl =
+        (const uint16_t __far *)(((uint32_t)r->bx << 16) | r->cx);
+    uint8_t cell = wa_rd8(WA_CRT_LINES);
+    uint8_t i;
+
+    wa_wr16(0x053E, r->cx);
+    wa_wr16(0x0540, r->bx);
+    wa_wr8(0x0547, dh);
+    wa_wr8(0x053D, dl);
+
+    for (i = 0; i < dl && (uint8_t)(dh + i) < 4; i++) {
+        uint16_t start_bytes = tbl[i * 2];
+        uint16_t lines = tbl[i * 2 + 1];
+        pram_load_area((uint8_t)(dh + i), (uint16_t)(start_bytes >> 1),
+                       (uint16_t)(lines * cell));
+    }
 }
 
 static void h_cursor_type(struct saved_regs __far *r)
@@ -346,6 +372,7 @@ int display_dispatch(struct saved_regs __far *r, uint16_t seg)
     case 0x0C: disp_start();                                return 1;
     case 0x0D: h_display_stop();                            return 1;
     case 0x0E: h_area_set(r);                               return 1;
+    case 0x0F: h_area_set_multi(r);                         return 1;
     case 0x10: h_cursor_type(r);                            return 1;
     case 0x11: disp_cursor_start();                         return 1;
     case 0x12: h_cursor_stop();                             return 1;

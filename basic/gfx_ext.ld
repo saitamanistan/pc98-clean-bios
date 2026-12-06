@@ -12,6 +12,8 @@ SECTIONS {
   .text : { *(.text) }
   .rodata : { *(.rodata*) }
   .data : { *(.data*) }
+  . = 0x6360;
+  .com_load_ext : { *(.text.com_load_ext) }
   . = 0x6452;
   .double_api : { *(.double_api) }
   .double_eval : { *(.double_eval) }
@@ -64,6 +66,8 @@ SECTIONS {
   .val_ext : { *(.text.val_ext) }
   . = 0x3800;
   .numeric_store : { *(.numeric_store) }
+  . = 0x3900;
+  .console_ext : { *(.text.console_ext) }
   . = 0x3a00;
   .numeric_format : { *(.numeric_format) }
   . = 0x3da0;
@@ -96,6 +100,8 @@ SECTIONS {
   ASSERT(ADDR(.input_parse) + SIZEOF(.input_parse) <= 0x1400,
          "input parse exceeds its slot")
   ASSERT(SIZEOF(.numeric_store) <= 0x100, "numeric store exceeds its slot")
+  ASSERT(ADDR(.console_ext) + SIZEOF(.console_ext) <= 0x3a00, "console_ext exceeds its slot")
+  ASSERT(ADDR(.com_load_ext) + SIZEOF(.com_load_ext) <= 0x6452, "com_load_ext exceeds its slot")
   ASSERT(SIZEOF(.numeric_format) <= 0x3a0, "numeric formatter exceeds its slot")
   ASSERT(ADDR(.mbf_ext) + SIZEOF(.mbf_ext) <= 0x4000, "mbf_ext exceeds its slot")
   ASSERT(SIZEOF(.numeric_format_helpers) <= 0x0500,

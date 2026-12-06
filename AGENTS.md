@@ -15,6 +15,10 @@ are implemented — everything needed, so no production ROM has
 to be sourced. Both emulators load the same images as split
 files (the fork: pc98*.bin via `-L`; NP21W: *.rom), so the
 build produces one image set under both naming conventions.
+In accordance with NP21W and genuine PC-98 ROM layout, both
+BIOS and BASIC reside in the 96 KiB `E8000h–FFFFFh` region
+(`BIOS.ROM` / `pc98bios.bin`, banks 5–7), with `ITF.ROM` /
+`pc98itf.bin` in bank 4.
 
 ## The rules that matter
 
@@ -25,9 +29,11 @@ build produces one image set under both naming conventions.
    they fail (red) before implementing. Turn them green stage by
    stage; never commit a stage whose cases are red without
    recording why.
-3. **The gap loop.** When implementation or testing reveals a
-   spec omission, do not patch around it in code. In this order:
-   update the SPEC, update the tests, then implement, then test.
+3. **The gap loop.** When implementation, debugging, or testing
+   reveals a spec omission or mismatch, do not patch around it in
+   code alone. Every fix must be reflected in `spec/` every time,
+   in this order: update the SPEC, update the tests, then implement,
+   then test.
 4. **Clean-room discipline.** Reference behaviour (a production
    BIOS, established emulators) may be consulted only to establish
    the specification: which functions exist, their register

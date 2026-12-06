@@ -73,3 +73,12 @@ ones silently keep the POST display area.
 - Behaviour for a partition number or count beyond the GDC
   scroll block's four slots (the genuine processing stops at the
   end of the block; exact clamping was not measured).
+
+## Hardware encoding (uPD7220 GDC)
+
+- **PRAM (`70h + slot * 4`, 4 bytes):**
+  - Bytes 0–1: `start_chars` (SAD, little-endian).
+  - Bytes 2–3: `LEN` (raster-line count) is encoded in bits 13..4 (`lines_raster << 4`), with bit 14 (`40h` in byte 3) set for wide display (`WD`).
+- **Mode set (`RESET` / `SYNC`):**
+  - `RESET` (`00h`) takes 0 parameters.
+  - `SYNC` (`0Eh` display off / `0Fh` display on) takes 8 timing bytes; for 24 kHz text CRT: 80-column `{10h, 4Eh, 07h, 25h, 07h, 07h, 90h, 65h}`, 40-column `{10h, 26h, 07h, 25h, 07h, 07h, 90h, 65h}`.

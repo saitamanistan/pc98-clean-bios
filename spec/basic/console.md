@@ -74,8 +74,17 @@ implemented:
   and to insert mode; machine-dependent switches.
 - `INS`, `DEL` and HOME key handling, and whether `CTRL+R` and `INS` toggle the
   same state.
-- Appearance of the function-key row (reverse video), its default strings, and
-  insertion of a key string at the cursor position.
+- Appearance of the function-key row (reverse video): row 24 (the 25th line)
+  displays 10 6-character labels in reverse video (attribute `E5h`) with
+  normal spaces between them: `load "`, `auto  `, `go to `, `list  `,
+  `run` (with CR `0Dh`), `save "`, `key   `, `print `, `edit .`, `cont`
+  (with CR `0Dh`). Pressing F1–F10 (scan codes `62h–6Bh`, enqueued by BIOS
+  IRQ 1 with `AL=00h`) inserts the corresponding key string into the console
+  input stream (F5 and F10 include `0Dh` to execute immediately). The `CR`
+  glyph at ANK font code `0Dh` is not yet drawn in the clean-room font.
+- Startup free-memory banner: genuine N-88 BASIC(86) v2.0 reports
+  `641372 Bytes free` (after `How many files(0-15)? 3`); current clean-room
+  BASIC reports `65536 Bytes free`.
 - Screen editing by moving the cursor onto an existing line and pressing
   return to re-read it.
 - ROLL UP / ROLL DOWN scrolling, and pausing/resuming output (keys, units of

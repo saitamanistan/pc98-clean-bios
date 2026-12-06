@@ -42,7 +42,6 @@ name = "cmt_load_trunc"
 keys = "\r10 PRINT 1\rLOAD \"CAS2:test\"\rLIST\r"
 cmt_raw = "d3d3d3d3d3d3d3d3d3d37465737400000a000a00c0"
 out_contains = '''10 PRINT 1
-Ok
 LOAD "CAS2:test"
 ?IO
 Ok
@@ -57,7 +56,6 @@ name = "cmt_verify_ok"
 [case.cold]
 keys = "\r10 PRINT 6*7\rLOAD? \"CAS2:test\"\r"
 out_contains = '''10 PRINT 6*7
-Ok
 LOAD? "CAS2:test"
 Ok
 '''
@@ -73,7 +71,6 @@ name = "cmt_verify_bad"
 [case.cold]
 keys = "\r10 PRINT 6*7\rLOAD? \"CAS2:test\"\r"
 out_contains = '''10 PRINT 6*7
-Ok
 LOAD? "CAS2:test"
 Bad
 Ok

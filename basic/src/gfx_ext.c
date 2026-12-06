@@ -1032,6 +1032,79 @@ static void direction_steps(int dir, int *x1, int *y1, int *x2, int *y2)
     }
 }
 
+static const char fkey_bar_labels[61] =
+    "load \"auto  go to list  run\r  save \"key   print edit .cont\r ";
+
+int __far __attribute__((section(".text.console_ext"), used))
+mdl_console_ext(int op)
+{
+    volatile uint16_t __far *chars =
+        (volatile uint16_t __far *)0xa0000000UL;
+    volatile uint8_t __far *attrs =
+        (volatile uint8_t __far *)0xa0002000UL;
+    const char __far *labels = (const char __far *)
+        (0xf0000000UL | (uint16_t)(unsigned long)fkey_bar_labels);
+    int i, j;
+
+    if (op >= 2) return (uint8_t)labels[op - 2];
+    if (op == 0) {
+        uint16_t base = 24 * 80;
+        for (i = 0; i < 10; i++) {
+            int col = i * 7 + (i >= 5 ? 3 : 2);
+            for (j = 0; j < 6; j++) {
+                chars[base + col + j] = (uint8_t)labels[i * 6 + j];
+                attrs[(base + col + j) * 2] = 0xe5;
+            }
+        }
+        return 0;
+    }
+    for (i = 0; i < 23 * 80; i++) {
+        chars[i] = chars[i + 80];
+        attrs[i * 2] = attrs[(i + 80) * 2];
+    }
+    for (i = 23 * 80; i < 24 * 80; i++) {
+        chars[i] = ' ';
+        attrs[i * 2] = 0xe1;
+    }
+    return 0;
+}
+
+/* Bank 6 serial line reader for LOAD "COM1:":
+ * op=0: open COM1: (INT 19h AH=00h), return 0 on success
+ * op=1: read one line into DS:buf (max 127 chars), return len or -1 on EOF/1Ah
+ * op=2: close COM1: (INT 19h AH=01h) */
+int __far __attribute__((section(".text.com_load_ext"), used))
+mdl_com_load_ext(int op, char *buf)
+{
+    uint16_t ax;
+    if (op == 0) {
+        ax = 0x0000;
+        __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
+        return ax & 0xff;
+    }
+    if (op == 2) {
+        ax = 0x0100;
+        __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
+        return 0;
+    }
+    {
+        int n = 0;
+        for (;;) {
+            ax = 0x0400;
+            __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
+            if ((ax >> 8) != 0 || (ax & 0xff) == 0x1a) {
+                buf[n] = 0;
+                return n > 0 ? n : -1;
+            }
+            if ((ax & 0xff) == '\r' || (ax & 0xff) == '\n') {
+                buf[n] = 0;
+                return n;
+            }
+            if (n < 127) buf[n++] = (char)(ax & 0xff);
+        }
+    }
+}
+
 void __far __attribute__((section(".text.entry")))
 mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
                  int rectangle, unsigned int pattern,

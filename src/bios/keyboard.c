@@ -175,6 +175,8 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg)
             ascii = (uint8_t)(ascii & 0x1F);   /* CTRL+letter */
         if (ascii)
             kbd_enqueue(ascii, make);
+    } else if (make >= 0x62 && make <= 0x6B) {
+        kbd_enqueue(0x00, make);
     }
 eoi:
     outb(PORT_PIC_CMD, PIC_EOI);

@@ -19,6 +19,9 @@
   pressed (chapter 1, §3; PDF pp. 17–18).
 - The statement may be any statement the interpreter accepts.
 - Results and error messages appear below the echoed line.
+- Pressing Return on an empty line advances to the next line without re-printing `Ok`.
+- Entering a numbered program line stores/deletes the line without printing `Ok`.
+- `LOAD "COM1:"[,R]` opens `COM1:` via `INT 19h`, clears the current program, reads ASCII lines until `1Ah` (EOF) or serial error, stores each numbered line, closes `COM1:`, and runs the program if `,R` was given.
 
 ## Program mode
 

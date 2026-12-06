@@ -2051,6 +2051,7 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
         {
             unsigned char eq = *txt;
             if (eq == 0xF1 || eq == '=') FAST_ADV();
+            else { err = 1; return; }
         }
         if (type == '%') {
             long iv;
@@ -3313,9 +3314,9 @@ static void repl_line(void) {
 void core_repl(void) {
     unsigned char __far *b = (unsigned char __far *)basic_prog_base();
     b[0] = 0; b[1] = 0;
+    out_str("Ok\n");
     for (;;) {
         int n = 0;
-        out_str("Ok\n");
         for (;;) {
             int c = mdl_getkey();
             if (c == 0x0D) { mdl_putc('\n'); break; }
@@ -3332,8 +3333,10 @@ void core_repl(void) {
             }
             /* other control keys are ignored */
         }
+        if (n == 0) continue;
         linebuf[n] = 0;
         repl_line();
+        if (linebuf[0] < '0' || linebuf[0] > '9') out_str("Ok\n");
     }
 }
 

@@ -30,5 +30,7 @@ SECTIONS {
   ASSERT(__paint_workspace_end <= 0xf000,
          "BASIC RAM data and resident workspace overlap the runtime stack")
   __rom_end = LOADADDR(.rodata) + SIZEOF(.rodata);
+  ASSERT(__rom_end <= 0x7ff0,
+         "BASIC ROM image overlaps the reset vector at 7FF0h")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

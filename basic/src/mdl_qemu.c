@@ -187,6 +187,21 @@ int mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour)
     return gfx_fill_call(0xf0002d12UL, x1, y1, x2, y2, colour, 0, 0, 0, 0);
 }
 
+static uint8_t fkey_pos, fkey_rem;
+
+static int console_ext(int op)
+{
+    __asm__ volatile ("lcall $0xf000, $0x3900"
+                      : "+a" (op)
+                      : : "bx", "cx", "dx", "cc", "memory");
+    return op;
+}
+
+static void draw_fkey_bar(void)
+{
+    console_ext(0);
+}
+
 void mdl_init(void)
 {
     volatile uint8_t __far *table = FAR_AT(0xf000, PAINT_TABLE_OFF,
@@ -196,9 +211,11 @@ void mdl_init(void)
     con_esc = 0;
     con_span = 0;
     con_have_first = 0;
+    fkey_rem = 0;
     resident_available = table[0] == 'P' && table[1] == 'B' &&
         table[2] == 'I' && table[3] == 'O' && table[4] == 2 &&
         table[5] == 0 && (table[6] | (table[7] << 8)) >= 28;
+    draw_fkey_bar();
 }
 
 int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
@@ -272,6 +289,11 @@ static void plot_16(const uint8_t *rows)
     plot_advance(16);
 }
 
+static void scroll_up(void)
+{
+    console_ext(1);
+}
+
 static void text_cell(uint16_t word)
 {
     uint16_t row = *cursor_row(), col = *cursor_col();
@@ -284,7 +306,8 @@ static void text_cell(uint16_t word)
     *cursor_col() = col;
     if (col < 80) return;
     *cursor_col() = 0;
-    if (row < 24) *cursor_row() = row + 1;
+    if (row < 23) *cursor_row() = row + 1;
+    else scroll_up();
 }
 
 static void emit_byte(uint8_t c)
@@ -293,7 +316,8 @@ static void emit_byte(uint8_t c)
         if (con_gfx) { gfx_cur_x = 0; gfx_cur_y += 16; }
         else {
             *cursor_col() = 0;
-            if (*cursor_row() < 24) *cursor_row() = *cursor_row() + 1;
+            if (*cursor_row() < 23) *cursor_row() = *cursor_row() + 1;
+            else scroll_up();
         }
         return;
     }
@@ -340,15 +364,24 @@ static void display_putc(uint8_t c)
             return;
         }
         con_have_first = 0;
+    fkey_rem = 0;
         emit_pair(con_first, c);
         return;
     }
     emit_byte(c);
 }
 
+static void sync_cursor(void)
+{
+    uint16_t ax = 0x1300;
+    uint16_t dx = (uint16_t)((*cursor_row() * 80 + *cursor_col()) * 2);
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+d" (dx) : : "cc", "memory");
+}
+
 void mdl_putc(int c)
 {
     display_putc((uint8_t)c);
+    if (!con_gfx) sync_cursor();
 }
 
 void mdl_cls(void)
@@ -366,7 +399,18 @@ void mdl_cls(void)
 int mdl_getkey(void)
 {
     uint16_t ax = 0;
+    uint8_t ah;
+    if (fkey_rem) {
+        fkey_rem--;
+        return console_ext(2 + fkey_pos++);
+    }
     __asm__ volatile ("int $0x18" : "+a" (ax) : : "cc", "memory");
+    ah = (uint8_t)(ax >> 8);
+    if ((uint8_t)(ah - 0x62) < 10) {
+        fkey_pos = (uint8_t)((ah - 0x62) * 6);
+        fkey_rem = 5;
+        return console_ext(2 + fkey_pos++);
+    }
     return ax & 0xff;
 }
 

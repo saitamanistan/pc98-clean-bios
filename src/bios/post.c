@@ -139,7 +139,7 @@ static void basic_trampoline(uint16_t seg)
     volatile uint8_t __far *bank =
         (volatile uint8_t __far *)0xF8000000UL;
     int i;
-    outb(0x43F, 0xE4);  /* (v & F0h) == E0h -> bank (v >> 1) & 7 = 2 */
+    outb(0x43D, 0x12);  /* switch F8000h window from ITF (bank 4) to BIOS bank 7 */
     for (i = 0; i < 8; i++) {
         if (bank[0x40 + i] != want[i]) {
             for (;;)
@@ -205,11 +205,17 @@ void post_main(uint16_t seg)
     wa_wr8(WA_CRT_BLINK, 1);
     wa_wr8(WA_CRT_DISPON, 0);
     wa_wr8(WA_CRT_LINES, 8);
-    disp_mode_set(0x00, seg);
+    disp_mode_set(0x08, seg);
     disp_vram_clear(0x20, 0xE1);
     disp_start();
     disp_cursor_start();
     disp_cursor_pos(0);
+
+    /* Default 8-color digital palette (identity map). */
+    outb(0xA8, 0x37);
+    outb(0xAA, 0x15);
+    outb(0xAC, 0x26);
+    outb(0xAE, 0x04);
 
     /* Keyboard initialisation (the AH=03h core). */
     kbd_init();

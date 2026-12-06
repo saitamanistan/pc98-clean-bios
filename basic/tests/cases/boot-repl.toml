@@ -161,7 +161,6 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 10 PRINT 1+2
-Ok
 LIST
 10 PRINT 1+2
 Ok
@@ -186,9 +185,7 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 10 PRINT A
-Ok
 20 END
-Ok
 A=7
 Ok
 RUN
@@ -212,11 +209,8 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 10 PRINT 10
-Ok
 20 PRINT 20
-Ok
 30 END
-Ok
 RUN 20
  20 
 Ok
@@ -235,11 +229,8 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 8 PRINT 8
-Ok
 10 PRINT 10
-Ok
 20 END
-Ok
 RUN 10
  10 
 Ok
@@ -258,7 +249,6 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 10 PRINT 10
-Ok
 RUN 99
 ?SN
 Ok
@@ -279,7 +269,6 @@ Ok
 OPEN "COM1:" AS #1
 Ok
 10 END
-Ok
 RUN
 Ok
 PRINT #1,1
@@ -301,17 +290,13 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 20 PRINT 7
-Ok
 10 PRINT 9
-Ok
 10 PRINT 5
-Ok
 LIST
 10 PRINT 5
 20 PRINT 7
 Ok
 10
-Ok
 LIST
 20 PRINT 7
 Ok
@@ -344,7 +329,6 @@ PRINT )
 ?SN
 Ok
 10 GOTO 99
-Ok
 RUN
 ?UL
 Ok
@@ -365,7 +349,6 @@ Ok
 A=41
 Ok
 10 PRINT A+1
-Ok
 RUN
  1 
 Ok
@@ -384,7 +367,6 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 10 PRINT "GOTO 100"
-Ok
 LIST
 10 PRINT "GOTO 100"
 Ok
@@ -406,13 +388,9 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 10 FOR I=1 TO 3
-Ok
 20 PRINT I*I
-Ok
 30 NEXT I
-Ok
 40 REM GOTO 99
-Ok
 RUN
  1 
  4 

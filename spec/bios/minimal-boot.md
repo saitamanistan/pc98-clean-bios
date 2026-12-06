@@ -346,8 +346,8 @@ with the basis stated:
 | BASIC handover surface (§§1, 6: trampoline, [0500h] bit, IVT[1Eh], bank-in + far jump) | 80–150 | A handful of stores and one far jump |
 | **Minimal set total** | **≈ 3,200–4,300 (≈ 3.6 KiB mid)** | **≈ 4% of the 96 KiB window** |
 
-The BASIC itself is not charged here: it is bank 2, already
-proven at 10,583 bytes in its own 32 KiB bank.
+The BASIC itself resides in bank 7 (`F8000h–FFFFFh`), within the
+96 KiB BIOS+BASIC window.
 
 **Extrapolation (b) — full INT 18h + INT 1Bh router vs the
 96 KiB window.** Remaining main-table display functions

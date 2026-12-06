@@ -72,15 +72,20 @@ def main():
     b5[:len(bios)] = bios
     b6 = bytearray(BANK)
     b6[:len(gfx_ext)] = gfx_ext
+    b7 = bytearray(basic)
+    if b7[0x7FF0:0x7FF5] != bytes(5):
+        print("basic.bin overlaps reset vector at 0x7FF0")
+        return 1
+    b7[0x7FF0:0x7FF5] = RESET_JMP
     banks = [
         blank(),                    # 0: PCI window (absent)
         blank(),                    # 1: APIC window (absent)
-        basic,                      # 2: BASIC (verbatim)
+        blank(),                    # 2: unused (BASIC moved to bank 7)
         blank(),                    # 3: IDE option ROM (absent)
         blank(with_reset=True),     # 4: ITF window / reset
         finish(b5),                 # 5: the minimal BIOS
         finish(b6),                 # 6: BASIC far-call graphics helper
-        blank(with_reset=True),     # 7: top BIOS bank
+        finish(b7),                 # 7: BASIC + reset vector at 7FF0h
     ]
     os.makedirs(OUT, exist_ok=True)
     for i, data in enumerate(banks):
@@ -89,6 +94,10 @@ def main():
                  banks[5] + banks[6] + banks[7])
     write_atomic(os.path.join(OUT, "pc98itf.bin"), banks[4])
     write_atomic(os.path.join(OUT, "pc98basic.bin"), banks[2])
+    # NP21W naming convention
+    write_atomic(os.path.join(OUT, "BIOS.ROM"),
+                 banks[5] + banks[6] + banks[7])
+    write_atomic(os.path.join(OUT, "ITF.ROM"), banks[4])
     print("banks written to %s (BIOS image %d bytes in bank 5)"
           % (OUT, len(bios)))
     return 0
