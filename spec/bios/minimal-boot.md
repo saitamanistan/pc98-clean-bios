@@ -50,7 +50,7 @@ BASIC depends on from the BIOS side:
   trampoline, the entry-kind operation on work-area byte
   [0500h] bit 0x40 (boot-service entry clears it, disk-IPL
   entry sets it), the RAM-copy bootstrap, IVT[1Eh] =
-  E800:000A, and the zeroed work areas the cold start expects.
+  F800:000A, and the zeroed work areas the cold start expects.
   The minimal BIOS must provide this surface unmodified; the
   BASIC is not adapted to the BIOS, the BIOS meets the
   handover contract.
@@ -64,7 +64,7 @@ ordering and the full sequence belong to `boot-sequence.md`):
 |---|---|
 | Reset entry reaches the BIOS with a usable stack and segments | Everything below runs as C (plan §2); the entry itself is inline-asm territory |
 | Conventional-memory sizing, published into the system common area | The BASIC and any IPL size themselves from it. The publishing cell is the one named in the TDB ch. 10 table (see `../memory-map.md`); this sheet does not assert its address |
-| IVT installation for the vectors the minimal set serves | INT 18h (display+keyboard), INT 1Bh (the class router of §4), the keyboard interrupt handler (§4), and IVT[1Eh] = E800:000A for the BASIC handover |
+| IVT installation for the vectors the minimal set serves | INT 18h (display+keyboard), INT 1Bh (the class router of §4), the keyboard interrupt handler (§4), and IVT[1Eh] = F800:000A for the BASIC handover |
 | Work-area initialisation of the fields in §3 | The display/keyboard state and the boot flags below |
 | Text display initialisation | The §3 display MUST calls, executed by POST directly: mode set, text VRAM clear, display start, cursor on |
 | Keyboard initialisation | The AH=03h sequence, executed by POST: controller initialised, key buffer head/count cells cleared |
@@ -230,7 +230,7 @@ stage; see the scope note in item 1.
    §1 — in M0 unconditionally, since there is no boot
    device; in the FD stage, when no bootable IPL is found:
    trampoline entry, [0500h] bit 0x40 in the
-   boot-service state, IVT[1Eh] = E800:000A, the work areas
+   boot-service state, IVT[1Eh] = F800:000A, the work areas
    in the state the cold start expects. The E800-window
    geometry of this handover is the later generations' /
    the fork's bank picture (§7); its original-generation
@@ -346,7 +346,7 @@ with the basis stated:
 | BASIC handover surface (§§1, 6: trampoline, [0500h] bit, IVT[1Eh], bank-in + far jump) | 80–150 | A handful of stores and one far jump |
 | **Minimal set total** | **≈ 3,200–4,300 (≈ 3.6 KiB mid)** | **≈ 4% of the 96 KiB window** |
 
-The BASIC itself resides in bank 7 (`F8000h–FFFFFh`), within the
+The BASIC itself resides in banks 5–6 (`E8000h–F7FFFh`, main in bank 5 and far-call helper in bank 6) and the BIOS in bank 7 (`F8000h–FFFFFh`, with the reset vector at `FFFF0h`), matching the genuine PC-98 ROM layout, within the
 96 KiB BIOS+BASIC window.
 
 **Extrapolation (b) — full INT 18h + INT 1Bh router vs the

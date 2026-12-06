@@ -137,7 +137,7 @@ static void basic_trampoline(uint16_t seg)
 {
     const uint8_t __far *want = IMG_PTR(seg, bas_sig, const uint8_t);
     volatile uint8_t __far *bank =
-        (volatile uint8_t __far *)0xF8000000UL;
+        (volatile uint8_t __far *)0xE8000000UL;
     int i;
     outb(0x43D, 0x12);  /* switch F8000h window from ITF (bank 4) to BIOS bank 7 */
     for (i = 0; i < 8; i++) {
@@ -146,7 +146,7 @@ static void basic_trampoline(uint16_t seg)
                 __asm__ volatile ("hlt");
         }
     }
-    __asm__ volatile ("ljmp $0xF800, $0x0000");
+    __asm__ volatile ("ljmp $0xE800, $0x0000");
     for (;;)
         ;
 }
@@ -170,27 +170,27 @@ void post_main(uint16_t seg)
      * (spec/bios/spec-1a-cmt.md); the vector's other
      * families keep the stub's register-preserving return
      * inside the dispatcher. */
-    ivt_set(0x09, 0xE800, (uint16_t)&kbd_isr_entry);
-    ivt_set(0x18, 0xE800, (uint16_t)&int18_entry);
-    ivt_set(0x1B, 0xE800, (uint16_t)&int1b_entry);
-    ivt_set(0x19, 0xE800, (uint16_t)&int19_entry);
-    ivt_set(0x1A, 0xE800, (uint16_t)&int1a_entry);
-    ivt_set(0xA8, 0xE800, (uint16_t)&lio_circle_entry);
-    ivt_set(0x1C, 0xE800, (uint16_t)&iret_stub);
-    ivt_set(0x1D, 0xE800, (uint16_t)&iret_stub);
-    ivt_set(0x1F, 0xE800, (uint16_t)&iret_stub);
-    /* The BASIC handover parameter block lives at E800:000A
+    ivt_set(0x09, 0xF800, (uint16_t)&kbd_isr_entry);
+    ivt_set(0x18, 0xF800, (uint16_t)&int18_entry);
+    ivt_set(0x1B, 0xF800, (uint16_t)&int1b_entry);
+    ivt_set(0x19, 0xF800, (uint16_t)&int19_entry);
+    ivt_set(0x1A, 0xF800, (uint16_t)&int1a_entry);
+    ivt_set(0xA8, 0xF800, (uint16_t)&lio_circle_entry);
+    ivt_set(0x1C, 0xF800, (uint16_t)&iret_stub);
+    ivt_set(0x1D, 0xF800, (uint16_t)&iret_stub);
+    ivt_set(0x1F, 0xF800, (uint16_t)&iret_stub);
+    /* The BASIC handover parameter block lives at F800:000A
      * in the ROM window (the consumer's contract). */
-    ivt_set(0x1E, 0xE800, 0x000A);
+    ivt_set(0x1E, 0xF800, 0x000A);
 
     /* The FD class registration (FDD generation delta,
      * spec/bios/spec-fd-ipl.md): class 9 in the table at
      * 0000:04B0h, the segment of this image; the INT 1Bh
      * router far-calls it at entry offset 18h. */
-    wa_wr16(0x04B0 + 2 * 9, 0xE800);
-    wa_wr16(0x04B0 + 2 * 7, 0xE800);
-    wa_wr16(0x04B0 + 2 * 3, 0xE800);
-    wa_wr16(0x04B0 + 2 * 1, 0xE800);
+    wa_wr16(0x04B0 + 2 * 9, 0xF800);
+    wa_wr16(0x04B0 + 2 * 7, 0xF800);
+    wa_wr16(0x04B0 + 2 * 3, 0xF800);
+    wa_wr16(0x04B0 + 2 * 1, 0xF800);
     fd_probe_units();
 
     pic_init();

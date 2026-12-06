@@ -667,7 +667,7 @@ def run_post(m):
     def hook(uc, address, size, ud):
         if getattr(m, "_post_done", False):
             return          # fired already: a case may run on
-        if address == 0xF8000 and m.window == 7:
+        if address == 0xE8000 and m.window == 7:
             m._post_done = True
             m.stopped = "basic"
             uc.emu_stop()
@@ -699,12 +699,12 @@ def case_post_wa(banks):
     seg18, _ = ivt(m, 0x18)
     seg1b, _ = ivt(m, 0x1B)
     seg1e, off1e = ivt(m, 0x1E)
-    if seg18 != 0xE800:
-        problems.append("IVT[18h] segment %04x want e800" % seg18)
-    if seg1b != 0xE800:
-        problems.append("IVT[1bh] segment %04x want e800" % seg1b)
-    if (seg1e, off1e) != (0xE800, 0x000A):
-        problems.append("IVT[1eh] = %04x:%04x want e800:000a" % (seg1e, off1e))
+    if seg18 != 0xF800:
+        problems.append("IVT[18h] segment %04x want f800" % seg18)
+    if seg1b != 0xF800:
+        problems.append("IVT[1bh] segment %04x want f800" % seg1b)
+    if (seg1e, off1e) != (0xF800, 0x000A):
+        problems.append("IVT[1eh] = %04x:%04x want f800:000a" % (seg1e, off1e))
     if m.byte(0x0500) != 0:
         problems.append("[0500] = %02x want 00" % m.byte(0x0500))
     head, tail = m.word(0x0524), m.word(0x0526)
@@ -2715,7 +2715,7 @@ def _drive(m, text, done, first=False, slices=3000):
             _deliver_make(m, pending.pop(0))
             delivered += 1
         if first:
-            m.run(0xF800, 0x0000, budget=200000)
+            m.run(0xE800, 0x0000, budget=200000)
             first = False
             continue
         cs = m.uc.reg_read(UC_X86_REG_CS)

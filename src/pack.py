@@ -27,7 +27,15 @@ SRC = os.path.join(ROOT, "src")
 BIOS = os.path.join(SRC, "bios")
 OUT = os.path.join(ROOT, "build", "banks")
 BANK = 32768
-RESET_JMP = bytes([0xEA, 0x00, 0x00, 0x00, 0xE8])  # ljmp E800:0000
+# At F800:7FF0 (FFFF0h): switch F8000h window to bank 7 (port 043Dh = 12h)
+# and far-jump to BIOS entry at F800:0000. Placed identically in bank 4 (ITF)
+# and bank 7 (BIOS) so the transition across the bank switch is seamless.
+RESET_JMP = bytes([
+    0xB0, 0x12,                     # mov al, 0x12
+    0xBA, 0x3D, 0x04,               # mov dx, 0x043D
+    0xEE,                           # out dx, al
+    0xEA, 0x00, 0x00, 0x00, 0xF8,   # ljmp F800:0000
+])
 
 
 def finish(b):
@@ -40,7 +48,7 @@ def finish(b):
 def blank(with_reset=False):
     b = bytearray(BANK)
     if with_reset:
-        b[0x7FF0:0x7FF5] = RESET_JMP
+        b[0x7FF0:0x7FF0 + len(RESET_JMP)] = RESET_JMP
     return finish(b)
 
 
@@ -68,24 +76,24 @@ def main():
               % (len(gfx_ext), BANK))
         return 1
 
-    b5 = bytearray(BANK)
-    b5[:len(bios)] = bios
+    b5 = bytearray(basic)
     b6 = bytearray(BANK)
     b6[:len(gfx_ext)] = gfx_ext
-    b7 = bytearray(basic)
-    if b7[0x7FF0:0x7FF5] != bytes(5):
-        print("basic.bin overlaps reset vector at 0x7FF0")
+    b7 = bytearray(BANK)
+    b7[:len(bios)] = bios
+    if len(bios) > 0x7FF0:
+        print("bios.bin overlaps reset vector at 0x7FF0")
         return 1
-    b7[0x7FF0:0x7FF5] = RESET_JMP
+    b7[0x7FF0:0x7FF0 + len(RESET_JMP)] = RESET_JMP
     banks = [
         blank(),                    # 0: PCI window (absent)
         blank(),                    # 1: APIC window (absent)
-        blank(),                    # 2: unused (BASIC moved to bank 7)
+        blank(),                    # 2: unused (BASIC in banks 5-6)
         blank(),                    # 3: IDE option ROM (absent)
         blank(with_reset=True),     # 4: ITF window / reset
-        finish(b5),                 # 5: the minimal BIOS
-        finish(b6),                 # 6: BASIC far-call graphics helper
-        finish(b7),                 # 7: BASIC + reset vector at 7FF0h
+        finish(b5),                 # 5: BASIC main (E8000h-EFFFFh)
+        finish(b6),                 # 6: BASIC far-call helper (F0000h-F7FFFh)
+        finish(b7),                 # 7: BIOS + reset vector (F8000h-FFFFFh)
     ]
     os.makedirs(OUT, exist_ok=True)
     for i, data in enumerate(banks):
