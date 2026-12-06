@@ -323,3 +323,17 @@ The per-pair spec sheets and the pair index are in this directory
   dispatch cross-check; the ROM governs on disagreement.
 - NEC PC-9800 Technical Data Book HARDWARE 1993: no BIOS function
   tables (checked); used only for work-area naming via the census.
+
+## Real-ROM runtime additions (2026-12-06)
+
+- **`INT 1Ch AH=00h` (Calendar clock read)**: reads 48-bit BCD date/time from
+  the uPD4990A RTC (command port `20h`, serial data bit 0 on port `33h`;
+  `TIME READ 03h` → `REGISTER SHIFT 01h` → 48 bits LSB-first → `REGISTER HOLD
+  00h`) and stores 6 bytes at `ES:BX` in `[year, (month<<4)|dow, day, hour,
+  minute, second]` order.
+- **`INT 18h AH=0Ah` (CRT mode set)**: uses 24 kHz 400-line character cell
+  heights (16 rasters for 25-line mode, 20 rasters for 20-line mode via `AL`
+  bit 1) so OS callers passing `AL=00h` retain full 400-line text layout.
+- **`INT 09h` / `INT 18h` keyboard ring buffer**: non-ASCII make codes
+  `36h–6Fh` (arrows `3Ah–3Dh`, function keys, ROLL/INS/DEL/HOME/HELP) are
+  enqueued as `(AL=00h, AH=make)`.
