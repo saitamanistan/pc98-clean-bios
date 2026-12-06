@@ -1089,7 +1089,8 @@ mdl_com_load_ext(int op, char *buf)
 {
     if (op == 0) {
         if ((buf[0] | 0x20) != 'c' || (buf[1] | 0x20) != 'o' ||
-            (buf[2] | 0x20) != 'm' || buf[3] != '1' || buf[4] != ':' || buf[5])
+            (buf[2] | 0x20) != 'm' ||
+            !(buf[3] == ':' || (buf[3] == '1' && buf[4] == ':')))
             return -1;
         com_outb(0x77, 0xB6);
         com_outb(0x75, 0x10); com_outb(0x75, 0x00);
