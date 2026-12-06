@@ -161,12 +161,12 @@ static void curs_apply(void)
 void disp_mode_set(uint8_t al, uint16_t seg)
 {
     const uint8_t __far *syncp;
-    uint8_t hires = (al & MODE_HIRES_CRT) ? 1 : 0;
+    uint8_t lines20 = (al & 0x02) ? 1 : 0;
     int i;
 
     wa_wr8(WA_CRT_MODE, al);
     wa_wr8(WA_CRT_LINES,
-           IMG_PTR(seg, &cell_table[hires][0], const uint8_t)[0]);
+           IMG_PTR(seg, &cell_table[1][lines20], const uint8_t)[0]);
 
     if (al & MODE_40COL)
         syncp = IMG_PTR(seg, sync_40, const uint8_t);

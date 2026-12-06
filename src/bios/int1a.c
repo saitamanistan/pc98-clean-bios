@@ -152,3 +152,72 @@ __asm__(
     "  pop %ax\n"
     "  iret\n"
 );
+
+/* ---- INT 1Ch: calendar clock (uPD4990A RTC) ---- */
+
+static void rtc_cmd(uint8_t cmd)
+{
+    outb(0x20, cmd);
+    outb(0x5F, 0);
+    outb(0x20, (uint8_t)(cmd | 0x08));  /* STB high */
+    outb(0x5F, 0);
+    outb(0x20, cmd);                    /* STB low */
+    outb(0x5F, 0);
+}
+
+void int1c_dispatch(struct saved_regs __far *r, uint16_t seg)
+{
+    uint8_t ah = (uint8_t)(r->ax >> 8);
+    (void)seg;
+
+    if (ah == 0x00) {
+        uint8_t __far *dst = (uint8_t __far *)(((uint32_t)r->es << 16) | r->bx);
+        int i, b;
+        rtc_cmd(0x03);  /* TIME READ */
+        rtc_cmd(0x01);  /* REGISTER SHIFT */
+        for (i = 0; i < 6; i++) {
+            uint8_t v = 0;
+            for (b = 0; b < 8; b++) {
+                if (inb(0x33) & 0x01)
+                    v |= (uint8_t)(1u << b);
+                outb(0x20, 0x11);   /* CLK high */
+                outb(0x5F, 0);
+                outb(0x20, 0x01);   /* CLK low */
+                outb(0x5F, 0);
+            }
+            dst[5 - i] = v;
+        }
+        rtc_cmd(0x00);  /* REGISTER HOLD */
+    }
+}
+
+__asm__(
+    ".text\n"
+    ".globl int1c_entry\n"
+    "int1c_entry:\n"
+    "  push %ax\n"
+    "  push %bx\n"
+    "  push %cx\n"
+    "  push %dx\n"
+    "  push %si\n"
+    "  push %di\n"
+    "  push %bp\n"
+    "  push %ds\n"
+    "  push %es\n"
+    "  mov %sp, %bp\n"
+    "  push %cs\n"
+    "  push %ss\n"
+    "  push %bp\n"
+    "  call int1c_dispatch\n"
+    "  add $6, %sp\n"
+    "  pop %es\n"
+    "  pop %ds\n"
+    "  pop %bp\n"
+    "  pop %di\n"
+    "  pop %si\n"
+    "  pop %dx\n"
+    "  pop %cx\n"
+    "  pop %bx\n"
+    "  pop %ax\n"
+    "  iret\n"
+);

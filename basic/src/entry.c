@@ -210,7 +210,6 @@ void basic_cold_continue(void)
 
     WA16(0x0436) = 0;
     WA16(0x0438) = 0;
-    out_text(disk_version);
     if (IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000) {
         uint8_t count = resident_start();
         if (count != 0xff) {
@@ -236,8 +235,6 @@ void basic_cold_continue(void)
     g_prog_seg = prog_seg;
     if (FAR_PTR(prog_seg, 0, const volatile uint16_t)[0] == 0) {
         if (prog_seg == 0x1000 || FAR_PTR(0x1000, 0, const volatile uint16_t)[0] == 0) {
-            out_text(prompt);
-            (void)read_file_count();
             out_text(banner);
             out_text(free_text);
             core_repl();

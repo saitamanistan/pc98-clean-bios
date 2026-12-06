@@ -100,21 +100,30 @@ static int fdc_result(uint8_t res[7])
 
 static int fdc_sense_int(void)
 {
-    uint8_t cmd = 0x08;
-    uint8_t st0, pcn;
-    if (fdc_cmd(&cmd, 1))
-        return -1;
-    if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
-                 (uint8_t)(MSR_RQM | MSR_DIO)))
-        return -1;
-    st0 = inb(FDC_DATA);
-    if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
-                 (uint8_t)(MSR_RQM | MSR_DIO)))
-        return -1;
-    pcn = inb(FDC_DATA);
-    (void)st0;
-    (void)pcn;
-    return 0;
+    uint16_t tries;
+    for (tries = 0; tries < 0xFFFFu; tries++) {
+        uint8_t cmd = 0x08;
+        uint8_t st0, pcn;
+        if (fdc_cmd(&cmd, 1))
+            return -1;
+        if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                     (uint8_t)(MSR_RQM | MSR_DIO)))
+            return -1;
+        st0 = inb(FDC_DATA);
+        if (st0 == 0x80) {
+            uint8_t w;
+            for (w = 0; w < 16; w++)
+                outb(0x5F, 0);
+            continue;
+        }
+        if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                     (uint8_t)(MSR_RQM | MSR_DIO)))
+            return -1;
+        pcn = inb(FDC_DATA);
+        (void)pcn;
+        return 0;
+    }
+    return -1;
 }
 
 /* Interface bring-up (spec-1b-fdd.md, "The 1-MiB FDC
@@ -128,7 +137,7 @@ static void fd_if_init(uint8_t al)
                              (((al & 0xF0) == 0x30) ? 1 : 0));
     outb(0xBE, 0x07);
     outb(0x4BE, m144);
-    outb(0x94, 0x88);
+    outb(0x94, 0x98);   /* nRESET | DMAE | MTON */
 }
 
 static uint8_t fd_pos_get(uint8_t unit)
@@ -149,7 +158,7 @@ static int fdc_specify(void)
     uint8_t cmd[3];
     cmd[0] = 0x03;
     cmd[1] = 0xDF;   /* step rate / head unload (conventional) */
-    cmd[2] = 0x01;   /* head load, non-DMA mode */
+    cmd[2] = 0x00;   /* head load, DMA mode */
     return fdc_cmd(cmd, 3);
 }
 
@@ -176,11 +185,11 @@ static int fdc_recal(uint8_t unit)
 
 /* READ ID: on success id[0..3] carry the ID field's C, H, R
  * and N (spec/bios/spec-1b-fdd.md, READ ID). */
-static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t id[4])
+static int fdc_read_id_mode(uint8_t unit, uint8_t head, uint8_t op, uint8_t id[4])
 {
     uint8_t cmd[2];
     uint8_t res[7];
-    cmd[0] = 0x0A;
+    cmd[0] = op;
     cmd[1] = (uint8_t)((head << 2) | unit);
     if (fdc_cmd(cmd, 2))
         return -1;
@@ -195,12 +204,33 @@ static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t id[4])
     return 0;
 }
 
+static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t id[4])
+{
+    if (fdc_read_id_mode(unit, head, 0x4A, id) == 0)
+        return 0;
+    return fdc_read_id_mode(unit, head, 0x0A, id);
+}
+
 /* Transfer one sector (fdc_write = 0: READ 46h, the MFM
  * read; = 1: WRITE 45h).  Exactly 128 << n bytes move
  * through the data port; the first min(size, keep) of
  * them land in (or come from) buf, the rest are drained
  * (read) or filler-fed (write) so the result phase is
  * reached in step.  Returns 0 on a clean result phase. */
+static void fd_dma_setup(uint32_t phys, uint16_t size, int fdc_write)
+{
+    uint16_t count = (uint16_t)(size - 1u);
+    outb(0x15, 0x06);                           /* mask ch.2 */
+    outb(0x19, 0x00);                           /* clear flip-flop */
+    outb(0x17, fdc_write ? 0x4A : 0x46);        /* ch.2 single, write/read */
+    outb(0x09, (uint8_t)(phys & 0xFF));
+    outb(0x09, (uint8_t)((phys >> 8) & 0xFF));
+    outb(0x23, (uint8_t)((phys >> 16) & 0xFF)); /* ch.2 page */
+    outb(0x0B, (uint8_t)(count & 0xFF));
+    outb(0x0B, (uint8_t)((count >> 8) & 0xFF));
+    outb(0x15, 0x02);                           /* unmask ch.2 */
+}
+
 static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
                     uint8_t n, uint8_t __far *buf, uint16_t keep,
                     int fdc_write)
@@ -209,6 +239,24 @@ static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
     uint8_t res[7];
     uint16_t size = (uint16_t)(128u << n);
     uint16_t i;
+    uint32_t raw = (uint32_t)buf;
+    uint32_t phys = ((raw >> 16) << 4) + (raw & 0xFFFFu);
+    /* Bounce buffer at 9E00:0000 (phys 9E000h, top of 640 KiB) avoids
+     * 64 KiB DMA wrap and stays clear of low OS/IO.SYS memory. */
+    int use_bounce = (keep < size) ||
+                     (((phys & 0xFFFFu) + size) > 0x10000u);
+    uint8_t __far *dma_buf = use_bounce
+        ? (uint8_t __far *)((uint32_t)0x9E00 << 16)
+        : buf;
+    uint32_t dma_phys = use_bounce ? 0x9E000UL : phys;
+
+    if (fdc_write && use_bounce) {
+        for (i = 0; i < size; i++)
+            dma_buf[i] = (i < keep) ? buf[i] : 0;
+    }
+
+    fd_dma_setup(dma_phys, size, fdc_write);
+
     cmd[0] = fdc_write ? 0x45 : 0x46;
     cmd[1] = (uint8_t)((h << 2) | unit);
     cmd[2] = c;
@@ -218,28 +266,57 @@ static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
     cmd[6] = r;        /* EOT: single-sector transfers */
     cmd[7] = 0x1B;     /* GPL (conventional for the class) */
     cmd[8] = 0xFF;     /* DTL: unused with an explicit N */
-    if (fdc_cmd(cmd, 9))
+    if (fdc_cmd(cmd, 9)) {
+        outb(0x15, 0x06);
         return -1;
-    for (i = 0; i < size; i++) {
-        if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
-                     fdc_write ? MSR_RQM : (uint8_t)(MSR_RQM | MSR_DIO)))
+    }
+
+    /* Wait for either DMAC ch.2 Terminal Count (port 11h bit 2) or PIO data phase (NDM=1). */
+    {
+        uint32_t wait;
+        for (wait = 0; wait < 0x40000UL; wait++) {
+            uint8_t msr = inb(FDC_MSR);
+            if (inb(0x11) & 0x04) {
+                /* DMAC ch.2 TC reached (all bytes transferred). */
+                break;
+            }
+            if (msr & 0x20) {
+                /* Non-DMA (PIO) execution phase (e.g. CPU-only harness). */
+                for (i = 0; i < size; i++) {
+                    if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
+                                 fdc_write ? MSR_RQM : (uint8_t)(MSR_RQM | MSR_DIO))) {
+                        outb(0x15, 0x06);
+                        return -1;
+                    }
+                    if (fdc_write) {
+                        outb(FDC_DATA, i < keep ? buf[i] : 0);
+                    } else {
+                        uint8_t b = inb(FDC_DATA);
+                        if (i < keep)
+                            buf[i] = b;
+                    }
+                }
+                use_bounce = 0;
+                break;
+            }
+            outb(0x5F, 0);
+        }
+        if (wait >= 0x40000UL) {
+            outb(0x15, 0x06);
             return -1;
-        if (fdc_write) {
-            outb(FDC_DATA, i < keep ? buf[i] : 0);
-        } else {
-            uint8_t b = inb(FDC_DATA);
-            if (i < keep)
-                buf[i] = b;
         }
     }
+
+    outb(0x15, 0x06);   /* mask ch.2 */
+
     if (fdc_result(res))
         return -1;
     if (res[0] & 0xC0)
         return -1;
-    /* The result phase echoes the sector actually read;
-     * a short or foreign echo is an I/O failure here. */
-    if (res[3] != c || res[4] != h || res[5] != r || res[6] != n)
-        return -1;
+    if (!fdc_write && use_bounce) {
+        for (i = 0; i < keep; i++)
+            buf[i] = dma_buf[i];
+    }
     return 0;
 }
 
@@ -289,6 +366,11 @@ static int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
                 if (h > 1) {
                     h = 0;
                     c++;
+                    if (fdc_seek(unit, h, c)) {
+                        if (end_c)
+                            *end_c = c;
+                        return -1;
+                    }
                 }
             }
         }
@@ -366,21 +448,21 @@ int fd_try_ipl(void)
     if (!fd_ready(0))
         return -1;
     if (fdc_specify())
-        return -1;
+        return -2;
     if (fdc_recal(0))
-        return -1;
+        return -3;
     if (fdc_read_id(0, 0, id))
-        return -1;
+        return -4;
     n = id[3];
     if (n > 3)
-        return -1;
+        return -5;
     while (got < 512) {
         uint16_t size = (uint16_t)(128u << n);
         uint16_t keep = (uint16_t)(512 - got);
         if (keep > size)
             keep = size;
         if (fdc_xfer(0, 0, 0, r, n, dst + got, keep, 0))
-            return -1;
+            return -6;
         got = (uint16_t)(got + keep);
         r++;
     }
@@ -444,7 +526,8 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     (void)seg;
 
     fd_if_init(al);
-    if (n > 3) {
+    if ((cmd == 0x01 || cmd == 0x02 || cmd == 0x05 ||
+         cmd == 0x06 || cmd == 0x0D) && n > 3) {
         fd_fail(r, 0x20);
         return;
     }
@@ -621,8 +704,20 @@ __asm__(
     "  push %cs\n"
     "  push %ss\n"
     "  push %bp\n"
-    "  call fd_dispatch\n"
+    "  call bios_disk_dispatch\n"
     "  add $6, %sp\n"
     "  lret\n"
     ".previous\n"
 );
+
+/* The common INT 1Bh class entry is fixed at F800:0018h.
+ * Route fixed-disk classes 0/8 to IDE and retain the existing
+ * floppy class handler for classes 1/3/7/9. */
+void bios_disk_dispatch(struct saved_regs __far *r, uint16_t seg)
+{
+    uint8_t class_ = (uint8_t)((r->ax & 0x00FF) >> 4);
+    if (class_ == 0 || class_ == 8)
+        ide_dispatch(r, seg);
+    else
+        fd_dispatch(r, seg);
+}

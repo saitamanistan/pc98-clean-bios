@@ -27,6 +27,8 @@ what the minimal BIOS touches:
     floppy interface as a small command state machine
     (SPECIFY / RECALIBRATE / SEEK / SENSE INTERRUPT /
     READ ID / READ against a one-sector media store), the
+    NP21W IDE task-file and 16-bit data port for IDENTIFY cases
+    (deterministic identify words; no disk-write model), the
     PIC/PIT and everything else as accept-and-forget.
   - No interrupts are delivered.  A case that needs the
     keyboard ISR runs it by invoking the IVT entry directly
@@ -195,10 +197,12 @@ class FDStub:
     def msr(self):
         if not (self.mode & 1):
             return 0xFF      # window not selected
-        if self.data_out or self.result:
-            return 0xD0  # RQM | DIO | BUSY (FDC -> CPU)
+        if self.data_out:
+            return 0xF0  # RQM | DIO | NDM | BUSY (FDC -> CPU, PIO data phase)
+        if self.result:
+            return 0xD0  # RQM | DIO | BUSY (FDC -> CPU, result phase)
         if self.data_in_need:
-            return 0x90  # RQM | BUSY, DIO=0 (CPU -> FDC)
+            return 0xB0  # RQM | NDM | BUSY, DIO=0 (CPU -> FDC, PIO data phase)
         return 0x80      # RQM
 
     def status(self):
@@ -369,9 +373,113 @@ class CMTStub:
         self.tx.append(byte)
 
 
+class IDEStub:
+    """Minimal primary-master ATA PIO model for IDE POST cases.
+
+    The identify payload is deterministic test data, not a disk image
+    descriptor.  Cases assert device presence and transfer completion only.
+    """
+
+    def __init__(self, present=False):
+        self.present = present
+        self.device = 0
+        self.status = 0x40 if present else 0x00
+        self.command = 0
+        self.commands = []
+        self.words = [0] * 256
+        self.words[0] = 0x0040
+        # Geometry from the 100 MB HDI header used by the NP21W
+        # compatibility contract; tests may override these words.
+        self.words[1] = 1505
+        self.words[3] = 8
+        self.words[6] = 17
+        self.pos = 0
+        self.identify_words_read = 0
+        self.regs = {0x644: 1, 0x646: 1, 0x648: 0, 0x64A: 0}
+        self.sectors = {}
+        self.transfer_lba = 0
+        self.transfer_pos = 0
+        self.transfer_write = False
+        self.transfer_words = []
+        self.sector_size = 512
+        self.fail_data_command = False
+        self.busy_data_command = False
+
+    def write_register(self, port, value):
+        if port in self.regs:
+            self.regs[port] = value & 0xFF
+        if port == 0x64C:
+            self.device = value & 0xFF
+        elif port == 0x64E:
+            self.command = value & 0xFF
+            self.commands.append(self.command)
+            if self.command == 0xEC and self.present and self.device == 0xA0:
+                self.pos = 0
+                self.status = 0x48  # DRDY | DRQ
+            elif self.command in (0x20, 0x30) and self.present:
+                self.transfer_write = self.command == 0x30
+                if self.device & 0x40:
+                    self.transfer_lba = (((self.device & 0x0F) << 24) |
+                                         (self.regs[0x64A] << 16) |
+                                         (self.regs[0x648] << 8) |
+                                         self.regs[0x646])
+                else:
+                    cyl = self.regs[0x648] | (self.regs[0x64A] << 8)
+                    head = self.device & 0x0F
+                    sec = self.regs[0x646] - 1
+                    self.transfer_lba = (cyl * self.words[3] + head) * self.words[6] + sec
+                self.transfer_pos = 0
+                self.transfer_words = []
+                if self.busy_data_command:
+                    self.status = 0x80  # BSY does not clear
+                elif self.fail_data_command:
+                    self.status = 0x41  # DRDY | ERR
+                elif self.transfer_write or self.transfer_lba in self.sectors:
+                    self.status = 0x48
+                else:
+                    self.status = 0x41
+            else:
+                self.status = 0x00
+
+    def read_register(self, port):
+        if port == 0x64E:
+            if self.command in (0x20, 0x30) and self.busy_data_command:
+                return 0x80
+            return self.status
+        return 0x00 if self.present else 0xFF
+
+    def read_data_word(self):
+        if self.command == 0x20 and self.status & 0x08:
+            data = self.sectors.get(self.transfer_lba, bytes(self.sector_size))
+            off = self.transfer_pos * 2
+            value = data[off] | (data[off + 1] << 8)
+            self.transfer_pos += 1
+            if self.transfer_pos == self.sector_size // 2:
+                self.status = 0x40
+            return value
+        if not self.present or self.status & 0x08 == 0 or self.pos >= 256:
+            return 0xFFFF
+        value = self.words[self.pos]
+        self.pos += 1
+        self.identify_words_read += 1
+        if self.pos == 256:
+            self.status = 0x40
+        return value
+
+    def write_data_word(self, value):
+        if self.command != 0x30 or not self.transfer_write or not (self.status & 0x08):
+            return
+        self.transfer_words.append(value & 0xFFFF)
+        self.transfer_pos += 1
+        if self.transfer_pos == self.sector_size // 2:
+            self.sectors[self.transfer_lba] = b"".join(
+                struct.pack("<H", word) for word in self.transfer_words)
+            self.status = 0x40
+
+
 class Machine:
     def __init__(self, banks, media=None, verbose=False,
-                 cmt=None, fd_drives=(0,)):
+                 cmt=None, fd_drives=(0,), ide_present=False):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -383,6 +491,7 @@ class Machine:
         uc.mem_write(0xF8000, banks[4])
         self.fdc = FDStub(media, fd_drives)
         self.cmt = CMTStub(cmt)
+        self.ide = IDEStub(ide_present)
         # CG window model (spec/bios/spec-18-14.md): the code
         # register (A1h high byte / A3h low byte), the line +
         # half register (A5h) and the pattern port (A9h),
@@ -412,8 +521,14 @@ class Machine:
         self.window = bank
         self.uc.mem_write(0xF8000, self.banks[bank])
 
-    def port_in(self, port):
+    def port_in(self, port, size=1):
         self.port_log.append(("in", port))
+        if port == 0x640:
+            return self.ide.read_data_word() if size == 2 else 0xFF
+        if port in (0x642, 0x644, 0x646, 0x648, 0x64A, 0x64C, 0x64E):
+            return self.ide.read_register(port)
+        if port in (0x430, 0x432):
+            return 0x01 if port == 0x430 and self.ide.present else 0x00
         if port == 0x60:
             return 0x04  # text GDC status: FIFO empty
         if port == 0x62:
@@ -488,8 +603,17 @@ class Machine:
         if 0 <= off < len(self.gaiji):
             self.gaiji[off] = value
 
-    def port_out(self, port, value):
+    def port_out(self, port, value, size=1):
         self.port_log.append(("out", port, value))
+        if port == 0x640:
+            if size == 2:
+                self.ide.write_data_word(value)
+            return
+        if port in (0x430, 0x432):
+            return
+        if port in (0x642, 0x644, 0x646, 0x648, 0x64A, 0x64C, 0x64E):
+            self.ide.write_register(port, value)
+            return
         if port == 0x68:
             if value in (0x0A, 0x0B):
                 self.kcg_dot = value & 1
@@ -526,11 +650,11 @@ class Machine:
             self.fdc.mode = value
 
     def _in_hook(self, uc, port, size, _ud):
-        val = self.port_in(port)
+        val = self.port_in(port, size)
         return val & (0xFF if size == 1 else 0xFFFF)
 
     def _out_hook(self, uc, port, size, value, _ud):
-        self.port_out(port, value & (0xFF if size == 1 else 0xFFFF))
+        self.port_out(port, value & (0xFF if size == 1 else 0xFFFF), size)
 
     def _intr_hook(self, uc, intno, _ud):
         """Unicorn does not dispatch real-mode software
@@ -1275,6 +1399,245 @@ def _fd_machine(banks):
     m = Machine(banks, media=media)
     run_post(m)
     return m, None
+
+
+def case_ide_post_present(banks):
+    """IDE recognition slice (spec/bios/spec-1b-ide.md): a ready primary
+    master completes IDENTIFY DEVICE, sets DISK_EQUIP bit 8, preserves the
+    floppy byte.  INT 1Bh classes remain unregistered in this slice."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    baseline = Machine(banks, media=None, ide_present=False)
+    run_post(baseline)
+    m = Machine(banks, media=None, ide_present=True)
+    run_post(m)
+    equip = m.word(0x055C)
+    problems = []
+    if not (equip & 0x0100):
+        problems.append("DISK_EQUIP=%04x lacks primary-master bit 8" % equip)
+    if (equip & 0x00FF) != (baseline.word(0x055C) & 0x00FF):
+        problems.append("FDD equipment byte changed from %02x to %02x" %
+                        (baseline.word(0x055C) & 0xFF, equip & 0xFF))
+    for class_ in (0, 8):
+        if m.word(0x04B0 + 2 * class_) != 0xF800:
+            problems.append("class %x segment=%04x, want f800" %
+                            (class_, m.word(0x04B0 + 2 * class_)))
+    if m.ide.commands != [0xEC, 0x20] or m.ide.identify_words_read != 256:
+        problems.append("commands=%r words=%d, want [ec, 20]/256" %
+                        (m.ide.commands, m.ide.identify_words_read))
+    if any(event[0] == "out" and event[1] == 0x640
+           for event in m.port_log):
+        problems.append("IDE data port received a write")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "primary-master IDENTIFY completed; fixed disk published without writes"
+
+
+def _ide_service_call(m, ah, al=0, bx=0x1357, cx=0x2468, dx=0x369A,
+                      bp=0, es=0x3000):
+    out = _call_int(m, 0x1B, {UC_X86_REG_AX: (ah << 8) | al,
+                              UC_X86_REG_BX: bx,
+                              UC_X86_REG_CX: cx,
+                              UC_X86_REG_DX: dx,
+                              UC_X86_REG_BP: bp,
+                              UC_X86_REG_DS: 0x1234,
+                              UC_X86_REG_ES: es})
+    cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
+    return out, cf
+
+
+def case_ide_sense(banks):
+    """NP21W IDE class 00h/80h: INITIALIZE, SENSE and errors
+    (spec/bios/spec-1b-ide.md, Initial fixed-disk class query contract)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, ide_present=True)
+    run_post(m)
+    problems = []
+    for class_ in (0, 8):
+        if m.word(0x04B0 + 2 * class_) != 0xF800:
+            problems.append("class %x not registered" % class_)
+
+    out, cf = _ide_service_call(m, 0x03, al=0x00)
+    if (out["AX"], cf) != (0x0000, 0):
+        problems.append("INITIALIZE class 0: AX=%04x CF=%d, want 0000/0"
+                        % (out["AX"], cf))
+    for al in (0x00, 0x80):
+        out, cf = _ide_service_call(m, 0x04, al=al)
+        if (out["AX"] >> 8, cf) != (0x0F, 0):
+            problems.append("SENSE AL=%02x: AH=%02x CF=%d, want 0f/0"
+                            % (al, out["AX"] >> 8, cf))
+        for reg, want in (("BX", 0x1357), ("CX", 0x2468),
+                          ("DX", 0x369A), ("DS", 0x1234),
+                          ("ES", 0x3000)):
+            if out[reg] != want:
+                problems.append("SENSE AL=%02x changed %s=%04x, want %04x"
+                                % (al, reg, out[reg], want))
+    out, cf = _ide_service_call(m, 0x04, al=0x01)
+    if (out["AX"] >> 8, cf) != (0x60, 1):
+        problems.append("unavailable unit: AH=%02x CF=%d, want 60/1"
+                        % (out["AX"] >> 8, cf))
+    out, cf = _ide_service_call(m, 0x08, al=0x00)
+    if (out["AX"] >> 8, cf) != (0x40, 1):
+        problems.append("unsupported command: AH=%02x CF=%d, want 40/1"
+                        % (out["AX"] >> 8, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "INITIALIZE/SENSE, class aliases, register preservation and errors conform"
+
+
+def case_ide_extended_sense(banks):
+    """Extended SENSE reports primary-master geometry from IDENTIFY
+    (spec/bios/spec-1b-ide.md)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, ide_present=True)
+    m.ide.words[1] = 1505
+    m.ide.words[3] = 8
+    m.ide.words[6] = 17
+    run_post(m)
+    out, cf = _ide_service_call(m, 0x84, al=0x00)
+    got = (out["AX"] >> 8, out["BX"], out["CX"],
+           (out["DX"] >> 8) & 0xFF, out["DX"] & 0xFF, cf)
+    want = (0x0F, 512, 1505, 8, 17, 0)
+    if got != want:
+        return "fail", "extended SENSE=%r, want %r" % (got, want)
+    if m.ide.identify_words_read != 512:
+        return "fail", "IDENTIFY words read=%d over POST+SENSE, want 512" \
+            % m.ide.identify_words_read
+    return "pass", "extended SENSE returns the mounted target CHS geometry and 512-byte sectors"
+
+
+def case_ide_post_absent(banks):
+    """No-device POST path leaves fixed-disk state and IDE classes clear."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, ide_present=False)
+    run_post(m)
+    equip = m.word(0x055C)
+    if equip & 0x0100:
+        return "fail", "DISK_EQUIP=%04x advertises absent IDE disk" % equip
+    for class_ in (0, 8):
+        if m.word(0x04B0 + 2 * class_):
+            return "fail", "class %x unexpectedly registered" % class_
+    return "pass", "absent primary master is not published"
+
+
+def case_ide_lba_read(banks):
+    """AH=06h reads consecutive 512-byte sectors from DL:CX LBA into ES:BP."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True)
+    first = bytes((i * 7) & 0xFF for i in range(512))
+    second = bytes((255 - i) & 0xFF for i in range(512))
+    m.ide.sectors[0x1234] = first
+    m.ide.sectors[0x1235] = second
+    run_post(m)
+    out, cf = _ide_service_call(m, 0x06, al=0x00, bx=1024,
+                                cx=0x1234, dx=0, bp=0x0100)
+    got = bytes(m.uc.mem_read(0x30000 + 0x0100, 1024))
+    if (out["AX"] >> 8, cf) != (0, 0):
+        return "fail", "LBA READ returned AH=%02x CF=%d" % (out["AX"] >> 8, cf)
+    if got != first + second:
+        return "fail", "LBA READ buffer differs from the two requested sectors"
+    if (out["BX"], out["CX"], out["DX"], out["BP"], out["ES"]) != \
+            (1024, 0x1234, 0, 0x0100, 0x3000):
+        return "fail", "LBA READ changed caller registers"
+    return "pass", "two consecutive LBA sectors copied to ES:BP"
+
+
+def case_ide_chs_read(banks):
+    """CHS multi-sector READ crosses the final head/track boundary."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True)
+    # CHS 0/7/16 maps to LBA 135; the next sector is CHS 1/0/0.
+    first = bytes([0x5A]) * 512
+    second = bytes([0xC3]) * 512
+    m.ide.sectors[135] = first
+    m.ide.sectors[136] = second
+    run_post(m)
+    out, cf = _ide_service_call(m, 0x06, al=0x80, bx=1024,
+                                cx=0, dx=0x0710, bp=0x0200)
+    got = bytes(m.uc.mem_read(0x30000 + 0x0200, 1024))
+    if (out["AX"] >> 8, cf, got) != (0, 0, first + second):
+        return "fail", "CHS READ status=%02x/%d or returned data mismatch" \
+            % (out["AX"] >> 8, cf)
+    return "pass", "CHS READ advanced from cylinder 0/head 7 to cylinder 1/head 0"
+
+
+def case_ide_write_and_errors(banks):
+    """WRITE changes only requested mock sectors; bad length/range fail."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True)
+    run_post(m)
+    original = bytes([0xCC]) * 512
+    m.ide.sectors[9] = original
+    m.ide.sectors[10] = original
+    m.ide.sectors[11] = original
+    payload1 = bytes((i ^ 0xA5) & 0xFF for i in range(512))
+    payload2 = bytes((i ^ 0x3C) & 0xFF for i in range(512))
+    m.uc.mem_write(0x30000 + 0x0300, payload1 + payload2)
+    out, cf = _ide_service_call(m, 0x05, al=0, bx=1024, cx=9,
+                                dx=0, bp=0x0300)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        return "fail", "WRITE returned AH=%02x CF=%d" % (out["AX"] >> 8, cf)
+    if (m.ide.sectors.get(9) != payload1 or
+            m.ide.sectors.get(10) != payload2 or
+            m.ide.sectors.get(11) != original):
+        return "fail", "multi-sector WRITE data mismatch or neighbor modified"
+    before = dict(m.ide.sectors)
+    out, cf = _ide_service_call(m, 0x05, al=0, bx=513, cx=9,
+                                dx=0, bp=0x0300)
+    if (out["AX"] >> 8, cf) != (0x20, 1) or m.ide.sectors != before:
+        return "fail", "invalid length result=%02x/%d or modified sectors" \
+            % (out["AX"] >> 8, cf)
+    out, cf = _ide_service_call(m, 0x06, al=0, bx=512, cx=0xFFFF,
+                                dx=0x00FF, bp=0x0400)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        return "fail", "out-of-range LBA result=%02x/%d, want d0/1" \
+            % (out["AX"] >> 8, cf)
+    out, cf = _ide_service_call(m, 0x06, al=0x80, bx=512,
+                                cx=1505, dx=0, bp=0x0400)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        return "fail", "out-of-range CHS result=%02x/%d, want d0/1" \
+            % (out["AX"] >> 8, cf)
+    return "pass", "WRITE is limited to the target sector; invalid length and LBA rejected"
+
+
+def case_ide_ata_errors(banks):
+    """ATA ERR and a stuck BSY status return bounded D0 failures."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True)
+    run_post(m)
+    original = bytes([0xC7]) * 512
+    m.ide.sectors[12] = original
+    m.ide.fail_data_command = True
+    out, cf = _ide_service_call(m, 0x06, al=0, bx=512, cx=12,
+                                dx=0, bp=0x0500)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        return "fail", "ATA ERR returned AH=%02x CF=%d, want d0/1" \
+            % (out["AX"] >> 8, cf)
+    m.ide.fail_data_command = False
+    m.ide.busy_data_command = True
+    out, cf = _ide_service_call(m, 0x05, al=0, bx=512, cx=12,
+                                dx=0, bp=0x0600)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        return "fail", "stuck BSY returned AH=%02x CF=%d, want d0/1" \
+            % (out["AX"] >> 8, cf)
+    if m.ide.sectors[12] != original:
+        return "fail", "failed WRITE changed mock media"
+    return "pass", "ATA ERR and stuck BSY fail with AH=D0h without media writes"
 
 
 def _fd_call(m, ah):
@@ -2832,6 +3195,60 @@ def case_cmt_load_big(banks):
     return "pass", "oversize image: ?IO, nothing installed"
 
 
+def case_ide_ipl(banks):
+    """Fixed-disk IPL boot (spec/bios/spec-1b-ide.md): loads 1024 bytes
+    (LBA 0..1) with 'IPL1' signature to 1FC0:0000, publishes 0584h=80h,
+    and enters with CS:IP=1FC0:0000, DS=0, BP=0, IF=1."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, ide_present=True)
+    sec0 = bytearray(512)
+    sec0[0:8] = b"\xEB\x06\x90\x90IPL1"
+    sec0[8] = 0xF4  # HLT
+    sec0[510:512] = b"\x55\xAA"
+    sec1 = bytes(((i * 13) + 5) & 0xFF for i in range(512))
+    m.ide.sectors[0] = bytes(sec0)
+    m.ide.sectors[1] = sec1
+
+    entered = {}
+
+    def hook(uc, address, size, ud):
+        if address == 0x1FC00:
+            entered["cs"] = uc.reg_read(UC_X86_REG_CS)
+            entered["ip"] = uc.reg_read(UC_X86_REG_IP)
+            entered["ds"] = uc.reg_read(UC_X86_REG_DS)
+            entered["bp"] = uc.reg_read(UC_X86_REG_BP)
+            entered["if"] = (uc.reg_read(UC_X86_REG_EFLAGS) >> 9) & 1
+            uc.emu_stop()
+        elif address == 0xE8000 and m.window == 7:
+            entered["fallback"] = True
+            uc.emu_stop()
+
+    m.uc.hook_add(UC_HOOK_CODE, hook)
+    m.run(0xF800, 0x7FF0)
+    if entered.get("fallback") or "cs" not in entered:
+        return "fail", "did not enter fixed-disk IPL at 1FC0:0000 (entered=%r)" % (entered,)
+    problems = []
+    if (entered["cs"], entered["ip"]) != (0x1FC0, 0x0000):
+        problems.append("CS:IP=%04x:%04x, want 1fc0:0000" % (entered["cs"], entered["ip"]))
+    if entered["ds"] != 0:
+        problems.append("DS=%04x, want 0000" % entered["ds"])
+    if entered["bp"] != 0:
+        problems.append("BP=%04x, want 0000" % entered["bp"])
+    if entered["if"] != 1:
+        problems.append("IF=%d, want 1" % entered["if"])
+    boot_dev = m.byte(0x0584)
+    if boot_dev != 0x80:
+        problems.append("[0584]=%02x, want 80" % boot_dev)
+    loaded = bytes(m.uc.mem_read(0x1FC00, 1024))
+    if loaded != bytes(sec0) + sec1:
+        problems.append("1FC0:0000..03FF does not match LBA 0..1")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "fixed-disk IPL1 loaded to 1FC0:0000 with [0584]=80h"
+
+
 def _case_selftest_entry(banks):
     return case_selftest()
 
@@ -2874,6 +3291,15 @@ CASE_FUNCS = {
     "CORE-FD-POS-SEEK": case_fd_pos_seek,
     "CORE-FD-HEAD-XOR": case_fd_head_xor,
     "CORE-FD-MODE144": case_fd_mode144,
+    "CORE-IDE-POST-PRESENT": case_ide_post_present,
+    "CORE-IDE-POST-ABSENT": case_ide_post_absent,
+    "CORE-IDE-SENSE": case_ide_sense,
+    "CORE-IDE-EXTSENSE": case_ide_extended_sense,
+    "CORE-IDE-LBA-READ": case_ide_lba_read,
+    "CORE-IDE-CHS-READ": case_ide_chs_read,
+    "CORE-IDE-WRITE-ERRORS": case_ide_write_and_errors,
+    "CORE-IDE-ATA-ERRORS": case_ide_ata_errors,
+    "CORE-IDE-IPL": case_ide_ipl,
     "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,

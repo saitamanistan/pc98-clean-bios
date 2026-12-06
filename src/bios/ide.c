@@ -1,0 +1,315 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * ide.c -- primary-master recognition and fixed-disk class services
+ * for the NP21W ATA interface (spec/bios/spec-1b-ide.md).
+ * Sector transfers use bounded ATA PIO; FORMAT is not implemented.
+ */
+
+#include <stdint.h>
+#include "bios.h"
+
+#define IDE_CHANNEL_SELECT 0x0432
+#define IDE_DATA            0x0640
+#define IDE_DEVICE          0x064C
+#define IDE_STATUS          0x064E
+#define IDE_COMMAND         0x064E
+
+#define IDE_CMD_IDENTIFY    0xEC
+#define IDE_CMD_READ        0x20
+#define IDE_CMD_WRITE       0x30
+#define IDE_STATUS_BSY      0x80
+#define IDE_STATUS_DRQ      0x08
+#define IDE_STATUS_ERR      0x01
+
+/* All hardware waits terminate, even if the controller or
+ * attached device never completes a command. */
+#define IDE_SPIN 0xFFFFu
+
+static int ide_identify(uint16_t *cylinders, uint16_t *heads,
+                        uint16_t *sectors)
+{
+    uint16_t i;
+    uint8_t status = 0;
+
+    /* The 432h bank selector chooses the primary channel (bank 0).
+     * Select the master before checking its task-file status. */
+    outb(IDE_CHANNEL_SELECT, 0x00);
+    outb(IDE_DEVICE, 0xA0);
+
+    status = inb(IDE_STATUS);
+    if (status == 0x00 || status == 0xFF)
+        return 0;
+    if (status & IDE_STATUS_BSY) {
+        for (i = 0; i < IDE_SPIN; i++) {
+            status = inb(IDE_STATUS);
+            if (status == 0x00 || status == 0xFF)
+                return 0;
+            if (!(status & IDE_STATUS_BSY))
+                break;
+        }
+        if (status & IDE_STATUS_BSY)
+            return 0;
+    }
+
+    outb(IDE_COMMAND, IDE_CMD_IDENTIFY);
+    for (i = 0; i < IDE_SPIN; i++) {
+        status = inb(IDE_STATUS);
+        if (status == 0x00 || status == 0xFF)
+            return 0;
+        if (!(status & IDE_STATUS_BSY))
+            break;
+    }
+    if ((status & IDE_STATUS_BSY) || (status & IDE_STATUS_ERR) ||
+        !(status & IDE_STATUS_DRQ))
+        return 0;
+
+    /* IDENTIFY DEVICE returns a fixed 256-word block through the
+     * 16-bit data port. Consume it fully; no response bytes are
+     * copied into writable BIOS state. */
+    for (i = 0; i < 256; i++) {
+        uint16_t word = inw(IDE_DATA);
+        if (i == 1 && cylinders)
+            *cylinders = word;
+        else if (i == 3 && heads)
+            *heads = word;
+        else if (i == 6 && sectors)
+            *sectors = word;
+    }
+
+    for (i = 0; i < IDE_SPIN; i++) {
+        status = inb(IDE_STATUS);
+        if (status == 0x00 || status == 0xFF)
+            return 0;
+        if (!(status & (IDE_STATUS_BSY | IDE_STATUS_DRQ)))
+            return 1;
+    }
+    return 0;
+}
+
+int ide_probe_primary_master(void)
+{
+    return ide_identify(0, 0, 0);
+}
+
+static void ide_result(struct saved_regs __far *r, uint8_t status)
+{
+    r->ax = (uint16_t)((r->ax & 0x00FFu) | ((uint16_t)status << 8));
+    if (status >= 0x20)
+        ((uint16_t __far *)r)[11] |= 0x0001;
+    else
+        ((uint16_t __far *)r)[11] &= 0xFFFE;
+}
+
+static int ide_wait_drq(void)
+{
+    uint16_t i;
+    uint8_t status;
+    for (i = 0; i < IDE_SPIN; i++) {
+        status = inb(IDE_STATUS);
+        if (status == 0x00 || status == 0xFF ||
+            (status & IDE_STATUS_ERR))
+            return 0;
+        if (!(status & IDE_STATUS_BSY))
+            return (status & IDE_STATUS_DRQ) != 0;
+    }
+    return 0;
+}
+
+static int ide_wait_complete(void)
+{
+    uint16_t i;
+    uint8_t status;
+    for (i = 0; i < IDE_SPIN; i++) {
+        status = inb(IDE_STATUS);
+        if (status == 0x00 || status == 0xFF ||
+            (status & IDE_STATUS_ERR))
+            return 0;
+        if (!(status & (IDE_STATUS_BSY | IDE_STATUS_DRQ)))
+            return 1;
+    }
+    return 0;
+}
+
+/* Transfer one 512-byte sector at a time. The public class uses
+ * 24-bit LBA (class 00h) or zero-based CHS (class 80h); ATA's
+ * task file receives the corresponding LBA or one-based CHS sector. */
+static uint8_t ide_transfer(struct saved_regs __far *r, uint8_t al,
+                            uint8_t command)
+{
+    uint16_t cylinders = 0, heads = 0, sectors = 0;
+    uint16_t count, i, j;
+    uint32_t capacity, lba, first;
+    uint16_t cylinder;
+    uint8_t head, sector;
+    uint8_t __far *buffer;
+
+    if (!r->bx || (r->bx & 0x01FFu) || r->bx > 0xFE00u)
+        return 0x20;
+    if (!ide_identify(&cylinders, &heads, &sectors) ||
+        !cylinders || !heads || heads > 0xFF ||
+        !sectors || sectors > 0xFF)
+        return 0xD0;
+
+    capacity = (uint32_t)cylinders * heads * sectors;
+    count = (uint16_t)(r->bx >> 9);
+    if (al & 0x80) {
+        cylinder = r->cx;
+        head = (uint8_t)(r->dx >> 8);
+        sector = (uint8_t)r->dx;
+        if (cylinder >= cylinders || head >= heads || sector >= sectors)
+            return 0xD0;
+        first = ((uint32_t)cylinder * heads + head) * sectors + sector;
+    } else {
+        first = ((uint32_t)(uint8_t)r->dx << 16) | r->cx;
+    }
+    if (first >= capacity || (uint32_t)count > capacity - first)
+        return 0xD0;
+
+    buffer = (uint8_t __far *)(((uint32_t)r->es << 16) | r->bp);
+    for (i = 0; i < count; i++) {
+        uint8_t device;
+        lba = first + i;
+        outb(IDE_CHANNEL_SELECT, 0x00);
+        if (al & 0x80) {
+            uint32_t track = lba / sectors;
+            cylinder = (uint16_t)(track / heads);
+            head = (uint8_t)(track - (track / heads) * heads);
+            sector = (uint8_t)(lba - (lba / sectors) * sectors);
+            device = (uint8_t)(0xA0 | head);
+            outb(IDE_DEVICE, device);
+            outb(0x0644, 1);
+            outb(0x0646, (uint8_t)(sector + 1));
+            outb(0x0648, (uint8_t)cylinder);
+            outb(0x064A, (uint8_t)(cylinder >> 8));
+        } else {
+            device = (uint8_t)(0xE0 | ((lba >> 24) & 0x0F));
+            outb(IDE_DEVICE, device);
+            outb(0x0644, 1);
+            outb(0x0646, (uint8_t)lba);
+            outb(0x0648, (uint8_t)(lba >> 8));
+            outb(0x064A, (uint8_t)(lba >> 16));
+        }
+        outb(IDE_COMMAND, command);
+        if (!ide_wait_drq())
+            return 0xD0;
+        if (command == IDE_CMD_READ) {
+            uint16_t __far *wp = (uint16_t __far *)
+                (((uint32_t)r->es << 16) | (uint16_t)(r->bp + i * 512u));
+            for (j = 0; j < 256; j++)
+                wp[j] = inw(IDE_DATA);
+        } else {
+            for (j = 0; j < 256; j++) {
+                uint16_t offset = (uint16_t)(i * 512u + j * 2u);
+                uint16_t word = (uint16_t)(buffer[offset] |
+                    ((uint16_t)buffer[(uint16_t)(offset + 1)] << 8));
+                outw(IDE_DATA, word);
+            }
+        }
+        if (!ide_wait_complete())
+            return 0xD0;
+    }
+    return 0x00;
+}
+
+void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
+{
+    uint8_t ah = (uint8_t)(r->ax >> 8);
+    uint8_t al = (uint8_t)r->ax;
+    uint8_t command = (uint8_t)(ah & 0x0F);
+    uint16_t equip;
+    (void)seg;
+
+    /* INITIALIZE is class-wide in the reference service. This
+     * project currently probes and publishes primary master only. */
+    if (command == 0x03) {
+        equip = wa_rd16(WA_DISK_EQUIP);
+        if (ide_probe_primary_master())
+            equip |= 0x0100;
+        else
+            equip &= (uint16_t)~0x0100;
+        wa_wr16(WA_DISK_EQUIP, equip);
+        ide_result(r, 0x00);
+        return;
+    }
+
+    if ((al & 0x0F) != 0 ||
+        !(wa_rd16(WA_DISK_EQUIP) & 0x0100)) {
+        ide_result(r, 0x60);
+        return;
+    }
+
+    if (ah == 0x04) {
+        /* IDE media type for the NP21W compatibility path. */
+        ide_result(r, 0x0F);
+        return;
+    }
+    if (ah == 0x84) {
+        uint16_t cylinders = 0;
+        uint16_t heads = 0;
+        uint16_t sectors = 0;
+        if (!ide_identify(&cylinders, &heads, &sectors) ||
+            cylinders == 0 || heads == 0 || heads > 0xFF ||
+            sectors == 0 || sectors > 0xFF) {
+            ide_result(r, 0x60);
+            return;
+        }
+        r->bx = 512;
+        r->cx = cylinders;
+        r->dx = (uint16_t)((heads << 8) | sectors);
+        ide_result(r, 0x0F);
+        return;
+    }
+
+    if (ah == 0x05 || ah == 0x06) {
+        ide_result(r, ide_transfer(r, al,
+                    ah == 0x05 ? IDE_CMD_WRITE : IDE_CMD_READ));
+        return;
+    }
+
+    ide_result(r, 0x40);
+}
+
+int ide_try_ipl(void)
+{
+    uint8_t __far *dst =
+        (uint8_t __far *)((uint32_t)0x1FC0 << 16);
+    uint16_t i, j;
+
+    if (!(wa_rd16(WA_DISK_EQUIP) & 0x0100))
+        return -1;
+
+    for (i = 0; i < 2; i++) {
+        outb(IDE_CHANNEL_SELECT, 0x00);
+        outb(IDE_DEVICE, 0xE0);
+        outb(0x0644, 1);
+        outb(0x0646, (uint8_t)i);
+        outb(0x0648, 0);
+        outb(0x064A, 0);
+        outb(IDE_COMMAND, IDE_CMD_READ);
+        if (!ide_wait_drq())
+            return -1;
+        for (j = 0; j < 256; j++) {
+            uint16_t word = inw(IDE_DATA);
+            uint16_t offset = (uint16_t)(i * 512u + j * 2u);
+            dst[offset] = (uint8_t)word;
+            dst[(uint16_t)(offset + 1)] = (uint8_t)(word >> 8);
+        }
+        if (!ide_wait_complete())
+            return -1;
+        if (i == 0 && (dst[4] != 'I' || dst[5] != 'P' ||
+                       dst[6] != 'L' || dst[7] != '1'))
+            return -1;
+    }
+
+    wa_wr8(WA_DISK_BOOT, 0x80);
+    __asm__ volatile (
+        "cli\n"
+        "xor %ax, %ax\n"
+        "mov %ax, %ds\n"
+        "mov %ax, %es\n"
+        "mov %ax, %bp\n"
+        "sti\n"
+        "ljmp $0x1FC0, $0x0000\n");
+    return 0;   /* not reached */
+}

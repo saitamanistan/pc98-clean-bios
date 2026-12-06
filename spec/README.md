@@ -21,8 +21,10 @@ and the working loop is spec, then tests, then implementation.
   (`bios/spec-fd-ipl.md`), and the minimal bootable
   configuration (`bios/minimal-boot.md`).
 - `itf/` — the ITF. Not yet specified.
-- `option-rom/` — the IDE, SASI, SCSI and PCI option ROMs.
-  Not yet specified.
+- `option-rom/` — PCI and add-in storage expansion ROMs;
+  not yet specified. The on-board IDE disk class is tracked
+  in `bios/spec-1b-ide.md`, separately from its emulator ROM
+  image packaging.
 - `font/` — the character font: image layout, glyph
   sources and generation rules (`font/font.md`).
 - `sound-bios/` — the sound-board Sound BIOS. Not yet

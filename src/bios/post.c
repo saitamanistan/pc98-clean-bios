@@ -151,6 +151,36 @@ static void basic_trampoline(uint16_t seg)
         ;
 }
 
+static uint16_t post_puts_cs(uint16_t pos, const char *s)
+{
+    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
+    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+    for (;;) {
+        uint8_t c;
+        __asm__ volatile ("movb %%cs:(%%bx), %0" : "=q"(c) : "b"(s));
+        if (!c)
+            break;
+        tvram[pos] = c;
+        attr[pos] = 0xE1;
+        pos++;
+        s++;
+    }
+    return pos;
+}
+
+static uint16_t post_puthex(uint16_t pos, uint16_t val, uint8_t digits)
+{
+    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
+    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+    while (digits--) {
+        uint8_t n = (uint8_t)((val >> (digits * 4)) & 0xF);
+        tvram[pos] = (uint8_t)(n < 10 ? ('0' + n) : ('A' + n - 10));
+        attr[pos] = 0xE1;
+        pos++;
+    }
+    return pos;
+}
+
 void post_main(uint16_t seg)
 {
     uint16_t i;
@@ -176,7 +206,7 @@ void post_main(uint16_t seg)
     ivt_set(0x19, 0xF800, (uint16_t)&int19_entry);
     ivt_set(0x1A, 0xF800, (uint16_t)&int1a_entry);
     ivt_set(0xA8, 0xF800, (uint16_t)&lio_circle_entry);
-    ivt_set(0x1C, 0xF800, (uint16_t)&iret_stub);
+    ivt_set(0x1C, 0xF800, (uint16_t)&int1c_entry);
     ivt_set(0x1D, 0xF800, (uint16_t)&iret_stub);
     ivt_set(0x1F, 0xF800, (uint16_t)&iret_stub);
     /* The BASIC handover parameter block lives at F800:000A
@@ -192,6 +222,22 @@ void post_main(uint16_t seg)
     wa_wr16(0x04B0 + 2 * 3, 0xF800);
     wa_wr16(0x04B0 + 2 * 1, 0xF800);
     fd_probe_units();
+
+    /* The initial IDE class service supports safe initialization
+     * and geometry queries only (spec-1b-ide.md). */
+    {
+        uint16_t equip = wa_rd16(WA_DISK_EQUIP);
+        if (ide_probe_primary_master()) {
+            equip |= 0x0100;
+            wa_wr16(0x04B0 + 2 * 0, 0xF800);
+            wa_wr16(0x04B0 + 2 * 8, 0xF800);
+        } else {
+            equip &= (uint16_t)~0x0100;
+            wa_wr16(0x04B0 + 2 * 0, 0);
+            wa_wr16(0x04B0 + 2 * 8, 0);
+        }
+        wa_wr16(WA_DISK_EQUIP, equip);
+    }
 
     pic_init();
 
@@ -220,12 +266,57 @@ void post_main(uint16_t seg)
     /* Keyboard initialisation (the AH=03h core). */
     kbd_init();
 
+    /* POST banner, memory scan, and device/debug status display. */
+    {
+        uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
+        uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+        uint16_t kb, equip, pos;
+
+        post_puts_cs(0,   "PC-98 Clean-Room BIOS");
+        post_puts_cs(80,  "Copyright (C) 2026 @saitamanistan");
+        post_puts_cs(160, "MEMORY ");
+        for (kb = 64; kb <= 640; kb += 64) {
+            if (kb >= 128) {
+                uint8_t __far *p = (uint8_t __far *)((uint32_t)((kb - 64) << 6) << 16);
+                uint8_t orig = *p;
+                *p = (uint8_t)(orig ^ 0x55);
+                if (*p != (uint8_t)(orig ^ 0x55))
+                    break;
+                *p = orig;
+            }
+            tvram[167] = (uint8_t)('0' + (kb / 100));
+            tvram[168] = (uint8_t)('0' + ((kb / 10) % 10));
+            tvram[169] = (uint8_t)('0' + (kb % 10));
+            tvram[170] = 'K';
+            tvram[171] = 'B';
+            attr[167] = attr[168] = attr[169] = attr[170] = attr[171] = 0xE1;
+        }
+        post_puts_cs(172, " OK");
+
+        equip = wa_rd16(WA_DISK_EQUIP);
+        pos = post_puts_cs(240, "DISK_EQUIP: ");
+        pos = post_puthex(pos, equip, 4);
+        pos = post_puts_cs(pos, "h  FDD: ");
+        pos = post_puthex(pos, (uint16_t)(equip & 0xFF), 2);
+        pos = post_puts_cs(pos, "h  IDE#0: ");
+        post_puts_cs(pos, (equip & 0x0100) ? "READY" : "NONE");
+
+        pos = post_puts_cs(320, "BOOT: ");
+        post_puts_cs(pos, (equip & 0x0100) ? "FD -> IDE#0" : "FD -> BASIC");
+        disp_cursor_pos(400);
+    }
+
     /* The FD IPL attempt (spec/bios/spec-fd-ipl.md): on
      * success this does not return; on any failure the
      * BASIC fallback below runs, as after a no-disk boot
      * ([0584h] then stays 00h, as the work-area clear
      * left it). */
-    fd_try_ipl();
+    {
+        int fd_rc = fd_try_ipl();
+        uint16_t pos = post_puts_cs(400, "FD_IPL_RC: -");
+        post_puthex(pos, (uint16_t)(-fd_rc), 2);
+    }
+    ide_try_ipl();
 
     basic_trampoline(seg);
 }

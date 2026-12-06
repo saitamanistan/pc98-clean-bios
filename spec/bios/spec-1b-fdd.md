@@ -227,8 +227,11 @@ Measured on the genuine ROM (`pc9801`, 2026-12-05, probe IPL on
   (bit 0 = unit 0 … bit 3 = unit 3) set when a drive is
   **attached** to the unit, **independent of whether a
   medium is inserted** (Ref-observed; the genuine word's
-  further bits are UNVERIFIED). A drive that is empty at
-  boot is published, so a medium inserted later is accepted.
+  upper-byte fixed-disk bits are UNVERIFIED). This BIOS's
+  POST probe writes only the low byte. NP21W's IDE HLE uses
+  bits 8–11 for fixed-disk units; see `spec-1b-ide.md`.
+  A drive that is empty at boot is published, so a medium
+  inserted later is accepted.
   Case CORE-FD-UNITMAP.
 
 ## Work-area cells touched
@@ -277,3 +280,23 @@ New core cases (written red-first against the current
 - CORE-FD-UNITMAP — POST publishes 055Ch from attached
   drives, empty bay included.
 - CORE-FD-UNREG — an unregistered class returns CF=1.
+
+## Real-ROM runtime deltas (2026-12-06)
+
+Verified under NP21W with HLE BIOS disabled:
+
+- **DMAC ch.2 transfer**: sector transfers program 8237 DMAC ch.2
+  (ports `09h`/`0Bh`/`23h`/`15h`/`17h`/`19h`), enable `DMAE` on port `94h`
+  (`98h`), specify DMA mode (`00h`), and wait for DMAC ch.2 Terminal Count
+  (`inb(11h) & 04h`) with a bounded timeout (falling back to PIO when the
+  controller asserts `NDM`). Buffers that cross a 64 KiB boundary (such as
+  1024-byte IPL loads at `1FE0:0000`) use a bounce buffer at `9E00:0000`.
+- **MFM READ ID**: `READ ID` issues `4Ah` (MFM) first and falls back to `0Ah`.
+- **Seek completion and cylinder wrap**: `fdc_sense_int` retries on `ST0=80h`
+  with `5Fh` I/O waits; multi-sector walks issue `fdc_seek` when advancing to
+  the next cylinder.
+- **Parameter scope**: `N > 3` validation applies only to transfer/format
+  commands (`01h`/`02h`/`05h`/`06h`/`0Dh`), not to `SENSE (04h)` or
+  `INITIALIZE (03h)`.
+- **INT 1Bh internal stack**: uses `0030:00FE` (the reserved BIOS stack area)
+  rather than `0030:FFFE` (which overlaps DOS user buffers around `10000h`).

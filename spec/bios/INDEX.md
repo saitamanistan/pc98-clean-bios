@@ -20,6 +20,12 @@ clean-suite coverage audit below is the current state.
 
 ## Companion spec documents
 
+- `spec-1b-ide.md` — NP21W-targeted IDE POST, query, and sector PIO contract;
+  genuine BIOS behavior remains UNVERIFIED. Eight IDE cases cover POST,
+  INITIALIZE/SENSE, geometry, LBA/CHS READ, WRITE, ATA errors, and invalid requests.
+  qemu-pc98 TCG executed project POST/READ against a cloned HDI payload;
+  the checked-in runtime case build, DOS prompt, and FORMAT enumeration remain open.
+
 - `boot-sequence.md` — the boot-sequence specification
   (milestone M1-2): Part I is the original PC-9801's boot
   sequence as the base spec; Part II records the VM/VX and
@@ -32,8 +38,9 @@ clean-suite coverage audit below is the current state.
   generation delta: the IPL load and entry contract, the
   boot-device publication, the fall-through, the INT 1Bh
   surface the stage registers, and the scope boundary that
-  keeps fixed-disk boot with the separate ROM banks. Its
-  test side is the deferred MB-3/MB-4 and CORE-FD-* cases.
+  leaves fixed-disk IPL to the registered disk-firmware
+  path. Its test side is the deferred MB-3/MB-4 and CORE-FD-*
+  cases.
 
 ## Pair format
 
@@ -118,6 +125,7 @@ run against the baseline; result = red (expected) / green.
 | 16 | INT 19h AH=05h RS-232C | spec-19-05.md ✓ | test-19-set.c ✓ | **red** (expected) |
 | 17 | INT 1Bh AH=52h diagnostic READ (+02h form) | spec-1b-52.md ✓ | test-1b-verify.c ✓ | **red** (expected) |
 | FDD | INT 1Bh floppy class: SENSE, READ ID, transfers, FORMAT, MODE SET, unit map, error returns | spec-1b-fdd.md ✓ (Ref-observed, UNVERIFIED vs genuine) | tests/harness CORE-FD-* | all pass |
+| IDE | POST IDENTIFY, INITIALIZE, SENSE, extended SENSE, sector READ/WRITE, error exits | spec-1b-ide.md (NP21W compatibility; genuine behavior UNVERIFIED) | eight CORE-IDE-* cases | all pass in Unicorn; NP21W HLE prevents project-ROM runtime attribution |
 | CF | INT 1Fh AH=CDh CF=0 contract | spec-1f-cd.md ✓ | — | — |
 | CMT | INT 1Ah AH=00h-05h cassette group - cassette load item (original generation) | spec-1a-cmt.md ✓ (+ ../basic/statements/cassette-load.md) | - (item spec; test pair at implementation) | - |
 

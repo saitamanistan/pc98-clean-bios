@@ -1,5 +1,14 @@
 # AGENTS.md
 
+## Agent handoff documents
+
+Before changing the project, read `HANDOVER.md` for the current verified
+state and `TASKS.md` for the prioritized work queue, then read these in order: `docs/agent/HANDOFF.md`,
+`docs/agent/MEMORY.md`, `docs/agent/ISSUES.md`, and
+`docs/agent/TODO.md`. Inspect the relevant specification and tests before editing. Keep
+handoff records current; distinguish verified results from estimates and
+open questions.
+
 Working rules for anyone — human or AI agent — contributing to this
 repository. This project is developed with AI agents (implementation,
 specification and review are split across agents and the owner);

@@ -1,0 +1,10 @@
+# Agent Issues
+
+Updated: 2026-12-06
+
+## DOS boot completion and FORMAT enumeration remain open
+
+- **Impact:** IDE POST and sector READ execute under the project ROM, but DOS has not been observed reaching a prompt and FORMAT target enumeration is unknown.
+- **Evidence:** qemu-pc98 TCG executed project reset/POST and INT 1Bh AH=06h against a temporary raw payload copy of the supplied HDI; sector 0 matched and its hash did not change. QEMU geometry was 203/16/63, distinct from the HDI header geometry. NP21W still routes reset and INT 1Bh through HLE.
+- **Attempt and result:** A DOS-clone boot showed its banner and an unreadable startup line but no verified prompt. The checked-in MB-IDE-READ case is registered, but its GAS probe could not be rebuilt on this Windows host (`ia16-elf-gcc` unavailable; WSL `E_ACCESSDENIED`). An equivalent temporary probe was previously run successfully. No FORMAT or original-image write was attempted.
+- **Next:** Restore gcc-ia16 access, run the checked-in case; diagnose DOS boot to a prompt, then measure FORMAT calls and list targets with cloned media, stopping before formatting.

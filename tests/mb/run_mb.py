@@ -79,13 +79,16 @@ BANNER = "N-88 BASIC(86) compatible interpreter"
 
 
 class QMP:
-    def __init__(self, path):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    def __init__(self, endpoint):
+        if isinstance(endpoint, tuple):
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        else:
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.buf = b""
         deadline = time.time() + 30
         while True:
             try:
-                self.sock.connect(path)
+                self.sock.connect(endpoint)
                 break
             except OSError:
                 if time.time() > deadline:
@@ -148,8 +151,19 @@ def qemu_local():
     if _QEMU_LOCAL is None:
         # unique per process: a copy left executing by an
         # earlier, killed run must not block this one (ETXTBSY)
-        dst = os.path.join(SCRATCH, "qemu-system-i386-%d" % os.getpid())
-        shutil.copy(_require_env("PC98_QEMU"), dst)
+        suffix = ".exe" if os.name == "nt" else ""
+        dst = os.path.join(SCRATCH,
+                           "qemu-system-i386-%d%s" % (os.getpid(), suffix))
+        source = _require_env("PC98_QEMU")
+        shutil.copy(source, dst)
+        if os.name == "nt":
+            # Windows resolves QEMU's runtime DLLs beside the executable.
+            # Keep the private copy runnable without depending on PATH.
+            source_dir = os.path.dirname(os.path.abspath(source))
+            for name in os.listdir(source_dir):
+                if name.lower().endswith(".dll"):
+                    shutil.copy2(os.path.join(source_dir, name),
+                                 os.path.join(SCRATCH, name))
         os.chmod(dst, 0o755)
         _QEMU_LOCAL = dst
     return _QEMU_LOCAL
@@ -158,7 +172,7 @@ def qemu_local():
 class VM:
     _seq = 0
 
-    def __init__(self, env, floppy=None):
+    def __init__(self, env, floppy=None, ide=None):
         self.env = env
         # Unique per instance, not just per process: the
         # shared MB-1 session VM and a probe VM of the same
@@ -173,15 +187,37 @@ class VM:
         ldir = os.path.join(self.dir, "L")
         os.makedirs(ldir, exist_ok=True)
         prepare_firmware(env, ldir)
-        sock = os.path.join(self.dir, "qmp.sock")
+        if os.name != "nt" and hasattr(socket, "AF_UNIX"):
+            qmp_endpoint = os.path.join(self.dir, "qmp.sock")
+            qmp_server = "unix:%s,server,nowait" % qmp_endpoint
+        else:
+            # Windows Python builds without AF_UNIX use a private loopback
+            # port. The guest remains isolated; QMP is bound to localhost.
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.bind(("127.0.0.1", 0))
+            qmp_endpoint = ("127.0.0.1", probe.getsockname()[1])
+            probe.close()
+            qmp_server = "tcp:%s:%d,server=on,wait=off" % qmp_endpoint
         cmd = [qemu_local(), "-machine", "pc9821", "-accel", "tcg",
                "-display", "none", "-L", ldir,
-               "-qmp", "unix:%s,server,nowait" % sock]
+               "-qmp", qmp_server]
         if floppy:
             cmd += ["-drive", "if=floppy,format=raw,file=%s" % floppy]
+        if ide:
+            cmd += ["-drive", "if=ide,bus=0,unit=0,format=raw,file=%s" % ide]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
-        self.qmp = QMP(sock)
+        try:
+            self.qmp = QMP(qmp_endpoint)
+        except Exception:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=10)
+            shutil.rmtree(self.dir, ignore_errors=True)
+            raise
 
     def stop(self):
         try:
@@ -421,6 +457,73 @@ def case_mb6(ctx):
     return True, "%d non-blank cells: char at A0000+2n, attribute 0xe1 at A2000+2n" % checks
 
 
+def _sha256_file(path):
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.digest()
+
+
+def case_ide_read(env):
+    """Run the project IDE class against a QEMU primary-master disk."""
+    if env != "e4":
+        return False, "IDE runtime case is defined for the project bank set"
+    floppy = probe_image("ide")
+    first_sector = bytes((i * 73 + 19) & 0xFF for i in range(512))
+    ide_path = os.path.join(SCRATCH, "ide-probe.raw")
+    with open(ide_path, "wb") as disk:
+        disk.write(first_sector)
+        disk.truncate(100 * 1024 * 1024)
+    before = _sha256_file(ide_path)
+    vm = VM(env, floppy=floppy, ide=ide_path)
+    result = None
+    try:
+        result = vm.wait_result(
+            30, lambda block: struct.unpack_from("<H", block)[0] == 0xD00D)
+        if result is not None:
+            equip = struct.unpack("<H", vm.mem(0x055C, 2))[0]
+            class0 = struct.unpack("<H", vm.mem(0x04B0, 2))[0]
+            class8 = struct.unpack("<H", vm.mem(0x04C0, 2))[0]
+            vector = vm.mem(0x006C, 4)
+            int1b = (struct.unpack_from("<H", vector, 2)[0],
+                     struct.unpack_from("<H", vector, 0)[0])
+            ax84, bx84, cx84, dx84, flags84, ax06, flags06 = \
+                struct.unpack_from("<7H", result, 2)
+            sector = vm.mem(0x10000, 512)
+    finally:
+        vm.stop()
+    after = _sha256_file(ide_path)
+    problems = []
+    if result is None:
+        problems.append("IDE probe did not complete; result magic absent")
+    else:
+        if not (equip & 0x0100):
+            problems.append("DISK_EQUIP=%04xh lacks IDE bit 8" % equip)
+        if (class0, class8) != (0xF800, 0xF800):
+            problems.append("IDE class entries=%04xh/%04xh" % (class0, class8))
+        if int1b[0] != 0xF800 or not (0 <= int1b[1] < 0x4000):
+            problems.append("INT 1Bh vector=%04x:%04x" % int1b)
+        if ((ax84 >> 8) != 0x0F or bx84 != 512 or not cx84 or
+            not (dx84 >> 8) or not (dx84 & 0xFF) or (flags84 & 1)):
+            problems.append("extended SENSE=%04x/%04x/%04x/%04x CF=%d"
+                        % (ax84, bx84, cx84, dx84, flags84 & 1))
+        if (ax06 >> 8, flags06 & 1) != (0, 0):
+            problems.append("READ result AX=%04x CF=%d" % (ax06, flags06 & 1))
+        if sector != first_sector:
+            problems.append("LBA 0 bytes differ from the attached disk")
+    if before != after:
+        problems.append("IDE probe changed the test disk image")
+    try:
+        os.unlink(ide_path)
+    except OSError:
+        pass
+    if problems:
+        return False, "; ".join(problems)
+    return True, "project POST registered IDE; INT 1Bh read LBA 0 with no disk writes"
+
+
 def parse_ipl_block(blk):
     words = struct.unpack_from("<13H", blk, 2)
     names = ["AX", "BX", "CX", "DX", "SI", "DI", "BP", "SP", "SS",
@@ -534,7 +637,7 @@ def case_mb5(env):
         vm.stop()
 
 
-CASES = ["MB-1", "MB-2", "MB-3a", "MB-3b", "MB-4a", "MB-4b", "MB-5", "MB-6"]
+CASES = ["MB-1", "MB-2", "MB-3a", "MB-3b", "MB-4a", "MB-4b", "MB-5", "MB-6", "MB-IDE-READ"]
 
 
 def dump_probe(env, which, fmt="raw"):
@@ -622,6 +725,8 @@ def main():
                 res = case_mb2(ctx)
             elif case == "MB-6":
                 res = case_mb6(ctx)
+            elif case == "MB-IDE-READ":
+                res = case_ide_read(args.env)
             elif case == "MB-3a":
                 res = case_mb3(args.env, assert_mode=True)
             elif case == "MB-3b":

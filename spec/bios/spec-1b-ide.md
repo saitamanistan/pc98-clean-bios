@@ -1,0 +1,263 @@
+# SPEC: INT 1Bh IDE fixed-disk class (NP21W compatibility slice)
+
+Updated: 2026-12-06
+
+Status: **implementation contract for POST recognition and initial fixed-disk
+class services**. The project targets NP21W's primary-master ATA path.
+Genuine-BIOS compatibility, FORMAT behavior, and runtime execution through
+the project BIOS remain UNVERIFIED.
+
+## Scope and target
+
+- First target: NP21W's IDE device path, using the project's BIOS image, a DOS
+  boot floppy image, and an attached 100 MB HDI image. This is an emulator
+  compatibility profile, not a claim about a particular physical PC-9821
+  model or all IDE controllers.
+- IDE only. SASI and SCSI remain separate work. The shared service surface in
+  NP21W does not establish interchangeable hardware contracts.
+- The broader DOS milestone completes when FORMAT lists the HDD as a target;
+  verification must stop before executing the destructive format operation.
+- Target: primary-master 100 MB HDI through a clean-room ATA PIO service.
+  The callable slice covers geometry queries (cached in `0000:05F0..05F5h`
+  after POST/INITIALIZE), sector transfers, and primary-master fixed-disk IPL
+  boot; it does not implement FORMAT.
+- The system INT 1Bh router is specified in `bios-functions.md`; the FD class
+  contract is in `spec-1b-fdd.md`.
+
+## Evidence and limits
+
+### Project contract
+
+- INT 1Bh selects a class from AL's high nibble. The project/genuine-measured
+  registration table at 0000:04B0h contains one 16-bit segment word per class;
+  the router calls the registered class entry at offset 18h. See
+  `bios-functions.md` and `memory-map.md`.
+- `DISK_EQUIP` is the word at 0000:055Ch. The FDD sheet establishes attached
+  floppy units in its low byte. The meaning of the upper byte is not yet
+  confirmed against genuine firmware. For this project's NP21W slice, bit 8
+  represents a detected primary-master fixed disk; this project-defined bit
+  is not asserted as a genuine BIOS convention.
+
+### NP21W reference observations
+
+- NP21W exposes an IDE option-ROM image at D8000h by default, with an 8 KiB
+  image; the emulator can configure another segment. This is an emulator
+  placement contract, not a universal board-level ROM map. The project packer
+  reserves bank 3 for an IDE image, but that 32 KiB container slot alone does
+  not prove how an emulator maps or initializes the ROM.
+- In the current NP21W profile, the emulator's automatic IDE BIOS was enabled.
+  Runtime memory at D8000h contained an option-ROM header, and the emulator's
+  class table contained D8h for the IDE path. This is the emulator-provided
+  BIOS, not code from this project. A passing DOS check with automatic IDE BIOS
+  enabled would therefore not prove this project implements IDE.
+- NP21W's internal INT 1Bh dispatcher accepts the 00h and 80h device classes
+  for its IDE/SASI service when that path is selected. The IDE option ROM's
+  class registration and the internal dispatcher are distinct paths.
+- Important representation difference: NP21W's internal dispatch table uses
+  a byte selector interpreted as a segment high byte. The project router uses
+  16-bit segment words. Do not copy the NP21W table representation or use the
+  emulator's preloaded table as the project's registration contract.
+- NP21W's modeled IDE ports are listed in `../io-map.md`. Per-model decode,
+  timing, reset behavior, and controller transfer details are not established
+  for genuine hardware.
+- In the NP21W source, the task-file registers are byte accesses at 0642h,
+  0644h, 0646h, 0648h, 064Ah, 064Ch, and 064Eh; the data register is a word
+  access at 0640h. The 064Eh command register accepts ATA IDENTIFY DEVICE
+  (ECh), and the selected disk reports its response through status and 256
+  words of identify data. This observation specifies only the emulator
+  compatibility slice; no source implementation or identify byte template
+  may be copied.
+
+### Current runtime observation
+
+A read-only query of the existing NP21W MCP profile showed the BASIC startup
+screen, `DISK_EQUIP=0003h`, class 0 at `D800h`, and an option-ROM header at
+`D8000h`. That profile had `AIDEBIOS=true`, so it could not verify the project
+IDE path. `DISK-B.d88` was inspected read-only; its BPB and root directory
+contain the DOS system files, but that does not prove the emulator booted it.
+
+An isolated profile used independent copies of the DOS floppy and 100 MB HDI.
+The new `bios.rom` matched the project build image and its bytes were present
+at E8000h. However, MCP memory showed the reset vector at FFFF0h as a far jump
+to FD80:0000 and INT 1Bh at 0000:006Ch pointing to FD80:A800; the IDE class
+table pointed to D800h. These observations show NP21W's HLE paths were active
+rather than the project's POST/class entry, despite the image being loaded.
+Both the new-ROM and old-ROM profiles reported `DISK_EQUIP=0103h` with the HDI
+and `0003h` without it. This verifies NP21W detects the mounted image, not the
+project IDENTIFY implementation. `D8000h` contained an HLE stub signature even
+with `IDE_BIOS=false` and `AIDEBIOS=false`.
+
+The supplied HDI header describes 512-byte sectors, 17 sectors/track, 8 heads,
+and 1505 cylinders. This is the input used for the extended SENSE unit test;
+NP21W's runtime IDENTIFY words have not been directly captured. No disk writes
+were issued. DOS boot and FORMAT enumeration remain unverified. To verify the project BIOS at runtime, use the
+qemu-pc98 fork under TCG or an NP21W build that does not override reset and
+INT 1Bh with HLE paths.
+
+An additional read-only Unicorn probe used the supplied HDI's own header and
+sector-zero payload to seed the ATA device model. POST set the project's fixed-
+disk presence bit using IDENTIFY geometry from the header. The probe then
+called the project INT 1Bh READ service (AH=06h, class 00h); it returned
+AH=00h/CF=0 and the 512-byte buffer exactly matched the image payload at its
+declared data offset. The image hash remained unchanged. This verifies the
+project BIOS code path against actual image bytes through modeled ATA PIO; it
+does not verify a real emulator's mounted-drive path or hardware timing. The
+committed IDE test cases remain independent and use synthetic sectors.
+
+### Runtime verification (qemu-pc98, TCG)
+
+The project bank set was run on the PC-9821 machine with a 100 MB IDE image
+and a probe floppy. Since qemu-pc98 consumes a raw disk here, the IDE device
+used a temporary copy of the HDI payload after removing its 4096-byte HDI
+header; the source HDI was not attached or changed. The reset vector executed
+the project entry at F800:0000, POST published `DISK_EQUIP=0101h`, and both
+class 00h and 80h pointed to F800h. The active INT 1Bh vector was F800:0B95,
+inside the project router. The probe received 512-byte sectors and geometry
+203 cylinders / 16 heads / 63 sectors from qemu-pc98 IDENTIFY, then AH=06h
+read LBA 0 byte-for-byte from the raw payload. The temporary disk payload hash
+matched the source HDI payload before and after the run. The QEMU-reported
+geometry differs from the HDI header's 1505/8/17; it is specific to this raw
+backend and must not replace the HDI/NP21W geometry expectation.
+
+This establishes POST and INT 1Bh sector READ execution under qemu-pc98 TCG.
+It does not establish NP21W runtime behavior: the available NP21W profile
+still routes reset and INT 1Bh through HLE. DOS boot to a prompt and FORMAT
+target listing remain unverified. The repeatable project-ROM integration
+check is tracked as `MB-IDE-READ` in `tests/cases.json`; it uses a synthetic
+raw disk and does not depend on the supplied HDI. The checked-in probe source
+was not rebuilt in the latest Windows run because gcc-ia16 was unavailable
+and WSL returned E_ACCESSDENIED; an equivalent temporary probe ran
+successfully earlier.
+
+## NP21W command inventory — reference only
+
+The following low-nibble command entries are present in NP21W's IDE/SASI
+service. This is a starting inventory, not a genuine-BIOS contract.
+
+| AH request | Function | Evidence / open point |
+|---|---|---|
+| 1h | VERIFY | Entry exists; register and range behavior UNVERIFIED. |
+| 3h | INITIALIZE | NP21W reports ready fixed disks in the upper byte of `DISK_EQUIP` (bits 8–11 for its four HDD slots). Genuine upper-byte semantics UNVERIFIED. |
+| 4h | SENSE | Returns a media-type value in AH in the NP21W service; the value for the 100 MB HDI is not measured. |
+| 84h | Extended SENSE form | NP21W places sector size in BX, cylinder count in CX, head/surface count in DH, and sectors per track in DL. Genuine behavior and exact unit mapping UNVERIFIED. |
+| 5h / 6h | WRITE / READ | Entries exist in the reference service. The project contract below is an emulator-target implementation choice; genuine behavior UNVERIFIED. |
+| 7h / Fh | RETRACT | Successful entries in NP21W; exact hardware meaning UNVERIFIED. |
+| Dh | FORMAT | Entry exists. Parameters and IDE behavior are UNVERIFIED. This slice must not invoke it. |
+| Other values | Unsupported | NP21W returns AH=40h for unsupported commands. |
+
+NP21W reports AH=60h when its IDE interface or requested unit is unavailable;
+its disk router sets CF when the returned status is 20h or greater. These are
+reference observations only. An out-of-range data address is reported as
+AH=D0h by the NP21W service; genuine return behavior remains UNVERIFIED.
+
+## Initial fixed-disk class query contract
+
+This is a project implementation target for NP21W compatibility, not a claim
+about genuine PC-98 BIOS behavior. The NP21W service routes class bytes 00h
+and 80h to its IDE/SASI handler. The project registers both class-table
+entries to the shared BIOS entry only when POST detects the primary master.
+AL's low nibble selects a unit; this slice supports unit 0 only. The shared
+entry dispatches classes 1/3/7/9 to the existing floppy handler and classes
+0/8 to the IDE handler.
+
+| Request | Input | Successful output | Failure |
+|---|---|---|---|
+| INITIALIZE | AH=03h, AL class/unit | Recheck primary master; set/clear only `DISK_EQUIP` bit 8; AH=00h, CF=0; preserve other registers | No separate no-media error |
+| SENSE | AH=04h, AL=00h or 80h | AH=0Fh for mounted IDE disk; CF=0; other registers preserved | AH=60h, CF=1 if unit unavailable |
+| Extended SENSE | AH=84h, AL=00h or 80h | AH=0Fh; BX=logical sector size; CX=cylinders; DH=heads; DL=sectors/track; CF=0 | AH=60h, CF=1 if unit unavailable |
+| READ | AH=06h, BX=byte length, ES:BP=destination | Read 512-byte sectors; AH=00h, CF=0; preserve other registers | AH=60h unavailable; AH=D0h range or ATA I/O failure |
+| WRITE | AH=05h, BX=byte length, ES:BP=source | Write 512-byte sectors; AH=00h, CF=0; preserve other registers | AH=60h unavailable; AH=D0h range or ATA I/O failure |
+| Unsupported request | Other AH low nibble | — | AH=40h, CF=1 |
+
+For this first transfer slice, BX is a nonzero multiple of 512 bytes; BX=0,
+partial-sector lengths, and requests larger than 64 KiB are unsupported and
+return AH=20h, CF=1. Unit 0 is the only supported unit. For class 00h (AL bit
+7 clear), the 100 MB profile uses a 24-bit LBA in `DL:CX`, with CX as the low
+word. For class 80h (AL bit 7 set), CX is the cylinder, DH the head, and DL
+the zero-based sector within the track. Multi-sector requests advance across
+sectors and heads, then cylinders. Range or ATA status errors return AH=D0h.
+The transfer is PIO through 0640h and uses no DMA. Core tests cover LBA
+multi-sector transfers and a CHS transfer crossing from cylinder 0/head 7 to
+cylinder 1/head 0, plus a two-sector WRITE with the adjacent sector guarded.
+The service waits for DRQ and command completion with finite polling bounds;
+ATA ERR, absent status, or a wait timeout returns AH=D0h/CF=1. CPU tests
+inject ERR and persistent BSY on data commands to verify these error exits.
+
+For the supplied 100 MB HDI, its header records 512-byte sectors, 17 sectors
+per track, 8 heads, and 1505 cylinders. The expected extended SENSE tuple is
+`BX=0200h`, `CX=05E1h`, `DH=08h`, `DL=11h`. These are image-header values;
+their agreement with NP21W's runtime IDENTIFY response is not directly
+observed yet. Committed Unicorn cases model sector PIO with synthetic sectors;
+the separate read-only probe above checked sector zero from the supplied HDI.
+Whether these queries suffice for DOS FORMAT to list the disk remains
+UNVERIFIED; do not claim enumeration until tested.
+
+## Fixed-disk IPL boot (primary-master unit 0)
+
+After the floppy IPL attempt (`spec-fd-ipl.md`) returns without booting, POST
+attempts fixed-disk IPL boot from primary-master unit 0 when bit 8 of
+`DISK_EQUIP` (`0000:055Ch`) is set:
+
+- **Load address and size**: reads 1024 bytes (LBA 0 and LBA 1, two 512-byte
+  sectors) via ATA PIO into physical `1FC00h` (`1FC0:0000`), matching the
+  measured fixed-disk IPL1 entry in `boot-sequence.md` II-A.
+- **IPL1 signature check**: transfers control only when bytes `+04h..+07h` of
+  the loaded sector match `"IPL1"` (`49h 50h 4Ch 31h`); an unformatted or
+  non-IPL1 fixed disk leaves `0000:0584h` unchanged (`00h`) and falls through
+  to ROM BASIC.
+- **Boot-device publication**: on a successful read and signature match, writes
+  `80h` to `0000:0584h` (`DISK_BOOT`) before transferring control.
+- **Entry state**: `CS:IP = 1FC0:0000`, `DS = 0000`, `BP = 0000`, `IF = 1`.
+- **Failure / fallback**: if primary-master unit 0 is not present or the PIO
+  read fails (ATA ERR or timeout), `0000:0584h` is left unchanged (`00h`) and
+  POST falls through to ROM BASIC.
+
+## Enumeration behavior required by this slice
+
+1. POST selects the primary channel through 0432h and the master at 064Ch.
+   Status 00h or FFh before the command means no usable selected device for
+   this emulator slice. Otherwise POST waits with a finite bound for any
+   existing BSY state to clear, issues IDENTIFY DEVICE at 064Eh, and again
+   waits with a finite bound. A valid response has neither ERR nor BSY set,
+   has DRQ set before transfer, supplies 256 words through 0640h, then clears
+   BSY and DRQ. Absent or failed responses do not advertise a disk. Other
+   reset/unready status details remain UNVERIFIED.
+2. On a valid response, POST sets bit 8 of `DISK_EQUIP` at 055Ch, preserving
+   all other bits. Without a valid response, it clears only bit 8. The bit is
+   this project's NP21W slice contract, not a genuine-ROM claim. The initial
+   fixed-disk query contract below governs when classes 0 and 8 are
+   registered.
+3. The BIOS reads IDENTIFY data during POST, INITIALIZE, or extended SENSE.
+   READ and WRITE transfer only the requested sectors. No other disk data is
+   modified by these commands.
+4. The DOS FORMAT utility can query the selected class/device and display the
+   IDE HDD as an available target. Which exact INT 1Bh commands the utility
+   uses, what drive label/geometry it displays, and whether it requires a
+   formatted medium are still UNVERIFIED and must be measured in NP21W.
+5. With no IDE image attached, no HDD target is advertised. A present but
+   unready or unsupported image must follow a measured error path; do not
+   invent its status.
+6. The verification path must run the project BIOS under an environment where
+   its reset and INT 1Bh entries are active (qemu-pc98 TCG or NP21W without
+   HLE overrides), boot the DOS image, inspect FORMAT's target list, then
+   exit without executing a format.
+
+## Open SPEC measurements
+- Confirm which boot device produced `0584h=0080h` in the isolated profile and
+  whether the copied DOS floppy boots under the project BIOS.
+- Determine which INI file(s) the MCP executable loads; align their test-image
+  settings and ensure only one emulator instance owns each image.
+- Measure the FORMAT utility's exact BIOS calls and the minimum BIOS
+  enumeration/geometry responses needed for its HDD row.
+- Measure class/unit encoding, `AH=03h`, `AH=04h`/`84h`, work-area changes,
+  register preservation, and carry/status behavior with absent, present, and
+  unready IDE images.
+- Verify the 100 MB image's reported geometry and sector size; keep unsupported
+  geometry behavior UNVERIFIED until observed.
+- Measure FORMAT's exact calls and requirements; FORMAT is not implemented.
+- Verify the IDE handler at runtime where the project reset and INT 1Bh paths
+  are active.
+
+Reference source may establish interfaces and observable contracts only; no
+reference code or byte sequences may be copied into this repository or shipped
+ROMs.

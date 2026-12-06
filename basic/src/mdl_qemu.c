@@ -200,7 +200,7 @@ static void draw_fkey_bar(void)
 
 void mdl_init(void)
 {
-    *cursor_row() = 0;
+    *cursor_row() = 7;
     *cursor_col() = 0;
     con_esc = 0;
     con_span = 0;

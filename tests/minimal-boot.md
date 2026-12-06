@@ -231,6 +231,14 @@ not forced green.)
   the new BIOS must leave the text display in exactly the
   state the unmodified BASIC expects.
 
+### MB-IDE-READ - Project BIOS IDE detection and first-sector read
+
+- Configuration: E4 project bank set on qemu-pc98 under TCG.
+- Setup: attach a synthetic 100 MiB raw IDE disk as primary master and a 2HD raw floppy containing `probe-ide.S`.
+- Stimulus: POST probes IDE; the floppy IPL probe invokes INT 1Bh AH=84h, then AH=06h for one sector at LBA 0.
+- Assertions: `DISK_EQUIP` bit 8 is set; class 00h and 80h point to F800h; INT 1Bh points to the project router; AH=84h returns 512-byte sectors, nonzero geometry, and CF=0; AH=06h returns AH=00h/CF=0 and the destination bytes equal the synthetic disk's first sector. The disk hash is unchanged.
+- Pass: every assertion matches. Geometry is checked for validity rather than a fixed CHS tuple because qemu-pc98's raw backend supplies its own IDENTIFY geometry.
+
 ### Case × environment summary
 
 (Revision, 2026-12-03: MB-3a/MB-3b/MB-4a/MB-4b are
@@ -247,13 +255,14 @@ FD-stage matrix.)
 | MB-4b | assert (later-gen) | assert | assert | **assert** | — |
 | MB-5 | — | reference | compare | **assert** | **assert** |
 | MB-6 | — | record | compare | **assert** | — |
+| MB-IDE-READ | - | - | - | **assert** | - |
 
 ## 3. Explicitly NOT covered
 
 Everything outside the minimal set of
 `spec/bios/minimal-boot.md` §9, from the verification side:
 
-- DOS boot (any version) and the full INT 1Bh surface —
+- DOS boot (any version), FORMAT enumeration, and fixed-disk boot. MB-IDE-READ covers only IDE POST, geometry query, and LBA 0 READ.
   only the IPL-load path of MB-3/MB-4 is exercised.
 - FD boot itself (MB-3/MB-4) in this milestone — deferred
   to the FDD generation delta (kaz, 2026-12-03); the M0

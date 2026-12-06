@@ -68,7 +68,7 @@ naming via the census). A field whose role is given as
 | 054Eh | 2 | PRXGLS / PRXGCPTN | Graphics pattern work: INT 18h AH=47h/48h store the 2 pattern bytes here, AH=49h stores its 8 pattern bytes at 054Eh-0555h (NP21W-measured, 2026-12-04). |
 | 0556h | 4 | RS_CH0_OFST / RS_CH0_SEG | RS-232C channel-0 far pointer. Non-null records the open channel and gates INT 19h AH = 02h–06h. |
 | 055Bh | 1 | RS_S_FLAG | RS-232C flag (name only). |
-| 055Ch | 2 | DISK_EQUIP | Disk equipment word (name only). |
+| 055Ch | 2 | DISK_EQUIP | Disk equipment word: low-byte floppy-unit map is Ref-observed; NP21W's IDE HLE uses high-byte bits 8–11 for four fixed-disk units. This project's first IDE slice uses bit 8 for primary-master presence only. Genuine fixed-disk bit meanings remain UNVERIFIED; see `bios/spec-1b-ide.md`. |
 | 055Eh | 1 | DISK_INTL | Disk interrupt level, low (name only). |
 | 055Fh | 1 | DISK_INTH | Disk interrupt level, high (name only). |
 | 0564h | block | DISK_RESULT | INT 1Bh result block. |

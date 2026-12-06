@@ -16,12 +16,14 @@ settle is marked UNVERIFIED, never guessed.
 - **In scope:** the floppy-disk IPL boot — the main BIOS's
   own final boot stage in this generation delta — and the
   INT 1Bh floppy class registration that arrives with it.
-- **Out of scope — fixed-disk boot is not part of the main
-  BIOS.** On this machine family, hard-disk support lives in
-  separate ROM banks: the IDE BIOS as its own bank, SASI and
-  SCSI as C-bus ROM windows. The main BIOS only hands boot
-  over to those banks; it does not contain an HDD IPL path
-  of its own. The fixed-disk IPL entry state measured in
+- **Out of scope — fixed-disk boot is a separate disk-firmware
+  stage.** The disk-class driver may be a bank/module in the
+  system firmware ROM (on-board IDE) or an add-in ROM (SASI/
+  SCSI); emulator packaging as a separate image does not
+  settle the physical arrangement. The main BIOS boot flow
+  selects and hands control to the registered fixed-disk
+  path; this sheet does not specify that driver's IPL. The
+  fixed-disk IPL entry state measured in
   `boot-sequence.md` II-A belongs to that separate-bank
   path and is recorded there. The absence of an HDD boot
   from this sheet is therefore a boundary, not a gap:

@@ -43,6 +43,20 @@ static inline uint8_t inb(uint16_t port)
     return v;
 }
 
+static inline uint16_t inw(uint16_t port)
+{
+    uint16_t v;
+    __asm__ volatile ("inw %1, %%ax\n\tmov %%ax, %0"
+                      : "=r" (v) : "Nd" (port) : "ax");
+    return v;
+}
+
+static inline void outw(uint16_t port, uint16_t v)
+{
+    __asm__ volatile ("mov %1, %%ax\n\toutw %%ax, %0"
+                      :: "Nd" (port), "r" (v) : "ax");
+}
+
 /* ---- work-area access (segment 0) ---- */
 static inline uint8_t wa_rd8(uint16_t off)
 {
@@ -85,12 +99,14 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 #define WA_PRXDUPD    0x054D  /* PRXDUPD: drawing/mode state */
 #define WA_PRXGLS     0x054E  /* PRXGLS: pattern work (8 bytes) */
 #define WA_DISK_BOOT  0x0584  /* DISK_BOOT: 00h when no disk boot */
+#define WA_DISK_EQUIP 0x055C  /* DISK_EQUIP: fixed-disk presence bit */
 
 /* ---- entry points (inline-asm stubs) ---- */
 extern void bios_entry(void);    /* E800:0000, the POST entry */
 extern void int18_entry(void);   /* INT 18h */
 extern void int1b_entry(void);   /* INT 1Bh */
-extern void int1a_entry(void);   /* INT 1Ah */
+extern void int1a_entry(void);
+extern void int1c_entry(void);   /* INT 1Ah */
 extern void int19_entry(void);   /* INT 19h RS-232C */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
 extern void iret_stub(void);     /* bare IRET for unserved vectors */
@@ -127,6 +143,12 @@ uint16_t int1b_classseg(struct saved_regs __far *r, uint16_t seg);
 int  fd_try_ipl(void);
 void fd_probe_units(void);
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg);
+void bios_disk_dispatch(struct saved_regs __far *r, uint16_t seg);
 void fd_entry(void);
+
+/* ---- IDE fixed-disk class (ide.c) ---- */
+int ide_probe_primary_master(void);
+void ide_dispatch(struct saved_regs __far *r, uint16_t seg);
+int ide_try_ipl(void);
 
 #endif

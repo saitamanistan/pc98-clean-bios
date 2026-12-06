@@ -7,6 +7,9 @@ raw 2HD image: 77 cylinders x 2 heads x 8 sectors x 1024 bytes
 (1,261,568 bytes), the format the census pair probes established.
 The probe binary sits at offset 0 (cylinder 0, head 0, sector 1).
 
+The IDE probe uses the same raw floppy layout and calls the project IDE BIOS
+to read LBA 0 from a separate QEMU IDE hard disk.
+
 For probe-ipl two sentinel bytes are planted: 0x5A at image offset
 510 (inside a 512-byte load) and 0xA5 at offset 1022 (reached only
 by a 1024-byte load), so the probe can report how much was loaded.

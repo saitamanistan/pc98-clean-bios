@@ -79,7 +79,7 @@ __asm__(
     "  mov %bp, %bx\n"
     "  mov $0x0030, %cx\n"
     "  mov %cx, %ss\n"
-    "  mov $0xFFFE, %sp\n"
+    "  mov $0x00FE, %sp\n"
     "  push %ax\n"
     "  push %bx\n"
     "  mov %ax, %ds\n"
