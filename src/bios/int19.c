@@ -19,7 +19,7 @@ void int19_dispatch(struct saved_regs __far *r, uint16_t seg)
     case 0x00:
         outb(COM_STAT, 0x00); outb(COM_STAT, 0x00);
         outb(COM_STAT, 0x00); outb(COM_STAT, 0x40);
-        outb(COM_STAT, 0x4E); outb(COM_STAT, 0x15);
+        outb(COM_STAT, 0x4E); outb(COM_STAT, 0x37);
         wa_wr16(0x0556, 1); wa_wr16(0x0558, 0);
         r->ax &= 0x00FF;
         break;

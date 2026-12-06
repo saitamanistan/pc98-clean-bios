@@ -21,7 +21,7 @@ LDFLAGS  := -T bank.ld -Wl,--no-check-sections
 
 OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o src/gfx_ext.o src/kwtab.o
 
-all: basic.bin basic_harness.bin
+all: basic.bin basic_harness.bin basic_cold.bin
 
 src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 	python3 tools/gen_kwtab.py $@
@@ -86,6 +86,12 @@ basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime
 
 basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a gfx_ext.ld
 	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a -o $@
+
+basic_cold.elf: src/cold.o cold.ld
+	$(CC) $(CFLAGS) -T cold.ld -Wl,-Map=basic_cold.map src/cold.o -o $@
+
+basic_cold.bin: basic_cold.elf
+	$(OBJCOPY) -O binary $< $@
 
 %.bin: %.elf tools/fixbank.py
 	$(OBJCOPY) -O binary $< $@.raw
