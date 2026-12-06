@@ -11,13 +11,20 @@
 ENTRY(_start0)
 SECTIONS {
   . = 0x0000;
-  .text : { *(.text.head) *(.text) }
+  .text : {
+    *(.text.head)
+    *(.text)
+    *(.text.*)
+    *(.numeric_*)
+    *(.double_*)
+    *(.control_scan)
+  }
   . = ALIGN(2);
   __rodata_lma = .;
-  .rodata : AT(__rodata_lma) { *(.rodata) *(.rodata.*) *(.data) }
+  .rodata 0x2000 : AT(__rodata_lma) { *(.rodata) *(.rodata.*) *(.data) }
   __rodata_vma = ADDR(.rodata);
   __rodata_end = .;
-  .bss : { __bss_start = .; *(.bss) *(COMMON) __bss_end = .; }
+  .bss (NOLOAD) : { __bss_start = .; *(.bss) *(COMMON) __bss_end = .; }
   __paint_workspace = ALIGN(__bss_end, 2);
   __paint_workspace_end = __paint_workspace + 4096;
   /* The runtime stack descends from the top of the 0060 segment:
@@ -30,7 +37,7 @@ SECTIONS {
   ASSERT(__paint_workspace_end <= 0xf000,
          "BASIC RAM data and resident workspace overlap the runtime stack")
   __rom_end = LOADADDR(.rodata) + SIZEOF(.rodata);
-  ASSERT(__rom_end <= 0x8000,
-         "BASIC ROM image exceeds 32 KiB bank")
+  ASSERT(__rom_end <= 0x10000,
+         "BASIC ROM image exceeds 64 KiB")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

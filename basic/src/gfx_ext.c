@@ -80,7 +80,7 @@ exact_integer(float value, int *word)
     return exponent;
 }
 
-float __far __attribute__((section(".numeric_runtime"), used))
+float __attribute__((section(".numeric_runtime"), used))
 mdl_numeric_operation_ext(float left, float right, unsigned char op)
 {
     if (op == 0xF3 || op == 0xF4 || op == 0xF5) {
@@ -114,7 +114,7 @@ memcpy(void *destination, const void *source, size_t length)
     return destination;
 }
 
-int __far __attribute__((section(".numeric_store"), used))
+int __attribute__((section(".numeric_store"), used))
 mdl_numeric_store_double_ext(struct BasicNumericVariable __far *variables,
     float __far *target, float single_value,
     const double __far *double_value, float projection, int use_double)
@@ -272,7 +272,7 @@ numeric_format_mbf(const unsigned char __far *bytes,
     return numeric_format_unsigned(buffer, out, (unsigned int)decimal_exp);
 }
 
-unsigned int __far __attribute__((section(".numeric_format"), used, noinline))
+unsigned int __attribute__((section(".numeric_format"), used, noinline))
 mdl_numeric_format_ext(const float __far *value,
                        const unsigned char __far *mbf, int is_double,
                        unsigned char __far *buffer)
@@ -463,7 +463,7 @@ static float NUMERIC_MATH_BODY numeric_general_power(float x, float y,
     return numeric_expf(exponent);
 }
 
-float __far __attribute__((section(".numeric_math_entry"), used, noinline))
+float __attribute__((section(".numeric_math_entry"), used, noinline))
 mdl_numeric_math_ext(unsigned char operation, float left, float right,
                      int __far *error)
 {
@@ -707,7 +707,7 @@ static double DOUBLE_EVAL numeric_expression(struct NumericParser *parser)
     return value;
 }
 
-int __far __attribute__((section(".double_api"), used))
+int __attribute__((section(".double_api"), used))
 mdl_numeric_eval_ext(unsigned char __far *tokens,
     struct BasicNumericVariable __far *variables, double __far *double_result,
     float __far *single_result, unsigned int *consumed)
@@ -876,7 +876,7 @@ find_if_else(
    gate to skip an IF branch or locate the WEND for a new frame. */
 typedef unsigned char __far *basic_control_token_ptr;
 
-basic_control_token_ptr __far __attribute__((section(".control_scan"), used))
+basic_control_token_ptr __attribute__((section(".control_scan"), used))
 mdl_basic_control_scan(const unsigned char __far *rec,
                       unsigned char __far *from,
                       const unsigned char __far **wend_rec)
@@ -908,7 +908,7 @@ static int array_free_slot(unsigned char __far *raw)
     return -1;
 }
 
-float __far *__far __attribute__((section(".text.array_ref"), used))
+float __far *__attribute__((section(".text.array_ref"), used))
 mdl_basic_array_ref_ext(char a, char b, char type, unsigned int __far *indices,
     unsigned int rank,
     unsigned char __far *raw, float __far *cells,
@@ -935,7 +935,7 @@ mdl_basic_array_ref_ext(char a, char b, char type, unsigned int __far *indices,
     return cells + m[i].first + offset;
 }
 
-int __far __attribute__((section(".text.array_dim"), used))
+int __attribute__((section(".text.array_dim"), used))
 mdl_basic_array_dim_ext(char a, char b, unsigned int count,
     unsigned char __far *raw, float __far *cells,
     unsigned int __far *used)
@@ -952,7 +952,7 @@ mdl_basic_array_dim_ext(char a, char b, unsigned int count,
     return 0;
 }
 
-int __far __attribute__((section(".text.dim_statement"), used))
+int __attribute__((section(".text.dim_statement"), used))
 mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
     float __far *cells, unsigned int __far *used)
 {
@@ -1035,15 +1035,14 @@ static void direction_steps(int dir, int *x1, int *y1, int *x2, int *y2)
 static const char fkey_bar_labels[61] =
     "load \"auto  go to list  run\r  save \"key   print edit .cont\r ";
 
-int __far __attribute__((section(".text.console_ext"), used))
+int __attribute__((section(".text.console_ext"), used))
 mdl_console_ext(int op)
 {
     volatile uint16_t __far *chars =
         (volatile uint16_t __far *)0xa0000000UL;
     volatile uint8_t __far *attrs =
         (volatile uint8_t __far *)0xa0002000UL;
-    const char __far *labels = (const char __far *)
-        (0xf0000000UL | (uint16_t)(unsigned long)fkey_bar_labels);
+    const char *labels = fkey_bar_labels;
     int i, j;
 
     if (op >= 2) return (uint8_t)labels[op - 2];
@@ -1073,11 +1072,14 @@ mdl_console_ext(int op)
  * op=0: open COM1: (INT 19h AH=00h), return 0 on success
  * op=1: read one line into DS:buf (max 127 chars), return len or -1 on EOF/1Ah
  * op=2: close COM1: (INT 19h AH=01h) */
-int __far __attribute__((section(".text.com_load_ext"), used))
+int __attribute__((section(".text.com_load_ext"), used))
 mdl_com_load_ext(int op, char *buf)
 {
     uint16_t ax;
     if (op == 0) {
+        if ((buf[0] | 0x20) != 'c' || (buf[1] | 0x20) != 'o' ||
+            (buf[2] | 0x20) != 'm' || buf[3] != '1' || buf[4] != ':' || buf[5])
+            return -1;
         ax = 0x0000;
         __asm__ volatile ("int $0x19" : "+a" (ax) : : "cc", "memory");
         return ax & 0xff;
@@ -1105,7 +1107,7 @@ mdl_com_load_ext(int op, char *buf)
     }
 }
 
-void __far __attribute__((section(".text.entry")))
+void __attribute__((section(".text.entry")))
 mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
                  int rectangle, unsigned int pattern,
                  int clip_x1, int clip_y1, int clip_x2, int clip_y2)
@@ -1172,7 +1174,7 @@ mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
                       : : "cc", "memory");
 }
 
-int __far __attribute__((section(".text.paint_engine"), used))
+int __attribute__((section(".text.paint_engine"), used))
 mdl_paint_fill_ext(struct mdl_paint_request __far *r)
 {
     uint16_t __far *stack_x = r->workspace;
@@ -1209,7 +1211,7 @@ mdl_paint_fill_ext(struct mdl_paint_request __far *r)
     return 0;
 }
 
-int __far __attribute__((section(".text.fill_engine"), used))
+int __attribute__((section(".text.fill_engine"), used))
 mdl_fill_rect_ext(struct mdl_fill_request __far *r)
 {
     int x, y, left = r->x1 < r->x2 ? r->x1 : r->x2,
@@ -1227,7 +1229,7 @@ mdl_fill_rect_ext(struct mdl_fill_request __far *r)
     return 0;
 }
 
-int __far __attribute__((section(".text.fill_engine"), used))
+int __attribute__((section(".text.fill_engine"), used))
 mdl_fill_area_ext(struct mdl_fill_request __far *r)
 {
     int x, y, left = r->x1 < r->x2 ? r->x1 : r->x2,
@@ -1240,7 +1242,7 @@ mdl_fill_area_ext(struct mdl_fill_request __far *r)
     return 0;
 }
 
-int __far __attribute__((section(".text.clear_engine"), used))
+int __attribute__((section(".text.clear_engine"), used))
 mdl_clear_rect_ext(struct mdl_clear_request __far *r)
 {
     int plane, y, b, first, last;
@@ -1281,7 +1283,7 @@ static void harness_pixel_write(int x, int y, int colour)
     }
 }
 
-void __far __attribute__((section(".text.harness_entry"), used))
+void __attribute__((section(".text.harness_entry"), used))
 mdl_gfx_draw_harness_ext(int x1, int y1, int x2, int y2, int colour,
                          int rectangle, unsigned int pattern,
                          int clip_x1, int clip_y1, int clip_x2, int clip_y2)
@@ -1331,7 +1333,7 @@ mdl_gfx_draw_harness_ext(int x1, int y1, int x2, int y2, int colour,
     }
 }
 
-float __far __attribute__((section(".text.rnd_entry"), used))
+float __attribute__((section(".text.rnd_entry"), used))
 mdl_basic_rnd_ext(uint16_t __far *state, float __far *last,
                   int command, float argument)
 {
@@ -1385,7 +1387,7 @@ static int relation_parse(const unsigned char __far *start,
     return relation;
 }
 
-int __far __attribute__((section(".text.relop_entry"), used))
+int __attribute__((section(".text.relop_entry"), used))
 mdl_basic_relop_ext(const unsigned char __far *start,
                     unsigned int *consumed)
 {
@@ -1393,7 +1395,7 @@ mdl_basic_relop_ext(const unsigned char __far *start,
 }
 
 
-int __far __attribute__((section(".text.strcmp_entry"), used))
+int __attribute__((section(".text.strcmp_entry"), used))
 mdl_basic_strrel_ext(const unsigned char __far *start,
                      unsigned int *consumed)
 {
@@ -1704,7 +1706,7 @@ data_service(struct BasicDataRequest __far *r)
     }
 }
 
-unsigned int __far __attribute__((section(".text.radix_str"), used))
+unsigned int __attribute__((section(".text.radix_str"), used))
 mdl_radix_str_ext(int is_hex, float x, unsigned char __far *out)
 {
     unsigned int u = (unsigned int)(int)x & 0xffffU;
@@ -1723,7 +1725,7 @@ mdl_radix_str_ext(int is_hex, float x, unsigned char __far *out)
     return (unsigned int)len;
 }
 
-int __far __attribute__((section(".text.gfx_map"), used))
+int __attribute__((section(".text.gfx_map"), used))
 mdl_gfx_map_coord_ext(int value, int low, int high, int screen_low,
                       int screen_high)
 {
@@ -1785,7 +1787,7 @@ val_parse_exp(const unsigned char __far *data, unsigned int len,
     return 1;
 }
 
-float __far __attribute__((section(".text.val_ext"), used))
+float __attribute__((section(".text.val_ext"), used))
 mdl_val_ext(const unsigned char __far *data, unsigned int len)
 {
     unsigned int i = 0;
@@ -1820,7 +1822,7 @@ mdl_val_ext(const unsigned char __far *data, unsigned int len)
     return val_apply_exp(value + (float)whole, expsign, exppower, sign);
 }
 
-float __far __attribute__((section(".text.mbf_ext"), used))
+float __attribute__((section(".text.mbf_ext"), used))
 mdl_mbf_ext(int op, float x, unsigned char __far *p)
 {
     if (op == 0) {
@@ -1867,7 +1869,7 @@ mdl_mbf_ext(int op, float x, unsigned char __far *p)
     }
 }
 
-int __far __attribute__((section(".text.input_parse"), used))
+int __attribute__((section(".text.input_parse"), used))
 mdl_parse_input_values_ext(const unsigned char __far *input_text,
                            unsigned int length, float __far *values,
                            unsigned int count)
@@ -1904,7 +1906,7 @@ mdl_parse_input_values_ext(const unsigned char __far *input_text,
     return 0;
 }
 
-int __far __attribute__((section(".text.kanji_gate"), used))
+int __attribute__((section(".text.kanji_gate"), used))
 basic_kanji_data_ext(int service, void __far *request)
 {
     if (service == 0)

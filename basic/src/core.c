@@ -20,6 +20,23 @@
 #include "mdl.h"
 #include "tokenizer.h"
 #include "basic_internal.h"
+extern float mdl_numeric_operation_ext();
+extern unsigned int mdl_numeric_format_ext();
+extern int mdl_numeric_store_double_ext();
+extern float __far *mdl_basic_array_ref_ext();
+extern int mdl_parse_input_values_ext();
+extern int mdl_basic_dim_statement_ext();
+extern float mdl_numeric_math_ext();
+extern float mdl_mbf_ext();
+extern int basic_kanji_data_ext();
+extern unsigned int mdl_radix_str_ext();
+extern int mdl_basic_strrel_ext();
+extern float mdl_basic_rnd_ext();
+extern float mdl_val_ext();
+extern int mdl_numeric_eval_ext();
+extern const unsigned char __far *mdl_basic_control_scan();
+extern int mdl_gfx_map_coord_ext();
+
 
 unsigned int g_prog_seg;              /* set by the cold start / trampoline */
 
@@ -38,13 +55,13 @@ static unsigned char input_text[80];
 static uint16_t def_segment;
 static uint16_t rnd_state;
 static float rnd_last;
-typedef float __far (*basic_rnd_ext_fn)(uint16_t __far *, float __far *,
+typedef float (*basic_rnd_ext_fn)(uint16_t __far *, float __far *,
                                         int, float);
-typedef float __far (*basic_numeric_op_ext_fn)(float, float, unsigned char);
-typedef int __far (*basic_numeric_eval_ext_fn)(unsigned char __far *,
+typedef float (*basic_numeric_op_ext_fn)(float, float, unsigned char);
+typedef int (*basic_numeric_eval_ext_fn)(unsigned char __far *,
     struct BasicNumericVariable __far *, double __far *, float __far *,
     unsigned int *);
-typedef int __far (*basic_numeric_store_double_ext_fn)(
+typedef int (*basic_numeric_store_double_ext_fn)(
     struct BasicNumericVariable __far *, float __far *, float,
     const double __far *, float, int);
 unsigned char __far * __attribute__((used)) txt; /* current position in token stream */
@@ -56,10 +73,10 @@ static int last_expr_is_double;
 void out_str(const char *s);
 void out_unum(unsigned int u);
 static void print_putc(int c);
-typedef unsigned int __far (*basic_numeric_format_ext_fn)(
+typedef unsigned int (*basic_numeric_format_ext_fn)(
     const float __far *, const unsigned char __far *, int,
     unsigned char __far *);
-typedef float __far (*basic_numeric_math_ext_fn)(unsigned char, float, float,
+typedef float (*basic_numeric_math_ext_fn)(unsigned char, float, float,
                                                   int __far *);
 
 /* Numeric runtime errors are kept distinct from parser/subset errors so
@@ -99,7 +116,7 @@ static float single_saturate(float value)
 static float runtime_binary(float left, float right, unsigned char op)
 {
     basic_numeric_op_ext_fn operation =
-        (basic_numeric_op_ext_fn)0xf0003500UL;
+        (basic_numeric_op_ext_fn)mdl_numeric_operation_ext;
     return single_saturate(operation(left, right, op));
 }
 static uint8_t print_com;
@@ -121,15 +138,15 @@ static int view_border_enabled;
 static int window_active, window_x1, window_y1, window_x2, window_y2;
 struct BasicString { unsigned char *data; unsigned int len; };
 struct BasicStringVariable { char n0, n1; unsigned char len, data[79]; };
-typedef int __far (*basic_strrel_ext_fn)(const unsigned char __far *,
+typedef int (*basic_strrel_ext_fn)(const unsigned char __far *,
                                          unsigned int *);
-typedef int __far (*basic_relop_ext_fn)(const unsigned char __far *,
+typedef int (*basic_relop_ext_fn)(const unsigned char __far *,
                                         unsigned int *);
 typedef float __far *basic_far_float_ptr;
-typedef basic_far_float_ptr __far (*basic_array_ref_ext_fn)(char, char,
+typedef basic_far_float_ptr (*basic_array_ref_ext_fn)(char, char,
     char, unsigned int __far *, unsigned int, unsigned char __far *,
     float __far *, unsigned int __far *, int);
-typedef int __far (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
+typedef int (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
     float __far *, unsigned int __far *);
 static unsigned char string_pool[1024];
 static struct BasicStringVariable string_vars[MAXVAR];
@@ -197,7 +214,7 @@ void out_num(int v) {
 static void out_real(float x) {
     unsigned int i, length;
     basic_numeric_format_ext_fn format =
-        (basic_numeric_format_ext_fn)0xf0003a00UL;
+        (basic_numeric_format_ext_fn)mdl_numeric_format_ext;
     numeric_format_value = x;
     length = format((const float __far *)basic_near_far(&numeric_format_value),
         0, 0, (unsigned char __far *)basic_near_far(numeric_format_buffer));
@@ -268,7 +285,7 @@ static void store_numeric(float __far *target, char type, float value)
         if (!err) store_int_cell(target, (short)n);
     } else if (type == '#') {
         basic_numeric_store_double_ext_fn store =
-            (basic_numeric_store_double_ext_fn)0xf0003800UL;
+            (basic_numeric_store_double_ext_fn)mdl_numeric_store_double_ext;
         if (!store(vars, target, value, (const double __far *)0,
                    single_saturate(value), 0)) err = 1;
     } else {
@@ -279,7 +296,7 @@ static void store_numeric(float __far *target, char type, float value)
 static void store_double(float __far *target, float projection)
 {
     basic_numeric_store_double_ext_fn store =
-        (basic_numeric_store_double_ext_fn)0xf0003800UL;
+        (basic_numeric_store_double_ext_fn)mdl_numeric_store_double_ext;
     if (!store(vars, target, 0.0f,
                (const double __far *)&last_expr_double,
                single_saturate(projection), 1)) err = 1;
@@ -429,7 +446,7 @@ static float __far *variable_pointer(void) {
             adv();
         }
         {
-            basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)0xf0002000UL;
+            basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
             float __far *v = ref(a, b, normalized_type(type), indices, rank, (unsigned char __far *)arrays,
                                  (float __far *)array_cells, &array_used,
                                  1);
@@ -455,14 +472,14 @@ static float __far *variable_pointer(void) {
 static struct BasicString string_value(void);
 static struct BasicString string_literal(void);
 
-typedef int __far (*basic_input_parse_ext_fn)(const unsigned char __far *,
+typedef int (*basic_input_parse_ext_fn)(const unsigned char __far *,
                                               unsigned int, float __far *,
                                               unsigned int);
 
 static int parse_input_values(unsigned int length, float *values,
                               unsigned int count)
 {
-    basic_input_parse_ext_fn parse = (basic_input_parse_ext_fn)0xf0001220UL;
+    basic_input_parse_ext_fn parse = (basic_input_parse_ext_fn)mdl_parse_input_values_ext;
     return parse((const unsigned char __far *)basic_near_far(input_text),
                  length, (float __far *)basic_near_far(values), count);
 }
@@ -486,7 +503,7 @@ static unsigned int read_serial_record(void)
 
 static int st_dim(void)
 {
-    basic_dim_stmt_ext_fn dim = (basic_dim_stmt_ext_fn)0xf0002600UL;
+    basic_dim_stmt_ext_fn dim = (basic_dim_stmt_ext_fn)mdl_basic_dim_statement_ext;
     int n = dim(txt, (unsigned char __far *)arrays, array_cells,
                 &array_used);
     if (n < 0) { err = 1; return 1; }
@@ -613,7 +630,7 @@ static float absf(float x) { return x < 0.0f ? -x : x; }
 static float numeric_math_ext(unsigned char operation, float left, float right)
 {
     basic_numeric_math_ext_fn call =
-        (basic_numeric_math_ext_fn)0xf00002c2UL;
+        (basic_numeric_math_ext_fn)mdl_numeric_math_ext;
     return call(operation, left, right,
                 (int __far *)basic_near_far(&err));
 }
@@ -709,7 +726,7 @@ static struct BasicString make_number_string(float x) {
     struct BasicString s;
     unsigned int i, length;
     basic_numeric_format_ext_fn format =
-        (basic_numeric_format_ext_fn)0xf0003a00UL;
+        (basic_numeric_format_ext_fn)mdl_numeric_format_ext;
     numeric_format_value = x;
     length = format((const float __far *)basic_near_far(&numeric_format_value),
         0, 2, (unsigned char __far *)basic_near_far(numeric_format_buffer));
@@ -719,20 +736,20 @@ static struct BasicString make_number_string(float x) {
     return s;
 }
 
-typedef float __far (*basic_mbf_ext_fn)(int, float, unsigned char __far *);
+typedef float (*basic_mbf_ext_fn)(int, float, unsigned char __far *);
 
 static void encode_mbf(float x, unsigned char *p) {
-    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)0xf0003da0UL;
+    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
     fn(0, x, (unsigned char __far *)basic_near_far(p));
 }
 
 static float decode_mbf(const unsigned char *p) {
-    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)0xf0003da0UL;
+    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
     return fn(1, 0.0f, (unsigned char __far *)basic_near_far(p));
 }
 
 static float decode_mbf_double(const unsigned char *p) {
-    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)0xf0003da0UL;
+    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
     return fn(2, 0.0f, (unsigned char __far *)basic_near_far(p));
 }
 
@@ -741,12 +758,12 @@ static float decode_mbf_double(const unsigned char *p) {
  * the extension bank behind the F000:7700 gate (the main
  * bank is full; basic/src/gfx_ext.c carries the model and
  * the readings).  The wrappers below marshal the request. */
-typedef int __far (*basic_kanji_data_ext_fn)(int, void __far *);
+typedef int (*basic_kanji_data_ext_fn)(int, void __far *);
 
 static int kanji_call(struct BasicKanjiRequest *req)
 {
     basic_kanji_data_ext_fn svc =
-        (basic_kanji_data_ext_fn)0xf0007700UL;
+        (basic_kanji_data_ext_fn)basic_kanji_data_ext;
     req->error = 0;
     svc(0, (void __far *)basic_near_far(req));
     if (req->error == 2) { err = ERR_ILLEGAL_FUNCTION; return 0; }
@@ -788,8 +805,8 @@ static struct BasicString string_function(unsigned char fn) {
         out = alloc_string(1); out.data[0] = (unsigned char)(int)x; return out;
     }
     if (fn == 0x24 || fn == 0x33) {    /* HEX$, OCT$ */
-        typedef unsigned int __far (*basic_radix_str_ext_fn)(int, float, unsigned char __far *);
-        basic_radix_str_ext_fn rfn = (basic_radix_str_ext_fn)0xf0001890UL;
+        typedef unsigned int (*basic_radix_str_ext_fn)(int, float, unsigned char __far *);
+        basic_radix_str_ext_fn rfn = (basic_radix_str_ext_fn)mdl_radix_str_ext;
         x = expr(); function_close();
         len = (int)rfn(fn == 0x24, x, (unsigned char __far *)basic_near_far(numeric_format_buffer));
         out = alloc_string((unsigned int)len);
@@ -1012,7 +1029,7 @@ static int relation_operator(void) {
 
 static int try_string_relation(float *value) {
     unsigned int consumed = 0;
-    basic_strrel_ext_fn parse = (basic_strrel_ext_fn)0xf0001500UL;
+    basic_strrel_ext_fn parse = (basic_strrel_ext_fn)mdl_basic_strrel_ext;
     int result;
     result = parse(txt, &consumed);
     if (!result) return 0;
@@ -1024,7 +1041,7 @@ static int try_string_relation(float *value) {
 
 static float rnd_value(int command, float argument)
 {
-    basic_rnd_ext_fn call = (basic_rnd_ext_fn)0xf0001400UL;
+    basic_rnd_ext_fn call = (basic_rnd_ext_fn)mdl_basic_rnd_ext;
     return call((uint16_t __far *)&rnd_state, (float __far *)&rnd_last,
                 command, argument);
 }
@@ -1164,8 +1181,8 @@ static float numeric_function(unsigned char fn) {
             return fn == 0x19 ? decode_mbf(s.data) : decode_mbf_double(s.data);
         }
         {
-            typedef float __far (*basic_val_ext_fn)(const unsigned char __far *, unsigned int);
-            basic_val_ext_fn val_fn = (basic_val_ext_fn)0xf00035f0UL;
+            typedef float (*basic_val_ext_fn)(const unsigned char __far *, unsigned int);
+            basic_val_ext_fn val_fn = (basic_val_ext_fn)mdl_val_ext;
             return val_fn((const unsigned char __far *)basic_near_far(s.data), s.len);
         }
     }
@@ -1214,7 +1231,7 @@ static float primary(void) {
     if (c == 0x1C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)(int)(short)lo; }
     if (c == 0x0C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)lo; }
     if (c == 0x1D || c == 0x1F) {
-        basic_mbf_ext_fn fn = (basic_mbf_ext_fn)0xf0003da0UL;
+        basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
         unsigned char __far *p = txt + 1;
         txt += (c == 0x1D) ? 5 : 9;
         return single_saturate(fn(c == 0x1D ? 1 : 2, 0.0f, p));
@@ -1698,7 +1715,7 @@ fail:
 static float expr(void)
 {
     basic_numeric_eval_ext_fn evaluate =
-        (basic_numeric_eval_ext_fn)0xf0006452UL;
+        (basic_numeric_eval_ext_fn)mdl_numeric_eval_ext;
     unsigned int consumed = 0;
     int result;
     long iv;
@@ -2128,7 +2145,7 @@ static const unsigned char __far *find_line(unsigned int no);
 static int next_data_item(struct BasicDataRequest *req)
 {
     basic_kanji_data_ext_fn svc =
-        (basic_kanji_data_ext_fn)0xf0007700UL;
+        (basic_kanji_data_ext_fn)basic_kanji_data_ext;
     req->rec = data_rec;
     req->pos = data_pos;
     svc(1, (void __far *)basic_near_far(req));
@@ -2454,7 +2471,7 @@ static int st_next(void) {              /* NEXT token already consumed */
 }
 
 typedef unsigned char __far *basic_control_token_ptr;
-typedef basic_control_token_ptr __far (*basic_control_scan_ext_fn)(
+typedef basic_control_token_ptr (*basic_control_scan_ext_fn)(
     const unsigned char __far *, unsigned char __far *,
     const unsigned char __far **);
 
@@ -2462,7 +2479,7 @@ static unsigned char __far *scan_control(unsigned char __far *from,
                                          const unsigned char __far **wend_rec)
 {
     basic_control_scan_ext_fn scan =
-        (basic_control_scan_ext_fn)0xf0002a00UL;
+        (basic_control_scan_ext_fn)mdl_basic_control_scan;
     return scan(cur_rec, from, wend_rec);
 }
 
@@ -2587,8 +2604,8 @@ static int st_if(void) {                /* IF token already consumed */
 static int gfx_map_coordinate(int value, int low, int high, int screen_low,
                               int screen_high)
 {
-    typedef int __far (*basic_gfx_map_ext_fn)(int, int, int, int, int);
-    basic_gfx_map_ext_fn mfn = (basic_gfx_map_ext_fn)0xf0002490UL;
+    typedef int (*basic_gfx_map_ext_fn)(int, int, int, int, int);
+    basic_gfx_map_ext_fn mfn = (basic_gfx_map_ext_fn)mdl_gfx_map_coord_ext;
     return mfn(value, low, high, screen_low, screen_high);
 }
 
@@ -3253,11 +3270,12 @@ int core_run(void) { return core_run_from(0); }
    ?SN here -- the two never overlap. */
 
 #define LINE_MAX 128
-static char linebuf[LINE_MAX + 1];
+char basic_linebuf[LINE_MAX + 1];
+#define linebuf basic_linebuf
 static unsigned char tokbuf[2 * LINE_MAX + 16];
 static unsigned char drec[2 * LINE_MAX + 24];   /* direct-mode record */
 
-static void repl_line(void) {
+void basic_repl_line(void) {
     const char *s = linebuf;
     unsigned int no = 0;
     int has_no = 0, blen, k;
@@ -3286,13 +3304,17 @@ static void repl_line(void) {
     while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
     if (tokbuf[k] == 0) return;                           /* empty line */
     if (tokbuf[k] == 0xE3) { core_list(); return; }
-    if (tokbuf[k] == 0xB1) { basic_load(tokbuf + k); return; }  /* LOAD */       /* LIST */
-    if (tokbuf[k] == 0xC8) {                              /* RUN */
+    if (tokbuf[k] == 0xB1 || tokbuf[k] == 0xC8) {         /* LOAD / RUN */
         unsigned int line = 0;
-        txt = tokbuf + k + 1;
-        read_lineref(&line);
-        skip_ws();
-        if (rd() || core_run_from(line)) {
+        if (tokbuf[k] == 0xB1) {
+            if (!basic_load(tokbuf + k)) return;
+        } else {
+            txt = tokbuf + k + 1;
+            read_lineref(&line);
+            skip_ws();
+            if (rd()) { out_str("?SN\n"); return; }
+        }
+        if (core_run_from(line)) {
             if (err != ERR_OVERFLOW && err != ERR_INT_DIVZERO &&
                 err != ERR_ILLEGAL_FUNCTION) out_str("?SN\n");
         }
@@ -3335,7 +3357,7 @@ void core_repl(void) {
         }
         if (n == 0) continue;
         linebuf[n] = 0;
-        repl_line();
+        basic_repl_line();
         if (linebuf[0] < '0' || linebuf[0] > '9') out_str("Ok\n");
     }
 }

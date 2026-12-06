@@ -125,41 +125,40 @@ int mdl_gfx_read_pixel(int x, int y)
     return colour;
 }
 
+extern int mdl_clear_rect_ext(struct mdl_clear_request __far *);
+extern void mdl_gfx_draw_ext(int, int, int, int, int, int, unsigned int, int, int, int, int);
+extern int mdl_fill_rect_ext(struct mdl_fill_request __far *);
+extern int mdl_fill_area_ext(struct mdl_fill_request __far *);
+extern int mdl_paint_fill_ext(struct mdl_paint_request __far *);
+extern int mdl_console_ext(int op);
+
 int mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border)
 {
-    typedef int __far (*clear_service_fn)(struct mdl_clear_request __far *);
     struct mdl_clear_request request;
-    clear_service_fn service = (clear_service_fn)0xf0002d17UL;
     if (!resident_available) return -2;
     request.x1 = (int16_t)x1; request.y1 = (int16_t)y1;
     request.x2 = (int16_t)x2; request.y2 = (int16_t)y2;
     request.inset_border = (uint16_t)inset_border;
-    return service(FAR_AT(0x0060, (uint16_t)(unsigned long)&request,
-                          struct mdl_clear_request));
+    return mdl_clear_rect_ext(FAR_AT(0x0060, (uint16_t)(unsigned long)&request,
+                                     struct mdl_clear_request));
 }
-
-typedef void __far (*gfx_draw_extension_fn)(
-    int, int, int, int, int, int, unsigned int,
-    int, int, int, int);
 
 void mdl_gfx_draw(int x1, int y1, int x2, int y2, int colour,
                   int rectangle, unsigned int pattern,
                   int clip_x1, int clip_y1, int clip_x2, int clip_y2)
 {
-    gfx_draw_extension_fn draw = (gfx_draw_extension_fn)0xf0000000UL;
-    draw(x1, y1, x2, y2, colour, rectangle, pattern,
-         clip_x1, clip_y1, clip_x2, clip_y2);
+    mdl_gfx_draw_ext(x1, y1, x2, y2, colour, rectangle, pattern,
+                     clip_x1, clip_y1, clip_x2, clip_y2);
 }
 
-static int gfx_fill_call(uint32_t entry, int x1, int y1, int x2, int y2,
+static int gfx_fill_call(int (*service)(struct mdl_fill_request __far *),
+                         int x1, int y1, int x2, int y2,
                          int colour, int clip_x1, int clip_y1,
                          int clip_x2, int clip_y2)
 {
-    typedef int __far (*fill_service_fn)(struct mdl_fill_request __far *);
     struct mdl_fill_request request;
     uint16_t cs = current_cs();
     uint16_t write_off;
-    fill_service_fn service = (fill_service_fn)entry;
     __asm__ volatile ("mov $paint_write_callback,%0" : "=r" (write_off));
     if (!resident_available) return -2;
     request.x1 = (int16_t)x1; request.y1 = (int16_t)y1;
@@ -178,23 +177,20 @@ static int gfx_fill_call(uint32_t entry, int x1, int y1, int x2, int y2,
 int mdl_gfx_fill_rect(int x1, int y1, int x2, int y2, int colour,
                       int clip_x1, int clip_y1, int clip_x2, int clip_y2)
 {
-    return gfx_fill_call(0xf0002d0dUL, x1, y1, x2, y2, colour,
+    return gfx_fill_call(mdl_fill_rect_ext, x1, y1, x2, y2, colour,
                          clip_x1, clip_y1, clip_x2, clip_y2);
 }
 
 int mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour)
 {
-    return gfx_fill_call(0xf0002d12UL, x1, y1, x2, y2, colour, 0, 0, 0, 0);
+    return gfx_fill_call(mdl_fill_area_ext, x1, y1, x2, y2, colour, 0, 0, 0, 0);
 }
 
 static uint8_t fkey_pos, fkey_rem;
 
 static int console_ext(int op)
 {
-    __asm__ volatile ("lcall $0xf000, $0x3900"
-                      : "+a" (op)
-                      : : "bx", "cx", "dx", "cc", "memory");
-    return op;
+    return mdl_console_ext(op);
 }
 
 static void draw_fkey_bar(void)
@@ -204,28 +200,22 @@ static void draw_fkey_bar(void)
 
 void mdl_init(void)
 {
-    volatile uint8_t __far *table = FAR_AT(0xf000, PAINT_TABLE_OFF,
-                                            volatile uint8_t);
     *cursor_row() = 0;
     *cursor_col() = 0;
     con_esc = 0;
     con_span = 0;
     con_have_first = 0;
     fkey_rem = 0;
-    resident_available = table[0] == 'P' && table[1] == 'B' &&
-        table[2] == 'I' && table[3] == 'O' && table[4] == 2 &&
-        table[5] == 0 && (table[6] | (table[7] << 8)) >= 28;
+    resident_available = 1;
     draw_fkey_bar();
 }
 
 int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
                        int left, int right, int top, int bottom)
 {
-    typedef int __far (*paint_service_fn)(struct mdl_paint_request __far *);
     struct mdl_paint_request request;
     uint16_t cs = current_cs();
     uint16_t read_off, write_off;
-    paint_service_fn service = (paint_service_fn)0xf0002d08UL;
     __asm__ volatile ("mov $paint_read_callback,%0" : "=r" (read_off));
     __asm__ volatile ("mov $paint_write_callback,%0" : "=r" (write_off));
     if (!resident_available) return -2;
@@ -237,7 +227,7 @@ int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
         (uint16_t)(unsigned long)&__paint_workspace, uint16_t);
     request.read_pixel = (mdl_paint_read_fn)(((uint32_t)cs << 16) | read_off);
     request.write_pixel = (mdl_paint_write_fn)(((uint32_t)cs << 16) | write_off);
-    return service(FAR_AT(0x0060, (uint16_t)(unsigned long)&request,
+    return mdl_paint_fill_ext(FAR_AT(0x0060, (uint16_t)(unsigned long)&request,
                          struct mdl_paint_request));
 }
 

@@ -65,20 +65,13 @@ def main():
         print("bios.bin is %d bytes; bank 5 holds %d" % (len(bios), BANK))
         return 1
     basic = open(os.path.join(ROOT, "basic", "basic.bin"), "rb").read()
-    if len(basic) != BANK:
-        print("basic.bin is %d bytes; bank 2 must be %d"
-              % (len(basic), BANK))
+    if len(basic) != 2 * BANK:
+        print("basic.bin is %d bytes; banks 5-6 must be %d"
+              % (len(basic), 2 * BANK))
         return 1
 
-    gfx_ext = open(os.path.join(ROOT, "basic", "basic_gfx_ext.bin"), "rb").read()
-    if len(gfx_ext) > BANK:
-        print("basic_gfx_ext.bin is %d bytes; bank 6 holds %d"
-              % (len(gfx_ext), BANK))
-        return 1
-
-    b5 = bytearray(basic)
-    b6 = bytearray(BANK)
-    b6[:len(gfx_ext)] = gfx_ext
+    b5 = bytearray(basic[:BANK])
+    b6 = bytearray(basic[BANK:2 * BANK])
     b7 = bytearray(BANK)
     b7[:len(bios)] = bios
     if len(bios) > 0x7FF0:
@@ -91,8 +84,8 @@ def main():
         blank(),                    # 2: unused (BASIC in banks 5-6)
         blank(),                    # 3: IDE option ROM (absent)
         blank(with_reset=True),     # 4: ITF window / reset
-        finish(b5),                 # 5: BASIC main (E8000h-EFFFFh)
-        finish(b6),                 # 6: BASIC far-call helper (F0000h-F7FFFh)
+        bytes(b5),                  # 5: BASIC lower 32 KiB (E8000h-EFFFFh)
+        bytes(b6),                  # 6: BASIC upper 32 KiB (F0000h-F7FFFh)
         finish(b7),                 # 7: BIOS + reset vector (F8000h-FFFFFh)
     ]
     os.makedirs(OUT, exist_ok=True)

@@ -3,9 +3,8 @@
 /* Text-line tokenization for interactive BASIC input. */
 #include "tokenizer.h"
 
-/* Keep these BIOS-bank-6 far ROM addresses in sync with gfx_ext.ld. */
-#define kwtab ((const unsigned char __far *)0xf0001a00UL)
-#define functab ((const unsigned char __far *)0xf0001d00UL)
+extern const unsigned char kwtab[];
+extern const unsigned char functab[];
 
 static int upcase(int c) { return (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c; }
 
@@ -14,9 +13,9 @@ static int upcase(int c) { return (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c; }
    matching s case-insensitively under the reference boundary rule
    (the following char must not be alnum, '$' or '.'; a name ending
    in '$' needs no boundary).  Returns the token/value, or -1. */
-static int tab_lookup(const unsigned char __far *tab, const char *s, int *len_out) {
+static int tab_lookup(const unsigned char *tab, const char *s, int *len_out) {
     int best = -1, bestlen = 0;
-    const unsigned char __far *k = tab;
+    const unsigned char *k = tab;
     while (k[1]) {
         int n = k[1], i, ok = 1;
         if (n > bestlen) {

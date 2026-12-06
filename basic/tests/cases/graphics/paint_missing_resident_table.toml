@@ -1,9 +1,0 @@
-[[case]]
-name = "gfx_paint_missing_resident_table_reports_definition_error"
-category = "graphics"
-memory_only = true
-memory = [[0xF2D00, 0]]
-source = '''10 PAINT (5,5),4,3
-20 END'''
-run = '''?DE
-'''

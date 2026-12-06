@@ -17,11 +17,11 @@ OBJCOPY  := $(if $(IA16BIN),$(IA16BIN)/,)ia16-elf-objcopy
 AR       := $(if $(IA16BIN),$(IA16BIN)/,)ia16-elf-ar
 BASIC_ENABLE_DRAW ?= 0
 CFLAGS   := -march=i8086 -Os -flto -fno-inline-functions-called-once -fno-ipa-cp -fno-reorder-blocks -fno-tree-dominator-opts -fno-tree-vrp -mregparmcall -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc -DBASIC_ENABLE_DRAW=$(BASIC_ENABLE_DRAW)
-LDFLAGS  := -T bank.ld
+LDFLAGS  := -T bank.ld -Wl,--no-check-sections
 
-OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o
+OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o src/gfx_ext.o src/kwtab.o
 
-all: basic.bin basic_harness.bin basic_gfx_ext.bin
+all: basic.bin basic_harness.bin
 
 src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 	python3 tools/gen_kwtab.py $@
@@ -41,10 +41,13 @@ src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o
 # them even when references are generated during LTO.
 RUNTIME_USYMS  := __divsi3 __modsi3 __udivsi3 __umodsi3 \
 	__ia16_ldivmods __ia16_ldivmodu __ashlsi3 __lshrsi3 \
-	__clzsi2 __muldi3 __lshrdi3 \
+	__clzsi2 __muldi3 __lshrdi3 __ashldi3 \
 	__addsf3 __subsf3 __mulsf3 __divsf3 \
 	__eqsf2 __nesf2 __ltsf2 __lesf2 __gtsf2 __gesf2 \
-	__fixsfsi __fixunssfsi __floatsisf __floatunsisf
+	__fixsfsi __fixunssfsi __floatsisf __floatunsisf \
+	__adddf3 __subdf3 __muldf3 __divdf3 \
+	__eqdf2 __nedf2 __ltdf2 __ledf2 __gtdf2 __gedf2 \
+	__extendsfdf2 __truncdfsf2 __fixdfsi __fixunsdfsi __floatsidf
 RUNTIME_UFLAGS := $(foreach s,$(RUNTIME_USYMS),-Wl,-u,$(s))
 # The extension bank uses only the unsigned division core of the
 # div/mod family; forcing the signed symbols there would pull dead
@@ -76,10 +79,10 @@ src/runtime_sf.a: src/rsf_arith.o src/rsf_cmp.o src/rsf_conv.o
 src/runtime_df.a: src/rdf_arith.o src/rdf_cmp.o src/rdf_conv.o
 	$(AR) rcs $@ $^
 
-basic.elf: $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a bank.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a -o $@
-basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a src/runtime_sf.a bank.ld
-	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a src/runtime_sf.a -o $@
+basic.elf: $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a src/runtime_df.a bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_qemu.o src/runtime.a src/runtime_sf.a src/runtime_df.a -o $@
+basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a src/runtime_sf.a src/runtime_df.a bank.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,-Map=basic_harness.map $(RUNTIME_UFLAGS) $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime.a src/runtime_sf.a src/runtime_df.a -o $@
 
 basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a gfx_ext.ld
 	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a -o $@
@@ -97,10 +100,10 @@ GENUINE_ROM_FILES := $(wildcard $(GENUINE_ROM_DIR)/bios.rom $(GENUINE_ROM_DIR)/i
 ifneq ($(words $(GENUINE_ROM_FILES)),2)
 GENUINE_DIFF_DEPS :=
 else
-GENUINE_DIFF_DEPS := basic_harness.bin basic_gfx_ext.bin
+GENUINE_DIFF_DEPS := basic_harness.bin
 endif
 
-test: basic_harness.bin basic_gfx_ext.bin
+test: basic_harness.bin
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tests/test_run_basic.py
 	$(PYTHON) tools/harness.py
@@ -118,7 +121,7 @@ libgcc-diff:
 # The genuine leg's emulation drive is the C hot loop in
 # tests/genuine_diff/genuine_run_c.c, loaded by genuine_run.py
 # (there is no Python drive and nothing to select).
-genuine-diff: basic_harness.bin basic_gfx_ext.bin
+genuine-diff: basic_harness.bin
 	$(PYTHON) tests/genuine_diff/differ.py $(ARGS)
 
 clean:

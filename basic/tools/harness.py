@@ -108,9 +108,10 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x100000)
     uc.mem_write(0xE8000, bank)
-    if gfx_ext_image is None:
-        gfx_ext_image = open(gfx_ext_path, "rb").read()
-    uc.mem_write(0xF0000, gfx_ext_image)
+    if len(bank) <= 0x8000:
+        if gfx_ext_image is None:
+            gfx_ext_image = open(gfx_ext_path, "rb").read()
+        uc.mem_write(0xF0000, gfx_ext_image)
     if os.path.exists(FONT_IMAGE):
         uc.mem_write(FONT_PHYS, open(FONT_IMAGE, "rb").read())
     uc.mem_write(0x10000, image)
@@ -261,7 +262,8 @@ def run_cold(bank, syms, cfg):
     uc.mem_map(0, 0x100000)
     uc.hook_add(UC_HOOK_INTR, _intr_hook)
     uc.mem_write(0xE8000, bank)
-    uc.mem_write(0xF0000, open(GFX_EXT, "rb").read())
+    if len(bank) <= 0x8000:
+        uc.mem_write(0xF0000, open(GFX_EXT, "rb").read())
     for off, val in cfg.get("seg0", {}).items():
         uc.mem_write(int(off, 16), bytes([val]))
     if cfg.get("resident"):

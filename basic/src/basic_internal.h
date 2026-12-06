@@ -59,7 +59,9 @@ struct BasicDataRequest {
 const unsigned char __far *basic_prog_base(void);
 unsigned char __far *basic_near_far(void *pointer);
 void basic_prog_store(unsigned int number, const unsigned char *body, int length);
-void basic_load(const unsigned char *tokens);
+int basic_load(const unsigned char *tokens);
+extern char basic_linebuf[];
+void basic_repl_line(void);
 void basic_clear_vars(void);
 void core_list(void);
 int core_run(void);

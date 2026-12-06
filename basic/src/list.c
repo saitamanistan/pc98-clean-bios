@@ -5,21 +5,20 @@
 #include "mdl.h"
 #include "basic_internal.h"
 
-/* Keep these BIOS-bank-6 far ROM addresses in sync with gfx_ext.ld. */
-#define kwtab ((const unsigned char __far *)0xf0001a00UL)
-#define functab ((const unsigned char __far *)0xf0001d00UL)
+extern const unsigned char kwtab[];
+extern const unsigned char functab[];
 
-static const char __far *tab_name(const unsigned char __far *tab, unsigned char tok, int *len) {
-    const unsigned char __far *k = tab;
+static const char *tab_name(const unsigned char *tab, unsigned char tok, int *len) {
+    const unsigned char *k = tab;
     for (;;) {
         unsigned char t = *k++; unsigned char n = *k++;
         if (n == 0) return 0;          /* terminator entry */
-        if (t == tok) { *len = n; return (const char __far *)k; }
+        if (t == tok) { *len = n; return (const char *)k; }
         k += n;
     }
 }
-static void out_tab(const unsigned char __far *tab, unsigned char tok) {
-    int nlen = 0; const char __far *nm = tab_name(tab, tok, &nlen);
+static void out_tab(const unsigned char *tab, unsigned char tok) {
+    int nlen = 0; const char *nm = tab_name(tab, tok, &nlen);
     if (nm) { int i; for (i = 0; i < nlen; i++) mdl_putc(nm[i]); }
     else { mdl_putc('<'); mdl_putc('?'); mdl_putc('>'); }
 }
@@ -29,15 +28,13 @@ static void out_tab(const unsigned char __far *tab, unsigned char tok) {
    decimal digits come from scaling N by 5^-k (k<0) or 2^k (k>=0).
    Printed with P significant digits (7 single / 15 double), rounding
    half up at the first dropped digit, %g-style notation. */
-typedef unsigned int __far (*basic_numeric_format_ext_fn)(
+extern unsigned int mdl_numeric_format_ext(
     const float __far *, const unsigned char __far *, int, unsigned char __far *);
 static unsigned char list_numeric_buffer[32];
 
 static void list_float(const unsigned char __far *bytes, int is_double) {
-    basic_numeric_format_ext_fn format =
-        (basic_numeric_format_ext_fn)0xf0003a00UL;
     unsigned int length, i;
-    length = format(0, bytes, is_double,
+    length = mdl_numeric_format_ext(0, bytes, is_double,
                     (unsigned char __far *)basic_near_far(list_numeric_buffer));
     for (i = 0; i < length; i++) mdl_putc(list_numeric_buffer[i]);
 }

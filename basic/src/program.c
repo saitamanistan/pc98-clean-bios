@@ -213,7 +213,16 @@ static int cmt_name_match(const unsigned char block[6],
 /* LOAD / LOAD? in direct mode; t points at the 0xB1
    token.  Any failure prints ?IO and installs nothing;
    a verify mismatch prints Bad. */
-void basic_load(const unsigned char *t)
+extern int mdl_com_load_ext(int op, char *buf);
+#define com_call mdl_com_load_ext
+
+static __attribute__((noinline)) const unsigned char *skip_sp(const unsigned char *p)
+{
+    while (*p >= 0x01 && *p <= 0x0A) p++;
+    return p;
+}
+
+int basic_load(const unsigned char *t)
 {
     const unsigned char *p = t + 1;
     char name[40];
@@ -221,32 +230,39 @@ void basic_load(const unsigned char *t)
     unsigned char block[6];
 
     if (*p == 0xC0) { verify = 1; p++; }       /* LOAD? */
-    while (*p >= 0x01 && *p <= 0x0A) p++;
-    if (*p != '"') { out_str("?SN\n"); return; }
+    p = skip_sp(p);
+    if (*p != '"') goto sn_err;
     p++;
     while (*p && *p != '"') {
         if (ni < (int)sizeof(name) - 1) name[ni++] = (char)*p;
         p++;
     }
-    if (*p != '"') { out_str("?SN\n"); return; }
+    if (*p != '"') goto sn_err;
     p++;
     name[ni] = 0;
-    while (*p >= 0x01 && *p <= 0x0A) p++;
+    p = skip_sp(p);
     if (*p == ',') {
-        p++;
-        while (*p >= 0x01 && *p <= 0x0A) p++;
+        p = skip_sp(p + 1);
         if (*p == 'R' && p[1] == 0) run_after = 1;
     }
+    if (!verify && (i = com_call(0, name)) >= 0) {
+        if (i) goto io_err;
+        *(unsigned int __far *)basic_prog_base() = 0;
+        while ((i = com_call(1, basic_linebuf)) >= 0)
+            if (i) basic_repl_line();
+        com_call(2, 0);
+        goto loaded;
+    }
     /* The device part: CAS1: (1200 bit/s), CAS2: (600). */
-    if (!((name[0] == 'C' || name[0] == 'c') &&
-          (name[1] == 'A' || name[1] == 'a') &&
-          (name[2] == 'S' || name[2] == 's') &&
+    if (!((name[0] | 0x20) == 'c' && (name[1] | 0x20) == 'a' &&
+          (name[2] | 0x20) == 's' &&
           (name[3] == '1' || name[3] == '2') && name[4] == ':')) {
+    sn_err:
         out_str("?SN\n");
-        return;
+        return 0;
     }
     rate = name[3] - '0';
-    if (mdl_cmt_open(rate)) { out_str("?IO\n"); return; }
+    if (mdl_cmt_open(rate)) goto io_err;
     for (;;) {
         if (cmt_leader()) break;
         for (i = 0; i < 6; i++) {
@@ -262,7 +278,7 @@ void basic_load(const unsigned char *t)
         if (verify) {
             if (cmt_verify_image()) out_str("Bad\n");
             mdl_cmt_close();
-            return;
+            return 0;
         }
         {
             unsigned int n = 0;
@@ -272,17 +288,13 @@ void basic_load(const unsigned char *t)
             base = (unsigned char __far *)basic_prog_base();
             for (j = 0; j < n; j++) base[j] = *cmt_stage(j);
             mdl_cmt_close();
+        loaded:
             basic_clear_vars();
-            if (run_after) {
-                int result = core_run();
-                if (result && result != BASIC_ERR_NUMERIC_OVERFLOW &&
-                    result != BASIC_ERR_INTEGER_DIVZERO &&
-                    result != BASIC_ERR_ILLEGAL_FUNCTION)
-                    out_str("?SN\n");
-            }
-            return;
+            return run_after;
         }
     }
     mdl_cmt_close();
+io_err:
     out_str("?IO\n");
+    return 0;
 }
