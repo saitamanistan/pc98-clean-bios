@@ -140,3 +140,42 @@ Primary source: [NEC N88-BASIC(86) Reference Manual OCR](https://archive.org/str
 
 See [`expressions.md`](expressions.md), [`statements/print.md`](statements/print.md), and
 [`inventory.md`](inventory.md) for detailed contracts and evidence status.
+
+## Implementation records (reverse audit, 2026-12-06)
+
+Recorded from the implementation at main `d54ca4b`; design
+records of THIS implementation, not genuine measurements.
+
+- **Double-evaluator trigger and bail set.** The extension-bank
+  evaluator attempts double evaluation when a pre-scan of the
+  token stream sees any 0x1F token, any `#`, or any 0xFF function
+  token at all, or when any of the first 64 variables is
+  `#`-typed (`basic/src/gfx_ext.c:718-740`). It then bails to the
+  single evaluator for functions, arrays, string variables, `\`,
+  MOD, logicals and chained relations (`gfx_ext.c:561-620,
+  689-709, 744-753`). The "ROM implementation status" above says
+  only that out-of-subset expressions fall back; the trigger set
+  and bail conditions were not specified.
+- **Double-path power restriction.** In the double evaluator,
+  `^` accepts only integer exponents 0..127, computed by repeated
+  multiplication; negative, fractional or >127 exponents set
+  `error = -1` and silently fall back to the single-precision
+  software power path (`gfx_ext.c:624-641`).
+- **Formatter mode split.** The single PRINT format uses 6
+  significant digits with the fixed/exponent switch at
+  `exp10 >= -4 && exp10 < 6`, but STR$ passes a distinct mode
+  (`is_double == 2`) that moves the low threshold to -7
+  (`gfx_ext.c:276-340`; caller `core.c:725-740`). The MBF (LIST)
+  format uses precision 7 (single) / 15 (double) with
+  decimal-digit half-up rounding (`gfx_ext.c:189-275`). Neither
+  the STR$ mode nor the 15-digit double LIST precision was
+  recorded here or in `statements/print.md` / `statements/list.md`.
+
+## Divergence note (reverse audit, 2026-12-06)
+
+- **LIST exponent case for MBF literals.** The MBF formatter
+  emits a lowercase `e` for the exponent (`gfx_ext.c:189-275`,
+  final block). The measured record above writes the exponent
+  marker uppercase (`3.6288E+06`), as does the manual and the
+  PRINT formatter in the same file (`gfx_ext.c:330-339`). The
+  LIST/MBF path diverges. Recorded; neither side changed.
