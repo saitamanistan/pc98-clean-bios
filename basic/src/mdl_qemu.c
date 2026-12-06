@@ -426,14 +426,15 @@ void mdl_cmt_close(void)
 
 static inline void q_outb(uint16_t port, uint8_t val)
 {
-    __asm__ volatile ("outb %%al, %%dx" : : "a" (val), "d" (port));
+    uint16_t v = val;
+    __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
 }
 
 static inline uint8_t q_inb(uint16_t port)
 {
-    uint8_t val;
+    uint16_t val;
     __asm__ volatile ("inb %%dx, %%al" : "=a" (val) : "d" (port));
-    return val;
+    return (uint8_t)val;
 }
 
 int mdl_com_open(void)
