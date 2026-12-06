@@ -323,3 +323,14 @@ The per-pair spec sheets and the pair index are in this directory
   dispatch cross-check; the ROM governs on disagreement.
 - NEC PC-9800 Technical Data Book HARDWARE 1993: no BIOS function
   tables (checked); used only for work-area naming via the census.
+
+## Divergence note (reverse audit, 2026-12-06)
+
+The census summary above states that vectors with no service at all
+(INT 10h, 11h, 12h, 14h, 15h, 16h, 17h) "point at the stub addresses
+(a bare IRET)". In the implementation at main `d54ca4b`, POST
+zero-clears the whole IVT and installs IRET stubs only for INT 1Ch,
+1Dh and 1Fh, so the unserved vectors are left at 0000:0000 and a
+call far-jumps to physical 0 instead of returning
+(`src/bios/post.c:161-162, 179-181`). Recorded as a divergence
+between this sheet and the code; neither side has been changed.

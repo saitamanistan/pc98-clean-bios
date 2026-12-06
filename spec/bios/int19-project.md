@@ -19,3 +19,11 @@ uses the 8251 mode byte 4Eh (asynchronous, x16, 8-bit, no parity, one stop)
 and run command 15h. These values are project assignments for the current
 benchable BASIC path; they require genuine-ROM differential validation before
 being treated as target-ROM facts.
+
+## Code-derived record (reverse audit, 2026-12-06)
+
+Recorded from the implementation at main `d54ca4b`; a project
+assignment, not a genuine measurement. AH=01h close works by
+writing a single 00h command byte to port 32h and zeroing both
+[0556h] and [0558h] (`src/bios/int19.c:26-30`). The table above
+specifies the result of close but not the command byte.

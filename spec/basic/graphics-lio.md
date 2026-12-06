@@ -122,3 +122,42 @@ use this parameter layout for its A8h service.
   contracts and test setup are specified.
 - Existing `gfx_*` tests cover the current in-tree behavior only; they
   do not establish compatibility with the genuine LIO interface.
+
+## Code-derived records (reverse audit, 2026-12-06)
+
+Recorded from the implementation at main `d54ca4b`
+(`src/bios/lio.c`). These describe THIS implementation; genuine
+behaviour is UNVERIFIED for each item.
+
+- **Fill is implemented.** The GCIRCLE section above places the
+  flag-bit-5 fill and the +18 fill colour outside the
+  original-PC-9801 contract (a later-model extension). The in-tree
+  service implements it: flags bit 5 triggers a scanline ellipse
+  fill using the +18 fill colour (not the outline colour), rows
+  clipped to y in [0,399], columns to x in [0,639], each pixel
+  gated by the arc-containment test (`lio.c:104-125`). Under the
+  project's generation policy (AGENTS.md rule 9, VM/VX era in
+  scope) this is a deliberate later-generation inclusion, recorded
+  here because the contract section above does not carry it.
+- **Error and colour defaults.** A palette value of FFh is
+  replaced by 7; a negative radius returns AH=06h with AL
+  preserved and draws nothing; success returns AH=00h
+  (`lio.c:98-102, 153`). The contract above fixes AH=00h on
+  success and leaves other values unverified.
+- **Mechanisms.** Arc containment uses a cross-product test on
+  the start/end vectors, with the bit-4 special case (start == end
+  contains only that single point); flags bit 1 draws a Bresenham
+  line centre-to-start and bit 3 centre-to-end, both in the
+  outline colour (`lio.c:29-45, 151-152`). The outline is a
+  midpoint-circle walk over the major radius with per-point aspect
+  scaling (truncating division), plotted through the REPLACE
+  plane operation (`lio.c:47-59, 127-150`).
+
+## Divergence note (reverse audit, 2026-12-06)
+
+This sheet (and `spec/bios/bios-functions.md`) describes the
+graph-LIO vectors as installed by the caller once it has set up
+the F9900h table. The implementation's POST instead pre-installs
+the A8h vector unconditionally (`src/bios/post.c:178` sets
+IVT[A8h] = the GCIRCLE entry). Recorded as a divergence between
+the sheets and the code; neither side has been changed.

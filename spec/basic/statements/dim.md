@@ -56,3 +56,23 @@
   measured behaviors are not yet implemented in-tree: `%` assignment
   conversion and diagnostic text remain gaps, and the current runtime has 24
   array descriptors with 3072 total element slots.
+
+## Divergence notes (reverse audit, 2026-12-06)
+
+The "Current in-tree scope" section above is stale on three
+facts at main `d54ca4b`:
+
+- It says "% assignment conversion ... remain[s a] gap"; the
+  implementation performs it (`store_numeric` ->
+  `rounded_integer_operand` -> `store_int_cell`,
+  `basic/src/core.c:264-268`).
+- It gives the runtime 3072 total element slots; the main bank
+  has ARRAYCELLS 2816 (`core.c:30`). 3072 is only the extension
+  bank's separate constant (`gfx_ext.c:12`).
+- The error wording specified above (`Subscript out of range`,
+  `Duplicate Definition`, with `in <line number>`) is not
+  implemented as worded: subscript, rank and DIM errors set a
+  bare `err = 1` (`core.c:399, 418-436`), which the REPL/run
+  paths report as `?SN`/`?FC`.
+
+Recorded as divergences; neither side has been changed.

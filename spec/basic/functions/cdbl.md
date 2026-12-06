@@ -17,3 +17,14 @@
 - A single-precision argument becomes a double with the same 6 significant
   digits.
 - No rounding to additional digits occurs during the conversion.
+
+## Divergence note (reverse audit, 2026-12-06)
+
+This sheet states the result is the argument converted to double
+precision. In the implementation at main `d54ca4b`, CDBL in the
+single path returns the value unchanged
+(`case 0x17: return x; /* CDBL projected to ROM single precision */`,
+`basic/src/core.c:1180-1181`), and the double evaluator rejects
+function tokens, so `CDBL(...)` falls back to that projection and
+the result is not marked double (`core.c:1715-1733`). Recorded as
+a divergence; neither side has been changed.

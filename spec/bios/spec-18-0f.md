@@ -73,3 +73,18 @@ ones silently keep the POST display area.
 - Behaviour for a partition number or count beyond the GDC
   scroll block's four slots (the genuine processing stops at the
   end of the block; exact clamping was not measured).
+
+## Implementation status (reverse audit, 2026-12-06)
+
+Not implemented in-tree at main `d54ca4b`. `display_dispatch` has no
+AH=0Fh case and falls through to `default: return 0`
+(`src/bios/display.c:357`); INT 18h then tries the graphics and
+keyboard dispatches, which also reject it, so the call returns with
+all registers and the work area unchanged — none of the stores this
+sheet specifies ([053Eh], [0540h], [0547h], [053Dh], GDC scroll
+block) take place. `spec/bios/INDEX.md` records the case
+CORE-DISP-AREA-MULT as expected-red. Implementation note for whoever
+picks this up: the in-tree display code uses [053Eh]/[0540h] as its
+private cursor-on/display-on flags (`src/bios/bios.h:81,83`), which
+collide with this sheet's partition fields. The genuine contract
+above is unchanged.

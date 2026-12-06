@@ -498,3 +498,18 @@ firmware fails to boot.
   decision structure (FD → BASIC); its UNVERIFIED list
   (I-5) is the shopping list for the day an original-model
   dump becomes available.
+
+## Divergence note (reverse audit, 2026-12-06)
+
+The in-tree POST's BASIC trampoline diverges from Part II-B above.
+The genuine service maps the bank into the F800 window and verifies
+the 32 KiB bank's byte sum = 0 mod 256, with no error halt in the
+base form (Part I). The implementation instead pages the BASIC bank
+with `outb(0x43F, 0xE4)`, verifies an 8-byte signature `"PC98BAS1"`
+at bank offset 40h, performs no byte-sum check, and HLT-loops
+forever on a mismatch (`src/bios/post.c:128-152`). The port-43Fh
+paging and signature are project-original (the consumer contract
+lives in `basic/STATUS.md`); the fork-specific paging is also the
+root cause of the NP2kai no-boot analysed on 2026-12-06. Recorded
+as a divergence: the genuine contract above is unchanged, and no
+decision has been taken on the implementation.
