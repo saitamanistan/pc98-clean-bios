@@ -34,3 +34,4 @@ The user reports that the cleanbios NP21W setup previously showed the IDE disk a
 2. Diagnose DOS startup on the QEMU TCG setup, then reach FORMAT's target list using cloned media and stop before formatting.
 3. Measure FORMAT's INT 1Bh calls, extend the class contract, and add the required tested commands.
 4. Continue remaining expected-red and deferred BIOS work in `spec/bios/INDEX.md`.
+5. (BASIC, 2026-12-07) Use `tools/unicorn_diff/run_unicorn_diff.py --genuine-dir <local_rom_dir>` (COM1 serial output comparison, ~22s for 33 cases) to verify and resolve the 20 genuine-diff mismatches tracked in `TASKS.md` P3 and `basic/tests/cases/` (`deferred = true`).
