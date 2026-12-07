@@ -381,42 +381,42 @@ mdl_numeric_format_ext(const float __far *value,
 
 static float NUMERIC_MATH_BODY numeric_atanf(float x)
 {
-    float x2, term, sum;
-    int negative = x < 0.0f;
-    if (negative) x = -x;
-    if (x > 1.0f) {
-        float angle = 1.57079632f - numeric_atanf(1.0f / x);
-        return negative ? -angle : angle;
+    double dx = (double)x, offset = 0.0, x2, term, sum;
+    int negative = dx < 0.0, recip = 0, i;
+    if (negative) dx = -dx;
+    if (dx > 1.0) { recip = 1; dx = 1.0 / dx; }
+    if (dx > 0.5) {
+        offset = 0.78539816339744830962;
+        dx = (dx - 1.0) / (dx + 1.0);
     }
-    if (x > 0.5f) {
-        float angle = 0.78539816f +
-                      numeric_atanf((x - 1.0f) / (x + 1.0f));
-        return negative ? -angle : angle;
+    x2 = dx * dx; term = dx; sum = dx;
+    for (i = 3; i <= 19; i += 2) {
+        term *= -x2 * (double)(i - 2) / (double)i;
+        sum += term;
     }
-    x2 = x * x; term = x; sum = x;
-    term *= -x2 / 3.0f; sum += term;
-    term *= -x2 * 3.0f / 5.0f; sum += term;
-    term *= -x2 * 5.0f / 7.0f; sum += term;
-    term *= -x2 * 7.0f / 9.0f; sum += term;
-    term *= -x2 * 9.0f / 11.0f; sum += term;
-    term *= -x2 * 11.0f / 13.0f; sum += term;
-    return negative ? -sum : sum;
+    sum += offset;
+    if (recip) sum = 1.57079632679489661923 - sum;
+    return (float)(negative ? -sum : sum);
 }
 
 static float NUMERIC_MATH_BODY numeric_sinf(float x)
 {
-    float x2, term, sum;
-    while (x > 3.14159265f) x -= 6.28318530f;
-    while (x < -3.14159265f) x += 6.28318530f;
-    if (x > 1.57079632f) x = 3.14159265f - x;
-    if (x < -1.57079632f) x = -3.14159265f - x;
-    x2 = x * x; term = x; sum = x;
-    term = -term * x2 / 6.0f; sum += term;
-    term = -term * x2 / 20.0f; sum += term;
-    term = -term * x2 / 42.0f; sum += term;
-    term = -term * x2 / 72.0f; sum += term;
-    term = -term * x2 / 110.0f; sum += term;
-    return sum;
+    double dx = (double)x;
+    const double two_pi = 6.28318530717958647692;
+    const double pi = 3.14159265358979323846;
+    const double half_pi = 1.57079632679489661923;
+    long k = (long)(dx / two_pi + (dx >= 0.0 ? 0.5 : -0.5));
+    double x2, term, sum;
+    dx -= (double)k * two_pi;
+    if (dx > half_pi) dx = pi - dx;
+    else if (dx < -half_pi) dx = -pi - dx;
+    x2 = dx * dx; term = dx; sum = dx;
+    term = -term * x2 / 6.0; sum += term;
+    term = -term * x2 / 20.0; sum += term;
+    term = -term * x2 / 42.0; sum += term;
+    term = -term * x2 / 72.0; sum += term;
+    term = -term * x2 / 110.0; sum += term;
+    return (float)sum;
 }
 
 static float NUMERIC_MATH_BODY numeric_log_series(float z)
@@ -476,12 +476,12 @@ static float NUMERIC_MATH_BODY numeric_logf(float x, int __far *error)
 
 static float NUMERIC_MATH_BODY numeric_sqrtf(float x)
 {
-    float y;
+    double dx = (double)x, y;
     int i;
-    if (x == 0.0f) return 0.0f;
-    y = x >= 1.0f ? x : 1.0f;
-    for (i = 0; i < 14; i++) y = (y + x / y) * 0.5f;
-    return y;
+    if (dx == 0.0) return 0.0f;
+    y = dx >= 1.0 ? dx : 1.0;
+    for (i = 0; i < 24; i++) y = (y + dx / y) * 0.5;
+    return (float)y;
 }
 
 static float NUMERIC_MATH_BODY numeric_integer_power(float x, float y)
@@ -1127,7 +1127,7 @@ mdl_console_ext(int op)
     if (op == 0) {
         uint16_t base = 24 * 80;
         for (i = 0; i < 10; i++) {
-            int col = i * 7 + (i >= 5 ? 3 : 2);
+            int col = i * 7 + (i >= 5 ? 7 : 4);
             for (j = 0; j < 6; j++) {
                 chars[base + col + j] = (uint8_t)labels[i * 6 + j];
                 attrs[(base + col + j) * 2] = 0xe5;

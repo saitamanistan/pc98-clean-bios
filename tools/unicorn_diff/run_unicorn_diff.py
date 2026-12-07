@@ -490,7 +490,12 @@ def save_screen_png(
                         fb[px:px + 3] = bytes(rgb_lut[c])
 
     if include_tvram:
-        fpath = font_path or (_REPO / "build" / "font" / "pc98font.bin")
+        if font_path is not None:
+            fpath = font_path
+        elif not isinstance(r, CleanRun) and hasattr(gr_mod, "ROM_DIR"):
+            fpath = Path(gr_mod.ROM_DIR) / "font.rom"
+        else:
+            fpath = _REPO / "build" / "font" / "pc98font.bin"
         font_data = Path(fpath).read_bytes()
         tvram = r.mem_read(0xA0000, 0x4000)
         wide = not isinstance(r, CleanRun) and (int.from_bytes(r.mem_read(0x0A74, 2), "little") & 2) == 0
@@ -528,12 +533,13 @@ def save_screen_png(
                     ku = (lo & 0x7F) + 0x20
                     ten = hi & 0x7F
                     if 0x21 <= ku <= 0x7E and 0x21 <= ten <= 0x7E:
-                        slot = (ku - 0x21) * 96 + (ten - 0x21)
+                        slot = (ku - 0x21) * 96 + (ten - 0x20)
                         glyph_off = 0x1800 + slot * 32
                         glyph = font_data[glyph_off:glyph_off + 32]
                         tv_chars += 1
+                        half_base = 16 if (lo & 0x80) else 0
                         for gy in range(16):
-                            bits = glyph[gy * 2 + (1 if (lo & 0x80) else 0)] ^ (0xFF if rev else 0)
+                            bits = glyph[half_base + gy] ^ (0xFF if rev else 0)
                             if not bits:
                                 continue
                             py = row * 16 + gy

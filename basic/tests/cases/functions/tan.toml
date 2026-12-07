@@ -3,3 +3,22 @@ name = "tan_half_radian_print"
 source = '''10 PRINT TAN(.5)
 20 END'''
 run = " .546302 \n"
+
+[[case]]
+name = "atn_precision_across_ranges"
+source = '''10 PRINT ATN(.49);ATN(1);ATN(100);ATN(-.49)
+20 END'''
+run = " .455616  .785398  1.5608 -.455616 \n"
+
+[[case]]
+name = "sqr_extreme_magnitudes"
+source = '''10 PRINT SQR(2);SQR(1E+12);SQR(.00000001)
+20 END'''
+run = " 1.41421  1E+06  .0001 \n"
+
+[[case]]
+name = "trig_pi_multiple_precision"
+source = '''10 PI=3.14159265
+20 PRINT SIN(1);COS(1);SIN(100);COS(PI)
+30 END'''
+run = " .841471  .540302 -.506366 -1 \n"

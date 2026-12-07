@@ -70,54 +70,14 @@ int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
  * plotted (ANK 8 dots advance, kanji 16).  The harness loads
  * the project font image at segment 5000h; the fetch mirrors
  * the BIOS AH=14h buffer form (spec/bios/spec-18-14.md). */
-#define FONT_SEG 0x5000
 static uint8_t con_col, con_row;
 static uint8_t con_esc, con_span, con_first, con_have_first;
-static uint8_t con_gfx;
-static int gfx_cur_x, gfx_cur_y;
-static int gfx_fg = 7;
 
-/* A far pointer into the harness font image at a byte
- * offset; glyph reads are at most 32 bytes from a 16-byte
- * aligned base, so the offset never wraps. */
-static const uint8_t __far *font_ptr(uint32_t off)
-{
-    return (const uint8_t __far *)
-        (((uint32_t)(FONT_SEG + (off >> 4)) << 16) | (off & 0xF));
-}
+static uint8_t text_attr = 0xe1;
 
-static void plot_row8(int x, int y, uint8_t bits)
+void mdl_set_text_color(int colour)
 {
-    int b;
-    for (b = 0; b < 8; b++)
-        if (bits & (0x80 >> b))
-            mdl_gfx_write_pixel(x + b, y, gfx_fg);
-}
-
-static void plot_advance(int width)
-{
-    gfx_cur_x += width;
-    if (gfx_cur_x >= 640) { gfx_cur_x = 0; gfx_cur_y += 16; }
-}
-
-static void plot_8(const uint8_t __far *rows)
-{
-    int r;
-    for (r = 0; r < 16; r++)
-        plot_row8(gfx_cur_x, gfx_cur_y + r, rows[r]);
-    plot_advance(8);
-}
-
-/* A 16x16 glyph in the font image's split-half storage
- * (left half rows, then right half rows). */
-static void plot_16_split(const uint8_t __far *glyph)
-{
-    int r;
-    for (r = 0; r < 16; r++) {
-        plot_row8(gfx_cur_x, gfx_cur_y + r, glyph[r]);
-        plot_row8(gfx_cur_x + 8, gfx_cur_y + r, glyph[16 + r]);
-    }
-    plot_advance(16);
+    text_attr = (uint8_t)(((colour & 7) << 5) | 0x01);
 }
 
 static void text_cell(uint16_t word)
@@ -127,7 +87,7 @@ static void text_cell(uint16_t word)
     uint16_t cell = (uint16_t)con_row * 80 + con_col;
     chars[cell * 2] = (uint8_t)word;
     chars[cell * 2 + 1] = (uint8_t)(word >> 8);
-    attrs[cell * 2] = 0xe1;
+    attrs[cell * 2] = text_attr;
     if (++con_col >= 80) {
         con_col = 0;
         if (con_row < 24) con_row++;
@@ -137,41 +97,26 @@ static void text_cell(uint16_t word)
 static void emit_byte(uint8_t c)
 {
     if (c == '\n') {
-        if (con_gfx) { gfx_cur_x = 0; gfx_cur_y += 16; }
-        else { con_col = 0; if (con_row < 24) con_row++; }
+        con_col = 0; if (con_row < 24) con_row++;
         return;
     }
     if (c == '\r') {
-        if (con_gfx) gfx_cur_x = 0; else con_col = 0;
+        con_col = 0;
         return;
     }
     if (c == '\b') {
-        if (!con_gfx && con_col) con_col--;
+        if (con_col) con_col--;
         return;
     }
-    if (con_gfx) {
-        plot_8(font_ptr(0x800 + (uint32_t)c * 16));
-    } else {
-        text_cell(c);
-    }
+    text_cell(c);
 }
 
 static void emit_pair(uint8_t ku, uint8_t ten)
 {
     uint16_t word = (uint16_t)(((uint16_t)ten << 8) | (uint8_t)(ku - 0x20));
-    if (con_gfx) {
-        const uint8_t __far *glyph = font_ptr(
-            0x1800 + (uint32_t)(ku - 0x21) * 0xC00 +
-            (uint32_t)(ten - 0x20) * 32);
-        if (ku >= 0x29 && ku <= 0x2B)       /* half-width: 8 dots */
-            plot_8(glyph);
-        else
-            plot_16_split(glyph);
-    } else {
-        text_cell(word);
-        if (!(ku >= 0x29 && ku <= 0x2B))
-            text_cell(word);                /* the right-half cell */
-    }
+    text_cell(word);
+    if (!(ku >= 0x29 && ku <= 0x2B))
+        text_cell(word);                /* the right-half cell */
 }
 
 static void display_putc(uint8_t c)
@@ -224,14 +169,8 @@ void mdl_cls(void)
 
 void mdl_set_cursor(int x, int y)
 {
-    if (x >= 0 && x < 80) {
-        con_col = x;
-        if (con_gfx) gfx_cur_x = x * 8;
-    }
-    if (y >= 0 && y < 25) {
-        con_row = y;
-        if (con_gfx) gfx_cur_y = y * 16;
-    }
+    if (x >= 0 && x < 80) con_col = x;
+    if (y >= 0 && y < 25) con_row = y;
 }
 
 static inline void h_outb(uint16_t port, uint8_t val)
@@ -283,12 +222,11 @@ void mdl_gfx_set_mode(int mode, int display_switch)
     *at(0x3000, 2) = (uint8_t)mode;
     /* Console output stays on the text path across all SCREEN modes
        (kanji-display.md, measured on genuine ROM). */
-    con_gfx = 0;
 }
 
 void mdl_gfx_set_foreground(int colour)
 {
-    gfx_fg = colour & 7;
+    (void)colour;
 }
 
 void mdl_gfx_set_border(int colour)

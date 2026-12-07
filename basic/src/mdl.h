@@ -38,6 +38,7 @@ void mdl_init(void);
 void mdl_putc(int c);
 void mdl_cls(void);  /* clear the 80x25 text screen and home its cursor */
 void mdl_set_cursor(int x, int y); /* x/y < 0 keeps current coordinate */
+void mdl_set_text_color(int colour);
 void mdl_gfx_write_pixel(int x, int y, int colour);
 int  mdl_gfx_read_pixel(int x, int y);
 int  mdl_gfx_paint_fill(int sx, int sy, int fill, int border,

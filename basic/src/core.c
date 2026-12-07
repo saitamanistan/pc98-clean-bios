@@ -2514,7 +2514,8 @@ static int st_color(void)
         if (rd() == ',') { adv(); continue; }
         value = expr();
         if (err) return 1;
-        if (slot == 2) mdl_gfx_set_border((int)value);
+        if (slot == 0) mdl_set_text_color((int)value);
+        else if (slot == 2) mdl_gfx_set_border((int)value);
         else if (slot == 3) {
             graphics_foreground = (int)value;
             mdl_gfx_set_foreground((int)value);

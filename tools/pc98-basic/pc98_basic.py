@@ -852,8 +852,10 @@ def main():
     genuine_dir = (args.genuine_dir or os.environ.get("PC98_GENUINE_DIR")
                    or os.path.join(repo_root(), "np21w-0.86-rev107beta9_genuine_rom", "bin"))
     banks_dir = args.banks or os.path.join(repo_root(), "build", "banks")
-    font_path = (args.font or os.environ.get("PC98FONT")
-                 or os.path.join(repo_root(), "build", "font", "pc98font.bin"))
+    default_font = (os.path.join(genuine_dir, "font.rom")
+                    if rom_kind == "genuine"
+                    else os.path.join(repo_root(), "build", "font", "pc98font.bin"))
+    font_path = args.font or os.environ.get("PC98FONT") or default_font
     if not font_path:
         ap.error("no font: run 'make -C font', pass --font, or set PC98FONT")
     try:

@@ -497,6 +497,7 @@ static uint8_t port_in(gr_session *s, uint32_t port)
         return val;
     }
     case 0x41: return kbd_pop(s);
+    case 0x31: return 0xF3; /* DIP SW1: SW1-3/4 ON (80-col, 25-line), BASIC mode */
     case 0x32:
         return (uint8_t)(0x85u | ((s->com_rx && s->com_rx_pos < s->com_rx_len) ? 0x02u : 0x00u));
     case 0x30:
