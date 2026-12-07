@@ -10,7 +10,7 @@
   unbounded; UNVERIFIED.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `TAN` entry, printed
   p. 228.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** manual contract; the ROM evaluation accuracy is MEASURED (2026-12-07) in [`../numeric-accuracy.md`](../numeric-accuracy.md) — single-precision core, fitted polynomial; a double-precision argument is evaluated at single precision.
 
 ## Tests
 
