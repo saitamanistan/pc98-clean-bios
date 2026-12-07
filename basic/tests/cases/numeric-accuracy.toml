@@ -1,0 +1,253 @@
+# Numeric accuracy cases — spec/basic/numeric-accuracy.md
+# Expectations are the genuine ROM's printed output, MEASURED on the
+# genuine differential rig on 2026-12-07/08 (byte-level probes behind
+# the SPEC claims are the 2026-12-07 probe set). Cases use
+# subtraction/amplification and comparison forms so that one-ulp
+# differences are visible at PRINT precision (6 significant digits
+# for single, 16 for double on the genuine ROM).
+
+[[case]]
+name = "accuracy_trig_single_values"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-08; spec/basic/numeric-accuracy.md): SIN/COS/TAN/ATN print the fitted-polynomial values listed here. The current build prints only the header and stops silently at the first SIN evaluation. Un-defer when the in-tree transcendental functions evaluate and print these values."
+source = '''10 PRINT "T1"
+20 PRINT SIN(1!)
+30 PRINT COS(1!)
+40 PRINT TAN(1!)
+50 PRINT ATN(1!)
+60 PRINT SIN(.5!)
+70 PRINT COS(.5!)
+80 PRINT TAN(.5!)
+90 PRINT ATN(.5!)
+100 PRINT SIN(2!)
+110 PRINT ATN(2!)
+120 PRINT ATN(10!)
+130 END'''
+run = '''T1
+ .841471 
+ .540302 
+ 1.55741 
+ .785398 
+ .479425 
+ .877582 
+ .546302 
+ .463648 
+ .909297 
+ 1.10715 
+ 1.47113 
+'''
+
+[[case]]
+name = "accuracy_sin_near_pi_fold"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): SIN near pi shows the single-precision fold error (1.87254E-07, not the true 1.50997E-07), and SIN of the single just above pi is 0. The current build prints only the header and stops silently at the first SIN evaluation. Un-defer when the in-tree SIN reproduces the measured fold behaviour."
+source = '''10 PRINT "T2"
+20 PRINT SIN(3.1415927!)
+30 PRINT SIN(-3.1415927!)
+40 A!=VAL("3.1415927")
+50 PRINT SIN(A!)
+60 END'''
+run = '''T2
+ 1.87254E-07 
+-1.87254E-07 
+ 0 
+'''
+
+[[case]]
+name = "accuracy_trig_double_args_use_single_core"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): a double argument is evaluated by the single core and the zero-extended single is stored (the double print form of SIN(1#) is .8414708971977234). The current build prints 1, 1, 2: its double-argument transcendental path does not evaluate. Un-defer when double arguments evaluate through the single core."
+source = '''10 PRINT "T3"
+20 R#=SIN(1#)
+30 PRINT R#
+40 R#=SIN(1.0000000001#)
+50 PRINT R#
+60 R#=ATN(2#)
+70 PRINT R#
+80 END'''
+run = '''T3
+ .8414708971977234 
+ .8414708971977234 
+ 1.107148766517639 
+'''
+
+[[case]]
+name = "accuracy_add_ties_away_and_sticky"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): single addition rounds half-ulp ties away from zero with sticky-exact alignment (2, -2, 2, 0). The current build stops with ?SN before printing any value (the first construct outside its accepted forms is the !-suffixed literal division at line 20). Un-defer when the program's forms parse and single addition rounds ties away from zero with sticky alignment."
+source = '''10 PRINT "R1"
+20 H!=1!/16777216!
+30 R!=1!+H!
+40 PRINT (R!-1!)*16777216!
+50 R!=-1!-H!
+60 PRINT (R!+1!)*16777216!
+70 M!=4096!
+80 M!=M!*M!/2!
+90 B!=(M!+1!)/M!/(M!*2!)
+100 R!=1!+B!
+110 PRINT (R!-1!)*16777216!
+120 B!=(M!-1!)/M!/(M!*2!)
+130 R!=1!+B!
+140 PRINT (R!-1!)*16777216!
+150 END'''
+run = '''R1
+ 2 
+-2 
+ 2 
+ 0 
+'''
+
+[[case]]
+name = "accuracy_mul_tie_and_div_nearest"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): the multiply half-ulp tie rounds away from zero (amplified differences 10, -10) and single division rounds to nearest ((1!/3!)*3! is 1, not .9999999). The current build stops with ?SN before printing any value. Un-defer when the program's forms parse and multiply/divide round as measured."
+source = '''10 PRINT "R2"
+20 M!=4096!
+30 M!=M!*M!/2!
+40 S!=3!/2!
+50 A!=1!+3!/M!
+60 R!=A!*S!
+70 PRINT (R!-S!)*16777216!
+80 A!=-A!
+90 R!=A!*S!
+100 PRINT (R!+S!)*16777216!
+110 PRINT (1!/3!)*3!
+120 END'''
+run = '''R2
+ 10 
+-10 
+ 1 
+'''
+
+[[case]]
+name = "accuracy_double_add_tie"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07; spec/basic/numeric-accuracy.md): double addition rounds the half-ulp tie away from zero (amplified difference 2). The current build prints 0: its double addition rounds the tie to even (the rdf ties-to-even behaviour recorded in spec/basic/numeric-runtime.md). Un-defer when double addition rounds ties away from zero."
+source = '''10 PRINT "R3"
+20 H#=1#/72057594037927936#
+30 R#=1#+H#
+40 PRINT (R#-1#)*72057594037927936#
+50 END'''
+run = '''R3
+ 2 
+'''
+
+[[case]]
+name = "accuracy_literal_pi_one_ulp_low"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): the tokenized literal 3.1415927! is one ulp below the VAL-parsed single, so the comparisons print 0, -1, 0. The current build matches the first comparison (0) but stops with ?SN at the 3.1415927! literal (line 50). Un-defer when long decimal literals with the ! suffix tokenize, with the measured one-ulp-low conversion."
+source = '''10 PRINT "L1"
+20 A!=VAL("3.1415927")
+30 B!=VAL("3.1415925")
+40 PRINT A!=B!
+50 C!=3.1415927!
+60 PRINT C!=B!
+70 PRINT C!=A!
+80 END'''
+run = '''L1
+ 0 
+-1 
+ 0 
+'''
+
+[[case]]
+name = "accuracy_division_flushes_before_floor"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): division flushes before the format floor (minimum-normal / 1 is 0) while multiplication produces the minimum normal 2.93874E-39. The current build stops with ?SN before printing any value. Un-defer when the program's forms parse and the divider flushes at the measured point."
+source = '''10 PRINT "U1"
+20 A!=1!/1024!
+30 B!=A!*A!
+40 A!=B!*B!
+50 A!=A!*A!
+60 A!=A!*B!
+70 C!=1!/1024!
+80 C!=C!*C!
+90 D!=1!/256!
+100 C!=C!*D!
+110 M!=A!*C!
+120 PRINT M!
+130 PRINT M!/1!
+140 PRINT M!*1!
+150 PRINT M!/2!
+160 END'''
+run = '''U1
+ 2.93874E-39 
+ 0 
+ 2.93874E-39 
+ 0 
+'''
+
+[[case]]
+name = "accuracy_floor_reached_by_add_sub_mul"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): subtract and add produce minimum-normal results at the floor (2.93874E-39, 5.87747E-39) while multiply flushes only at exponent byte 0 (minimum-normal * 0.5 is 0). The current build stops with ?SN before printing any value. Un-defer when the program's forms parse and the per-operation flush points match."
+source = '''10 PRINT "U2"
+20 A!=1!/1024!
+30 B!=A!*A!
+40 A!=B!*B!
+50 A!=A!*A!
+60 A!=A!*B!
+70 C!=1!/1024!
+80 C!=C!*C!
+90 D!=1!/256!
+100 C!=C!*D!
+110 M!=A!*C!
+120 F!=B!*(1!/128!)
+130 C!=A!*F!
+140 PRINT C!-M!
+150 PRINT M!+M!
+160 PRINT M!*0.5!
+170 END'''
+run = '''U2
+ 2.93874E-39 
+ 5.87747E-39 
+ 0 
+'''
+
+[[case]]
+name = "mbf_int_to_single_conversion_tie"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): integer-to-single conversion rounds the half-ulp tie 16777217 away from zero, so the differences print 2, -2. The current build prints 0, 0: its conversion rounds the tie to even (16777216), the rsf divergence recorded in spec/basic/numeric-accuracy.md. Un-defer when the conversion rounds ties away from zero."
+source = '''10 PRINT "R4"
+20 A!=16777217
+30 B!=16777216
+40 PRINT A!-B!
+50 A!=-16777217
+60 PRINT A!+B!
+70 END'''
+run = '''R4
+ 2 
+-2 
+'''
+
+[[case]]
+name = "mbf_double_overflow_is_error"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-08; spec/basic/numeric-accuracy.md): a representable double prints in D notation (1D+38), and double overflow is a trappable Overflow error (ERR 6) with no saturation and no continuation. The current build prints 1E+38 for the value (E notation) and then stops without printing CONT or reaching the trap. Un-defer when double print uses the genuine form and double overflow raises the trappable error."
+source = '''10 PRINT "M1"
+20 PRINT VAL("1D38")
+30 ON ERROR GOTO 100
+40 R#=VAL("1D38")*10
+50 PRINT "CONT"
+60 END
+100 PRINT "TRAP";ERR;ERL
+110 END'''
+run = '''M1
+ 1D+38 
+TRAP 6  40 
+'''
+
+[[case]]
+name = "mbf_double_floor_flushes"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-08; spec/basic/numeric-accuracy.md): the MBF double shares the single exponent range, so 1D-39 flushes to 0 while 5D-39 and 1D-38 store and print in D notation. The current build prints 1, 5, 1: its literal parser drops the D exponent entirely. Un-defer when D-form literals parse with their exponent and the double floor flushes."
+source = '''10 PRINT "M2"
+20 PRINT 1D-39
+30 PRINT 5D-39
+40 PRINT 1D-38
+50 END'''
+run = '''M2
+ 0 
+ 5D-39 
+ 1D-38 
+'''
