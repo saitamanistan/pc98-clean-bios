@@ -1122,22 +1122,30 @@ mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
 }
 
 
+static inline void gfx_outb(uint16_t port, uint8_t val)
+{
+    uint16_t v = val;
+    __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
+}
+
+static inline void grcg_begin(uint8_t mode, uint8_t colour)
+{
+    gfx_outb(0x7c, mode);
+    gfx_outb(0x7e, (colour & 1) ? 0xff : 0x00);
+    gfx_outb(0x7e, (colour & 2) ? 0xff : 0x00);
+    gfx_outb(0x7e, (colour & 4) ? 0xff : 0x00);
+    gfx_outb(0x7e, 0x00);
+}
+
 static void pixel_write(int x, int y, int colour)
 {
-    uint8_t ucw[0x50], pattern = 0x80;
-    uint16_t ax = 0x4500, bx, cx = 0xb000;
-    unsigned int i;
+    volatile uint8_t __far *p;
     if (x < 0 || x >= 640 || y < 0 || y >= 400) return;
-    for (i = 0; i < sizeof(ucw); i++) ucw[i] = 0;
-    ucw[0] = (uint8_t)colour & 7;
-    ucw[8] = (uint8_t)x; ucw[9] = (uint8_t)(x >> 8);
-    ucw[10] = (uint8_t)y; ucw[11] = (uint8_t)(y >> 8);
-    ucw[12] = 1;
-    ucw[14] = (uint8_t)(unsigned long)&pattern;
-    ucw[15] = (uint8_t)((unsigned long)&pattern >> 8);
-    bx = (uint16_t)(unsigned long)ucw;
-    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
-                      : : "cc", "memory");
+    grcg_begin(0xc8, (uint8_t)colour);
+    p = (volatile uint8_t __far *)(((uint32_t)0xa800U << 16) |
+                                   (uint16_t)(y * 80 + (x >> 3)));
+    *p = (uint8_t)(0x80U >> (x & 7));
+    gfx_outb(0x7c, 0x00);
 }
 
 static void direction_steps(int dir, int *x1, int *y1, int *x2, int *y2)
@@ -1244,18 +1252,68 @@ mdl_com_load_ext(int op, char *buf)
     }
 }
 
+static uint16_t rev16_pat(unsigned int pat)
+{
+    uint16_t r = 0;
+    int i;
+    for (i = 0; i < 16; i++)
+        if (pat & (0x8000U >> i))
+            r |= (uint16_t)(1U << i);
+    return r;
+}
+
+static void gdc_draw_segment_hw(int x1, int y1, int x2, int y2, int colour,
+                                unsigned int pattern)
+{
+    int dx = x2 - x1, dy = y2 - y1;
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    int maj = ax >= ay ? ax : ay, min = ax >= ay ? ay : ax;
+    uint8_t dir;
+    uint16_t ead = (uint16_t)(0x4000U + (uint16_t)y1 * 40U + (uint16_t)(x1 >> 4));
+    uint16_t dc = (uint16_t)maj;
+    uint16_t d1 = (uint16_t)(2 * min);
+    int16_t d = (int16_t)(d1 - maj);
+    int16_t d2 = (int16_t)(d - maj);
+    uint16_t gdc_pat = pattern == 0xffffU ? 0xffffU : rev16_pat(pattern);
+
+    if (dx >= 0)
+        dir = (dy >= 0) ? (ax >= ay ? 1 : 0) : (ax >= ay ? 2 : 3);
+    else
+        dir = (dy < 0) ? (ax >= ay ? 5 : 4) : (ax >= ay ? 6 : 7);
+
+    gfx_outb(0xa2, 0x78);
+    gfx_outb(0xa0, (uint8_t)gdc_pat);
+    gfx_outb(0xa0, (uint8_t)(gdc_pat >> 8));
+    gfx_outb(0xa2, 0x23);
+    grcg_begin(0xc8, (uint8_t)colour);
+    gfx_outb(0xa2, 0x49);
+    gfx_outb(0xa0, (uint8_t)ead);
+    gfx_outb(0xa0, (uint8_t)(ead >> 8));
+    gfx_outb(0xa0, (uint8_t)((x1 & 15) << 4));
+    gfx_outb(0xa2, 0x4c);
+    gfx_outb(0xa0, (uint8_t)(0x08U | dir));
+    gfx_outb(0xa0, (uint8_t)dc);
+    gfx_outb(0xa0, (uint8_t)(dc >> 8));
+    gfx_outb(0xa0, (uint8_t)(d & 0xff));
+    gfx_outb(0xa0, (uint8_t)((d >> 8) & 0x3f));
+    gfx_outb(0xa0, (uint8_t)(d2 & 0xff));
+    gfx_outb(0xa0, (uint8_t)((d2 >> 8) & 0x3f));
+    gfx_outb(0xa0, (uint8_t)(d1 & 0xff));
+    gfx_outb(0xa0, (uint8_t)((d1 >> 8) & 0x3f));
+    gfx_outb(0xa2, 0x6c);
+    gfx_outb(0x7c, 0x00);
+}
+
 void __attribute__((section(".text.entry")))
 mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
                  int rectangle, unsigned int pattern,
                  int clip_x1, int clip_y1, int clip_x2, int clip_y2)
 {
-    uint16_t ax = 0x4700, bx, cx = 0xb000;
-    uint8_t ucw[0x50];
-    unsigned int i;
     int dx = x2 - x1, dy = y2 - y1;
     uint8_t dir = dx >= 0 ? (dy >= 0 ? 0 : 2) : (dy <= 0 ? 4 : 6);
     if (x1 < clip_x1 || x1 > clip_x2 || x2 < clip_x1 || x2 > clip_x2 ||
-        y1 < clip_y1 || y1 > clip_y2 || y2 < clip_y1 || y2 > clip_y2) {
+        y1 < clip_y1 || y1 > clip_y2 || y2 < clip_y1 || y2 > clip_y2 ||
+        (rectangle && pattern != 0xffffU)) {
         if (!rectangle) {
             int axd = dx < 0 ? -dx : dx, ayd = dy < 0 ? -dy : dy;
             int count = axd > ayd ? axd : ayd, j;
@@ -1297,18 +1355,14 @@ mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
         }
         return;
     }
-    for (i = 0; i < sizeof(ucw); i++) ucw[i] = 0;
-    ucw[0] = (uint8_t)colour & 7;
-    ucw[3] = dir;
-    ucw[8] = (uint8_t)x1; ucw[9] = (uint8_t)(x1 >> 8);
-    ucw[10] = (uint8_t)y1; ucw[11] = (uint8_t)(y1 >> 8);
-    ucw[0x16] = (uint8_t)x2; ucw[0x17] = (uint8_t)(x2 >> 8);
-    ucw[0x18] = (uint8_t)y2; ucw[0x19] = (uint8_t)(y2 >> 8);
-    ucw[0x20] = (uint8_t)pattern; ucw[0x21] = (uint8_t)(pattern >> 8);
-    ucw[0x28] = rectangle ? 2 : 1;
-    bx = (uint16_t)(unsigned long)ucw;
-    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
-                      : : "cc", "memory");
+    if (!rectangle) {
+        gdc_draw_segment_hw(x1, y1, x2, y2, colour, pattern);
+    } else {
+        gdc_draw_segment_hw(x1, y1, x2, y1, colour, 0xffffU);
+        gdc_draw_segment_hw(x2, y1, x2, y2, colour, 0xffffU);
+        gdc_draw_segment_hw(x2, y2, x1, y2, colour, 0xffffU);
+        gdc_draw_segment_hw(x1, y2, x1, y1, colour, 0xffffU);
+    }
 }
 
 int __attribute__((section(".text.paint_engine"), used))
@@ -1348,126 +1402,66 @@ mdl_paint_fill_ext(struct mdl_paint_request __far *r)
     return 0;
 }
 
-int __attribute__((section(".text.fill_engine"), used))
-mdl_fill_rect_ext(struct mdl_fill_request __far *r)
+static int __attribute__((section(".text.fill_engine")))
+grcg_fill_rect_raw(int x1, int y1, int x2, int y2, int colour)
 {
-    int x, y, left = r->x1 < r->x2 ? r->x1 : r->x2,
-        right = r->x1 > r->x2 ? r->x1 : r->x2;
-    int top = r->y1 < r->y2 ? r->y1 : r->y2,
-        bottom = r->y1 > r->y2 ? r->y1 : r->y2;
-    left++; right--; top++; bottom--;
-    if (left < r->clip_left) left = r->clip_left;
-    if (right > r->clip_right) right = r->clip_right;
-    if (top < r->clip_top) top = r->clip_top;
-    if (bottom > r->clip_bottom) bottom = r->clip_bottom;
-    for (y = top; y <= bottom; y++)
-        for (x = left; x <= right; x++)
-            r->write_pixel(x, y, (int)r->colour);
-    return 0;
-}
-
-int __attribute__((section(".text.fill_engine"), used))
-mdl_fill_area_ext(struct mdl_fill_request __far *r)
-{
-    int x, y, left = r->x1 < r->x2 ? r->x1 : r->x2,
-        right = r->x1 > r->x2 ? r->x1 : r->x2;
-    int top = r->y1 < r->y2 ? r->y1 : r->y2,
-        bottom = r->y1 > r->y2 ? r->y1 : r->y2;
-    for (y = top; y <= bottom; y++)
-        for (x = left; x <= right; x++)
-            r->write_pixel(x, y, (int)r->colour);
-    return 0;
-}
-
-int __attribute__((section(".text.clear_engine"), used))
-mdl_clear_rect_ext(struct mdl_clear_request __far *r)
-{
-    int plane, y, b, first, last;
-    int x1 = r->x1, y1 = r->y1, x2 = r->x2, y2 = r->y2;
-    if (r->inset_border) { x1++; y1++; x2--; y2--; }
+    int y, b, first, last;
+    uint8_t lmask, rmask;
     if (x1 < 0) x1 = 0;
     if (y1 < 0) y1 = 0;
     if (x2 > 639) x2 = 639;
     if (y2 > 399) y2 = 399;
     if (x1 > x2 || y1 > y2) return 0;
-    first = x1 >> 3; last = x2 >> 3;
-    for (plane = 0; plane < 3; plane++) {
-        uint16_t seg = (uint16_t)(0xa800 + plane * 0x800);
-        for (y = y1; y <= y2; y++)
-            for (b = first; b <= last; b++) {
-                uint8_t mask = 0xff;
-                volatile uint8_t __far *p = (volatile uint8_t __far *)
-                    (((uint32_t)seg << 16) | (uint16_t)(y * 80 + b));
-                if (b == first) mask &= (uint8_t)(0xffU >> (x1 & 7));
-                if (b == last) mask &= (uint8_t)(0xffU << (7 - (x2 & 7)));
-                *p &= (uint8_t)~mask;
-            }
+    first = x1 >> 3;
+    last = x2 >> 3;
+    lmask = (uint8_t)(0xffU >> (x1 & 7));
+    rmask = (uint8_t)(0xffU << (7 - (x2 & 7)));
+    grcg_begin(0xc8, (uint8_t)colour);
+    for (y = y1; y <= y2; y++) {
+        uint16_t row = (uint16_t)y * 80U;
+        for (b = first; b <= last; b++) {
+            uint8_t mask = 0xffU;
+            if (b == first) mask &= lmask;
+            if (b == last) mask &= rmask;
+            *(volatile uint8_t __far *)
+                (((uint32_t)0xa800U << 16) | (uint16_t)(row + b)) = mask;
+        }
     }
+    gfx_outb(0x7c, 0x00);
     return 0;
 }
 
-static void harness_pixel_write(int x, int y, int colour)
+int __attribute__((section(".text.fill_engine"), used))
+mdl_fill_rect_ext(struct mdl_fill_request __far *r)
 {
-    int plane;
-    uint16_t off = (uint16_t)(y * 80 + (x >> 3));
-    uint8_t mask = (uint8_t)(0x80U >> (x & 7));
-    for (plane = 0; plane < 3; plane++) {
-        uint16_t seg = (uint16_t)(0xa800 + plane * 0x800);
-        volatile uint8_t __far *p =
-            (volatile uint8_t __far *)(((uint32_t)seg << 16) | off);
-        if (colour & (1 << plane)) *p |= mask;
-        else *p &= (uint8_t)~mask;
-    }
+    int left = r->x1 < r->x2 ? r->x1 : r->x2;
+    int right = r->x1 > r->x2 ? r->x1 : r->x2;
+    int top = r->y1 < r->y2 ? r->y1 : r->y2;
+    int bottom = r->y1 > r->y2 ? r->y1 : r->y2;
+    left++; right--; top++; bottom--;
+    if (left < r->clip_left) left = r->clip_left;
+    if (right > r->clip_right) right = r->clip_right;
+    if (top < r->clip_top) top = r->clip_top;
+    if (bottom > r->clip_bottom) bottom = r->clip_bottom;
+    return grcg_fill_rect_raw(left, top, right, bottom, (int)r->colour);
 }
 
-void __attribute__((section(".text.harness_entry"), used))
-mdl_gfx_draw_harness_ext(int x1, int y1, int x2, int y2, int colour,
-                         int rectangle, unsigned int pattern,
-                         int clip_x1, int clip_y1, int clip_x2, int clip_y2)
+int __attribute__((section(".text.fill_engine"), used))
+mdl_fill_area_ext(struct mdl_fill_request __far *r)
 {
-    int dx = x2 - x1, dy = y2 - y1;
-    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-    int dir = dx >= 0 ? (dy >= 0 ? 0 : 2) : (dy <= 0 ? 4 : 6);
-    int i, n = 0;
-    if (!rectangle) {
-        int count = ax > ay ? ax : ay;
-        if (!count) {
-            if (x1 >= clip_x1 && x1 <= clip_x2 &&
-                y1 >= clip_y1 && y1 <= clip_y2)
-                harness_pixel_write(x1, y1, colour);
-            return;
-        }
-        for (i = 0; i <= count; i++) {
-            int x = x1 + (dx < 0 ? -1 : 1) *
-                    (ax >= ay ? i : (ax * i + count / 2) / count);
-            int y = y1 + (dy < 0 ? -1 : 1) *
-                    (ay >= ax ? i : (ay * i + count / 2) / count);
-            if ((pattern & (0x8000U >> (i & 15))) &&
-                x >= clip_x1 && x <= clip_x2 &&
-                y >= clip_y1 && y <= clip_y2)
-                harness_pixel_write(x, y, colour);
-        }
-        return;
-    }
-    {
-        int d = (dir & 3) == 0 ? ay : ax;
-        int d2 = (dir & 3) == 0 ? ax : ay;
-        int x = x1, y = y1, s1x, s1y, s2x, s2y, side, j;
-        direction_steps(dir, &s1x, &s1y, &s2x, &s2y);
-        for (side = 0; side < 4; side++) {
-            int len = (side & 1) ? d2 : d;
-            for (j = 0; j < len; j++, n++) {
-                if ((pattern & (0x8000U >> (n & 15))) &&
-                    x >= clip_x1 && x <= clip_x2 &&
-                    y >= clip_y1 && y <= clip_y2)
-                    harness_pixel_write(x, y, colour);
-                if (side == 0) { x += s1x; y += s1y; }
-                else if (side == 1) { x += s2x; y += s2y; }
-                else if (side == 2) { x -= s1x; y -= s1y; }
-                else { x -= s2x; y -= s2y; }
-            }
-        }
-    }
+    int left = r->x1 < r->x2 ? r->x1 : r->x2;
+    int right = r->x1 > r->x2 ? r->x1 : r->x2;
+    int top = r->y1 < r->y2 ? r->y1 : r->y2;
+    int bottom = r->y1 > r->y2 ? r->y1 : r->y2;
+    return grcg_fill_rect_raw(left, top, right, bottom, (int)r->colour);
+}
+
+int __attribute__((section(".text.clear_engine"), used))
+mdl_clear_rect_ext(struct mdl_clear_request __far *r)
+{
+    int x1 = r->x1, y1 = r->y1, x2 = r->x2, y2 = r->y2;
+    if (r->inset_border) { x1++; y1++; x2--; y2--; }
+    return grcg_fill_rect_raw(x1, y1, x2, y2, 0);
 }
 
 float __attribute__((section(".text.rnd_entry"), used))

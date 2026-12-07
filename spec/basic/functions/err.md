@@ -8,7 +8,8 @@
   run-time errors and by `ERROR`.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `ERL/ERR` entry, printed
   p. 105.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM observations:** a handler for `ERROR 11` reads 11. After
+  `RESUME NEXT` the resumed statement reads 0.
 
 ## Tests
 

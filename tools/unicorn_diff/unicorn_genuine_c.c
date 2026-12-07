@@ -35,6 +35,7 @@
  * RTLD_GLOBAL first, and the uc_* symbols resolve from it.
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -179,6 +180,27 @@ typedef struct {
     uint8_t *com_tx;
     size_t com_tx_len, com_tx_cap;
     uint8_t com_cmd;
+    int trace_gfx;
+    /* Graphics hardware state: GVRAM, GRCG, palette, and graphic GDC */
+    uint8_t gvram[2][4][0x8000];
+    uint8_t vram_dirty[4];
+    uint8_t disp_bank;
+    uint8_t draw_bank;
+    uint8_t grcg_mode;
+    uint8_t grcg_tile[4];
+    uint8_t grcg_tile_idx;
+    uint8_t mode_68;
+    uint8_t mode_6a;
+    uint8_t palette[4];
+    uint8_t gdc_cmd;
+    uint8_t gdc_params[16];
+    uint8_t gdc_param_cnt;
+    uint16_t gdc_ead;
+    uint8_t gdc_dad;
+    uint8_t gdc_mod;
+    uint16_t gdc_mask;
+    uint8_t gdc_pitch;
+    uint8_t gdc_pram[16];
 } gr_session;
 
 static uint64_t reg_read(gr_session *s, int reg)
@@ -198,6 +220,233 @@ static uint16_t mem16(gr_session *s, uint32_t addr)
     uint16_t v = 0;
     uc_mem_read(s->uc, addr, &v, 2);
     return v;
+}
+
+/* ---- graphics: GVRAM, GRCG, and uPD7220 GDC ----------------- */
+static const uint32_t k_plane_base[4] = {
+    0xA8000u, 0xB0000u, 0xB8000u, 0xE0000u
+};
+
+static int vram_addr_to_plane(uint32_t addr, int *plane, uint32_t *off)
+{
+    if (addr >= 0xA8000u && addr < 0xB0000u) {
+        *plane = 0; *off = addr - 0xA8000u; return 1;
+    }
+    if (addr >= 0xB0000u && addr < 0xB8000u) {
+        *plane = 1; *off = addr - 0xB0000u; return 1;
+    }
+    if (addr >= 0xB8000u && addr < 0xC0000u) {
+        *plane = 2; *off = addr - 0xB8000u; return 1;
+    }
+    if (addr >= 0xE0000u && addr < 0xE8000u) {
+        *plane = 3; *off = addr - 0xE0000u; return 1;
+    }
+    return 0;
+}
+
+static void vram_sync_all_planes(gr_session *s)
+{
+    for (int p = 0; p < 4; p++) {
+        uc_mem_write(s->uc, k_plane_base[p],
+                     s->gvram[s->draw_bank][p], 0x8000);
+        s->vram_dirty[p] = 0;
+    }
+}
+
+static void grcg_write_byte(gr_session *s, uint32_t off, uint8_t cpu_val)
+{
+    int is_rmw = (s->grcg_mode & 0x40) != 0;
+    uint8_t bank = s->draw_bank & 1u;
+    if (off >= 0x8000u)
+        return;
+    for (int p = 0; p < 4; p++) {
+        if (s->grcg_mode & (1u << p))
+            continue;
+        uint8_t nv;
+        if (is_rmw) {
+            uint8_t ov = s->gvram[bank][p][off];
+            nv = (uint8_t)((ov & ~cpu_val) | (s->grcg_tile[p] & cpu_val));
+        } else {
+            nv = s->grcg_tile[p];
+        }
+        s->gvram[bank][p][off] = nv;
+        uc_mem_write(s->uc, k_plane_base[p] + off, &nv, 1);
+        s->vram_dirty[p] = 1;
+    }
+}
+
+static void cb_vram_write(uc_engine *uc, uc_mem_type type, uint64_t address,
+                          int size, int64_t value, void *user_data)
+{
+    gr_session *s = user_data;
+    int plane;
+    uint32_t off;
+    (void)uc;
+    (void)type;
+    if (!vram_addr_to_plane((uint32_t)address, &plane, &off))
+        return;
+    for (int i = 0; i < size; i++) {
+        uint8_t b = (uint8_t)((uint64_t)value >> (i * 8));
+        if (off + (uint32_t)i >= 0x8000u)
+            break;
+        if (s->grcg_mode & 0x80) {
+            grcg_write_byte(s, off + (uint32_t)i, b);
+        } else {
+            s->gvram[s->draw_bank & 1u][plane][off + (uint32_t)i] = b;
+            s->vram_dirty[plane] = 0;
+        }
+    }
+}
+
+static void cb_vram_read(uc_engine *uc, uc_mem_type type, uint64_t address,
+                         int size, int64_t value, void *user_data)
+{
+    gr_session *s = user_data;
+    int plane;
+    uint32_t off;
+    (void)uc;
+    (void)type;
+    (void)value;
+    if (!vram_addr_to_plane((uint32_t)address, &plane, &off))
+        return;
+    if (s->vram_dirty[plane]) {
+        uint8_t bank = s->draw_bank & 1u;
+        for (int i = 0; i < size && off + (uint32_t)i < 0x8000u; i++) {
+            uc_mem_write(s->uc, k_plane_base[plane] + off + (uint32_t)i,
+                         &s->gvram[bank][plane][off + (uint32_t)i], 1);
+        }
+    }
+}
+
+static int16_t se14(uint16_t v)
+{
+    v &= 0x3FFFu;
+    return (v & 0x2000u) ? (int16_t)(v | 0xC000u) : (int16_t)v;
+}
+
+static void gdc_plot_xy(gr_session *s, int x, int y, int pat_bit)
+{
+    uint32_t off;
+    uint8_t mask;
+    uint8_t bank = s->draw_bank & 1u;
+    if (x < 0 || x >= 640 || y < 0 || y >= 400)
+        return;
+    if (!pat_bit)
+        return;
+    off = (uint32_t)y * 80u + (uint32_t)(x >> 3);
+    mask = (uint8_t)(0x80u >> (x & 7));
+    if (s->grcg_mode & 0x80) {
+        grcg_write_byte(s, off, mask);
+    } else {
+        uint8_t ov = s->gvram[bank][0][off];
+        uint8_t nv = ov;
+        switch (s->gdc_mod & 3) {
+        case 0: case 3: nv = (uint8_t)(ov | mask); break;
+        case 1: nv = (uint8_t)(ov ^ mask); break;
+        case 2: nv = (uint8_t)(ov & ~mask); break;
+        }
+        s->gvram[bank][0][off] = nv;
+        uc_mem_write(s->uc, k_plane_base[0] + off, &nv, 1);
+    }
+}
+
+static void gdc_exec_figd(gr_session *s)
+{
+    static const int8_t dir_mx[8] = {  0,  1,  1,  0,  0, -1, -1,  0 };
+    static const int8_t dir_my[8] = {  1,  0,  0, -1, -1,  0,  0,  1 };
+    static const int8_t dir_dx[8] = {  1,  1,  1,  1, -1, -1, -1, -1 };
+    static const int8_t dir_dy[8] = {  1,  1, -1, -1, -1, -1,  1,  1 };
+    uint8_t fig = s->gdc_params[0] & 0xF8u;
+    uint8_t dir = s->gdc_params[0] & 0x07u;
+    uint16_t dc = (uint16_t)(s->gdc_params[1] | (s->gdc_params[2] << 8));
+    int16_t d  = se14((uint16_t)(s->gdc_params[3] | (s->gdc_params[4] << 8)));
+    int16_t d2 = se14((uint16_t)(s->gdc_params[5] | (s->gdc_params[6] << 8)));
+    int16_t d1 = se14((uint16_t)(s->gdc_params[7] | (s->gdc_params[8] << 8)));
+    uint16_t dm = (uint16_t)(s->gdc_params[9] | (s->gdc_params[10] << 8));
+    uint16_t pat = (uint16_t)(s->gdc_pram[8] | (s->gdc_pram[9] << 8));
+    uint32_t word_off = s->gdc_ead & 0x3FFFu;
+    int pitch = s->gdc_pitch ? (int)s->gdc_pitch : 40;
+    int x = (int)((word_off % (uint32_t)pitch) * 16u + (s->gdc_dad & 0x0Fu));
+    int y = (int)(word_off / (uint32_t)pitch);
+
+    if ((fig & 0x38u) == 0x08u) {
+        /* Line (SL) */
+        for (uint32_t i = 0; i <= (uint32_t)dc; i++) {
+            int bit = (pat >> (i & 15)) & 1;
+            gdc_plot_xy(s, x, y, bit);
+            if (d < 0) {
+                x += dir_mx[dir];
+                y += dir_my[dir];
+                d = (int16_t)(d + d1);
+            } else {
+                x += dir_dx[dir];
+                y += dir_dy[dir];
+                d = (int16_t)(d + d2);
+            }
+        }
+    } else if ((fig & 0x38u) == 0x20u) {
+        /* Arc / Circle (ARC) */
+        for (uint32_t i = 0; i <= (uint32_t)dc; i++) {
+            if (i >= (uint32_t)dm) {
+                int bit = (pat >> (i & 15)) & 1;
+                gdc_plot_xy(s, x, y, bit);
+            }
+            d = (int16_t)(d + d1);
+            d1 = (int16_t)(d1 - 2);
+            if (d < 0) {
+                x += dir_dx[dir];
+                y += dir_dy[dir];
+                d = (int16_t)(d + d2);
+                d2 = (int16_t)(d2 - 2);
+            } else {
+                x += dir_mx[dir];
+                y += dir_my[dir];
+            }
+        }
+    } else if (fig == 0x00u) {
+        gdc_plot_xy(s, x, y, pat & 1);
+    }
+    if (x >= 0 && x < 640 && y >= 0 && y < 400) {
+        s->gdc_ead = (uint16_t)(0x4000u + (uint32_t)y * (uint32_t)pitch + (uint32_t)(x >> 4));
+        s->gdc_dad = (uint8_t)(x & 0x0Fu);
+    }
+}
+
+static void gdc_write_cmd(gr_session *s, uint8_t cmd)
+{
+    s->gdc_cmd = cmd;
+    s->gdc_param_cnt = 0;
+    if ((cmd & 0xFCu) == 0x20u) {
+        s->gdc_mod = cmd & 3u;
+    } else if (cmd == 0x6Cu) {
+        gdc_exec_figd(s);
+    }
+}
+
+static void gdc_write_param(gr_session *s, uint8_t val)
+{
+    uint8_t idx = s->gdc_param_cnt;
+    if (idx < sizeof(s->gdc_params))
+        s->gdc_params[idx] = val;
+    s->gdc_param_cnt++;
+    if (s->gdc_cmd == 0x49u) {
+        if (idx == 0)
+            s->gdc_ead = (uint16_t)((s->gdc_ead & 0xFF00u) | val);
+        else if (idx == 1)
+            s->gdc_ead = (uint16_t)((s->gdc_ead & 0x00FFu) | ((uint16_t)val << 8));
+        else if (idx == 2)
+            s->gdc_dad = (uint8_t)((val >> 4) & 0x0Fu);
+    } else if (s->gdc_cmd == 0x4Au) {
+        if (idx == 0)
+            s->gdc_mask = (uint16_t)((s->gdc_mask & 0xFF00u) | val);
+        else if (idx == 1)
+            s->gdc_mask = (uint16_t)((s->gdc_mask & 0x00FFu) | ((uint16_t)val << 8));
+    } else if (s->gdc_cmd == 0x47u) {
+        if (idx == 0 && val != 0)
+            s->gdc_pitch = val;
+    } else if ((s->gdc_cmd & 0xF0u) == 0x70u) {
+        s->gdc_pram[((s->gdc_cmd & 0x0Fu) + idx) & 0x0Fu] = val;
+    }
 }
 
 /* ---- ports (Machine.port_in / port_out + GenuineMachine) ---- */
@@ -307,7 +556,43 @@ static void port_out(gr_session *s, uint32_t port, uint32_t value)
         if (!(value & 0x80))
             fd_reset(&s->fd);
         break;
+    case 0x68:
+        s->mode_68 = (uint8_t)value;
+        break;
+    case 0x6A:
+        s->mode_6a = (uint8_t)value;
+        break;
+    case 0x7C:
+        s->grcg_mode = (uint8_t)value;
+        s->grcg_tile_idx = 0;
+        break;
+    case 0x7E:
+        s->grcg_tile[s->grcg_tile_idx & 3u] = (uint8_t)value;
+        s->grcg_tile_idx = (uint8_t)((s->grcg_tile_idx + 1u) & 3u);
+        break;
+    case 0xA0:
+        gdc_write_param(s, (uint8_t)value);
+        break;
+    case 0xA2:
+        gdc_write_cmd(s, (uint8_t)value);
+        break;
+    case 0xA4:
+        s->disp_bank = (uint8_t)(value & 1u);
+        break;
+    case 0xA6:
+        if ((value & 1u) != s->draw_bank) {
+            s->draw_bank = (uint8_t)(value & 1u);
+            vram_sync_all_planes(s);
+        }
+        break;
+    case 0xA8: s->palette[0] = (uint8_t)value; break;
+    case 0xAA: s->palette[1] = (uint8_t)value; break;
+    case 0xAC: s->palette[2] = (uint8_t)value; break;
+    case 0xAE: s->palette[3] = (uint8_t)value; break;
     default:
+        if (s->trace_gfx && ((port >= 0x60 && port <= 0x6F) || (port >= 0x7C && port <= 0x7F) || (port >= 0xA0 && port <= 0xAF))) {
+            fprintf(stderr, "OUT 0x%02X <- 0x%02X\n", port, value & 0xFF);
+        }
         break;
     }
 }
@@ -662,10 +947,22 @@ void *gr_create(const uint8_t *banks, const uint8_t *writes,
                  banks + 5 * BANK_SIZE, 3 * BANK_SIZE);
     s->window = 7;
     uc_mem_write(s->uc, 0xF8000, s->banks[7], BANK_SIZE);
+    s->gdc_pitch = 40;
+    s->gdc_mask = 0xFFFFu;
+    s->gdc_pram[8] = 0xFFu;
+    s->gdc_pram[9] = 0xFFu;
     uc_hook_add(s->uc, &hh, UC_HOOK_INSN, (void *)cb_in, s, 1, 0,
                 UC_X86_INS_IN);
     uc_hook_add(s->uc, &hh, UC_HOOK_INSN, (void *)cb_out, s, 1, 0,
                 UC_X86_INS_OUT);
+    uc_hook_add(s->uc, &hh, UC_HOOK_MEM_WRITE, (void *)cb_vram_write, s,
+                0xA8000u, 0xBFFFFu);
+    uc_hook_add(s->uc, &hh, UC_HOOK_MEM_WRITE, (void *)cb_vram_write, s,
+                0xE0000u, 0xE7FFFu);
+    uc_hook_add(s->uc, &hh, UC_HOOK_MEM_READ, (void *)cb_vram_read, s,
+                0xA8000u, 0xBFFFFu);
+    uc_hook_add(s->uc, &hh, UC_HOOK_MEM_READ, (void *)cb_vram_read, s,
+                0xE0000u, 0xE7FFFu);
     uc_hook_add(s->uc, &hh, UC_HOOK_INTR, (void *)cb_intr, s, 1, 0);
     uc_hook_add(s->uc, &hh, UC_HOOK_CODE, (void *)cb_stop, s,
                 STOP_ADDR, STOP_ADDR);
@@ -979,4 +1276,28 @@ void gr_clear_com_tx(void *vs)
 uint64_t gr_emu_calls(void *vs)
 {
     return ((gr_session *)vs)->emu_calls;
+}
+
+void gr_set_trace_gfx(void *vs, int enable)
+{
+    ((gr_session *)vs)->trace_gfx = enable;
+}
+
+uint32_t gr_read_gvram(void *vs, int plane, uint8_t *out, uint32_t cap)
+{
+    gr_session *s = vs;
+    uint32_t n;
+    if (plane < 0 || plane >= 4)
+        return 0;
+    n = cap < 0x8000u ? cap : 0x8000u;
+    if (out && n)
+        memcpy(out, s->gvram[s->disp_bank & 1u][plane], n);
+    return n;
+}
+
+void gr_read_palette(void *vs, uint8_t *out4)
+{
+    gr_session *s = vs;
+    if (out4)
+        memcpy(out4, s->palette, 4);
 }

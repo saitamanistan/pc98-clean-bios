@@ -26,7 +26,7 @@ void __far __attribute__((used, noinline)) paint_write_callback(int x, int y, in
 { mdl_gfx_write_pixel(x, y, colour); }
 
 extern int mdl_clear_rect_ext(struct mdl_clear_request __far *);
-extern void mdl_gfx_draw_harness_ext(int, int, int, int, int, int, unsigned int, int, int, int, int);
+extern void mdl_gfx_draw_ext(int, int, int, int, int, int, unsigned int, int, int, int, int);
 extern int mdl_fill_rect_ext(struct mdl_fill_request __far *);
 extern int mdl_fill_area_ext(struct mdl_fill_request __far *);
 extern int mdl_paint_fill_ext(struct mdl_paint_request __far *);
@@ -222,17 +222,24 @@ void mdl_cls(void)
     con_row = 0;
 }
 
+static inline void h_outb(uint16_t port, uint8_t val)
+{
+    uint16_t v = val;
+    __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
+}
+
 void mdl_gfx_write_pixel(int x, int y, int colour)
 {
-    int plane;
+    uint16_t off;
     if (x < 0 || x >= 640 || y < 0 || y >= 400) return;
-    for (plane = 0; plane < 3; plane++) {
-        uint16_t off = (uint16_t)(y * 80 + (x >> 3));
-        volatile uint8_t __far *p = at((uint16_t)(0xa800 + plane * 0x800), off);
-        uint8_t mask = (uint8_t)(0x80U >> (x & 7));
-        if (colour & (1 << plane)) *p |= mask;
-        else *p &= (uint8_t)~mask;
-    }
+    h_outb(0x7c, 0xc8);
+    h_outb(0x7e, (colour & 1) ? 0xff : 0);
+    h_outb(0x7e, (colour & 2) ? 0xff : 0);
+    h_outb(0x7e, (colour & 4) ? 0xff : 0);
+    h_outb(0x7e, 0);
+    off = (uint16_t)(y * 80 + (x >> 3));
+    *at(0xa800, off) = (uint8_t)(0x80U >> (x & 7));
+    h_outb(0x7c, 0);
 }
 
 int mdl_gfx_read_pixel(int x, int y)
@@ -283,8 +290,8 @@ void mdl_gfx_draw(int x1, int y1, int x2, int y2, int colour,
                   int rectangle, unsigned int pattern,
                   int clip_x1, int clip_y1, int clip_x2, int clip_y2)
 {
-    mdl_gfx_draw_harness_ext(x1, y1, x2, y2, colour, rectangle, pattern,
-                             clip_x1, clip_y1, clip_x2, clip_y2);
+    mdl_gfx_draw_ext(x1, y1, x2, y2, colour, rectangle, pattern,
+                     clip_x1, clip_y1, clip_x2, clip_y2);
 }
 
 static int gfx_fill_call(int (*service)(struct mdl_fill_request __far *),

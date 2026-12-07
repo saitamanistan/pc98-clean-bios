@@ -9,10 +9,12 @@
   `ON ERROR GOTO` handler.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `ERL/ERR` entry, printed
   p. 105.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM observations:** a handler for `ERROR 11` on line 20 reads
+  `ERR=11` and `ERL=20`. After `RESUME NEXT` the resumed statement
+  reads `ERR=0` and `ERL=20`.
 
 ## Tests
 
 - A forced error on a known line sets `ERL` and `ERR` to the documented values.
 - Both are readable in direct mode after the program stops.
-- UNVERIFIED: initial values before any error and whether `RESUME` clears them.
+- UNVERIFIED: initial values before any error.

@@ -84,21 +84,25 @@ void mdl_gfx_set_border(int colour)
                       : : "cc", "memory");
 }
 
+static inline void q_gfx_outb(uint16_t port, uint8_t val)
+{
+    uint16_t v = val;
+    __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
+}
+
 void mdl_gfx_write_pixel(int x, int y, int colour)
 {
-    uint16_t ax = 0x4500, bx, cx = 0xb000;
-    unsigned int i;
+    volatile uint8_t __far *p;
     if (x < 0 || x >= 640 || y < 0 || y >= 400) return;
-    for (i = 0; i < sizeof(gfx_ucw); i++) gfx_ucw[i] = 0;
-    gfx_ucw[0] = (uint8_t)colour & 7;
-    gfx_w16(0x08, (uint16_t)x);
-    gfx_w16(0x0a, (uint16_t)y);
-    gfx_w16(0x0c, 1);
-    gfx_pattern = 0x80;
-    gfx_w16(0x0e, (uint16_t)(unsigned long)&gfx_pattern);
-    bx = (uint16_t)(unsigned long)gfx_ucw;
-    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
-                      : : "cc", "memory");
+    q_gfx_outb(0x7c, 0xc8);
+    q_gfx_outb(0x7e, (colour & 1) ? 0xff : 0);
+    q_gfx_outb(0x7e, (colour & 2) ? 0xff : 0);
+    q_gfx_outb(0x7e, (colour & 4) ? 0xff : 0);
+    q_gfx_outb(0x7e, 0);
+    p = (volatile uint8_t __far *)(((uint32_t)0xa800U << 16) |
+                                   (uint16_t)(y * 80 + (x >> 3)));
+    *p = (uint8_t)(0x80U >> (x & 7));
+    q_gfx_outb(0x7c, 0);
 }
 
 int mdl_gfx_read_pixel(int x, int y)

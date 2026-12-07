@@ -4,6 +4,22 @@ Updated: 2026-12-07
 
 ## Current BASIC compatibility stage
 
+2026-12-07, goal 1: ON ERROR GOTO, ERROR, ERR/ERL and RESUME now
+execute through the normal program runner. The local genuine st17
+transcript matches. Paired cases cover retry, RESUME 0, same-line
+RESUME NEXT, a numbered resume target, disabled trapping, a second
+error within the handler, missing handlers and a raised zero code.
+The measured real/integer division and branch failures enter the
+handler. The scanner and measured error strings are in BIOS bank 7
+at F800:4014 and F800:401C. The packaged BASIC body is 65,370 bytes,
+leaving 166 bytes in its executable window and 3,660 bytes after its
+cold code in bank 7. Work and reference measurements were local.
+The final full run passed 327 CPU and 268 packaged-ROM checks with
+13 skips each. The genuine-ROM run matched 39 of 44 programs with
+no runner errors, including mt05 and st17. The compound CVD probes
+also matched independently. The five remaining corpus differences
+are outside goals 5/7/1.
+
 2026-12-07, goal 7: compound CVD now passes decoded double operands
 to the double evaluator. The evaluator checks the surrounding grammar
 before evaluating string operands to avoid evaluating them twice on a

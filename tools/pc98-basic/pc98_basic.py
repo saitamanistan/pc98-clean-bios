@@ -69,6 +69,11 @@ from unicorn.x86_const import (
 TEXT_CHARS = 0xA0000
 TEXT_ATTRS = 0xA2000
 GFX_PLANES = (0xA8000, 0xB0000, 0xB8000)   # B, R, G
+
+_HARNESS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "harness"))
+if _HARNESS_DIR not in sys.path:
+    sys.path.insert(0, _HARNESS_DIR)
+from pc98_gfx_hw import Pc98GfxDevice
 PLANE_SIZE = 0x8000
 COLS, ROWS = 80, 25
 
@@ -164,6 +169,8 @@ class Machine:
         self.cg_right = 0
         self.kcg_dot = 0
         self.gaiji = bytearray(2 * 0xC00)
+        self.gfx = Pc98GfxDevice()
+        self.gfx.attach(uc)
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0,
                     UC_X86_INS_IN)
@@ -274,6 +281,7 @@ class Machine:
                 self.fdc.reset()
         elif port == 0x30:
             self.serial_tx.append(value & 0xFF)
+        self.gfx.handle_port_out(port, value)
 
     def _in_hook(self, uc, port, size, _ud):
         val = self.port_in(port)
@@ -352,10 +360,13 @@ class Machine:
         return bytes(self.uc.mem_read(TEXT_CHARS, 0x4000))
 
     def plane(self, idx):
-        return bytes(self.uc.mem_read(GFX_PLANES[idx], PLANE_SIZE))
+        return self.gfx.plane_bytes(idx)
 
     def write_plane(self, idx, offset, data):
         self.uc.mem_write(GFX_PLANES[idx] + offset, data)
+        if idx < 4:
+            b = self.gfx.draw_bank & 1
+            self.gfx.gvram[b][idx][offset:offset + len(data)] = data
 
     def screen_text(self):
         raw = self.text_region()

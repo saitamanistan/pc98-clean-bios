@@ -93,26 +93,53 @@ typedef float (*basic_numeric_math_ext_fn)(unsigned char, float, float,
 
 static int err_fc(void) { out_str("?FC\n"); return 1; }
 
+#define RAISED_ERROR 0x100
+
+static unsigned int error_handler, last_error_code, last_error_line;
+static const unsigned char __far *trapped_record;
+static unsigned char __far *statement_start;
+static unsigned char __far *trapped_statement;
+
 static int has_runtime_error_message(void)
 {
-    return err >= ERR_OVERFLOW && err <= ERR_UNDEFINED_FN;
+    return err >= ERR_OVERFLOW;
+}
+
+static int legacy_runtime_error(unsigned int code, const char *message)
+{
+    if (error_handler) err = RAISED_ERROR | code;
+    else out_str(message);
+    return 1;
+}
+
+static unsigned int error_number(void)
+{
+    static const unsigned char runtime_codes[] = {6, 11, 5, 10, 9, 3, 13, 18};
+    if (err >= RAISED_ERROR) return err & 0xff;
+    return runtime_codes[err - ERR_OVERFLOW];
 }
 
 static void runtime_error_output(unsigned int line)
 {
-    const char *message;
-    if (err == ERR_OVERFLOW) message = line ? "Overflow in " : "Overflow";
-    else if (err == ERR_INT_DIVZERO) message = line ? "Division by Zero in " : "Division by Zero";
-    else if (err == ERR_ILLEGAL_FUNCTION) message = line ? "Illegal function call in " : "Illegal function call";
-    else if (err == ERR_TYPE_MISMATCH) message = line ? "Type mismatch in " : "Type mismatch";
-    else if (err == ERR_DUPLICATE_DEFINITION) message = line ? "Duplicate Definition in " : "Duplicate Definition";
-    else if (err == ERR_SUBSCRIPT_RANGE) message = line ? "Subscript out of range in " : "Subscript out of range";
-    else if (err == ERR_RETURN_WITHOUT_GOSUB) message = line ? "RETURN without GOSUB in " : "RETURN without GOSUB";
-    else if (err == ERR_UNDEFINED_FN) message = line ? "Undefined user function in " : "Undefined user function";
-    else return;
+    unsigned int offset = error_number();
+    const unsigned char __far *message;
+    __asm__ volatile ("lcall $0xf800, $0x401c"
+                      : "+a" (offset) : : "bx", "cx", "dx", "cc", "memory");
+    message = (const unsigned char __far *)(0xf8000000UL | offset);
     while (*message) print_putc(*message++);
-    if (line) out_unum(line);
+    if (line) {
+        print_putc(' '); print_putc('i'); print_putc('n'); print_putc(' ');
+        out_unum(line);
+    }
     print_putc('\n');
+}
+
+static unsigned char __far *statement_end(unsigned char __far *cursor)
+{
+    unsigned int address = (unsigned int)&cursor;
+    __asm__ volatile ("lcall $0xf800, $0x4014"
+                      : "+a" (address) : : "bx", "cx", "dx", "cc", "memory");
+    return cursor;
 }
 
 static float single_saturate(float value)
@@ -208,6 +235,8 @@ void basic_clear_vars(void)
     for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
     for (i = 0; i < sizeof(def_type_table); i++) def_type_table[i] = 0;
     user_function_count = 0;
+    error_handler = last_error_code = last_error_line = 0;
+    trapped_record = 0;
     clear_caches();
     for (i = 0; i < MAXVAR; i++) string_vars[i].n0 = 0;
     for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
@@ -1431,6 +1460,8 @@ static float primary(void) {
     if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xCF) {
         unsigned char fn; adv(); fn=(unsigned char)(adv()-0x80);
         skip_ws();
+        if (fn == 0x1e) return (float)last_error_line;
+        if (fn == 0x1f) return (float)last_error_code;
         if (fn == 0x37) {
             if (rd() != '(') return rnd_value(0, 1.0f);
             adv();
@@ -1488,6 +1519,7 @@ static float term(void) {
             adv();
             d = factor();
             if (d == 0.0f) {
+                if (error_handler) { err = ERR_INT_DIVZERO; return 0.0f; }
                 mdl_putc('/'); mdl_putc('0'); mdl_putc('\n');
                 v = v < 0.0f ? -1.7014117e38f : 1.7014117e38f;
             } else v = runtime_binary(v, d, c);
@@ -2865,7 +2897,7 @@ static int read_lineref(unsigned int *out) {
 
 static int do_goto(unsigned int no) {   /* 0 = transfer set, 1 = halt */
     const unsigned char __far *r = find_line(no);
-    if (!r) { out_str("?UL\n"); return 1; }
+    if (!r) return legacy_runtime_error(8, "?UL\n");
     jump_rec = r; jump_txt = 0;
     return 0;
 }
@@ -2890,18 +2922,22 @@ static int st_goto(void) {              /* GOTO token already consumed */
     return 2;
 }
 
-static int st_gosub(void) {             /* GOSUB token already consumed */
-    unsigned int no;
-    const unsigned char __far *r;
-    if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
-    r = find_line(no);
-    if (!r) { out_str("?UL\n"); return 1; }
-    if (gosub_sp >= MAXGOSUB) { out_str("?OM\n"); return 1; }
+static int do_gosub(unsigned int no)
+{
+    const unsigned char __far *r = find_line(no);
+    if (!r) return legacy_runtime_error(8, "?UL\n");
+    if (gosub_sp >= MAXGOSUB) return legacy_runtime_error(7, "?OM\n");
     gosubstk[gosub_sp].rec = cur_rec;
     gosubstk[gosub_sp].txt = txt;       /* just past the line reference */
     gosub_sp++;
     jump_rec = r; jump_txt = 0;
     return 2;
+}
+
+static int st_gosub(void) {             /* GOSUB token already consumed */
+    unsigned int no;
+    if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
+    return do_gosub(no);
 }
 
 static int st_return(void) {            /* RETURN token already consumed */
@@ -2916,11 +2952,53 @@ static int st_return(void) {            /* RETURN token already consumed */
     return 2;
 }
 
+static int st_resume(void)
+{
+    unsigned int target = 0;
+    if (!trapped_record) { err = RAISED_ERROR | 20; return 1; }
+    jump_rec = trapped_record;
+    jump_txt = trapped_statement;
+    skip_ws();
+    if (rd() == 0xb7) {
+        adv();
+        jump_txt = statement_end(trapped_statement);
+    } else if (read_lineref(&target) && target) {
+        jump_rec = find_line(target);
+        jump_txt = 0;
+        if (!jump_rec) { err = RAISED_ERROR | 8; return 1; }
+    } else if (rd() && rd() != ':' && rd() != 0x99) {
+        err = RAISED_ERROR | 2;
+        return 1;
+    }
+    trapped_record = 0;
+    last_error_code = 0;
+    return 0;
+}
+
+static int st_on_error(void)
+{
+    unsigned int target;
+    adv(); skip_ws();
+    if (rd() != 0xa3) { err = RAISED_ERROR | 2; return 1; }
+    adv();
+    if (!read_lineref(&target)) { err = RAISED_ERROR | 2; return 1; }
+    if (target && !find_line(target)) { err = RAISED_ERROR | 8; return 1; }
+    error_handler = target;
+    if (!target && trapped_record) {
+        err = RAISED_ERROR | last_error_code;
+        return 1;
+    }
+    return 0;
+}
+
 static int st_on(void) {                /* ON token already consumed */
-    float val = expr();
+    float val;
     int idx, n = 0, found = 0;
     unsigned int chosen = 0;
     unsigned char tok;
+    skip_ws();
+    if (rd() == 0x9d) return st_on_error();
+    val = expr();
     if (err) return 1;
     if (val < 0.0f || val > 255.0f) {
         err = ERR_ILLEGAL_FUNCTION;
@@ -2945,16 +3023,7 @@ static int st_on(void) {                /* ON token already consumed */
         if (do_goto(chosen)) return 1;
         return 2;
     }
-    {
-        const unsigned char __far *r = find_line(chosen);
-        if (!r) { out_str("?UL\n"); return 1; }
-        if (gosub_sp >= MAXGOSUB) { out_str("?OM\n"); return 1; }
-        gosubstk[gosub_sp].rec = cur_rec;
-        gosubstk[gosub_sp].txt = txt;
-        gosub_sp++;
-        jump_rec = r; jump_txt = 0;
-        return 2;
-    }
+    return do_gosub(chosen);
 }
 
 static unsigned char __far *scan_control(unsigned char __far *from,
@@ -2994,7 +3063,7 @@ static int st_for(void) {               /* FOR token already consumed */
         jump_txt = after;
         return 2;
     }
-    if (for_sp >= MAXFOR) { out_str("?OM\n"); return 1; }
+    if (for_sp >= MAXFOR) return legacy_runtime_error(7, "?OM\n");
     forstk[for_sp].vp = vp;
     forstk[for_sp].type = type;
     forstk[for_sp].limit = limit;
@@ -3037,7 +3106,7 @@ static int st_next(void) {              /* NEXT token already consumed */
     } else if (for_sp > 0) {
         idx = for_sp - 1;
     }
-    if (idx < 0) { out_str("?NF\n"); return 1; }
+    if (idx < 0) return legacy_runtime_error(1, "?NF\n");
     if (forstk[idx].is_int) {
         struct BasicNumericVariable *slot = forstk[idx].slot;
         long n = (long)slot->int_value + forstk[idx].istep;
@@ -3529,19 +3598,7 @@ static int st_def_fn(void)
     skip_ws();
     if (rd() != '(') { err = 1; return 1; }
     parameters = txt;
-    while (rd() && rd() != ':') {
-        unsigned char token = adv();
-        if (token >= 'A' && token <= 'Z') { unsigned int n = adv(); txt += n; }
-        else if (token == 0x1d) txt += 4;
-        else if (token == 0x1f) txt += 8;
-        else if (token == 0x0f || token == 0xff) txt++;
-        else if (token == 0x0b || token == 0x0c || token == 0x0e ||
-                 token == 0x1c) txt += 2;
-        else if (token == '"') {
-            while (rd() && rd() != '"') adv();
-            if (rd()) adv();
-        }
-    }
+    txt = statement_end(txt);
     user_functions[index].parameters = parameters;
     if (index == user_function_count) user_function_count++;
     return 0;
@@ -3553,6 +3610,7 @@ static int exec_line(void) {
         if ((unsigned char)(c - 1) < 0x0A) { skip_ws(); c = *txt; }
         if (c == 0) return 0;
         if (c == ':') { FAST_ADV(); continue; }
+        statement_start = txt;
         if (c == 0xFF) {                                        /* REM, or a */
             if (txt[1] == 0x81) {                               /* MID$ assignment */
                 adv(); adv();
@@ -3633,6 +3691,16 @@ static int exec_line(void) {
         if (c == 0x9A) { return 1; }                                       /* END */
         if (c == 0xA4) { int r; adv(); r = st_gosub(); if (r == 1) return 1; return 0; }  /* GOSUB */
         if (c == 0xB6 || c == 0xBD) { int r; adv(); r = st_on(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* ON */
+        if (c == 0xcb) { adv(); return st_resume(); }
+        if (c == 0x9d) {
+            long code;
+            adv();
+            code = rounded_integer_operand(expr());
+            if (!err)
+                err = (code >= 0 && code <= 255) ? (RAISED_ERROR | (int)code) :
+                                                  ERR_ILLEGAL_FUNCTION;
+            return 1;
+        }
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         out_str("?SN\n"); return 1;   /* unsupported statement in v1 */
     }
@@ -3644,6 +3712,7 @@ static int exec_line(void) {
 static void run_records(const unsigned char __far *p) {
     err = 0; col = 0; for_sp = 0; gosub_sp = 0; while_sp = 0; pend_txt = 0;
     data_rec = basic_prog_base(); data_pos = 0;
+    trapped_record = 0;
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
         unsigned int no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
@@ -3654,8 +3723,21 @@ static void run_records(const unsigned char __far *p) {
         if (pend_txt) { txt = pend_txt; pend_txt = 0; }
         jump_rec = 0; jump_txt = 0;
         if (exec_line()) {
-            if (has_runtime_error_message()) runtime_error_output(no);
-            return;
+            if (!has_runtime_error_message()) return;
+            if (trapped_record && !error_handler) no = last_error_line;
+            last_error_code = error_number();
+            last_error_line = no ? no : 65535;
+            if (error_handler && !trapped_record) {
+                jump_rec = find_line(error_handler);
+                if (jump_rec) {
+                    trapped_record = p;
+                    trapped_statement = statement_start;
+                    jump_txt = 0;
+                    print_com = 0;
+                    err = 0;
+                }
+            }
+            if (err) { runtime_error_output(no); return; }
         }
         if (jump_rec) { p = jump_rec; pend_txt = jump_txt; }
         else p += link;   /* the link field is the record length: use

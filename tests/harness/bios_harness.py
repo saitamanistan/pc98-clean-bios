@@ -63,6 +63,9 @@ from unicorn.x86_const import (
 )
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pc98_gfx_hw import Pc98GfxDevice
 BANKS_DIR = os.path.join(ROOT, "build", "banks")
 RESULT_PHYS = 0x70000
 BUDGET = 20_000_000
@@ -511,6 +514,8 @@ class Machine:
         self.stop_addrs = set()
         self.stop_on_magic = False
         self.stopped = None
+        self.gfx = Pc98GfxDevice()
+        self.gfx.attach(uc)
         uc.hook_add(UC_HOOK_CODE, self._code_hook)
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0, UC_X86_INS_IN)
@@ -648,6 +653,7 @@ class Machine:
                 self.fdc.reset()
         elif port == 0xBE:
             self.fdc.mode = value
+        self.gfx.handle_port_out(port, value)
 
     def _in_hook(self, uc, port, size, _ud):
         val = self.port_in(port, size)

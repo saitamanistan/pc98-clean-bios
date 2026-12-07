@@ -299,3 +299,89 @@ basic_cold_single_print(const struct BasicColdSinglePrint *request)
     length = cold_format_put(buffer, length, ' ');
     return length;
 }
+
+void __attribute__((used, noinline))
+basic_cold_statement_end(unsigned char __far **cursor)
+{
+    unsigned char __far *p = *cursor;
+    while (*p && *p != ':' && *p != 0x99) {
+        unsigned char token = *p++;
+        if (token >= 'A' && token <= 'Z') {
+            unsigned int count = *p++;
+            p += count;
+        } else if (token == 0x1d) p += 4;
+        else if (token == 0x1f) p += 8;
+        else if (token == 0x0f) p++;
+        else if (token == 0x0b || token == 0x0c || token == 0x0e ||
+                 token == 0x1c) p += 2;
+        else if (token == 0xff && *p >= 0x80 && *p <= 0xcf) p++;
+        else if (token == 0xff || token == 0x91) {
+            while (*p) p++;
+        } else if (token == '"') {
+            while (*p && *p != '"') p++;
+            if (*p) p++;
+        }
+    }
+    *cursor = p;
+}
+
+/* Return an offset in the current ROM segment. The caller reads it with
+   an explicit far pointer; BASIC data remains in its own segment. */
+const char * __attribute__((used, noinline))
+basic_cold_error_text(unsigned int code)
+{
+    switch (code) {
+    case 1: return "NEXT without FOR";
+    case 2: return "Syntax error";
+    case 3: return "RETURN without GOSUB";
+    case 4: return "Out of DATA";
+    case 5: return "Illegal function call";
+    case 6: return "Overflow";
+    case 7: return "Out of memory";
+    case 8: return "Undefined line number";
+    case 9: return "Subscript out of range";
+    case 10: return "Duplicate Definition";
+    case 11: return "Division by Zero";
+    case 12: return "Illegal direct";
+    case 13: return "Type mismatch";
+    case 14: return "Out of string space";
+    case 15: return "String too long";
+    case 16: return "String formula too complex";
+    case 17: return "Can't Continue";
+    case 18: return "Undefined user function";
+    case 19: return "No RESUME";
+    case 20: return "RESUME without error";
+    case 22: return "Missing operand";
+    case 23: return "Line buffer overflow";
+    case 26: return "FOR without NEXT";
+    case 27: return "Tape read error";
+    case 29: return "WHILE without WEND";
+    case 30: return "WEND without WHILE";
+    case 31: return "Duplicate label";
+    case 32: return "Undefined label";
+    case 33: return "Feature not available";
+    case 50: return "FIELD overflow";
+    case 51: return "Internal error";
+    case 52: return "Bad file number";
+    case 53: return "File not found";
+    case 54: return "File already open";
+    case 55: return "Input past end";
+    case 56: return "Bad file name";
+    case 57: return "Direct statement in file";
+    case 58: return "Sequential after PUT";
+    case 59: return "Sequential I/O only";
+    case 60: return "File not open";
+    case 61: return "File write protected";
+    case 62: return "Disk offline";
+    case 64: return "Disk I/O error";
+    case 65: return "File already exists";
+    case 68: return "Disk full";
+    case 69: return "Bad allocation table";
+    case 70: return "Bad drive number";
+    case 71: return "Bad track/sector";
+    case 72: return "Deleted record";
+    case 73: return "Rename across disks";
+    case 74: return "Illegal operation";
+    default: return "Unprintable error";
+    }
+}

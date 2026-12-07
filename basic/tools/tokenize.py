@@ -20,7 +20,7 @@ from tokens import NAME2TOK, FUNC2TOK
 
 KEYS = sorted(NAME2TOK, key=len, reverse=True)
 FKEYS = sorted(FUNC2TOK, key=len, reverse=True)
-LINEREF_KW = {0xA3, 0xA4, 0xD6, 0x99, 0xC9, 0xC8}  # GOTO GOSUB THEN ELSE RESTORE RUN
+LINEREF_KW = {0xA3, 0xA4, 0xD6, 0x99, 0xC9, 0xC8, 0xCB}
 SUFFIX = set("$%!#")
 
 

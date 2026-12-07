@@ -120,7 +120,8 @@ int basic_tokenize(const char *s, unsigned char *out, int cap) {
                     break;
                 }
                 lineref = (tok == 0xA3 || tok == 0xA4 || tok == 0xD6 ||
-                           tok == 0x99 || tok == 0xC9 || tok == 0xC8);
+                           tok == 0x99 || tok == 0xC9 || tok == 0xC8 ||
+                           tok == 0xCB);
                 continue;
             }
             tok = tab_lookup(functab, s + i, &len);

@@ -27,6 +27,9 @@
   handler on line 10 prints `Undefined line number in 10`. An integer
   division by a zero variable on line 20 likewise enters the handler
   with `ERR=11` and `ERL=20`.
+  With trapping enabled, real division by zero also enters the handler
+  with code 11, an undefined GOTO enters with code 8, and NEXT without
+  FOR enters with code 1. In a separate probe CLEAR disabled trapping.
 
 ## Tests
 

@@ -16,7 +16,11 @@ recorded by fake in-RAM handlers (log count word at linear 40000h,
 entries from 40010h)."""
 import json, os, re, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_BIOS_HARNESS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "harness"))
+if _BIOS_HARNESS_DIR not in sys.path:
+    sys.path.insert(0, _BIOS_HARNESS_DIR)
 from case_loader import load_cases
+from pc98_gfx_hw import Pc98GfxDevice
 from tokenize import tokenize
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INTR, \
     UC_HOOK_MEM_WRITE
@@ -132,6 +136,8 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
     for address, value in memory or ():
         uc.mem_write(address, bytes([value & 0xFF]))
     uc.hook_add(UC_HOOK_INTR, _intr_hook)
+    gfx = Pc98GfxDevice()
+    gfx.attach(uc, attach_io=True)
     uc.reg_write(UC_X86_REG_CS, 0xE800)
     uc.reg_write(UC_X86_REG_DS, 0x0060)
     uc.reg_write(UC_X86_REG_SS, 0x0060)
@@ -267,6 +273,8 @@ def run_cold(bank, syms, cfg):
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x100000)
     uc.hook_add(UC_HOOK_INTR, _intr_hook)
+    gfx = Pc98GfxDevice()
+    gfx.attach(uc, attach_io=True)
     uc.mem_write(0xE8000, bank)
     with open(COLD_BANK, "rb") as cold:
         uc.mem_write(0xFC000, cold.read())

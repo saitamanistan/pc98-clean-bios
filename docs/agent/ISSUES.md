@@ -11,15 +11,11 @@ Updated: 2026-12-07
 - The double parser now uses the string-aware decoder for these operands.
   The paired regression also covers parentheses and operator precedence.
 
-## st17 error handling remains open
+## st17 error handling — resolved
 
-- Compare with `tools/unicorn_diff/run_unicorn_diff.py --filter st17` and
-  the locally supplied ROM path. With numeric DEF FN implemented, CLEAN-ROM
-  reaches the end of the computed-branch output, then misses the trapped
-  error output and resumed statement. The first missing line is
-  `ERR: 11  140`.
-- The genuine ROM probes confirm handler entry, same-line RESUME NEXT and
-  line-target RESUME, and error termination from inside the handler.
+- The previous first difference was `ERR: 11  140`. The focused local
+  genuine-ROM comparison now matches the whole program, including that
+  line and the statement reached by RESUME NEXT.
 
 ## FFT graphics demos stop on CLEAN-ROM
 

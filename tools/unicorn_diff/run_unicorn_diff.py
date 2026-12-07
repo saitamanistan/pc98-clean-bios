@@ -48,6 +48,9 @@ def load_genuine_mod(genuine_dir: Path):
         lib.gr_get_com_tx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
         lib.gr_get_com_tx.restype = ctypes.c_uint32
         lib.gr_clear_com_tx.argtypes = [ctypes.c_void_p]
+        lib.gr_read_gvram.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+        lib.gr_read_gvram.restype = ctypes.c_uint32
+        lib.gr_read_palette.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         gr._LIB = lib
     return gr
 
@@ -325,11 +328,84 @@ def normalise(text: str) -> list[str]:
     return lines
 
 
+def save_gvram_png(gr_mod, r, out_path: Path) -> dict[str, int]:
+    """Read 4 GVRAM planes (B/R/G/E) and write a 640x400 8-color PNG."""
+    import struct
+    import zlib
+
+    lib = gr_mod.lib()
+    planes: list[bytes] = []
+    counts: dict[str, int] = {}
+    for p, name in enumerate(("B", "R", "G", "E")):
+        buf = ctypes.create_string_buffer(0x8000)
+        n = lib.gr_read_gvram(r._sess, p, buf, 0x8000)
+        raw = buf.raw[:n]
+        planes.append(raw)
+        counts[name] = sum(1 for b in raw if b != 0)
+
+    rgb_lut = [
+        (0, 0, 0),       # 0: Black
+        (0, 0, 255),     # 1: Blue
+        (255, 0, 0),     # 2: Red
+        (255, 0, 255),   # 3: Magenta
+        (0, 255, 0),     # 4: Green
+        (0, 255, 255),   # 5: Cyan
+        (255, 255, 0),   # 6: Yellow
+        (255, 255, 255), # 7: White
+    ]
+    rows = bytearray()
+    for y in range(400):
+        rows.append(0)
+        base = y * 80
+        for xb in range(80):
+            b0 = planes[0][base + xb]
+            b1 = planes[1][base + xb]
+            b2 = planes[2][base + xb]
+            for bit in range(7, -1, -1):
+                c = ((b0 >> bit) & 1) | (((b1 >> bit) & 1) << 1) | (((b2 >> bit) & 1) << 2)
+                r_c, g_c, b_c = rgb_lut[c]
+                rows.extend((r_c, g_c, b_c))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 640, 400, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b"")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(png)
+    return counts
+
+
+def run_gfx_check(gr_mod, png_path: Path | None) -> None:
+    r = boot_genuine(gr_mod)
+    try:
+        inject_keys(
+            r,
+            '10 SCREEN 3\r'
+            '20 CLS 2\r'
+            '30 LINE (0,0)-(100,100),7\r'
+            '40 PSET (10,20),5\r'
+            '50 CIRCLE (50,50),20,3\r'
+            '60 LINE (120,10)-(140,30),6,BF\r'
+            '70 PRINT "GFX_OK:";POINT(50,50);POINT(10,20);POINT(130,20);POINT(70,50)\r'
+            'RUN\r',
+        )
+        r.wait_stable(300)
+        print(r.screen_text())
+        if png_path is not None:
+            counts = save_gvram_png(gr_mod, r, png_path)
+            print(f"Saved {png_path} (nonzero bytes: {counts})")
+    finally:
+        r.close()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Unicorn genuine bios.rom vs clean-room BASIC runner")
     ap.add_argument("--genuine-dir", required=True, type=Path, help="Directory containing genuine bios.rom (and itf.rom)")
     ap.add_argument("--boot-check", action="store_true", help="Boot genuine bios.rom to Ok and run PRINT 1+2")
     ap.add_argument("--serial-check", action="store_true", help="Test LOAD/SAVE/PRINT #1 over COM1 in Unicorn")
+    ap.add_argument("--gfx-check", action="store_true", help="Test SCREEN 3/LINE/PSET/CIRCLE/PAINT on genuine bios.rom")
+    ap.add_argument("--gfx-png", type=Path, default=None, help="Output PNG path when using --gfx-check")
     ap.add_argument("--filter", default="", help="Substring filter for corpus/*.bas")
     ap.add_argument("--limit", type=int, default=0, help="Max number of corpus cases to run (0 = all)")
     ap.add_argument("--tvram", action="store_true", help="Compare TVRAM instead of COM1 serial output")
@@ -339,6 +415,10 @@ def main() -> None:
 
     if args.serial_check:
         run_serial_check(gr)
+        return
+
+    if args.gfx_check:
+        run_gfx_check(gr, args.gfx_png)
         return
 
     if args.boot_check:

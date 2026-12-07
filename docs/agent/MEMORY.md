@@ -6,6 +6,7 @@ Updated: 2026-12-07
 - BASIC's numeric PRINT USING formatter lives at F800:4000 in BIOS bank 7. The gate receives a near request in AX and returns rendered bytes to the normal print path. The harness maps the same cold code at physical FC000h.
 - The MBF double conversion gates at F800:4004 and F800:4008 also receive near requests in AX. Keep the linker assertions and the CPU harness mapping consistent with the packaged image.
 - The single-precision runtime print formatter gate at F800:400C receives its request on the BASIC stack, so its stub uses SS as DS for the cold call and restores DS on return.
+- The error-handler statement scanner at F800:4014 also uses SS as DS. The error-text lookup at F800:401C uses CS as DS for its read-only table and returns a ROM offset. Both gates restore the caller's DS.
 - Separate CPU-visible ROM placement, emulator ROM packaging, and physical board mapping.
 - NP21W may load external `bios.rom` at E8000h while rewriting reset to FD80:0000 and INT 1Bh to FD80:A800. Inspect vectors and class table before claiming project-ROM runtime behavior.
 - D8000h can contain an emulator HLE stub even with automatic IDE BIOS flags disabled; its signature does not prove the project handler ran.
