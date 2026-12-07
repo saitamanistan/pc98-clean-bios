@@ -19,6 +19,17 @@ and `#` identify integer, single-real, and double-real variables. `DEFINT` can
 change the default variable type. The OCR transcription of the double range
 and some glyphs is imperfect; exact endpoint behavior is not a ROM assertion.
 
+The PC-9821 reference ROM classifies unsigned decimal literals by their
+significant-digit count (genuine-diff rig, 2026-12-07): whole numbers of
+seven or fewer digits are single (`1000000` prints `1E+06`), whole numbers
+of eight or more digits are double (`16777216` is a double constant, so
+`16777216 + 1` evaluates exactly to `16777217` and `V# = 16777217` prints
+`16777217`). A trailing `#` or the `D` exponent forces double
+(`1D6` prints `1000000`, `1D-17` prints `.00000000000000001`); a trailing
+`!` forces single (`2.5!` prints `2.5`). Real constants with a decimal
+point or `E` exponent are single (`V# = 0.1` stores the single value
+widened, printing `.1000000014901161`).
+
 The PC-9821 reference ROM evaluates hexadecimal and octal constants as
 signed 16-bit integers. The measured forms include `&HFFFF` and `&177777`
 (both -1), `&H8000` and `&O100000` (both -32768), and `&O77` (63).
@@ -97,9 +108,21 @@ Two points of the number spelling are now MEASURED on the genuine ROM
   decimal point**: `.333333` (for 1/3), `-.75`, `.666667`,
   `.6666666666666667`.
 
-Exact exponent switching thresholds and rounding edge cases remain
-UNVERIFIED. If a number will not fit before the line ends, PRINT starts it
-on the next line.
+The fixed/exponent switch points are MEASURED on the reference ROM
+(2026-12-07, window probes). A single value prints fixed while its decimal
+exponent is −7 or greater and smaller than +6 (`1E-7` → `.0000001`,
+`1E-8` → `1E-08`, `1E6` → `1E+06`, `1E-6` → `.000001`). A double value
+prints fixed while its decimal exponent is −17 or greater and smaller than
++16 (`1D-17` → `.00000000000000001`, `1D-18` → `1D-18`,
+`1D+15` → `1000000000000000`, `1D16` → `1D+16`), and the double exponent
+marker is `D` with the same sign column and two-digit rule
+(`-1D+16` for a negative value). Doubles print 16 significant digits with
+round-half-up of the stored value (`.12345678901234567#` prints
+`.1234567890123457`).
+
+Exact exponent switching thresholds beyond these windows and rounding edge
+cases remain UNVERIFIED. If a number will not fit before the line ends, PRINT
+starts it on the next line.
 
 `PRINT USING`, `TAB`, `SPC`, file output, and printer output are not specified
 by this initial console PRINT contract.
@@ -114,8 +137,20 @@ and numeric-variable subset fall back to the single evaluator; double-valued
 function and array expressions remain UNVERIFIED. Runtime arithmetic range,
 exceptional values, and numerical agreement beyond the active measured cases
 remain UNVERIFIED. The software elementary functions are approximations and
-are not treated as bit-exact NEC ROM results. PRINT currently emits up to 6
-significant decimal digits and follows the sign-column/trailing-blank rule.
+are not treated as bit-exact NEC ROM results. PRINT emits up to 6 significant
+decimal digits for singles and 16 for doubles, follows the sign-column and
+trailing-blank rule, and switches to exponent notation at the measured
+windows above.
+
+One precision boundary is structurally unresolved: the reference ROM keeps a
+55-bit MBF double mantissa while the in-tree pipeline stores IEEE 53-bit
+doubles. Non-dyadic double division can round differently in the last
+printed digit (`1.5/2.25` prints `.6666666666666667` on the ROM and
+`.6666666666666666` in-tree), and a double literal whose value sits exactly
+on the lower fixed-window edge can cross it during the 55→53-bit load
+(`1D-17`). These follow from the storage width, not from a fixable
+rounding step; the affected corpus programs stay on the tracked-mismatch
+list.
 Token recognition and LIST serialization remain separate from runtime support.
 
 ## Genuine ROM code placement

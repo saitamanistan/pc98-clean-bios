@@ -1,0 +1,87 @@
+[[case]]
+name = "double_eight_digit_literal_is_double"
+source = '''10 PRINT 16777217
+20 END'''
+run = " 16777217 \n"
+
+[[case]]
+name = "double_plus_small_integer_prints_exact"
+source = '''10 PRINT 16777216 + 1; 16777216 - 1
+20 END'''
+run = " 16777217  16777215 \n"
+
+[[case]]
+name = "double_division_prints_sixteen_digits"
+source = '''10 PRINT 7 / 1.5#
+20 END'''
+run = " 4.666666666666667 \n"
+
+[[case]]
+name = "double_variable_division_matches_reference_rounding"
+source = '''10 D1# = 1.5 : D2# = 2.25
+20 PRINT D1# / D2#
+30 END'''
+run = " .6666666666666667 \n"
+deferred = "the reference ROM keeps a 55-bit MBF double mantissa whose quotient of 1.5/2.25 rounds to a 16-digit string the in-tree 53-bit IEEE store cannot represent; measured on the reference ROM 2026-12-07 (see spec/basic/numeric-model.md)"
+deferred_reason = "MBF 55-bit vs IEEE 53-bit storage precision"
+
+[[case]]
+name = "double_mixed_single_widens_the_single_value"
+source = '''10 PRINT 0.1 + 0.3#
+20 END'''
+run = " .4000000014901161 \n"
+
+[[case]]
+name = "double_literal_round_trip_through_variable"
+source = '''10 V# = 16777217
+20 PRINT V#
+30 END'''
+run = " 16777217 \n"
+
+[[case]]
+name = "double_sixteen_digit_rounding"
+source = '''10 PRINT .12345678901234567#
+20 END'''
+run = " .1234567890123457 \n"
+
+[[case]]
+name = "double_exponent_marker_d_in_scientific_form"
+source = '''10 PRINT 1D16; 1D-18
+20 END'''
+run = " 1D+16  1D-18 \n"
+
+[[case]]
+name = "double_lower_fixed_window"
+source = '''10 PRINT 1D-16; 1D-18
+20 END'''
+run = " .0000000000000001  1D-18 \n"
+
+[[case]]
+name = "double_upper_fixed_window"
+source = '''10 PRINT 1D+15
+20 END'''
+run = " 1000000000000000 \n"
+
+[[case]]
+name = "single_lower_fixed_window"
+source = '''10 PRINT 1E-7; 1E-6
+20 END'''
+run = " .0000001  .000001 \n"
+
+[[case]]
+name = "single_upper_scientific_window"
+source = '''10 PRINT 1E6; 1E-8
+20 END'''
+run = " 1E+06  1E-08 \n"
+
+[[case]]
+name = "integer_percent_suffix_literal"
+source = '''10 PRINT 7%; 2.5!
+20 END'''
+run = " 7  2.5 \n"
+
+[[case]]
+name = "single_bang_suffix_literal"
+source = '''10 PRINT 2.5!
+20 END'''
+run = " 2.5 \n"

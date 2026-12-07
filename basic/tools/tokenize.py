@@ -168,17 +168,20 @@ def tokenize_line(text):
             while j < n and text[j].isdigit():
                 j += 1
             isfloat = False
+            dexp = False
             if j + 1 < n and text[j] == '.' and text[j + 1].isdigit():
                 isfloat = True
                 j += 1
                 while j < n and text[j].isdigit():
                     j += 1
-            if j < n and text[j] in 'eE':
+            if j < n and text[j] in 'eEdD':
                 k = j + 1
                 if k < n and text[k] in '+-':
                     k += 1
                 if k < n and text[k].isdigit():
                     isfloat = True
+                    if text[j] in 'dD':
+                        dexp = True
                     j = k
                     while j < n and text[j].isdigit():
                         j += 1
@@ -188,15 +191,28 @@ def tokenize_line(text):
                 out += struct.pack("<H", int(lit))
                 i = j
                 continue
-            force_double = j < n and text[j] == '#'
-            if force_double:
+            force_double = dexp
+            if j < n and text[j] == '#':
+                force_double = True
+                j += 1
+            elif j < n and text[j] == '!':
                 j += 1
             if isfloat or force_double:
-                mant = lit.lower().split('e')[0]
+                norm = lit.lower().replace('d', 'e')
+                mant = norm.split('e')[0]
                 sig = len(mant.replace('.', '').lstrip('0'))
                 double = force_double or sig > 7
                 out.append(0x1F if double else 0x1D)
-                out += mbf_pack(Fraction(lit), double)
+                out += mbf_pack(Fraction(norm), double)
+                i = j
+                continue
+            int_suffix = ''
+            if j < n and text[j] in '%!#':
+                int_suffix = text[j]
+                j += 1
+            if int_suffix in ('#', '!'):
+                out.append(0x1F if int_suffix == '#' else 0x1D)
+                out += mbf_pack(Fraction(lit), int_suffix == '#')
                 i = j
                 continue
             v = int(lit)

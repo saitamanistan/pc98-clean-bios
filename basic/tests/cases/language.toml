@@ -341,10 +341,7 @@ name = "single_exponent_print"
 source = '''10 PRINT 123456789.5
 20 PRINT 0.00001
 30 END'''
-run = ''' 1.23457E+08 
- 1E-05 
-'''
-
+run = " 123456789.5 \n .00001 \n"
 [[case]]
 name = "list_real_literals_exact"
 source = '''10 PRINT 1.234567

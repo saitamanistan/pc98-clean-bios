@@ -37,7 +37,16 @@
   required after hexadecimal constants) or `=<variable>;`.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `DRAW` entry, printed
   pp. 96–99.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability (measured 2026-12-07, genuine-diff rig):** the
+  reference PC-9821 ROM reports `Feature not available in <line>` for
+  `DRAW` in every tested context (direct mode, after `SCREEN 2`, with or
+  without subcommand modifiers). The ROM never renders a DRAW sequence, so
+  a genuine-ROM VRAM differential has nothing to compare: the only
+  ROM-observable is the error text itself. `BASIC_ENABLE_DRAW=1` keeps the
+  in-tree DRAW behind the same flag for a build that goes beyond the ROM
+  surface, and that code path currently does not compile (a pre-existing
+  `find_var` call arity error in the shelved block) — restoring it is
+  separate from ROM compatibility work.
 
 ## Tests
 

@@ -121,9 +121,39 @@ when MID$ uses the same variable as source and destination. All five new
 cases pass in the CPU and packaged ROM suites. The full standard run
 passed 267 CPU and 208 packaged ROM cases, with 23 skips per suite.
 The full live comparison is now 32 matches, 12 mismatches, and zero
-runner errors out of 44 in 26.33 s. `edge/ed04_string_funcs` now matches.
-Known remaining live mismatches are intentionally tracked for the next
-implementation pass. See the [continuation prompt](BASIC-COMPATIBILITY-PROMPT.md).
+runner errors out of 44 in 26.33 s. `edge/ed04_string_funcs`, `edge/ed06_print_using_math`, and
+`ops/ops_convert` now match. Known remaining live mismatches are
+intentionally tracked for the next implementation pass.
+See the [continuation prompt](BASIC-COMPATIBILITY-PROMPT.md).
+
+2026-12-07 (second pass): double-precision printing and literal typing
+were implemented from window probes measured on the reference ROM. A
+whole-number literal of seven or fewer digits is single and of eight or
+more digits is double (`1000000` prints `1E+06`, `16777216 + 1` prints
+exactly `16777217`); `#` and the `D` exponent force double, `!` forces
+single, and `%` rounds a whole-number constant to integer type.
+PRINT now formats doubles with 16 significant digits over the measured
+fixed window (decimal exponent -17..+15) and the `D` exponent marker,
+and singles keep the widened fixed window (-7..+5, so `1E-7` prints
+`.0000001`). The double evaluation state no longer leaks across nested
+expression evaluation (`INT(2.5#)` prints `2` again). One precision
+boundary is structural: the ROM keeps a 55-bit MBF double mantissa and
+the in-tree pipeline stores 53-bit IEEE doubles, so non-dyadic double
+division can differ in the last printed digit (`1.5/2.25` on the ROM
+prints `.6666666666666667`, in-tree `.6666666666666666`) and a literal
+on the fixed-window edge can cross it during the 55->53-bit load. The
+affected corpus programs (ops_arith_lit/mix/var) stay on the tracked
+list for that reason. `spec/basic/numeric-model.md` records the
+measured rules, `basic/tests/cases/double-precision.toml` carries the
+paired cases, and `language.toml`'s `single_exponent_print` now asserts
+the ROM-measured outputs. The standard suites pass 298 CPU and 239
+packaged-ROM cases with zero failures and 24 skips. The live
+comparison is 34 matches, 10 mismatches, zero runner errors out of 44,
+and the recorded-serial failures dropped to nine. DRAW was measured for
+the first time: the reference ROM reports `Feature not available in
+<line>` in every mode, so a genuine VRAM differential for DRAW has
+nothing to compare; `spec/basic/statements/draw.md` records it and the
+DRAW cases stay deferred.
 
 2026-12-07: PRINT USING is implemented from 23 fresh one-line probe
 programs measured against the reference ROM. The ROM string fields are

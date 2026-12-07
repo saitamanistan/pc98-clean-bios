@@ -194,6 +194,7 @@ static void clear_caches(void)
 }
 static unsigned char numeric_format_buffer[32];
 static float numeric_format_value;
+static double numeric_format_double_value;
 static unsigned int string_used;
 
 void basic_clear_vars(void)
@@ -233,6 +234,19 @@ static void out_real(float x) {
     numeric_format_value = x;
     length = format((const float __far *)basic_near_far(&numeric_format_value),
         0, 0, (unsigned char __far *)basic_near_far(numeric_format_buffer));
+    for (i = 0; i < length; i++) print_putc(numeric_format_buffer[i]);
+    col += length;
+}
+/* PRINT of a double-valued expression: 16 significant digits with the
+   ROM's fixed window and 'D' exponent marker (numeric-model.md). */
+extern unsigned int mdl_numeric_format_double_ext(const double __far *,
+                                                  unsigned char __far *);
+static void out_double(double x) {
+    unsigned int i, length;
+    numeric_format_double_value = x;
+    length = mdl_numeric_format_double_ext(
+        (const double __far *)basic_near_far(&numeric_format_double_value),
+        (unsigned char __far *)basic_near_far(numeric_format_buffer));
     for (i = 0; i < length; i++) print_putc(numeric_format_buffer[i]);
     col += length;
 }
@@ -1849,8 +1863,11 @@ static float expr(void)
         return (float)iv;
     }
     if (cached && *cached == offset) {
+        float sv;
         last_expr_is_double = 0;
-        return expr_single();
+        sv = expr_single();
+        last_expr_is_double = 0;
+        return sv;
     }
     {
         int i;
@@ -1860,15 +1877,22 @@ static float expr(void)
                       (float __far *)&last_expr_single, &consumed);
     last_expr_is_double = 0;
     if (result <= 0) {
+        float sv;
         if (cached) *cached = offset;
-        return expr_single();
+        sv = expr_single();
+        last_expr_is_double = 0;
+        return sv;
     }
     if (result > 0) {
         txt += consumed;
         last_expr_is_double = 1;
         return single_saturate(last_expr_single);
     }
-    return expr_single();
+    {
+        float sv = expr_single();
+        last_expr_is_double = 0;
+        return sv;
+    }
 }
 
 static int __attribute__((noinline)) expr_int(void)
@@ -2297,7 +2321,8 @@ static void st_print(void) {
             tail_sep = 0;
         } else {
             float v = expr(); if (err) return;
-            out_real(v);
+            if (last_expr_is_double) out_double(last_expr_double);
+            else out_real(v);
             tail_sep = 0;
         }
         skip_ws();

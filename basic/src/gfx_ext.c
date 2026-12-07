@@ -154,7 +154,7 @@ numeric_format_unsigned(unsigned char __far *buffer,
     return length;
 }
 
-static unsigned char numeric_format_digits[280];
+static unsigned char numeric_format_digits[760];
 
 static int NUMERIC_FORMAT_HELPER numeric_decimal_from_uint(unsigned int value)
 {
@@ -272,6 +272,96 @@ numeric_format_mbf(const unsigned char __far *bytes,
     return numeric_format_unsigned(buffer, out, (unsigned int)decimal_exp);
 }
 
+/* PRINT of a double value: 16 significant digits over the ROM's
+   measured fixed window (decimal exponent -17..+15) with the 'D'
+   exponent marker, the PRINT sign column, and a trailing blank
+   (spec/basic/numeric-model.md, window probes 2026-12-07). */
+unsigned int __attribute__((section(".numeric_format"), used, noinline))
+mdl_numeric_format_double_ext(const double __far *value,
+                              unsigned char __far *buffer)
+{
+    union { uint64_t u; double d; } bits;
+    uint64_t mantissa;
+    int sign, exponent, length, point, effective, original, decimal_exp, i;
+    unsigned int out;
+    bits.d = *value;
+    sign = (int)(bits.u >> 63);
+    exponent = (int)((bits.u >> 52) & 0x7FF) - 1023 - 52;
+    if ((bits.u & 0x7FFFFFFFFFFFFFFFULL) == 0) {
+        length = numeric_format_put(buffer, 0, sign ? '-' : ' ');
+        length = numeric_format_put(buffer, length, '0');
+        return numeric_format_put(buffer, length, ' ');
+    }
+    mantissa = (bits.u & 0x000FFFFFFFFFFFFFULL) | 0x0010000000000000ULL;
+    length = numeric_decimal_from_uint((unsigned int)(mantissa >> 48));
+    for (i = 40; i >= 0; i -= 8)
+        length = numeric_decimal_mul_add(length, 256,
+            (unsigned int)((mantissa >> i) & 0xFF));
+    if (exponent >= 0) {
+        for (i = 0; i < exponent && length < 760; i++)
+            length = numeric_decimal_mul_add(length, 2, 0);
+        point = length;
+    } else {
+        for (i = 0; i < -exponent && length < 760; i++)
+            length = numeric_decimal_mul_add(length, 5, 0);
+        point = length + exponent;
+    }
+    original = length;
+    effective = original > 16 ? 16 : original;
+    if (original > 16 && numeric_format_digits[original - 17] >= 5) {
+        int carry = 1;
+        i = original - 16;
+        while (carry && i < original) {
+            int current = numeric_format_digits[i] + carry;
+            numeric_format_digits[i] = (unsigned char)(current % 10);
+            carry = current / 10;
+            i++;
+        }
+        if (carry) {
+            for (i = 0; i < original; i++) numeric_format_digits[i] = 0;
+            numeric_format_digits[original - 1] = 1;
+            point++;
+        }
+    }
+    while (effective > 1 && numeric_format_digits[original - effective] == 0)
+        effective--;
+    decimal_exp = point - 1;
+    out = (unsigned int)numeric_format_put(buffer, 0, sign ? '-' : ' ');
+    if (decimal_exp >= -17 && decimal_exp <= 15) {
+        if (point >= effective) {
+            for (i = 0; i < effective; i++)
+                buffer[out++] = (unsigned char)('0' + numeric_format_digits[original - 1 - i]);
+            for (i = 0; i < point - effective; i++) buffer[out++] = '0';
+        } else if (point > 0) {
+            for (i = 0; i < point; i++)
+                buffer[out++] = (unsigned char)('0' + numeric_format_digits[original - 1 - i]);
+            buffer[out++] = '.';
+            for (i = point; i < effective; i++)
+                buffer[out++] = (unsigned char)('0' + numeric_format_digits[original - 1 - i]);
+        } else {
+            buffer[out++] = '.';
+            for (i = 0; i < -point; i++) buffer[out++] = '0';
+            for (i = 0; i < effective; i++)
+                buffer[out++] = (unsigned char)('0' + numeric_format_digits[original - 1 - i]);
+        }
+        buffer[out++] = ' ';
+        return out;
+    }
+    buffer[out++] = (unsigned char)('0' + numeric_format_digits[original - 1]);
+    if (effective > 1) {
+        buffer[out++] = '.';
+        for (i = 1; i < effective; i++)
+            buffer[out++] = (unsigned char)('0' + numeric_format_digits[original - 1 - i]);
+    }
+    buffer[out++] = 'D';
+    buffer[out++] = decimal_exp < 0 ? '-' : '+';
+    if (decimal_exp < 0) decimal_exp = -decimal_exp;
+    if (decimal_exp < 10) buffer[out++] = '0';
+    out = numeric_format_unsigned(buffer, out, (unsigned int)decimal_exp);
+    buffer[out++] = ' ';
+    return out;
+}
+
 unsigned int __attribute__((section(".numeric_format"), used, noinline))
 mdl_numeric_format_ext(const float __far *value,
                        const unsigned char __far *mbf, int is_double,
@@ -302,7 +392,7 @@ mdl_numeric_format_ext(const float __far *value,
     }
     length = numeric_format_put(buffer, length, neg ? '-' : ' ');
     point = exp10 + 1;
-    if (exp10 >= (is_double == 2 ? -7 : -4) && exp10 < 6) {
+    if (exp10 >= -7 && exp10 < 6) {
         if (point <= 0) {
             length = numeric_format_put(buffer, length, '.');
             for (i = 0; i < -point; i++) length = numeric_format_put(buffer, length, '0');
