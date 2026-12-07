@@ -31,6 +31,7 @@ src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 	$(CC) $(CFLAGS) -c $< -o $@
 
 src/core.o src/list.o src/program.o src/entry.o: src/basic_internal.h
+src/core.o src/cold.o: src/cold_using.h
 src/core.o src/tokenizer.o: src/tokenizer.h
 src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o: src/mdl.h
 
@@ -60,6 +61,11 @@ EXT_USYMS  := __udivsi3 __umodsi3 __ia16_ldivmodu __ashlsi3 \
 	__eqdf2 __nedf2 __ltdf2 __ledf2 __gtdf2 __gedf2 \
 	__extendsfdf2 __truncdfsf2 __fixdfsi __fixunsdfsi __floatsidf
 EXT_UFLAGS := $(foreach s,$(EXT_USYMS),-Wl,-u,$(s))
+COLD_USYMS := __divsi3 __modsi3 __ia16_ldivmods __ia16_ldivmodu __ashldi3 \
+	__ashlsi3 __lshrsi3 __clzsi2 __muldi3 __lshrdi3 \
+	__addsf3 __subsf3 __mulsf3 __nesf2 __ltsf2 __lesf2 __gtsf2 __gesf2 \
+	__fixsfsi __floatsisf
+COLD_UFLAGS := $(foreach s,$(COLD_USYMS),-Wl,-u,$(s))
 
 # The C runtime sources are built as fat LTO objects: a slim-LTO
 # object has no real symbol table, so the archive index would not
@@ -86,11 +92,13 @@ basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime
 basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a gfx_ext.ld
 	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a -o $@
 
-basic_cold.elf: src/cold.o cold.ld
-	$(CC) $(CFLAGS) -T cold.ld -Wl,-Map=basic_cold.map src/cold.o -o $@
+basic_cold.elf: src/cold_entry.o src/cold.o src/runtime.a src/runtime_sf.a cold.ld Makefile
+	$(CC) $(CFLAGS) -T cold.ld -Wl,-Map=basic_cold.map $(COLD_UFLAGS) $(filter %.o %.a,$^) -o $@
 
 basic_cold.bin: basic_cold.elf
 	$(OBJCOPY) -O binary $< $@
+
+basic_harness.bin: | basic_cold.bin
 
 %.bin: %.elf tools/fixbank.py
 	$(OBJCOPY) -O binary $< $@.raw
@@ -108,7 +116,7 @@ else
 GENUINE_DIFF_DEPS := basic_harness.bin
 endif
 
-test: basic_harness.bin
+test: basic_harness.bin basic_cold.bin
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tests/test_run_basic.py
 	$(PYTHON) tools/harness.py

@@ -20,7 +20,13 @@
   `Undefined line number` when the statement runs.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `ON ERROR GOTO` entry,
   printed p. 158.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM observations:** after `ERROR 11` on line 20, the handler sees
+  `ERR=11` and `ERL=20`. Executing `ON ERROR GOTO 0` in that handler
+  prints `Division by Zero in 20`. Executing `ERROR 13` on line 100
+  in the handler prints `Type mismatch in 100`. Setting an undefined
+  handler on line 10 prints `Undefined line number in 10`. An integer
+  division by a zero variable on line 20 likewise enters the handler
+  with `ERR=11` and `ERL=20`.
 
 ## Tests
 

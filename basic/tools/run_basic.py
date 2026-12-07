@@ -89,7 +89,7 @@ def main(argv=None):
         parser.error("--instructions must be positive")
 
     try:
-        bank_path, map_path, gfx_ext_image = _resolve_rom_files(args.rom_dir)
+        bank_path, map_path, gfx_ext_image, cold_image = _resolve_rom_files(args.rom_dir)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         if args.rom_dir.resolve() == Path(harness.ROOT).resolve():
@@ -150,7 +150,7 @@ def main(argv=None):
     output, _, serial, *vram_capture = harness.run_case(
         bank, syms, image, entry, count=args.instructions, keys=input_text,
         serial_input=serial_bytes, gfx_ext_image=gfx_ext_image,
-        capture_vram=bool(args.screenshot),
+        capture_vram=bool(args.screenshot), cold_image=cold_image,
     )
     sys.stdout.buffer.write(output)
     sys.stdout.buffer.flush()
@@ -410,7 +410,19 @@ def _resolve_rom_files(rom_dir):
                     "containing bank 6"
                 )
             extension_image = bios_image[bank_start:bank_end]
-    return harness_bank, symbol_map, extension_image
+    cold = find(("basic_cold.bin",))
+    bank7 = find(("pc98bank7.bin",))
+    if cold:
+        cold_image = cold.read_bytes()
+    elif bank7:
+        cold_image = bank7.read_bytes()[0x4000:0x7ff0]
+    else:
+        bios_rom = find(("pc98bios.bin", "bios.rom"))
+        bios_image = bios_rom.read_bytes() if bios_rom else b""
+        cold_image = bios_image[0x14000:0x17ff0] if len(bios_image) == 0x18000 else None
+    if cold_image is not None and not 0 < len(cold_image) <= 0x3ff0:
+        raise ValueError(f"{rom_dir}: invalid BASIC cold ROM size ({len(cold_image)})")
+    return harness_bank, symbol_map, extension_image, cold_image
 
 
 if __name__ == "__main__":

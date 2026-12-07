@@ -294,8 +294,6 @@ run = ''' 4.666666666666667
 
 [[case]]
 name = "runtime_cdbl_large_int_ops"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus ops_convert): CDBL(16777216) + 1 prints 16777217. The current build prints 1.67772E+07. Un-defer when CDBL and double arithmetic preserve exact integer precision."
 source = '''10 PRINT CDBL(16777216) + 1
 20 END'''
 run = ''' 16777217 

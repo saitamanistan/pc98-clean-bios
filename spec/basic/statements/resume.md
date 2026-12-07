@@ -11,7 +11,11 @@
   end with `RETURN`.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `RESUME` entry, printed
   p. 204.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM observations:** after `ERROR 11:PRINT 42` on line 20,
+  `RESUME NEXT` continues with `PRINT 42` on that same line.
+  In a separate probe, the resumed statement saw `ERR=0` and
+  `ERL=20`. `RESUME 30` transferred to line 30. `RESUME NEXT`
+  outside a handler on line 10 printed `RESUME without error in 10`.
 
 ## Tests
 
@@ -19,4 +23,3 @@
   handler must remove the cause or the error repeats).
 - `RESUME NEXT` moves past the failing statement.
 - `RESUME <line>` continues at that line.
-- UNVERIFIED: `RESUME` outside a handler.

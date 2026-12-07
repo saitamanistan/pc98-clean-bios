@@ -108,7 +108,7 @@ class RunBasicTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.assertIn(b"Difference (should be zero)\n 0 \n", result.stdout)
 
-    def test_rom_dir_extracts_bank6_from_np21_bios_name(self):
+    def test_rom_dir_extracts_helper_and_cold_banks_from_np21_bios(self):
         with tempfile.TemporaryDirectory() as directory:
             rom_dir = Path(directory) / "np21"
             rom_dir.mkdir()
@@ -117,13 +117,15 @@ class RunBasicTests(unittest.TestCase):
             shutil.copyfile(BASIC / "basic_harness.map",
                             rom_dir / "basic_harness.map")
             extension = (BASIC / "basic_gfx_ext.bin").read_bytes()
-            bios = bytes(0x8000) + extension.ljust(0x8000, b"\0") + bytes(0x8000)
+            cold = (BASIC / "basic_cold.bin").read_bytes()
+            bank7 = (bytes(0x4000) + cold).ljust(0x8000, b"\0")
+            bios = bytes(0x8000) + extension.ljust(0x8000, b"\0") + bank7
             (rom_dir / "bios.rom").write_bytes(bios)
-            result = self.run_program(
-                BASIC / "examples" / "sum_squares.bas", b"3\n",
-                "--rom-dir", str(rom_dir))
+            program = rom_dir / "using.bas"
+            program.write_text('10 PRINT USING "##.##";12.345\n', encoding="ascii")
+            result = self.run_program(program, b"", "--rom-dir", str(rom_dir))
         self.assertEqual(result.returncode, 0, result.stderr.decode())
-        self.assertIn(b"Difference (should be zero)\n 0 \n", result.stdout)
+        self.assertEqual(result.stdout, b"12.35\n")
 
     def test_screenshot_saves_composite_and_graphics_only_pngs(self):
         import numpy

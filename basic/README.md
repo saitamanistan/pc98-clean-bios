@@ -77,6 +77,51 @@ genuine N88-BASIC(86) ROM instead (see
 `basic/tests/genuine_diff/README.md`), and `--rom --boot-check`
 runs the genuine boot check.
 
+### CLEAN-ROM and genuine ROM commands
+
+Run these commands from the repository root in a shell with the project
+environment set up. On Windows, use the WSL shell for the Linux `.venv`
+and gcc-ia16 toolchain.
+
+**CLEAN-ROM** runs the in-tree BASIC build. To save the graphics VRAM
+as a PNG, build the harness and use `--screenshot-view graphics`:
+
+```sh
+make -C basic basic_harness.bin basic_gfx_ext.bin
+mkdir -p build
+.venv/bin/python basic/tools/pc98-run basic/examples/graphics_demo.bas \
+  --screenshot build/clean-graphics.png --screenshot-view graphics
+```
+
+Omit `--screenshot-view graphics` to include the text layer. Replace
+the example path with the listing to run.
+
+**Genuine ROM** runs N88-BASIC(86) in Unicorn using locally supplied
+`bios.rom` and `itf.rom`. Set `PC98_GENUINE_DIR` to their directory:
+
+```sh
+export PC98_GENUINE_DIR=/path/to/local/roms
+.venv/bin/python tools/unicorn_diff/run_unicorn_diff.py \
+  --genuine-dir "$PC98_GENUINE_DIR" --boot-check
+.venv/bin/python basic/tools/pc98-run --rom \
+  basic/tests/genuine_diff/corpus/structural/st01_for_next.bas
+```
+
+The ROM runner reads listings using Python's default text encoding
+(usually UTF-8 under WSL) and uses cassette input by default.
+`--type-input` selects keyboard injection for diagnosis. For a CP932
+listing, such as the local FFT demos, use a UTF-8 copy for the file
+reader. Execution of listings containing Japanese characters also
+depends on the characters supported by the selected input route.
+
+The genuine-ROM CLI reports output as text. It currently has no
+`--screenshot` option or GVRAM-to-PNG command.
+
+The CLEAN-ROM harness also uses `basic_cold.bin` at physical FC000h
+for the numeric PRINT USING formatter. The harness make target builds
+it automatically. A custom `--rom-dir` can provide this image directly,
+in `pc98bank7.bin`, or in a complete 96 KiB BIOS image.
+
 [`tools/README.md`](../tools/README.md) is the user-facing
 guide to all the runnable tools, including `pc98-run`.
 

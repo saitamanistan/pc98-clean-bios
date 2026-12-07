@@ -23,7 +23,7 @@ static int tab_lookup(const unsigned char *tab, const char *s, int *len_out) {
                 if (upcase((unsigned char)s[i]) != k[2 + i]) { ok = 0; break; }
             if (ok) {
                 char after = s[n];
-                if (k[2 + n - 1] == '$' ||
+                if (k[2 + n - 1] == '$' || (n == 2 && k[2] == 'F' && k[3] == 'N') ||
                     !((after >= 'A' && after <= 'Z') ||
                       (after >= 'a' && after <= 'z') ||
                       (after >= '0' && after <= '9') ||

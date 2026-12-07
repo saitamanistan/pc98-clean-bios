@@ -15,7 +15,10 @@
   change them at run time.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*,
   `DEFINT/DEFSNG/DEFDBL/DEFSTR` entry, printed p. 93.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM observations:** the st15 corpus confirms range declarations,
+  double and string defaults, and explicit suffix precedence. A focused
+  probe confirmed that `CLEAR` resets declared defaults and `DEFINT AA`
+  reports a syntax error.
 
 ## Tests
 

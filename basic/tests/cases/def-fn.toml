@@ -1,0 +1,22 @@
+[[case]]
+name = "def_fn_parameter_shadows_global_and_free_variable_is_live"
+source = '''10 X=9:Y=2:DEF FNSQ(X)=X*X+Y
+20 PRINT FNSQ(4);X
+30 Y=5:PRINT FNSQ(-3);X'''
+run = " 18  9 \n 14  9 \n"
+
+[[case]]
+name = "def_fn_two_arguments_and_redefinition"
+source = '''10 DEF FNSUM(A,B)=A+B:PRINT FNSUM(2,3)
+20 DEF FNSUM(A,B)=A*B:PRINT FNSUM(4,6)'''
+run = " 5 \n 24 \n"
+
+[[case]]
+name = "def_fn_undefined"
+source = "10 PRINT FNX(2)"
+run = "Undefined user function in 10\n"
+
+[[case]]
+name = "def_fn_wrong_argument_type"
+source = '''10 DEF FNX(A)=A:PRINT FNX("A")'''
+run = "Type mismatch in 10\n"

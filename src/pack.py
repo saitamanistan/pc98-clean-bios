@@ -75,21 +75,17 @@ def main():
     b7 = bytearray(BANK)
     b7[:len(bios)] = bios
     cold_path = os.path.join(ROOT, "basic", "basic_cold.bin")
-    if os.path.exists(cold_path):
-        cold = open(cold_path, "rb").read()
-        COLD_OFF = 0x4000
-        if len(bios) > COLD_OFF:
-            print("bios.bin (%d bytes) overlaps basic_cold.bin at 0x%x"
-                  % (len(bios), COLD_OFF))
-            return 1
-        if COLD_OFF + len(cold) > 0x7FF0:
-            print("basic_cold.bin (%d bytes) overlaps reset vector at 0x7FF0"
-                  % len(cold))
-            return 1
-        b7[COLD_OFF:COLD_OFF + len(cold)] = cold
-    if len(bios) > 0x7FF0:
-        print("bios.bin overlaps reset vector at 0x7FF0")
+    cold = open(cold_path, "rb").read()
+    COLD_OFF = 0x4000
+    if len(bios) > COLD_OFF:
+        print("bios.bin (%d bytes) overlaps basic_cold.bin at 0x%x"
+              % (len(bios), COLD_OFF))
         return 1
+    if COLD_OFF + len(cold) > 0x7FF0:
+        print("basic_cold.bin (%d bytes) overlaps reset vector at 0x7FF0"
+              % len(cold))
+        return 1
+    b7[COLD_OFF:COLD_OFF + len(cold)] = cold
     b7[0x7FF0:0x7FF0 + len(RESET_JMP)] = RESET_JMP
     banks = [
         blank(),                    # 0: PCI window (absent)
@@ -112,8 +108,9 @@ def main():
     write_atomic(os.path.join(OUT, "BIOS.ROM"),
                  banks[5] + banks[6] + banks[7])
     write_atomic(os.path.join(OUT, "ITF.ROM"), banks[4])
-    print("banks written to %s (BASIC 64 KiB in E8000h-F7FFFh, BIOS %d bytes in F8000h-FFFFFh, %d bytes free before reset vector)"
-          % (OUT, len(bios), 0x7FF0 - len(bios)))
+    print("banks written to %s (BASIC 64 KiB, BIOS %d bytes, BASIC cold code %d bytes,"
+          " %d bytes free in bank 7 before reset vector)"
+          % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold)))
     return 0
 
 

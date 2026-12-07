@@ -1,5 +1,8 @@
 # CDBL
 
+Reference ROM probe: `PRINT CDBL(16777216)+1` prints `16777217`.
+The conversion result participates in arithmetic as a double.
+
 ## Contract
 
 - **Form:** `CDBL(<numeric expression>)`.

@@ -2,6 +2,42 @@
 
 Updated: 2026-12-07
 
+## Current BASIC compatibility stage
+
+2026-12-07 continuation: stored numerical DEF FN definitions now support
+multiple single-precision parameters, parameter shadowing, free-variable
+lookup and redefinition. The same st17 comparison now reaches the handler
+boundary: its first difference is expected `ERR: 11  140`, after the
+complete FN and computed-branch output. The MBF double encode/decode
+helpers were moved to fixed bank-7 gates F800:4004 and F800:4008 to keep the
+production image within the BASIC window (65,260 bytes of code/data).
+The current full run passed 314 CPU and 255 packaged-ROM checks with
+13 skips each. Live comparison stayed at 37 matches and 7 differences
+out of 44 with no runner errors.
+The local genuine-ROM probes for the next stage are documented in
+`spec/basic/statements/on-error-goto.md` and `resume.md`.
+
+The local WSL build relocates PRINT USING numeric rendering to the existing
+F800:4000 slot, packages it in BIOS bank 7, and maps it on both Unicorn
+paths. The DEF-type and scalar SWAP changes are restored from the local
+stash; the stash entries remain available. CDBL now reaches the double
+evaluator. MKD$ preserves double digits and standalone CVD returns them;
+compound CVD arithmetic is still open.
+
+The packaged BASIC body is 64,616 bytes (920 bytes available). Cold
+code occupies 5,616 bytes at F800:4000 with 10,752 bytes from its end
+to the reset vector. `make -C basic test` completed with 0 failures
+out of 310 CPU and 251 packaged checks, and 13 skips on each path.
+The local genuine-ROM corpus reported 37 matches, 7 mismatches and
+0 runner errors out of 44. The full st14 and st15 transcripts match.
+
+Work and verification are local. Reference ROM files and FFT artifacts
+stay outside tracked content. Next, measure and split st17 into separate
+DEF FN and ON ERROR/ERR/ERL/RESUME contracts. Separately, distinguish
+variable-name identity from typed-array representation in ed01 and st18.
+The three double arithmetic transcripts still expose the MBF/IEEE
+precision boundary. The mt05 pi case still differs in single formatting.
+
 ## Purpose and state
 
 Clean-room PC-98 firmware. IDE POST primary-master IDENTIFY and INT 1Bh services are implemented: INITIALIZE, SENSE, extended SENSE, and 512-byte LBA/CHS PIO sector READ/WRITE for classes 00h/80h and unit 0. FORMAT and fixed-disk IPL are not implemented.

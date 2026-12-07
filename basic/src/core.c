@@ -17,6 +17,8 @@
 #include "mdl.h"
 #include "tokenizer.h"
 #include "basic_internal.h"
+#include "cold_using.h"
+#include <stddef.h>
 extern float mdl_numeric_operation_ext();
 extern unsigned int mdl_numeric_format_ext();
 extern int mdl_numeric_store_double_ext();
@@ -58,7 +60,7 @@ typedef float (*basic_rnd_ext_fn)(uint16_t __far *, float __far *,
 typedef float (*basic_numeric_op_ext_fn)(float, float, unsigned char);
 typedef int (*basic_numeric_eval_ext_fn)(unsigned char __far *,
     struct BasicNumericVariable __far *, double __far *, float __far *,
-    unsigned int *);
+    const unsigned char __far *, unsigned int *);
 typedef int (*basic_numeric_store_double_ext_fn)(
     struct BasicNumericVariable __far *, float __far *, float,
     const double __far *, float, int);
@@ -68,6 +70,7 @@ static int col;
 static double last_expr_double;
 static float last_expr_single;
 static int last_expr_is_double;
+static const unsigned char __far *cvd_end;
 void out_str(const char *s);
 void out_unum(unsigned int u);
 static void print_putc(int c);
@@ -86,12 +89,13 @@ typedef float (*basic_numeric_math_ext_fn)(unsigned char, float, float,
 #define ERR_DUPLICATE_DEFINITION 6
 #define ERR_SUBSCRIPT_RANGE 7
 #define ERR_RETURN_WITHOUT_GOSUB 8
+#define ERR_UNDEFINED_FN 10
 
 static int err_fc(void) { out_str("?FC\n"); return 1; }
 
 static int has_runtime_error_message(void)
 {
-    return err >= ERR_OVERFLOW && err <= ERR_TYPE_MISMATCH;
+    return err >= ERR_OVERFLOW && err <= ERR_UNDEFINED_FN;
 }
 
 static void runtime_error_output(unsigned int line)
@@ -104,6 +108,7 @@ static void runtime_error_output(unsigned int line)
     else if (err == ERR_DUPLICATE_DEFINITION) message = line ? "Duplicate Definition in " : "Duplicate Definition";
     else if (err == ERR_SUBSCRIPT_RANGE) message = line ? "Subscript out of range in " : "Subscript out of range";
     else if (err == ERR_RETURN_WITHOUT_GOSUB) message = line ? "RETURN without GOSUB in " : "RETURN without GOSUB";
+    else if (err == ERR_UNDEFINED_FN) message = line ? "Undefined user function in " : "Undefined user function";
     else return;
     while (*message) print_putc(*message++);
     if (line) out_unum(line);
@@ -186,11 +191,23 @@ static unsigned char numeric_format_buffer[32];
 static float numeric_format_value;
 static double numeric_format_double_value;
 static unsigned int string_used;
+static unsigned char def_type_table[26];
+
+#define MAX_USER_FN 16
+#define MAX_FN_PARAMS 8
+static struct {
+    const unsigned char __far *parameters;
+    unsigned int name;
+} user_functions[MAX_USER_FN];
+static unsigned int user_function_count;
+static unsigned int user_function_depth;
 
 void basic_clear_vars(void)
 {
     int i;
     for (i = 0; i < MAXVAR; i++) vars[i].n0 = 0;
+    for (i = 0; i < sizeof(def_type_table); i++) def_type_table[i] = 0;
+    user_function_count = 0;
     clear_caches();
     for (i = 0; i < MAXVAR; i++) string_vars[i].n0 = 0;
     for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
@@ -362,7 +379,9 @@ static int __attribute__((noinline)) try_int_expr(long *out);
 static int __attribute__((noinline)) expr_int(void);
 
 /* counted name: first char, count byte, that many chars, optional
-   type suffix; variable identity is the first two chars (v1 scope) */
+   type suffix; variable identity is the first two chars (v1 scope).
+   Without an explicit suffix the DEF-type declaration decides
+   (corpus st15: DEFINT I-N / DEFDBL D / DEFSTR S). */
 static void read_name(char *pa, char *pb, char *ptype) {
     char a = (char)adv(), b = 0;
     char type = '!';
@@ -370,6 +389,10 @@ static void read_name(char *pa, char *pb, char *ptype) {
     int k;
     for (k = 0; k < cnt; k++) { char c = (char)adv(); if (k == 0) b = c; }
     if (rd() == '$' || rd() == '%' || rd() == '!' || rd() == '#') type = (char)adv();
+    else {
+        unsigned char d = (unsigned char)(a >= 'a' && a <= 'z' ? a - 'a' + 'A' : a);
+        if (d >= 'A' && d <= 'Z' && def_type_table[d - 'A']) type = (char)def_type_table[d - 'A'];
+    }
     *pa = a; *pb = b;
     *ptype = type;
 }
@@ -794,9 +817,25 @@ static float decode_mbf(const unsigned char *p) {
     return fn(1, 0.0f, (unsigned char __far *)basic_near_far(p));
 }
 
-static float decode_mbf_double(const unsigned char *p) {
-    basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
-    return fn(2, 0.0f, (unsigned char __far *)basic_near_far(p));
+static double decode_mbf_double(unsigned char *p)
+{
+    struct BasicColdMbf request;
+    struct BasicColdMbf *address = &request;
+    request.bytes = p;
+    __asm__ volatile ("lcall $0xf800, $0x4004"
+                      : "+a" (address) : : "bx", "cx", "dx", "cc", "memory");
+    return request.value;
+}
+
+static void encode_mbf_double(double number, unsigned char *p)
+{
+    struct BasicColdMbf request;
+    unsigned int result = (unsigned int)&request;
+    request.bytes = p;
+    request.value = number;
+    __asm__ volatile ("lcall $0xf800, $0x4008"
+                      : "+a" (result) : : "bx", "cx", "dx", "cc", "memory");
+    if (result) err = ERR_OVERFLOW;
 }
 
 /* ---- kanji string functions (spec/basic/kanji-strings.md) ----
@@ -943,25 +982,8 @@ static struct BasicString string_function(unsigned char fn) {
         x = expr(); function_close();
         out = alloc_string(fn == 0x30 ? 4U : 8U);
         if (out.len == 4) encode_mbf(x, out.data);
-        else {
-            float m = x < 0.0f ? -x : x;
-            float fraction;
-            int exponent = 0, j;
-            if (m == 0.0f) {
-                for (j = 0; j < 8; j++) out.data[j] = 0;
-            } else {
-                while (m >= 2.0f) { m *= 0.5f; exponent++; }
-                while (m < 1.0f) { m *= 2.0f; exponent--; }
-                fraction = m - 1.0f;
-                for (j = 6; j >= 0; j--) {
-                    fraction *= j == 6 ? 128.0f : 256.0f;
-                    out.data[j] = (unsigned char)fraction;
-                    fraction -= (float)out.data[j];
-                }
-                if (x < 0.0f) out.data[6] |= 0x80;
-                out.data[7] = (unsigned char)(exponent + 129);
-            }
-        }
+        else encode_mbf_double(last_expr_is_double ? last_expr_double : (double)x,
+                               out.data);
         return out;
     }
     if (fn == 0x49 || fn == 0x4a) {    /* KMID$, KEXT$ */
@@ -1282,7 +1304,11 @@ static float numeric_function(unsigned char fn) {
         }
         if (fn == 0x19 || fn == 0x1a) { /* CVS / CVD */
             if (s.len < (fn == 0x19 ? 4U : 8U)) { err = 1; return 0.0f; }
-            return fn == 0x19 ? decode_mbf(s.data) : decode_mbf_double(s.data);
+            if (fn == 0x19) return decode_mbf(s.data);
+            last_expr_double = decode_mbf_double(s.data);
+            skip_ws();
+            cvd_end = txt;
+            return (float)last_expr_double;
         }
         {
             typedef float (*basic_val_ext_fn)(const unsigned char __far *, unsigned int);
@@ -1312,12 +1338,96 @@ static float numeric_function(unsigned char fn) {
     }
 }
 
+static int user_fn_find(void)
+{
+    char a, b, type;
+    unsigned int name;
+    unsigned int i;
+    skip_ws();
+    if (rd() < 'A' || rd() > 'Z') { err = 1; return 0; }
+    read_name(&a, &b, &type);
+    name = ((unsigned int)(unsigned char)a << 8) | (unsigned char)b;
+    for (i = 0; i < user_function_count; i++)
+        if (user_functions[i].name == name) break;
+    if (i < MAX_USER_FN) user_functions[i].name = name;
+    return i;
+}
+
+static float user_fn_call(void)
+{
+    struct {
+        float __far *cell;
+        float argument, saved;
+    } bindings[MAX_FN_PARAMS];
+    unsigned char __far *definition;
+    unsigned char __far *caller;
+    int index, count = 0, i;
+    float result;
+
+    index = user_fn_find();
+    if (err) return 0.0f;
+    if (index == user_function_count) { err = ERR_UNDEFINED_FN; return 0.0f; }
+    if (user_function_depth == MAX_FN_PARAMS) { err = 1; return 0.0f; }
+    definition = (unsigned char __far *)user_functions[index].parameters;
+    skip_ws();
+    if (rd() != '(' || *definition++ != '(') { err = 1; return 0.0f; }
+    adv();
+    for (;;) {
+        char a, b, type;
+        caller = txt;
+        txt = definition;
+        skip_ws();
+        if (count == MAX_FN_PARAMS || rd() < 'A' || rd() > 'Z') {
+            err = 1; txt = caller; return 0.0f;
+        }
+        read_name(&a, &b, &type);
+        skip_ws();
+        definition = txt;
+        txt = caller;
+        skip_ws();
+        if (type != '!' || rd() == '"' || is_string_function_token() ||
+            is_string_variable_token()) { err = ERR_TYPE_MISMATCH; return 0.0f; }
+        user_function_depth++;
+        bindings[count].argument = expr();
+        user_function_depth--;
+        if (err) return 0.0f;
+        bindings[count++].cell = find_var(a, b, type);
+        if (err) return 0.0f;
+        skip_ws();
+        if (*definition != ',' || rd() != ',') break;
+        definition++;
+        adv();
+    }
+    if (*definition++ != ')' || !function_close()) {
+        err = 1; return 0.0f;
+    }
+    caller = txt;
+    txt = definition;
+    skip_ws();
+    if (rd() != 0xf1) { err = 1; txt = caller; return 0.0f; }
+    adv();
+    for (i = 0; i < count; i++) {
+        bindings[i].saved = *bindings[i].cell;
+        *bindings[i].cell = bindings[i].argument;
+    }
+    user_function_depth++;
+    result = expr();
+    user_function_depth--;
+    while (count) {
+        count--;
+        *bindings[count].cell = bindings[count].saved;
+    }
+    txt = caller;
+    return result;
+}
+
 /* expression evaluator: operator tokens F3..F6 are + - * / */
 static float primary(void) {
     unsigned char c;
     float v;
     skip_ws();
     c = rd();
+    if (c == 0xa1) { adv(); return user_fn_call(); }
     if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xCF) {
         unsigned char fn; adv(); fn=(unsigned char)(adv()-0x80);
         skip_ws();
@@ -1852,35 +1962,35 @@ static float expr(void)
         last_expr_is_double = 0;
         return (float)iv;
     }
-    if (cached && *cached == offset) {
-        float sv;
-        last_expr_is_double = 0;
-        sv = expr_single();
-        last_expr_is_double = 0;
-        return sv;
-    }
+    if (cached && *cached == offset) goto single;
     {
         int i;
         for (i = 0; i < MAXVAR && vars[i].n0; i++) sync_int_slot(&vars[i]);
     }
     result = evaluate(txt, vars, (double __far *)&last_expr_double,
-                      (float __far *)&last_expr_single, &consumed);
+                      (float __far *)&last_expr_single, def_type_table,
+                      &consumed);
     last_expr_is_double = 0;
     if (result <= 0) {
-        float sv;
         if (cached) *cached = offset;
-        sv = expr_single();
-        last_expr_is_double = 0;
-        return sv;
+        goto single;
     }
     if (result > 0) {
         txt += consumed;
         last_expr_is_double = 1;
         return single_saturate(last_expr_single);
     }
+single:
     {
-        float sv = expr_single();
+        int direct_cvd;
+        skip_ws();
+        direct_cvd = rd() == 0xff && txt[1] == 0x9a;
+        cvd_end = 0;
         last_expr_is_double = 0;
+        float sv = expr_single();
+        /* The double parser handles arithmetic. The string-aware fallback
+           can preserve the type of a complete CVD atom. */
+        last_expr_is_double = direct_cvd && cvd_end == txt && !err;
         return sv;
     }
 }
@@ -1900,34 +2010,6 @@ static int __attribute__((noinline)) expr_int(void)
    literally and '\\' is a numeric backslash field.  The pattern
    repeats for each expression and stops at the first field without a
    value. */
-#define USING_PREFIX_NONE 0
-#define USING_PREFIX_DOLLAR 1
-#define USING_PREFIX_STAR 2
-#define USING_PREFIX_PLUS 3
-#define USING_PREFIX_BACKSLASH 4
-#define USING_SUFFIX_NONE 0
-#define USING_SUFFIX_PLUS 1
-#define USING_SUFFIX_MINUS 2
-#define USING_MAX_REGION 18
-
-struct UsingNum {
-    unsigned char int_digits;
-    unsigned char frac_digits;
-    unsigned char prefix;
-    unsigned char suffix;
-    unsigned char comma;
-    unsigned char exponent;
-    char layout[USING_MAX_REGION];   /* '#' or ',' per integer slot */
-    unsigned char layout_len;
-};
-
-static const float using_pow10f[8] = {
-    1.0f, 10.0f, 100.0f, 1000.0f, 1.0e4f, 1.0e5f, 1.0e6f, 1.0e7f
-};
-static const long using_pow10l[8] = {
-    1L, 10L, 100L, 1000L, 10000L, 100000L, 1000000L, 10000000L
-};
-
 static void using_putc(int c) { print_putc(c); col++; }
 
 /* A numeric field starts at the digit run; prefixes need one to follow. */
@@ -1986,169 +2068,19 @@ static unsigned int using_parse_numeric(const struct BasicString *fmt,
     return p - pos;
 }
 
-/* '%', the sign, the full integer digits with optional comma groups,
-   the field's fraction digits and a trailing sign. */
-static void using_render_overflow(const struct UsingNum *n, float v)
+/* DS and SS share the BASIC work segment. Pass the stack request in
+   AX, and emit the returned bytes through the regular PRINT path. */
+static void using_render(const struct UsingNum *number, float value)
 {
-    unsigned char neg = v < 0.0f;
-    float ipf = neg ? -v : v;
-    char rev[16];
-    int nr = 0, i;
-    long ipart;
-    using_putc('%');
-    if (neg) using_putc('-');
-    else if (n->prefix == USING_PREFIX_PLUS) using_putc('+');
-    if (ipf < 2.1474836e9f) {
-        ipart = (long)ipf;
-        if (ipart == 0) rev[nr++] = '0';
-        while (ipart > 0 && nr < 15) {
-            rev[nr++] = (char)('0' + (int)(ipart % 10));
-            ipart /= 10;
-        }
-    } else {
-        /* Beyond the long range the digits come from the float value
-           itself (unverified against the reference ROM). */
-        while (ipf >= 10.0f && nr < 15) {
-            float q = ipf * 0.1f;
-            long qi = (long)q;
-            rev[nr++] = (char)('0' + (int)(ipf - (float)qi * 10.0f));
-            ipf = (float)qi;
-        }
-        if (ipf > 0.0f && nr < 15) rev[nr++] = (char)('0' + (int)ipf);
-    }
-    for (i = nr - 1; i >= 0; i--) {
-        using_putc(rev[i]);
-        if (n->comma && i % 3 == 0 && i > 0) using_putc(',');
-    }
-    if (n->frac_digits) {
-        long fpart;
-        using_putc('.');
-        fpart = (long)((neg ? -v : v) * using_pow10f[n->frac_digits > 7 ? 7 : n->frac_digits]);
-        if (fpart < 0) fpart = -fpart;
-        fpart %= using_pow10l[n->frac_digits > 7 ? 7 : n->frac_digits];
-        for (i = (int)n->frac_digits - 1; i >= 0; i--) {
-            int d = 0;
-            if (i < 8) d = (int)((fpart / using_pow10l[i]) % 10);
-            using_putc('0' + d);
-        }
-    }
-    if (n->suffix == USING_SUFFIX_MINUS) using_putc(neg ? '-' : ' ');
-    else if (n->suffix == USING_SUFFIX_PLUS) using_putc(neg ? '-' : '+');
-}
-
-static void using_render_fixed(const struct UsingNum *n, float v)
-{
-    unsigned char fr = n->frac_digits;
-    unsigned char sc = fr > 7 ? 7 : fr;
-    float scaled = v * using_pow10f[sc];
-    long rounded, scale, ipart, fpart;
-    unsigned char neg, star, over = 0;
-    char pad, digits[16], region[USING_MAX_REGION + 1];
-    char lead = 0, trail = 0, prefix_lead = 0;
-    int nd = 0, i, first = -1, slots, di = 0;
-    int extra = (n->prefix == USING_PREFIX_PLUS ||
-                 n->prefix == USING_PREFIX_DOLLAR) ? 1 : 0;
-
-    if (scaled >= 2147483648.0f || scaled <= -2147483648.0f) {
-        using_render_overflow(n, v);
-        return;
-    }
-    rounded = (long)(scaled < 0 ? scaled - 0.5f : scaled + 0.5f);
-    neg = rounded < 0 || (rounded == 0 && v < 0.0f);
-    scale = using_pow10l[sc];
-    ipart = rounded / scale;
-    fpart = rounded % scale;
-    if (ipart < 0) ipart = -ipart;
-    if (fpart < 0) fpart = -fpart;
-    if (ipart == 0) digits[nd++] = '0';
-    while (ipart > 0 && nd < 15) {
-        digits[nd++] = (char)('0' + (int)(ipart % 10));
-        ipart /= 10;
-    }
-    if (ipart > 0 || nd > n->int_digits) over = 1;
-    star = n->prefix == USING_PREFIX_STAR;
-    pad = star ? '*' : ' ';
-    if (n->suffix == USING_SUFFIX_MINUS) trail = neg ? '-' : ' ';
-    else if (n->suffix == USING_SUFFIX_PLUS) trail = neg ? '-' : '+';
-    if (!n->suffix && neg) lead = '-';
-    else if (n->prefix == USING_PREFIX_PLUS) lead = neg ? '-' : '+';
-    else if (n->prefix == USING_PREFIX_DOLLAR && !neg) lead = '$';
-    if (over) {
-        using_render_overflow(n, v);
-        return;
-    }
-    slots = (n->layout_len ? n->layout_len : (int)n->int_digits) + extra;
-    if (slots > USING_MAX_REGION + 1) slots = USING_MAX_REGION + 1;
-    for (i = 0; i < slots; i++) region[i] = pad;
-    for (i = slots - 1; i >= extra; i--) {
-        char c = n->layout_len ? n->layout[i - extra] : '#';
-        if (c == ',') {
-            region[i] = (di > 0 && di < nd) ? ',' : pad;
-        } else if (di < nd) {
-            region[i] = digits[di++];
-        } else {
-            region[i] = pad;
-        }
-    }
-    for (i = 0; i < slots; i++) {
-        if (region[i] >= '0' && region[i] <= '9') { first = i; break; }
-    }
-    if (lead) {
-        if (first > 0) region[first - 1] = lead;
-        else if (n->prefix == USING_PREFIX_PLUS ||
-                 n->prefix == USING_PREFIX_DOLLAR) prefix_lead = lead;
-        else over = 1;
-    }
-    if (over) {
-        using_render_overflow(n, v);
-        return;
-    }
-    if (n->prefix == USING_PREFIX_DOLLAR) using_putc('$');
-    else if (star) { using_putc('*'); using_putc('*'); }
-    if (prefix_lead) using_putc(prefix_lead);
-    if (n->prefix == USING_PREFIX_BACKSLASH) using_putc('\\');
-    for (i = 0; i < slots; i++) using_putc(region[i]);
-    if (n->frac_digits) {
-        using_putc('.');
-        for (i = (int)fr - 1; i >= 0; i--) {
-            int d = 0;
-            if (i < 8) d = (int)((fpart / using_pow10l[i]) % 10);
-            using_putc('0' + d);
-        }
-    }
-    if (trail) using_putc(trail);
-}
-
-static void using_render_exponent(const struct UsingNum *n, float v)
-{
-    unsigned char fr = n->frac_digits > 7 ? 7 : n->frac_digits;
-    float m = v;
-    int neg = 0, exp = 0, i;
-    long r, base;
-    if (v < 0.0f) { neg = 1; m = -v; }
-    if (m != 0.0f) {
-        while (m >= 10.0f) { m *= 0.1f; exp++; }
-        while (m < 1.0f) { m *= 10.0f; exp--; }
-        r = (long)(m * using_pow10f[fr] + 0.5f);
-        base = using_pow10l[fr] * 10;
-        if (r >= base) { r /= 10; exp++; }
-    } else {
-        r = 0;
-    }
-    for (i = (int)n->int_digits - 1; i > 0; i--) using_putc(' ');
-    if (neg) using_putc('-');
-    using_putc('0' + (int)((r / using_pow10l[fr]) % 10));
-    if (fr) {
-        using_putc('.');
-        for (i = (int)fr - 1; i >= 0; i--) {
-            using_putc('0' + (int)((r / using_pow10l[i]) % 10));
-        }
-    }
-    using_putc('E');
-    using_putc(exp < 0 ? '-' : '+');
-    if (exp < 0) exp = -exp;
-    using_putc('0' + (exp / 10) % 10);
-    using_putc('0' + exp % 10);
+    struct UsingRender request;
+    struct UsingRender *address;
+    unsigned int i;
+    request.number = number;
+    request.value = value;
+    address = &request;
+    __asm__ volatile ("lcall $0xf800, $0x4000"
+                      : "+a" (address) : : "bx", "cx", "dx", "cc", "memory");
+    for (i = 0; i < request.length; i++) using_putc(request.bytes[i]);
 }
 
 /* Fetches the next expression for a field: 1 = value consumed,
@@ -2202,8 +2134,7 @@ static int using_application(const struct BasicString *fmt)
             got = using_fetch_value(0, &v, &s);
             if (got != 1) return 1;
             saw_field = 1;
-            if (num.exponent) using_render_exponent(&num, v);
-            else using_render_fixed(&num, v);
+            using_render(&num, v);
             pos += used;
             continue;
         }
@@ -2583,7 +2514,10 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
     float value;
     char type;
     FAST_SKIP_WS();
-    if (rd() >= 'A' && rd() <= 'Z' && txt[2 + txt[1]] == '$') {
+    if (rd() >= 'A' && rd() <= 'Z') {
+        unsigned char d = (unsigned char)(rd() >= 'a' && rd() <= 'z' ? rd() - 'a' + 'A' : rd());
+        if (txt[2 + txt[1]] == '$' ||
+            (d >= 'A' && d <= 'Z' && def_type_table[d - 'A'] == '$')) {
         char a, b, source_type;
         struct BasicString s;
         struct BasicStringVariable *target;
@@ -2600,6 +2534,7 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
             s.len--;
         }
         return;
+        }
     }
     {
         struct BasicNumericVariable *slot = fast_scalar_cache();
@@ -2638,21 +2573,108 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
     }
 }
 
+/* DEFINT/DEFSNG/DEFDBL/DEFSTR set the first-letter default type for
+   variables created after the declaration (corpus st15, 2026-12-07). */
+static int st_def_type(char type)
+{
+    unsigned char lo, hi;
+    skip_ws();
+    for (;;) {
+        lo = rd();
+        if (lo < 'A' || lo > 'Z') goto sn;
+        adv();
+        if (rd() != 0) goto sn;
+        adv();
+        skip_ws();
+        if (rd() == 0xF4) {              /* letter range '-' */
+            adv(); skip_ws();
+            hi = rd();
+            if (hi < lo || hi > 'Z') goto sn;
+            adv();
+            if (rd() != 0) goto sn;
+            adv();
+        } else {
+            hi = lo;
+        }
+        while (lo <= hi) def_type_table[lo++ - 'A'] = (unsigned char)type;
+        skip_ws();
+        if (rd() == ',') { adv(); skip_ws(); continue; }
+        if (rd() == 0 || rd() == ':') { clear_caches(); return 0; }
+    sn:
+        out_str("?SN\n");
+        return 1;
+    }
+}
+
 static int st_swap(void)
 {
     float __far *left;
     float __far *right;
     float value;
     char left_type, right_type;
+    unsigned char __far *saved;
     skip_ws();
+    saved = txt;
+    if (rd() >= 'A' && rd() <= 'Z') {
+        char a, b, type;
+        struct BasicStringVariable *ls;
+        read_name(&a, &b, &type);
+        if (type == '$') {
+            ls = find_string_var(a, b, 1);
+            skip_ws();
+            if (rd() != ',') { err = 1; return 1; }
+            adv(); skip_ws();
+            if (rd() >= 'A' && rd() <= 'Z') {
+                char x, y, xtype;
+                unsigned char tmpdata[sizeof(ls->data)];
+                unsigned char tmplen;
+                unsigned int i;
+                struct BasicStringVariable *rs;
+                read_name(&x, &y, &xtype);
+                if (xtype != '$') { err = ERR_TYPE_MISMATCH; return 1; }
+                rs = find_string_var(x, y, 1);
+                if (err) return 1;
+                tmplen = ls->len;
+                for (i = 0; i < tmplen; i++) tmpdata[i] = ls->data[i];
+                ls->len = rs->len;
+                for (i = 0; i < rs->len; i++) ls->data[i] = rs->data[i];
+                rs->len = tmplen;
+                for (i = 0; i < tmplen; i++) rs->data[i] = tmpdata[i];
+                return 0;
+            }
+            err = ERR_TYPE_MISMATCH;
+            return 1;
+        }
+    }
+    txt = saved;
     left = variable_pointer();
+    if (err) return 1;
     left_type = variable_type;
     skip_ws();
     if (rd() != ',') { err = 1; return 1; }
     adv(); skip_ws();
+    if (is_string_variable_token()) { err = ERR_TYPE_MISMATCH; return 1; }
     right = variable_pointer();
     right_type = variable_type;
     if (err) return 1;
+    if (left_type != right_type) { err = ERR_TYPE_MISMATCH; return 1; }
+    if (left_type == '#' &&
+        left >= &vars[0].v && left <= &vars[MAXVAR - 1].v &&
+        right >= &vars[0].v && right <= &vars[MAXVAR - 1].v) {
+        struct BasicNumericVariable __far *a =
+            (struct BasicNumericVariable __far *)((unsigned char __far *)left -
+                offsetof(struct BasicNumericVariable, v));
+        struct BasicNumericVariable __far *b =
+            (struct BasicNumericVariable __far *)((unsigned char __far *)right -
+                offsetof(struct BasicNumericVariable, v));
+        double exact = a->double_value;
+        a->double_value = b->double_value;
+        b->double_value = exact;
+        value = *left;
+        *left = *right;
+        *right = value;
+        return 0;
+    }
     value = read_numeric_cell(left, left_type);
     store_numeric(left, left_type, read_numeric_cell(right, right_type));
     if (!err) store_numeric(right, right_type, value);
@@ -3480,6 +3502,36 @@ static int st_paint(void)
 }
 
 /* Execute statements of one line body; returns 0 = next line, 1 = halt. */
+static int st_def_fn(void)
+{
+    int index = user_fn_find();
+    const unsigned char __far *parameters;
+    if (err || index == MAX_USER_FN ||
+        (unsigned int)((unsigned long)cur_rec >> 16) != g_prog_seg) {
+        err = 1;
+        return 1;
+    }
+    skip_ws();
+    if (rd() != '(') { err = 1; return 1; }
+    parameters = txt;
+    while (rd() && rd() != ':') {
+        unsigned char token = adv();
+        if (token >= 'A' && token <= 'Z') { unsigned int n = adv(); txt += n; }
+        else if (token == 0x1d) txt += 4;
+        else if (token == 0x1f) txt += 8;
+        else if (token == 0x0f || token == 0xff) txt++;
+        else if (token == 0x0b || token == 0x0c || token == 0x0e ||
+                 token == 0x1c) txt += 2;
+        else if (token == '"') {
+            while (rd() && rd() != '"') adv();
+            if (rd()) adv();
+        }
+    }
+    user_functions[index].parameters = parameters;
+    if (index == user_function_count) user_function_count++;
+    return 0;
+}
+
 static int exec_line(void) {
     for (;;) {
         unsigned char c = *txt;
@@ -3538,6 +3590,10 @@ static int exec_line(void) {
         if (c == 0xA7) { adv(); if (st_input()) return 1; continue; } /* INPUT */
         if (c == 0xC7) { adv(); if (st_read()) return 1; continue; } /* READ */
         if (c == 0xC9) { adv(); if (st_restore()) return 1; continue; } /* RESTORE */
+        if (c == 0x93) { adv(); if (st_def_type('$')) return 1; continue; }  /* DEFSTR */
+        if (c == 0x94) { adv(); if (st_def_type('%')) return 1; continue; }  /* DEFINT */
+        if (c == 0x95) { adv(); if (st_def_type('!')) return 1; continue; }  /* DEFSNG */
+        if (c == 0x96) { adv(); if (st_def_type('#')) return 1; continue; }  /* DEFDBL */
         if (c == 0xC0) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
         if (c == 0xC3) { adv(); if (st_pset(0)) return 1; continue; } /* PSET */
         if (c == 0xC4) { adv(); if (st_pset(1)) return 1; continue; } /* PRESET */
@@ -3550,7 +3606,12 @@ static int exec_line(void) {
         if (c == 0xD0) { adv(); if (st_screen()) return 1; continue; } /* SCREEN */
         if (c == 0xAF) { adv(); st_let(); if (err) return 1; continue; }    /* LET */
         if (c == 0xD2) { adv(); if (st_swap()) return 1; continue; }        /* SWAP */
-        if (c == 0x98) { adv(); if (st_def_seg()) return 1; continue; }     /* DEF SEG */
+        if (c == 0x98) {
+            adv(); skip_ws();
+            if (rd() == 0xa1) { adv(); if (st_def_fn()) return 1; }
+            else if (st_def_seg()) return 1;
+            continue;
+        }
         if (c == 0x88) { adv(); if (st_clear()) return 1; continue; }      /* CLEAR */
         if (c == 0xC2) { adv(); if (st_poke()) return 1; continue; }        /* POKE */
         if (c == 0xCE) { adv(); if (st_randomize()) return 1; continue; }   /* RANDOMIZE */
@@ -3647,12 +3708,12 @@ void basic_repl_line(void) {
     if (has_no) {
         const char *t = s;
         while (*t == ' ' || *t == '\t') t++;
-        if (*t == 0) { basic_prog_store(no, tokbuf, 0); clear_caches(); return; }  /* bare
+        if (*t == 0) { basic_prog_store(no, tokbuf, 0); user_function_count = 0; clear_caches(); return; }  /* bare
                                                                 number */
     }
     blen = basic_tokenize(s, tokbuf, (int)sizeof(tokbuf));
     if (blen < 0) { out_str("?SN\n"); return; }
-    if (has_no) { basic_prog_store(no, tokbuf, blen); clear_caches(); return; }
+    if (has_no) { basic_prog_store(no, tokbuf, blen); user_function_count = 0; clear_caches(); return; }
     k = 0;
     while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
     if (tokbuf[k] == 0) return;                           /* empty line */

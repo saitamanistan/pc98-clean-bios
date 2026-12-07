@@ -574,6 +574,7 @@ mdl_numeric_math_ext(unsigned char operation, float left, float right,
 struct NumericParser {
     const unsigned char __far *p;
     struct BasicNumericVariable __far *variables;
+    const unsigned char __far *def_types;
     int found_double;
     int error;
 };
@@ -648,12 +649,19 @@ static double DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
     double value = 0.0;
     numeric_skip_space(parser);
     token = *parser->p;
-    if (token == '(') {
-        parser->p++;
+    if (token == '(' || (token == 0xff && parser->p[1] == 0x97)) {
+        int convert = token != '(';
+        parser->p += convert ? 2 : 1;
+        if (convert) {
+            numeric_skip_space(parser);
+            if (*parser->p != '(') { parser->error = -1; return 0.0; }
+            parser->p++;
+        }
         value = numeric_expression(parser);
         numeric_skip_space(parser);
         if (*parser->p == ')') parser->p++;
         else parser->error = 1;
+        if (convert) parser->found_double = 1;
         return value;
     }
     if (token == 0x1f) {
@@ -691,6 +699,11 @@ static double DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
         if (*parser->p == '%' || *parser->p == '!' ||
             *parser->p == '#' || *parser->p == '$')
             type = (char)*parser->p++;
+        else if (parser->def_types) {
+            char d = a >= 'a' && a <= 'z' ? (char)(a - 'a' + 'A') : a;
+            if (d >= 'A' && d <= 'Z' && parser->def_types[d - 'A'])
+                type = (char)parser->def_types[d - 'A'];
+        }
         if (type == '#') parser->found_double = 1;
         if (*parser->p == '(') { parser->error = -1; return 0.0; }
         if (type == '$') { parser->error = -1; return 0.0; }
@@ -796,7 +809,8 @@ static double DOUBLE_EVAL numeric_expression(struct NumericParser *parser)
 int __attribute__((section(".double_api"), used))
 mdl_numeric_eval_ext(unsigned char __far *tokens,
     struct BasicNumericVariable __far *variables, double __far *double_result,
-    float __far *single_result, unsigned int *consumed)
+    float __far *single_result, const unsigned char __far *def_types,
+    unsigned int *consumed)
 {
     struct NumericParser parser;
     double result;
@@ -827,6 +841,7 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
     }
     parser.p = tokens;
     parser.variables = variables;
+    parser.def_types = def_types;
     parser.found_double = 0;
     parser.error = 0;
     result = numeric_expression(&parser);

@@ -6,3 +6,9 @@ run = ''' 2.25
 '''
 memory_only = true
 
+[[case]]
+name = "func_mkd_cvd_preserves_double_digits"
+source = '''10 A$=MKD$(1234567890123#)
+20 PRINT CVD(A$)
+30 END'''
+run = " 1234567890123 \n"

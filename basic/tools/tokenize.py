@@ -132,7 +132,7 @@ def tokenize_line(text):
             hit = None
             for kw in KEYS:
                 if text.upper().startswith(kw, i) and \
-                        (kw[-1] == '$' or _boundary(text, i + len(kw))):
+                        (kw == "FN" or kw[-1] == '$' or _boundary(text, i + len(kw))):
                     hit = kw
                     break
             if hit:

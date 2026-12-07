@@ -28,6 +28,7 @@ from unicorn.x86_const import (UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_SS,
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BANK = os.path.join(ROOT, "basic_harness.bin")
 GFX_EXT = os.path.join(ROOT, "basic_gfx_ext.bin")
+COLD_BANK = os.path.join(ROOT, "basic_cold.bin")
 MAPF = os.path.join(ROOT, "basic_harness.map")
 OUT_LEN, OUT_BUF = 0x30000, 0x30010
 KEY_PTR, KEY_BUF = 0x38000, 0x38010
@@ -104,10 +105,15 @@ def symbols(map_path=MAPF):
 
 def run_case(bank, syms, image, entry, break_at=None, count=4000000,
              memory=None, keys=None, serial_input=None, gfx_ext_path=GFX_EXT,
-             gfx_ext_image=None, capture_vram=False, execute=None):
+             gfx_ext_image=None, capture_vram=False, execute=None,
+             cold_image=None):
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x100000)
     uc.mem_write(0xE8000, bank)
+    if cold_image is None:
+        with open(COLD_BANK, "rb") as cold:
+            cold_image = cold.read()
+    uc.mem_write(0xFC000, cold_image)
     if len(bank) <= 0x8000:
         if gfx_ext_image is None:
             gfx_ext_image = open(gfx_ext_path, "rb").read()
@@ -262,6 +268,8 @@ def run_cold(bank, syms, cfg):
     uc.mem_map(0, 0x100000)
     uc.hook_add(UC_HOOK_INTR, _intr_hook)
     uc.mem_write(0xE8000, bank)
+    with open(COLD_BANK, "rb") as cold:
+        uc.mem_write(0xFC000, cold.read())
     if len(bank) <= 0x8000:
         uc.mem_write(0xF0000, open(GFX_EXT, "rb").read())
     for off, val in cfg.get("seg0", {}).items():

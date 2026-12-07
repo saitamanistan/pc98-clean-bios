@@ -9,14 +9,9 @@
   `Type mismatch` is reported.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `SWAP` entry, printed
   p. 227.
-- **ROM applicability:** manual contract; ROM measurement pending.
-
-## In-tree status
-
-- The current implementation exchanges unsuffixed numeric scalar variables.
-  String variables, type-mismatch checks, and distinct `%`, `!`, and `#`
-  storage remain unimplemented because the interpreter does not retain type
-  information.
+- **ROM observations:** `SWAP A%,B!` reports `Type mismatch in 10`
+  on line 10. Swapping double scalars preserves their precision, including
+  `16777217#` and the stored result of `1/3#`.
 
 ## Tests
 

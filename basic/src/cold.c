@@ -1,7 +1,232 @@
 /* Copyright (C) 2026 @saitamanistan
    SPDX-License-Identifier: GPL-2.0-or-later */
-/* Cold-path far-call segment for BASIC (mapped at F800:4000..7FEF).
-   Place infrequently used __far routines here when E800h (64 KiB) fills. */
+/* BASIC cold-path routines mapped at F800:4000..7FEF.
+   Keep the BASIC data and stack segments across the far gate. */
+#include "cold_using.h"
 #include <stdint.h>
 
 const char __attribute__((used)) basic_cold_sig[8] = "PC98CLD1";
+
+static long using_pow10(unsigned int exponent)
+{
+    long result = 1;
+    while (exponent--) result *= 10;
+    return result;
+}
+
+static void using_putc(struct UsingRender *out, int c)
+{
+    out->bytes[out->length++] = c;
+}
+
+/* '%', the sign, the full integer digits with optional comma groups,
+   the field's fraction digits and a trailing sign. */
+static void using_render_overflow(const struct UsingNum *n, float v, struct UsingRender *out)
+{
+    unsigned char neg = v < 0.0f;
+    float ipf = neg ? -v : v;
+    char rev[16];
+    int nr = 0, i;
+    long ipart;
+    using_putc(out, '%');
+    if (neg) using_putc(out, '-');
+    else if (n->prefix == USING_PREFIX_PLUS) using_putc(out, '+');
+    if (ipf < 2.1474836e9f) {
+        ipart = (long)ipf;
+        if (ipart == 0) rev[nr++] = '0';
+        while (ipart > 0 && nr < 15) {
+            rev[nr++] = (char)('0' + (int)(ipart % 10));
+            ipart /= 10;
+        }
+    } else {
+        /* Beyond the long range the digits come from the float value
+           itself (unverified against the reference ROM). */
+        while (ipf >= 10.0f && nr < 15) {
+            float q = ipf * 0.1f;
+            long qi = (long)q;
+            rev[nr++] = (char)('0' + (int)(ipf - (float)qi * 10.0f));
+            ipf = (float)qi;
+        }
+        if (ipf > 0.0f && nr < 15) rev[nr++] = (char)('0' + (int)ipf);
+    }
+    for (i = nr - 1; i >= 0; i--) {
+        using_putc(out, rev[i]);
+        if (n->comma && i % 3 == 0 && i > 0) using_putc(out, ',');
+    }
+    if (n->frac_digits) {
+        long fpart;
+        using_putc(out, '.');
+        fpart = (long)((neg ? -v : v) * (float)using_pow10(n->frac_digits > 7 ? 7 : n->frac_digits));
+        if (fpart < 0) fpart = -fpart;
+        fpart %= using_pow10(n->frac_digits > 7 ? 7 : n->frac_digits);
+        for (i = (int)n->frac_digits - 1; i >= 0; i--) {
+            int d = 0;
+            if (i < 8) d = (int)((fpart / using_pow10(i)) % 10);
+            using_putc(out, '0' + d);
+        }
+    }
+    if (n->suffix == USING_SUFFIX_MINUS) using_putc(out, neg ? '-' : ' ');
+    else if (n->suffix == USING_SUFFIX_PLUS) using_putc(out, neg ? '-' : '+');
+}
+
+static void using_render_fixed(const struct UsingNum *n, float v, struct UsingRender *out)
+{
+    unsigned char fr = n->frac_digits;
+    unsigned char sc = fr > 7 ? 7 : fr;
+    float scaled = v * (float)using_pow10(sc);
+    long rounded, scale, ipart, fpart;
+    unsigned char neg, star, over = 0;
+    char pad, digits[16], region[USING_MAX_REGION + 1];
+    char lead = 0, trail = 0, prefix_lead = 0;
+    int nd = 0, i, first = -1, slots, di = 0;
+    int extra = (n->prefix == USING_PREFIX_PLUS ||
+                 n->prefix == USING_PREFIX_DOLLAR) ? 1 : 0;
+
+    if (scaled >= 2147483648.0f || scaled <= -2147483648.0f) {
+        using_render_overflow(n, v, out);
+        return;
+    }
+    rounded = (long)(scaled < 0 ? scaled - 0.5f : scaled + 0.5f);
+    neg = rounded < 0 || (rounded == 0 && v < 0.0f);
+    scale = using_pow10(sc);
+    ipart = rounded / scale;
+    fpart = rounded % scale;
+    if (ipart < 0) ipart = -ipart;
+    if (fpart < 0) fpart = -fpart;
+    if (ipart == 0) digits[nd++] = '0';
+    while (ipart > 0 && nd < 15) {
+        digits[nd++] = (char)('0' + (int)(ipart % 10));
+        ipart /= 10;
+    }
+    if (ipart > 0 || nd > n->int_digits) over = 1;
+    star = n->prefix == USING_PREFIX_STAR;
+    pad = star ? '*' : ' ';
+    if (n->suffix == USING_SUFFIX_MINUS) trail = neg ? '-' : ' ';
+    else if (n->suffix == USING_SUFFIX_PLUS) trail = neg ? '-' : '+';
+    if (!n->suffix && neg) lead = '-';
+    else if (n->prefix == USING_PREFIX_PLUS) lead = neg ? '-' : '+';
+    else if (n->prefix == USING_PREFIX_DOLLAR && !neg) lead = '$';
+    if (over) {
+        using_render_overflow(n, v, out);
+        return;
+    }
+    slots = (n->layout_len ? n->layout_len : (int)n->int_digits) + extra;
+    if (slots > USING_MAX_REGION + 1) slots = USING_MAX_REGION + 1;
+    for (i = 0; i < slots; i++) region[i] = pad;
+    for (i = slots - 1; i >= extra; i--) {
+        char c = n->layout_len ? n->layout[i - extra] : '#';
+        if (c == ',') {
+            region[i] = (di > 0 && di < nd) ? ',' : pad;
+        } else if (di < nd) {
+            region[i] = digits[di++];
+        } else {
+            region[i] = pad;
+        }
+    }
+    for (i = 0; i < slots; i++) {
+        if (region[i] >= '0' && region[i] <= '9') { first = i; break; }
+    }
+    if (lead) {
+        if (first > 0) region[first - 1] = lead;
+        else if (n->prefix == USING_PREFIX_PLUS ||
+                 n->prefix == USING_PREFIX_DOLLAR) prefix_lead = lead;
+        else over = 1;
+    }
+    if (over) {
+        using_render_overflow(n, v, out);
+        return;
+    }
+    if (n->prefix == USING_PREFIX_DOLLAR) using_putc(out, '$');
+    else if (star) { using_putc(out, '*'); using_putc(out, '*'); }
+    if (prefix_lead) using_putc(out, prefix_lead);
+    if (n->prefix == USING_PREFIX_BACKSLASH) using_putc(out, '\\');
+    for (i = 0; i < slots; i++) using_putc(out, region[i]);
+    if (n->frac_digits) {
+        using_putc(out, '.');
+        for (i = (int)fr - 1; i >= 0; i--) {
+            int d = 0;
+            if (i < 8) d = (int)((fpart / using_pow10(i)) % 10);
+            using_putc(out, '0' + d);
+        }
+    }
+    if (trail) using_putc(out, trail);
+}
+
+static void using_render_exponent(const struct UsingNum *n, float v, struct UsingRender *out)
+{
+    unsigned char fr = n->frac_digits > 7 ? 7 : n->frac_digits;
+    float m = v;
+    int neg = 0, exp = 0, i;
+    long r, base;
+    if (v < 0.0f) { neg = 1; m = -v; }
+    if (m != 0.0f) {
+        while (m >= 10.0f) { m *= 0.1f; exp++; }
+        while (m < 1.0f) { m *= 10.0f; exp--; }
+        r = (long)(m * (float)using_pow10(fr) + 0.5f);
+        base = using_pow10(fr) * 10;
+        if (r >= base) { r /= 10; exp++; }
+    } else {
+        r = 0;
+    }
+    for (i = (int)n->int_digits - 1; i > 0; i--) using_putc(out, ' ');
+    if (neg) using_putc(out, '-');
+    using_putc(out, '0' + (int)((r / using_pow10(fr)) % 10));
+    if (fr) {
+        using_putc(out, '.');
+        for (i = (int)fr - 1; i >= 0; i--) {
+            using_putc(out, '0' + (int)((r / using_pow10(i)) % 10));
+        }
+    }
+    using_putc(out, 'E');
+    using_putc(out, exp < 0 ? '-' : '+');
+    if (exp < 0) exp = -exp;
+    using_putc(out, '0' + (exp / 10) % 10);
+    using_putc(out, '0' + exp % 10);
+}
+
+
+void __attribute__((used, noinline)) basic_cold_using_render(struct UsingRender *out)
+{
+    const struct UsingNum *number = out->number;
+    out->length = 0;
+    if (number->exponent) using_render_exponent(number, out->value, out);
+    else using_render_fixed(number, out->value, out);
+}
+
+void __attribute__((used, noinline)) basic_cold_mbf_decode(struct BasicColdMbf *request)
+{
+    const unsigned char *p = request->bytes;
+    union { uint64_t bits; double value; } result;
+    uint64_t fraction = p[6] & 0x7f;
+    unsigned int exponent = (unsigned int)p[7] + 894;
+    int i;
+    if (!p[7]) { request->value = 0.0; return; }
+    for (i = 5; i >= 0; i--) fraction = (fraction << 8) | p[i];
+    fraction = (fraction + 3 + ((fraction >> 3) & 1)) >> 3;
+    result.bits = ((uint64_t)(p[6] & 0x80) << 56) |
+                  (((uint64_t)exponent << 52) + fraction);
+    request->value = result.value;
+}
+
+int __attribute__((used, noinline)) basic_cold_mbf_encode(struct BasicColdMbf *request)
+{
+    unsigned char *p = request->bytes;
+    union { double value; uint64_t bits; } source;
+    uint64_t fraction;
+    unsigned int exponent;
+    int i;
+    source.value = request->value;
+    exponent = (unsigned int)((source.bits >> 52) & 0x7ff);
+    if (exponent <= 894 || exponent > 1149) {
+        for (i = 0; i < 8; i++) p[i] = 0;
+        return exponent > 1149;
+    }
+    fraction = (source.bits & (((uint64_t)1 << 52) - 1)) << 3;
+    for (i = 0; i < 7; i++) {
+        p[i] = (unsigned char)fraction;
+        fraction >>= 8;
+    }
+    p[6] |= (unsigned char)((source.bits >> 56) & 0x80);
+    p[7] = (unsigned char)(exponent - 894);
+    return 0;
+}
