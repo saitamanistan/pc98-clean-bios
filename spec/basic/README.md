@@ -39,6 +39,7 @@ DRAW rotation reference: *N88-BASIC(86) DRAW命令*,
 - [`genuine-basic-bios-calls.md`](genuine-basic-bios-calls.md) — the genuine N88-BASIC(86) as a BIOS consumer: its measured interrupt, work-area and port surface, and the gap analysis against the minimal configuration.
 - Bench boot environment: the post-POST state, interrupt delivery and stub substitutions under which the genuine interpreter boots on the project's Unicorn bench — and why the full POST does not complete there — are recorded with the differential rig in [`../../basic/tests/genuine_diff/README.md`](../../basic/tests/genuine_diff/README.md).
 - [`graphics-lio.md`](graphics-lio.md) — the genuine BASIC graphics path through graph LIO, BIOS resident services and the separate INT 18h graphics API; unresolved entry contracts are explicit.
+- Measured Unicorn output regressions: [`unicorn-regressions.md`](unicorn-regressions.md).
 - BIOS handover: [`../bios/minimal-boot.md`](../bios/minimal-boot.md), [`../bios/boot-sequence.md`](../bios/boot-sequence.md).
 
 The NEC N88-BASIC(86) Reference Manual OCR supplied as a project reference is available at [Internet Archive](https://archive.org/stream/N88BASIC86Manual/N88-BASIC%2886%29_Manual_djvu.txt). Page-level rules remain labeled with their evidence and applicability; MS-DOS manual facts are not silently treated as ROM measurements. Details the manual leaves open are marked UNVERIFIED and stay that way until a reference ROM is measured (for example under NP21W).

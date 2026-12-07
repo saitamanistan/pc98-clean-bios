@@ -28,7 +28,5 @@
 
 ## In-tree implementation status
 
-`OPTION BASE` is outside the current integer-array implementation slice, which
-uses a fixed lower bound of zero. The measured contract above is recorded for a
-later implementation stage. Rejection after array generation is covered by
-the measured `Duplicate Definition` rule in the DIM sheet.
+The paired cases cover explicit and implicit numeric array access and
+rejection after an implicit array has been created.

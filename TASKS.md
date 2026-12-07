@@ -37,7 +37,8 @@ Priorities follow dependencies. Recheck the SPEC and case ledger before taking a
 - [ ] Keep DRAW's build/test deferral aligned with its feature flag and case registry.
 - [ ] Resolve Unicorn genuine-diff findings (`tools/unicorn_diff/run_unicorn_diff.py`, 2026-12-07; 38 corpus cases: 18 match, 20 mismatch):
   - Implement string `+` concatenation (`expr_string_concat_plus`), string comparisons in `IF` (`if_string_comparison`), `OPTION BASE 1` (`option_base_one_basic`), and `FOR` zero-trip skip (`for_zero_trip_skips_body` / update `for_initial_outside_limit`).
-  - Implement/fix double-precision mixed/variable arithmetic & 16-digit formatting (`runtime_double_division_precision`, `runtime_cdbl_large_int_ops`, `runtime_literal_large_operand_ops`), signed negative real division by zero (`runtime_division_by_zero_negative`), underflow literal flush (`runtime_underflow_literal_flush`), `COS(1)` accuracy (`func_cos_one_precision`), and left-associative `^` (`expr_power_left_associative`).
+  - Implement/fix double-precision mixed/variable arithmetic & 16-digit formatting (`runtime_double_division_precision`, `runtime_cdbl_large_int_ops`, `runtime_literal_large_operand_ops`), underflow literal flush (`runtime_underflow_literal_flush`), and `COS(1)` accuracy (`func_cos_one_precision`).
+  - [x] Preserve the dividend sign in real division by zero and evaluate chained `^` left to right. Both complete recorded transcripts now match.
   - Investigate and fix `mt09_poly` (`data_read_poly_colon_chain`), `st03_gosub` full error message (`return_without_gosub_message`), `st14_type_conv` (`CSNG`/`CDBL`/`CINT`/`MKI$`/`CVI`/`MKS$`/`CVS`/`MKD$`/`CVD`/`HEX$`/`OCT$`), `st15_deftype_swap` (`DEFINT`/`DEFDBL`/`DEFSTR`/`SWAP`), `st17_on_err_fn` (`DEF FN`/`ON...GOTO`/`ON ERROR GOTO`/`ERR`/`ERL`/`RESUME NEXT`), and `st18_matrix_all_types` (multi-type 2D/3D arrays + `ERASE`).
 
 ## P4 ? Specify remaining firmware

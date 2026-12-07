@@ -49,8 +49,7 @@ struct BasicDataRequest {
                                        0 = between records */
     int status;         /* out: 1 item, 0 exhausted, -1 error */
     int is_string;      /* out: the datum is a string */
-    unsigned long number;   /* out: integer datum magnitude */
-    int sign;           /* out: integer datum sign */
+    float number;       /* out: signed numeric datum */
     const unsigned char __far *text;    /* out: datum text,
                                            in the program image */
     unsigned int len;   /* out: datum text length */

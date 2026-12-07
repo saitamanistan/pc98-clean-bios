@@ -338,8 +338,9 @@ in-tree build added the following MEASURED findings:
 
 - **Negative real division by zero** (corpus `st11_divzero_real`): `-1/0`
   prints `-1.70141E+38` on the genuine ROM (signed saturation matching the
-  dividend sign), whereas the current build prints positive ` 1.70141E+38 `.
-  Pinned by the deferred case `runtime_division_by_zero_negative`.
+  dividend sign). The COM1 transcript contains the result without a warning
+  line. Pinned by `runtime_division_by_zero_negative` and the recorded serial
+  transcript.
 - **Double-precision mixed/variable division and `CDBL`** (corpus
   `ops_arith_mix`, `ops_arith_var`, `ops_convert`): `14 / 3#` prints
   `4.666666666666667`, `2# / 3#` prints `.6666666666666667`, and

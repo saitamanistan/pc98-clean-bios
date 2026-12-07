@@ -51,6 +51,7 @@ static struct BasicArray {
 } arrays[MAXARRAY];
 static float array_cells[ARRAYCELLS];
 static unsigned int array_used;
+static unsigned char option_base_set, array_base;
 static unsigned char input_text[80];
 static uint16_t def_segment;
 static uint16_t rnd_state;
@@ -84,15 +85,26 @@ typedef float (*basic_numeric_math_ext_fn)(unsigned char, float, float,
 #define ERR_OVERFLOW BASIC_ERR_NUMERIC_OVERFLOW
 #define ERR_INT_DIVZERO BASIC_ERR_INTEGER_DIVZERO
 #define ERR_ILLEGAL_FUNCTION BASIC_ERR_ILLEGAL_FUNCTION
+#define ERR_DUPLICATE_DEFINITION 6
+#define ERR_SUBSCRIPT_RANGE 7
+#define ERR_RETURN_WITHOUT_GOSUB 8
 
 static int err_fc(void) { out_str("?FC\n"); return 1; }
 
-static void numeric_error_output(unsigned int line)
+static int has_runtime_error_message(void)
+{
+    return err >= ERR_OVERFLOW && err <= ERR_RETURN_WITHOUT_GOSUB;
+}
+
+static void runtime_error_output(unsigned int line)
 {
     const char *message;
     if (err == ERR_OVERFLOW) message = line ? "Overflow in " : "Overflow";
     else if (err == ERR_INT_DIVZERO) message = line ? "Division by Zero in " : "Division by Zero";
     else if (err == ERR_ILLEGAL_FUNCTION) message = line ? "Illegal function call in " : "Illegal function call";
+    else if (err == ERR_DUPLICATE_DEFINITION) message = line ? "Duplicate Definition in " : "Duplicate Definition";
+    else if (err == ERR_SUBSCRIPT_RANGE) message = line ? "Subscript out of range in " : "Subscript out of range";
+    else if (err == ERR_RETURN_WITHOUT_GOSUB) message = line ? "RETURN without GOSUB in " : "RETURN without GOSUB";
     else return;
     while (*message) print_putc(*message++);
     if (line) out_unum(line);
@@ -147,7 +159,7 @@ typedef basic_far_float_ptr (*basic_array_ref_ext_fn)(char, char,
     char, unsigned int __far *, unsigned int, unsigned char __far *,
     float __far *, unsigned int __far *, int);
 typedef int (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
-    float __far *, unsigned int __far *);
+    float __far *, unsigned int __far *, unsigned int);
 static unsigned char string_pool[1024];
 static struct BasicStringVariable string_vars[MAXVAR];
 
@@ -190,6 +202,7 @@ void basic_clear_vars(void)
     for (i = 0; i < MAXVAR; i++) string_vars[i].n0 = 0;
     for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
     array_used = 0;
+    option_base_set = array_base = 0;
     def_segment = 0;
     rnd_state = 1;
     rnd_last = 0.0f;
@@ -413,7 +426,11 @@ static float __far *variable_pointer(void) {
                     skip_ws();
                     if (rd() == ')') {
                         adv();
-                        if ((unsigned long)iv > ap->dims[0]) { err = 1; return &vars[0].v; }
+                        iv -= array_base;
+                        if ((unsigned long)iv >= ap->dims[0]) {
+                            err = array_base ? ERR_SUBSCRIPT_RANGE : 1;
+                            return &vars[0].v;
+                        }
                         variable_type = ap->type;
                         return &array_cells[ap->first + (unsigned int)iv];
                     }
@@ -446,11 +463,16 @@ static float __far *variable_pointer(void) {
             adv();
         }
         {
+            unsigned int i;
+            for (i = 0; i < rank; i++) {
+                if (indices[i] < array_base) { err = ERR_SUBSCRIPT_RANGE; return &vars[0].v; }
+                indices[i] -= array_base;
+            }
             basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
             float __far *v = ref(a, b, normalized_type(type), indices, rank, (unsigned char __far *)arrays,
                                  (float __far *)array_cells, &array_used,
-                                 1);
-            if (!v) { err = 1; return &vars[0].v; }
+                                 11 - array_base);
+            if (!v) { err = array_base ? ERR_SUBSCRIPT_RANGE : 1; return &vars[0].v; }
             variable_type = normalized_type(type);
             if (vc && rank == 1 && lparen_off - offset < 255) {
                 struct BasicArray *ap;
@@ -505,10 +527,28 @@ static int st_dim(void)
 {
     basic_dim_stmt_ext_fn dim = (basic_dim_stmt_ext_fn)mdl_basic_dim_statement_ext;
     int n = dim(txt, (unsigned char __far *)arrays, array_cells,
-                &array_used);
+                &array_used, array_base);
     if (n < 0) { err = 1; return 1; }
     txt += n;
     clear_caches();
+    return 0;
+}
+
+static int st_option(void)
+{
+    int base;
+    skip_ws();
+    if (rd() != 'B' || txt[1] != 3 || txt[2] != 'A' ||
+        txt[3] != 'S' || txt[4] != 'E') { err = 1; return 1; }
+    txt += 5;
+    skip_ws();
+    if (rd() != 0x10 && rd() != 0x11) { err = 1; return 1; }
+    base = adv() - 0x10;
+    skip_ws();
+    if (rd() && rd() != ':' && rd() != 0x99) { err = 1; return 1; }
+    if (option_base_set || array_used) { err = ERR_DUPLICATE_DEFINITION; return 1; }
+    option_base_set = 1;
+    array_base = base;
     return 0;
 }
 
@@ -642,7 +682,7 @@ static float sqrtf_soft(float x) {
 static float sinf_soft(float x) {
     return numeric_math_ext(1, x, 0.0f);
 }
-static float cosf_soft(float x) { return sinf_soft(x + 1.57079632f); }
+static float cosf_soft(float x) { return sinf_soft(1.57079632f - absf(x)); }
 static float atanf_soft(float x) {
     return numeric_math_ext(0, x, 0.0f);
 }
@@ -955,7 +995,7 @@ static struct BasicString string_function(unsigned char fn) {
     return alloc_string(0);
 }
 
-static struct BasicString string_value(void) {
+static struct BasicString string_atom(void) {
     unsigned char c = rd();
     if (c == '"') return string_literal();
     if (c >= 'A' && c <= 'Z') {
@@ -979,6 +1019,28 @@ static struct BasicString string_value(void) {
     }
     err = 1;
     return alloc_string(0);
+}
+
+static struct BasicString string_value(void) {
+    struct BasicString left;
+    skip_ws();
+    left = string_atom();
+    while (!err) {
+        struct BasicString right, joined;
+        unsigned int i;
+        skip_ws();
+        if (rd() != 0xF3) break;
+        adv();
+        skip_ws();
+        right = string_atom();
+        if (err) break;
+        joined = alloc_string(left.len + right.len);
+        if (err) break;
+        for (i = 0; i < left.len; i++) joined.data[i] = left.data[i];
+        for (i = 0; i < right.len; i++) joined.data[left.len + i] = right.data[i];
+        left = joined;
+    }
+    return left;
 }
 
 static int is_string_function_token(void) {
@@ -1037,6 +1099,26 @@ static int try_string_relation(float *value) {
     txt += consumed;
     *value = result == 2 ? -1.0f : 0.0f;
     return 1;
+}
+
+static float string_variable_relation(void) {
+    struct BasicString left = string_value(), right;
+    unsigned int i = 0;
+    int op, order;
+    skip_ws();
+    op = relation_operator();
+    if (err) return 0.0f;
+    skip_ws();
+    right = string_value();
+    if (err) return 0.0f;
+    while (i < left.len && i < right.len && left.data[i] == right.data[i]) i++;
+    if (i < left.len && i < right.len)
+        order = (int)left.data[i] - (int)right.data[i];
+    else
+        order = (int)left.len - (int)right.len;
+    return ((op == 1 && order == 0) || (op == 2 && order < 0) ||
+            (op == 3 && order > 0) || (op == 4 && order <= 0) ||
+            (op == 5 && order >= 0) || (op == 6 && order != 0)) ? -1.0f : 0.0f;
 }
 
 static float rnd_value(int command, float argument)
@@ -1142,7 +1224,7 @@ static float numeric_function(unsigned char fn) {
                            (int)posf, 0, &value)) return 0.0f;
         return (float)value;
     }
-    if (fn == 0x4b) {                  /* KINSTR */
+    if (fn == 0x25 || fn == 0x4b) {     /* INSTR, KINSTR */
         struct BasicString s1, s2;
         float startf = 1.0f;
         int value;
@@ -1157,6 +1239,22 @@ static float numeric_function(unsigned char fn) {
         s2 = string_value();
         function_close();
         if (err) return 0.0f;
+        if (fn == 0x25) {
+            unsigned int start, i, j;
+            if (startf < 1.0f || startf > 255.0f) {
+                err = ERR_ILLEGAL_FUNCTION;
+                return 0.0f;
+            }
+            if (!s1.len) return 0.0f;
+            start = (unsigned int)startf;
+            if (!s2.len) return (float)start;
+            if (s2.len > s1.len) return 0.0f;
+            for (i = start - 1; i <= s1.len - s2.len; i++) {
+                for (j = 0; j < s2.len && s1.data[i + j] == s2.data[j]; j++) {}
+                if (j == s2.len) return (float)(i + 1);
+            }
+            return 0.0f;
+        }
         if (!kanji_numeric(0x4b, &s1, &s2, (int)startf, 0, &value))
             return 0.0f;
         return (float)value;
@@ -1228,8 +1326,7 @@ static float primary(void) {
     if (c == '(') { adv(); v = expr(); skip_ws(); if (rd() == ')') adv(); return v; }
     if (c == 0x0F) { adv(); return (float)adv(); }
     if (c >= 0x10 && c <= 0x1A) { adv(); return (float)(c - 0x10); }
-    if (c == 0x1C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)(int)(short)lo; }
-    if (c == 0x0C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)lo; }
+    if (c == 0x1C || c == 0x0B || c == 0x0C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)(int)(short)lo; }
     if (c == 0x1D || c == 0x1F) {
         basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
         unsigned char __far *p = txt + 1;
@@ -1242,12 +1339,20 @@ static float primary(void) {
     }
     err = 1; return 0;
 }
-static float factor(void);
+static float power_operand(void) {
+    skip_ws();
+    if (rd() == 0xF4) { adv(); return -power_operand(); }
+    if (rd() == 0xF3) { adv(); return power_operand(); }
+    return primary();
+}
 static float power(void) {
     float x=primary();
-    skip_ws();
-    if (rd() == 0xF7) { adv(); x=single_saturate(powf_soft(x,factor())); }
-    return x;
+    for (;;) {
+        skip_ws();
+        if (rd() != 0xF7) return x;
+        adv();
+        x = single_saturate(powf_soft(x, power_operand()));
+    }
 }
 static float factor(void) {
     skip_ws();
@@ -1262,7 +1367,15 @@ static float term(void) {
         skip_ws();
         c = rd();
         if (c == 0xF5) { float r; adv(); r = factor(); v = runtime_binary(v, r, c); }
-        else if (c == 0xF6) { float d; adv(); d = factor(); if (d == 0.0f) { print_putc('/'); print_putc('0'); print_putc('\n'); v = 1.7014117e38f; } else v = runtime_binary(v, d, c); }
+        else if (c == 0xF6) {
+            float d;
+            adv();
+            d = factor();
+            if (d == 0.0f) {
+                mdl_putc('/'); mdl_putc('0'); mdl_putc('\n');
+                v = v < 0.0f ? -1.7014117e38f : 1.7014117e38f;
+            } else v = runtime_binary(v, d, c);
+        }
         else return v;
     }
 }
@@ -1344,6 +1457,8 @@ static float expr_precedence(int min_precedence)
     skip_ws();
     if (min_precedence <= 7 && rd() == '"' && try_string_relation(&v)) {
         if (err) return 0.0f;
+    } else if (min_precedence <= 7 && is_string_variable_token()) {
+        v = string_variable_relation();
     } else if (rd() == 0xBA) {
         int n;
         adv(); n = logical_integer(expr_precedence(7));
@@ -1526,8 +1641,10 @@ __asm__(
     "    incw %di\n"
     "    jmp 8f\n"
     "4:\n"
+    "    cmpb $0x0B, %al\n"
+    "    jb 9f\n"
     "    cmpb $0x0C, %al\n"
-    "    jne 9f\n"
+    "    ja 9f\n"
     "    movw %es:1(%di), %ax\n"
     "    addw $3, %di\n"
     "8:\n"
@@ -2034,6 +2151,45 @@ static int st_clear(void)
     return 0;
 }
 
+static int st_mid_assign(void)
+{
+    char a, b, type;
+    float start, length = 255.0f;
+    unsigned int offset, count, i;
+    struct BasicStringVariable *target;
+    struct BasicString source;
+    skip_ws();
+    if (rd() != '(') { err = 1; return 1; }
+    adv();
+    skip_ws();
+    if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
+    read_name(&a, &b, &type);
+    if (type != '$' || !function_comma()) { err = 1; return 1; }
+    start = expr();
+    skip_ws();
+    if (rd() == ',') { adv(); length = expr(); }
+    if (err || !function_close()) return 1;
+    skip_ws();
+    if (rd() != 0xF1) { err = 1; return 1; }
+    adv();
+    skip_ws();
+    source = string_value();
+    if (err) return 1;
+    target = find_string_var(a, b, 0);
+    if (err || start < 1.0f || start > target->len ||
+        length < 0.0f || length > 255.0f) {
+        err = ERR_ILLEGAL_FUNCTION;
+        return 1;
+    }
+    offset = (unsigned int)start - 1;
+    count = (unsigned int)length;
+    if (count > source.len) count = source.len;
+    if (count > target->len - offset) count = target->len - offset;
+    /* A write can feed the next byte when both operands use the same variable. */
+    for (i = 0; i < count; i++) target->data[offset + i] = source.data[i];
+    return 0;
+}
+
 static void st_let(void) {   /* LET token already consumed, or bare assignment */
     float __far *vp;
     float value;
@@ -2139,8 +2295,8 @@ static const unsigned char __far *find_line(unsigned int no);
    (spec/basic/statements/data.md, read.md).  The item scanner
    lives in the extension bank behind the F000:7700 gate (the
    main bank is full); the (rec, pos) cursor pair travels in
-   the request.  A datum is a quoted string, a decimal
-   integer, or an unquoted string; the type rules are
+   the request. A datum is a quoted string, a decimal
+   number, or an unquoted string; the type rules are
    read.md's: a string datum into a numeric variable is an
    error, a numeric datum into a string variable yields the
    item's text as written. */
@@ -2196,8 +2352,7 @@ static int st_read(void)
             if (err) return 1;
             if (next_data_item(&req) != 1) { err = 1; return 1; }
             if (req.is_string) { err = 1; return 1; }
-            store_numeric(vp, type,
-                          (float)((long)req.number * req.sign));
+            store_numeric(vp, type, req.number);
             if (err) return 1;
         }
         skip_ws();
@@ -2236,8 +2391,8 @@ static int for_sp;
 /* GOSUB return stack: fixed depth, work-area (BSS) resident.
    Each frame is the resume point (record + token position) just
    after the GOSUB statement, so a RETURN resumes mid-line when
-   the call was mid-line.  Overflow prints ?OM, a RETURN with an
-   empty stack prints ?RG; both halt, in the ?NF style. */
+   the call was mid-line. Overflow and returning with an empty stack
+   both stop execution. */
 #define MAXGOSUB 10
 static struct {
     const unsigned char __far *rec;   /* record holding the GOSUB */
@@ -2325,7 +2480,11 @@ static int st_gosub(void) {             /* GOSUB token already consumed */
 }
 
 static int st_return(void) {            /* RETURN token already consumed */
-    if (gosub_sp <= 0) { out_str("?RG\n"); return 1; }
+    if (gosub_sp <= 0) {
+        print_com = 0;
+        err = ERR_RETURN_WITHOUT_GOSUB;
+        return 1;
+    }
     gosub_sp--;
     jump_rec = gosubstk[gosub_sp].rec;
     jump_txt = gosubstk[gosub_sp].txt;
@@ -2373,6 +2532,10 @@ static int st_on(void) {                /* ON token already consumed */
     }
 }
 
+static unsigned char __far *scan_control(unsigned char __far *from,
+                                         const unsigned char __far **end_rec,
+                                         int for_loop);
+
 static int st_for(void) {               /* FOR token already consumed */
     float __far *vp;
     float init, limit, step = 1.0f; int i;
@@ -2393,12 +2556,19 @@ static int st_for(void) {               /* FOR token already consumed */
     if (rd() == 0xD5) { adv(); step = expr(); if (err) return 1; }  /* STEP */
     store_numeric(vp, type, init);
     if (err) return 1;
-    /* Re-entering FOR for the same variable cancels its old frame
-       (and any frames nested inside it).  The body always runs at
-       least once: the limit test lives in NEXT, as in the genuine
-       interpreter family. */
+    /* Re-entering FOR cancels the previous frame and its nested frames. */
     for (i = 0; i < for_sp; i++)
         if (forstk[i].vp == vp) { for_sp = i; break; }
+    init = read_numeric_cell(vp, type);
+    if ((step > 0.0f && init > limit) || (step < 0.0f && init < limit)) {
+        const unsigned char __far *end_rec;
+        unsigned char __far *after = scan_control(txt, &end_rec, 1);
+        if (!after) { err = 1; return 1; }
+        if (end_rec == cur_rec) { txt = after; return 0; }
+        jump_rec = end_rec;
+        jump_txt = after;
+        return 2;
+    }
     if (for_sp >= MAXFOR) { out_str("?OM\n"); return 1; }
     forstk[for_sp].vp = vp;
     forstk[for_sp].type = type;
@@ -2475,14 +2645,15 @@ static int st_next(void) {              /* NEXT token already consumed */
 typedef unsigned char __far *basic_control_token_ptr;
 typedef basic_control_token_ptr (*basic_control_scan_ext_fn)(
     const unsigned char __far *, unsigned char __far *,
-    const unsigned char __far **);
+    const unsigned char __far **, int);
 
 static unsigned char __far *scan_control(unsigned char __far *from,
-                                         const unsigned char __far **wend_rec)
+                                         const unsigned char __far **end_rec,
+                                         int for_loop)
 {
     basic_control_scan_ext_fn scan =
         (basic_control_scan_ext_fn)mdl_basic_control_scan;
-    return scan(cur_rec, from, wend_rec);
+    return scan(cur_rec, from, end_rec, for_loop);
 }
 
 /* WHILE token already consumed.  The false path skips through the WEND paired
@@ -2501,7 +2672,7 @@ static int st_while(unsigned char __far *while_txt)
         end_rec = while_pair.wend_rec;
         end_txt = while_pair.wend_txt;
     } else {
-        end_txt = scan_control(txt, &end_rec);
+        end_txt = scan_control(txt, &end_rec, 0);
         if (!end_txt) { err = 1; return 1; }
         while_pair.while_token = while_txt;
         while_pair.wend_rec = end_rec;
@@ -2578,12 +2749,12 @@ static int st_if(void) {                /* IF token already consumed */
                     ? (unsigned char __far *)((loc & 0xFFFF0000UL) | else_cache[idx].else_off)
                     : 0;
             } else {
-                els = scan_control(txt, 0);
+                els = scan_control(txt, 0, 0);
                 else_cache[idx].if_off = off;
                 else_cache[idx].else_off = els ? (unsigned int)(unsigned long)els : 0;
             }
         } else {
-            els = scan_control(txt, 0);
+            els = scan_control(txt, 0, 0);
         }
         if (!els) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 2; }
         txt = els;
@@ -3147,6 +3318,11 @@ static int exec_line(void) {
         if (c == 0) return 0;
         if (c == ':') { FAST_ADV(); continue; }
         if (c == 0xFF) {                                        /* REM, or a */
+            if (txt[1] == 0x81) {                               /* MID$ assignment */
+                adv(); adv();
+                if (st_mid_assign()) return 1;
+                continue;
+            }
             if (txt[1] == 0x82) {                                /* POINT */
                 adv(); adv();
                 if (st_point_statement()) return 1;
@@ -3173,12 +3349,23 @@ static int exec_line(void) {
         if (c == 0xE1) { int r; FAST_ADV(); r = st_wend(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WEND */
         if (c == 0xE0) { int r; unsigned char __far *w = txt; adv(); r = st_while(w); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WHILE */
         if (c == 0x99) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 0; }
-        if (c == 0xB7) { int r; adv(); r = st_next(); if (r == 1) return 1; if (r == 2) return 0; continue; }  /* NEXT */
+        if (c == 0xB7) {                  /* NEXT [inner, outer, ...] */
+            int r;
+            do {
+                adv();
+                r = st_next();
+                if (r == 1) return 1;
+                if (r == 2) return 0;
+                skip_ws();
+            } while (rd() == ',');
+            continue;
+        }
         if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
-        if (c == 0x9E) { int r; adv(); r = st_for(); if (r) return 1; continue; }        /* FOR */
+        if (c == 0x9E) { int r; adv(); r = st_for(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* FOR */
         if (c == 0xB0) { adv(); if (st_line()) return 1; continue; } /* LINE */
         if (c == 0x91) { while (rd()) adv(); return 0; }        /* DATA: inert */
         if (c == 0x92) { adv(); if (st_dim()) return 1; continue; } /* DIM */
+        if (c == 0xBE) { adv(); if (st_option()) return 1; continue; } /* OPTION */
         if (c == 0xA7) { adv(); if (st_input()) return 1; continue; } /* INPUT */
         if (c == 0xC7) { adv(); if (st_read()) return 1; continue; } /* READ */
         if (c == 0xC9) { adv(); if (st_restore()) return 1; continue; } /* RESTORE */
@@ -3225,9 +3412,7 @@ static void run_records(const unsigned char __far *p) {
         if (pend_txt) { txt = pend_txt; pend_txt = 0; }
         jump_rec = 0; jump_txt = 0;
         if (exec_line()) {
-            if (err == ERR_OVERFLOW || err == ERR_INT_DIVZERO ||
-                err == ERR_ILLEGAL_FUNCTION)
-                numeric_error_output(no);
+            if (has_runtime_error_message()) runtime_error_output(no);
             return;
         }
         if (jump_rec) { p = jump_rec; pend_txt = jump_txt; }
@@ -3317,8 +3502,7 @@ void basic_repl_line(void) {
             if (rd()) { out_str("?SN\n"); return; }
         }
         if (core_run_from(line)) {
-            if (err != ERR_OVERFLOW && err != ERR_INT_DIVZERO &&
-                err != ERR_ILLEGAL_FUNCTION) out_str("?SN\n");
+            if (!has_runtime_error_message()) out_str("?SN\n");
         }
         return;
     }
@@ -3328,8 +3512,7 @@ void basic_repl_line(void) {
     for (k = 0; k < blen; k++) drec[4 + k] = tokbuf[k];
     drec[4 + blen] = 0; drec[5 + blen] = 0;   /* end-of-program link */
     run_records((const unsigned char __far *)basic_near_far(drec));
-    if (err && err != ERR_OVERFLOW && err != ERR_INT_DIVZERO &&
-        err != ERR_ILLEGAL_FUNCTION) out_str("?SN\n");
+    if (err && !has_runtime_error_message()) out_str("?SN\n");
 }
 
 /* The Ok prompt loop; never returns.  The program area starts

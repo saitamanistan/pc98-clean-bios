@@ -2,8 +2,13 @@
 
 ## Entry
 
-- On start-up BASIC asks `How many files (0-15)?`; the answer sets how many
-  files may be open at once, and a bare return accepts the default.
+- ROM cold start omits the disk-version label from the console display.
+  The resident front-end work-area record retains its existing layout.
+- If no resident program is registered and no tokenized BASIC program was
+  handed over, BASIC asks `How many files(0-15)?`. The entered count is
+  published at work-area byte `0060:0504h` before the command prompt starts.
+- A cold start that has a resident program or a handed-over tokenized program
+  skips the files prompt and continues through that program's path.
 - A message identifying the version follows, ending in the prompt `Ok`, which
   marks the command level.
 

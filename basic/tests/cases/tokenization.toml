@@ -181,6 +181,13 @@ list = '''10 X=16777216#
 '''
 
 [[case]]
+name = "enc_signed_radix_constants"
+source = '''10 PRINT &HFFFF;&H8000;&H7FFF;&O77;&177777;&O100000
+20 END'''
+list = "10 PRINT &HFFFF;&H8000;&H7FFF;&O77;&O177777;&O100000\n20 END\n"
+run = "-1 -32768  32767  63 -1 -32768 \n"
+
+[[case]]
 name = "enc_list_underflow_literal_flush"
 deferred = true
 deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig verifier, 2026-12-05): a literal below the single-precision floor is flushed to zero at tokenize time and LIST shows 0!. The current tokenizer lists 3E-39 unchanged. See runtime_underflow_literal_flush for the matching PRINT behaviour. Un-defer when the literal parser flushes below-floor literals."

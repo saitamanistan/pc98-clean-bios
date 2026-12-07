@@ -12,3 +12,19 @@
 ## Tests
 
 Test one-byte boundaries first; mixed-width behavior requires dedicated ROM measurements.
+
+## Assignment form
+
+`MID$(variable$, start[, length]) = source$` overwrites bytes in the
+existing string without growing it. The PC-9821 reference ROM defaults an
+omitted length to the available source bytes. The copy is limited by the
+requested length, the source length and the destination suffix. Length
+zero is a no-op. Starting beyond the destination length reports
+`Illegal function call`. These examples use single-byte strings.
+The `edge/ed04_string_funcs` program uses spaces around the assignment
+operators and after commas.
+
+The reference copies in increasing byte order when the source is the same
+variable. With `A$="ABCDE"`, `MID$(A$,2,3)=A$` produces `AAAAE`.
+A destination that has never been assigned also reports
+`Illegal function call`.

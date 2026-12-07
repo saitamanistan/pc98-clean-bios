@@ -1,0 +1,5 @@
+[[case]]
+name = "tan_half_radian_print"
+source = '''10 PRINT TAN(.5)
+20 END'''
+run = " .546302 \n"

@@ -1,6 +1,6 @@
 # Agent Handoff
 
-Updated: 2026-12-06
+Updated: 2026-12-07
 
 ## Purpose and state
 
@@ -21,3 +21,106 @@ Read-only NP21W checks showed that project BIOS bytes were loaded at E8000h, but
 1. Re-run `MB-IDE-READ` with a working gcc-ia16 toolchain, then fix any mismatch in the checked-in probe path.
 2. Diagnose DOS startup under QEMU TCG and reach a DOS prompt.
 3. Measure FORMAT's INT 1Bh calls and target-list requirements with cloned media; stop before any formatting command.
+
+## BASIC cold-start checkpoint (2026-12-07)
+
+The shared `.venv` had been left incomplete after a Windows-side `uv sync`
+attempt; it was restored from WSL with Python 3.12.3, Unicorn 2.1.4, and the
+remaining project dependencies. WSL provides `/usr/bin/ia16-elf-gcc` and
+`make`. BASIC cold start had skipped the measured `Disk version` identifier
+and the no-program files-count prompt. `spec/basic/repl.md` and
+`basic/tests/cases/boot-repl.toml` now define/check that path, and
+`basic/src/entry.c` implements it. `make -C basic test` passes: CPU harness
+242 cases, 0 failures/32 skips; packaged ROM suite 187 cases, 0 failures/32
+skips; helper Python tests 13/13; libgcc differential 11,072 cases with only
+the 83 already documented rounding/underflow differences. BASIC test failures
+from the cold-start gap are resolved.
+
+The 2026-12-07 full Unicorn corpus rerun after a forced BASIC rebuild reproduced
+18 matches, 20 mismatches and 0 runner errors. See the [comparison report](../basic-unicorn-comparison-2026-12-07.md).
+
+The 20 mismatches are specified in [Measured BASIC compatibility regressions](../../spec/basic/unicorn-regressions.md). The separate recorded-serial test uses reference transcripts with the existing corpus and requires only the clean BASIC build. Use the focused TOML cases for individual fixes and this target for complete output checks.
+
+The 2026-12-07 implementation pass fixed left-associative exponentiation
+and the sign of real division-by-zero saturation. The recorded-serial test
+now passes `st16_logic_bits` and `st11_divzero_real`, leaving 18 mismatches.
+The division warning goes to the console, so the packaged COM1 cases use
+`rom_run` expectations. Continue with the remaining P3 cases.
+
+2026-12-07: The BASIC ROM console boot banner now omits `Disk version`
+at the owner's request. The resident front-end work-area record and the
+file-count prompt retain their contracts.
+
+2026-12-07: String concatenation and variable-led string comparisons now
+match the recorded `mt10_digits`, `st04_if`, and `st05_strings` transcripts.
+The sine kernel folds into the central quadrant, and the focused `COS(1)`
+case passes. The full `ops_funcs` transcript still differs. CPU harness
+247 executed, zero failures, 27 skips. The original 20 recorded transcripts
+now have 15 mismatches. The separate `edge/` live comparison remains at
+1 match, 5 mismatches, zero runner errors.
+
+The next loop pass added zero-trip FOR, ordinary multi-variable NEXT, and
+leading-point fractions in the host tokenizer. Four FOR regression cases
+failed before the change and passed afterward. The CPU harness passed 250
+executed cases with 26 skips. Live comparison now matches `st01_for_next`
+and `edge/ed02_for_while_flow`. The edge subset stands at 2 matches,
+4 mismatches and zero runner errors. A zero-trip FOR whose closing NEXT
+list also names an enclosing active loop still needs a regression and
+continuation handling.
+
+`OPTION BASE` now sets the lower bound for numeric arrays created by DIM
+or first reference, including cached accesses. CLEAR and RUN reset the
+option. The tests cover one-based bounds and duplicate declarations.
+`make -C basic test` passed with 255 CPU cases and 197 ROM cases executed,
+zero failures and 25 skips per suite. The genuine ROM and clean ROM match
+the full `st07_option_base` transcript.
+
+Standalone `RETURN` now reports `RETURN without GOSUB in <line>` for
+stored programs. The paired cases cover the error and stopping after a
+preceding PRINT. `make -C basic test` passed with 256 CPU cases and 198
+packaged-ROM cases executed, zero failures and 24 skips per suite.
+For the next numeric fix, the `mt09_poly` program first READs a decimal
+fraction. The DATA scanner accepts only whole numbers today. The
+reference literal probe also found that 3E-39 and 4E-39 print zero,
+whereas 4.5E-39 and 5E-39 survive. The exact threshold is unverified.
+
+The DATA scanner now classifies signed decimal fractions and converts them
+with the existing decimal VAL implementation after checking the entire item.
+READ into a string still copies the original item. The polynomial case failed
+before the fix and passes both BASIC suites afterward. The signed decimal and
+string preservation case passed separately on both suites after being added.
+The standard run executed 257 CPU and 199 ROM cases with zero failures and
+23 skips per suite. Exponent notation in DATA remains unverified.
+
+The subsequent radix probe measured signed 16-bit hexadecimal and octal
+evaluation, octal token 0Bh, and canonical LIST prefix `&O`. Both tokenizers,
+the numeric evaluators, control scanners, and LIST now handle those forms.
+For the next numeric fix, the complete `ops_funcs` transcript currently
+differs only on `TAN(.5)`: .546303 versus .546302. The finer underflow
+probe found nonmonotonic results across spellings (for example 4.4E-39
+survives and 4.408E-39 flushes), so a single observed cutoff is insufficient.
+
+The radix pass matched `edge/ed05_int_div_logic` live, bringing the full
+corpus to 30 matches and 14 mismatches. The standard suite passed 261 CPU
+and 202 ROM cases, with 23 skips per suite. A follow-up `TAN(.5)` regression
+reproduced the final digit difference, and the cosine path now evaluates
+the sine of the complementary angle directly. Afterward the standard
+suite passed 262 CPU and 203 packaged-ROM cases, with 23 skips per suite.
+
+For the outstanding `edge/ed04_string_funcs`, the reference accepted
+`MID$(A$,2)="xy"` on `ABCDE`, producing `AxyDE`. Replacing from
+position 4 with length 9 and source `WXYZ` produced `AxyWX`. Length
+zero made no change. Start beyond the current length reported
+`Illegal function call in 10`. The reference outputs for
+`INSTR(5,"ABC","")`, `INSTR(4,"ABC","")`, `INSTR(1,"","")`,
+and `INSTR(2,"ABAB","AB")` were 5, 4, 0, and 3.
+
+The latest implementation adds MID$ assignment, INSTR, and whitespace
+handling at the string-expression entry. The reference copies forward
+when MID$ uses the same variable as source and destination. All five new
+cases pass in the CPU and packaged ROM suites. The full standard run
+passed 267 CPU and 208 packaged ROM cases, with 23 skips per suite.
+The full live comparison is now 32 matches, 12 mismatches, and zero
+runner errors out of 44 in 26.33 s. `edge/ed04_string_funcs` now matches.
+Known remaining live mismatches are intentionally tracked for the next
+implementation pass. See the [continuation prompt](BASIC-COMPATIBILITY-PROMPT.md).

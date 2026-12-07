@@ -1,5 +1,10 @@
 # BASIC test suite
 
+Use `rom_run` when the packaged ROM's COM1 capture has a different
+expectation from the CPU harness's console `run` output.
+Use `rom_screen_contains` for a console message, with optional
+`rom_run` for any COM1 output expected before the message.
+
 The TOML files under cases/ are the executable regression suite for the
 in-tree ROM BASIC. They are grouped by feature; each newly added built-in
 function has its own case file linked to the corresponding SPEC sheet.

@@ -86,18 +86,25 @@ int basic_tokenize(const char *s, unsigned char *out, int cap) {
                    ch == '<' ? 0xF2 : ch == '>' ? 0xF0 : 0xFE);
             i++; lineref = 0; continue;
         }
-        if (ch == '&' && (s[i + 1] == 'H' || s[i + 1] == 'h')) {
+        if (ch == '&' && (upcase(s[i + 1]) == 'H' || upcase(s[i + 1]) == 'O' ||
+                         (s[i + 1] >= '0' && s[i + 1] <= '7'))) {
             unsigned int v = 0;
-            i += 2;
-            while ((s[i] >= '0' && s[i] <= '9') ||
-                   (s[i] >= 'A' && s[i] <= 'F') ||
-                   (s[i] >= 'a' && s[i] <= 'f')) {
-                char c = s[i];
-                v = (v << 4) | (unsigned int)(c <= '9' ? c - '0' :
-                                              upcase(c) - 'A' + 10);
+            unsigned char prefix = upcase(s[++i]);
+            unsigned int base = prefix == 'H' ? 16 : 8;
+            if (prefix == 'H' || prefix == 'O') i++;
+            for (;;) {
+                unsigned char c = upcase(s[i]);
+                unsigned int digit;
+                if (c >= '0' && c <= '9') digit = c - '0';
+                else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+                else break;
+                if (digit >= base) break;
+                v = v * base + digit;
                 i++;
             }
-            TOKPUT(0x0C); TOKPUT(v & 0xFF); TOKPUT(v >> 8);
+            TOKPUT(base == 16 ? 0x0C : 0x0B);
+            TOKPUT(v & 0xFF); TOKPUT(v >> 8);
+            lineref = 0;
             continue;
         }
         if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '?') {

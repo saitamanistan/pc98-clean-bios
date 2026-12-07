@@ -46,11 +46,28 @@ run = ''' 5
 [[case]]
 name = "for_initial_outside_limit"
 source = '''10 FOR I=5 TO 1
-20 PRINT I
+20 PRINT "NEVER"
 30 NEXT I
+40 PRINT I
+50 END'''
+run = """ 5\u0020
+"""
+
+[[case]]
+name = "for_skips_nested_body_and_resumes_on_same_line"
+source = '''10 FOR I=0 TO 1 STEP -1: FOR J=1 TO 2: PRINT "NEVER": NEXT J: NEXT I: PRINT I
+20 END'''
+run = """ 0\u0020
+"""
+
+[[case]]
+name = "for_fractional_step_and_next_list"
+source = '''10 S=0
+20 FOR I=1 TO 2: FOR X=0 TO 1 STEP .5: S=S+1: NEXT X,I
+30 PRINT S
 40 END'''
-run = ''' 5 
-'''
+run = """ 6\u0020
+"""
 
 [[case]]
 name = "for_nested"
@@ -241,8 +258,6 @@ run = ''' 4
 
 [[case]]
 name = "for_zero_trip_skips_body"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-05; corpus st01_for_next): FOR K=1 TO 0 does not execute its body; this is also the manual contract in spec/basic/statements/for-next.md. The current build executes the body once. NOTE: the active case for_initial_outside_limit pins the current build's body-once output for the same construct (FOR I=5 TO 1) and conflicts with this expectation; correct that fixture in the same change that fixes the deviation, and un-defer this case there."
 source = '''10 FOR K=1 TO 0
 20 PRINT "NEVER"
 30 NEXT K
@@ -253,8 +268,6 @@ run = '''DONE
 
 [[case]]
 name = "if_string_comparison"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st04_if): string relational conditions in IF execute THEN branches. The current build produces no output after the string assignment/comparison. Un-defer when string relations in IF are implemented."
 source = '''10 B$="ABC"
 20 IF B$="ABC" THEN PRINT "EQ"
 30 IF B$<"ABD" THEN PRINT "LT"

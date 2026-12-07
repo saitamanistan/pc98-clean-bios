@@ -1,7 +1,5 @@
 [[case]]
 name = "func_cos_one_precision"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus ops_funcs): COS(1) prints .540302. The current in-tree build prints .540269. Un-defer when COS(1) matches genuine single-precision accuracy."
 source = '''10 PRINT COS(1)
 20 END'''
 run = ''' .540302 

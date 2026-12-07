@@ -19,8 +19,8 @@
 - **ROM applicability:** string-comparison conditions (`IF B$="ABC" THEN ...`,
   `IF B$<"ABD" THEN ...`) measured on the genuine ROM (Unicorn serial-output
   diff, 2026-12-07; corpus `st04_if`): the genuine ROM evaluates string
-  relations inside `IF` and executes the `THEN` branch; the current in-tree
-  build stops/omits output on string-comparison `IF` conditions.
+  relations inside `IF` and executes the `THEN` branch. The
+  `if_string_comparison` regression covers these variable-led conditions.
 
 ## Tests
 

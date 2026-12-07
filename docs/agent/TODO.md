@@ -1,6 +1,6 @@
 # Agent TODO
 
-Updated: 2026-12-06
+Updated: 2026-12-07
 
 ## Next session (P0) ? POST protected-mode extended memory check
 
@@ -24,3 +24,7 @@ Updated: 2026-12-06
 ## Done when
 
 The specification, tests, implementation, ROM image, and evidence agree. Emulator disk-presence bits alone are not proof that the project BIOS issued IDE I/O; skipped tests are not passes.
+
+## 2026-12-07 verification update
+
+- [x] Restore the WSL Python environment and fix BASIC cold-start identifier/files-prompt behavior against SPEC and regression cases; `make -C basic test` passes with 0 CPU/ROM case failures (32 skips per suite).

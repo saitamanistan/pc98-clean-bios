@@ -19,6 +19,12 @@ and `#` identify integer, single-real, and double-real variables. `DEFINT` can
 change the default variable type. The OCR transcription of the double range
 and some glyphs is imperfect; exact endpoint behavior is not a ROM assertion.
 
+The PC-9821 reference ROM evaluates hexadecimal and octal constants as
+signed 16-bit integers. The measured forms include `&HFFFF` and `&177777`
+(both -1), `&H8000` and `&O100000` (both -32768), and `&O77` (63).
+The octal token is 0Bh followed by the 16-bit word in little-endian order;
+LIST canonicalizes both octal prefixes to `&O`.
+
 When a numeric value is assigned to an integer variable, including a `%`
 array element, it rounds to the nearest integer, with halves away from zero:
 `3.7` to `4`, `2.5` to `3`, `3.5` to `4`, `4.5` to `5`, `-2.5` to `-3`,

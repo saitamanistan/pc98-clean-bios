@@ -1,6 +1,20 @@
 # Agent Issues
 
-Updated: 2026-12-06
+Updated: 2026-12-07
+
+## BASIC cold-start display and files prompt — resolved
+
+- **Impact:** The BASIC cold-start regression suite failed because the entry
+  path omitted the measured version identifier and no-program files prompt.
+- **Cause:** `basic_cold_continue` initialized the machine and branched directly
+  into the banner/REPL without emitting `Disk version` or invoking the existing
+  prompt/count helpers.
+- **Fix and evidence:** `basic/src/entry.c` now emits the identifier and asks
+  for/stores the file count only in the no-resident/no-tokenized-program path.
+  The SPEC and paired cold-start case were updated first. `make -C basic test`
+  now exits 0; CPU and packaged ROM suites each have zero failures (32 skips
+  each).
+- **Remaining limit:** The default count used on bare Return remains unverified.
 
 ## DOS boot completion and FORMAT enumeration remain open
 

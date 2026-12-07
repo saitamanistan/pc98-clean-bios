@@ -14,18 +14,18 @@
   `Syntax error` (not `Type mismatch`).
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `READ` entry, printed
   p. 202.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** reading decimal fractions into a numeric scalar
+  is measured in the reference `mt09_poly` corpus.
 
 ## In-tree implementation boundary
 
-- Implemented (2026-12-05): integer decimal DATA values into
+- Implemented: integer and fractional decimal DATA values into
   numeric scalar variables, and string data into string
   scalar variables (a numeric datum read into a string
   variable yields the item's text as written; a string datum
   into a numeric variable is an error). The item scanner is
   the extension-bank service behind the F000:7700 gate
-  (basic/src/gfx_ext.c). Floating-point data and array
-  targets remain out of scope; exact runtime error output
+  (basic/src/gfx_ext.c). Exact runtime error output
   remains UNVERIFIED.
 
 ## Tests

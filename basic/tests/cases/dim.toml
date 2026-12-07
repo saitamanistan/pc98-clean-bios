@@ -59,8 +59,6 @@ run = ""
 
 [[case]]
 name = "option_base_one_basic"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st07_option_base; spec/basic/statements/option-base.md): OPTION BASE 1 sets array lower bound to 1. The current build raises ?SN. Un-defer when OPTION BASE is implemented."
 source = '''10 OPTION BASE 1
 20 DIM D(3)
 30 D(1)=11: D(3)=33
@@ -70,6 +68,39 @@ source = '''10 OPTION BASE 1
 run = ''' 11  33 
  0 
 '''
+
+[[case]]
+name = "option_base_one_implicit_array"
+source = '''10 OPTION BASE 1
+20 A%(1)=7: A%(10)=9
+30 PRINT A%(1);A%(10)
+40 END'''
+run = " 7  9 \n"
+
+[[case]]
+name = "option_base_one_rejects_zero_subscript"
+memory_only = true
+source = '''10 OPTION BASE 1
+20 DIM A%(3)
+30 PRINT A%(0)
+40 END'''
+run = "Subscript out of range in 30\n"
+
+[[case]]
+name = "option_base_rejects_second_declaration"
+memory_only = true
+source = '''10 OPTION BASE 0
+20 OPTION BASE 1
+30 END'''
+run = "Duplicate Definition in 20\n"
+
+[[case]]
+name = "option_base_rejects_change_after_implicit_array"
+memory_only = true
+source = '''10 A%(0)=7
+20 OPTION BASE 1
+30 END'''
+run = "Duplicate Definition in 20\n"
 
 [[case]]
 name = "dim_all_types_matrix_and_erase"

@@ -76,8 +76,8 @@ run = '''?UL
 name = "return_without_gosub"
 source = '''10 RETURN
 20 END'''
-run = '''?RG
-'''
+run = "RETURN without GOSUB in 10\n"
+rom_screen_contains = "RETURN without GOSUB in 10"
 
 [[case]]
 name = "gosub_overflow"
@@ -88,10 +88,9 @@ run = '''?OM
 
 [[case]]
 name = "return_without_gosub_message"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st03_gosub): prints 'RETURN without GOSUB in 100'. The current build prints '?RG'. Un-defer when full error messages with line numbers are implemented."
-source = '''100 RETURN
-110 END'''
-run = '''RETURN without GOSUB in 100
-'''
+source = '''100 PRINT "BEFORE": RETURN: PRINT "NEVER"
+110 PRINT "NEVER"'''
+run = "BEFORE\nRETURN without GOSUB in 100\n"
+rom_run = "BEFORE\n"
+rom_screen_contains = "RETURN without GOSUB in 100"
 

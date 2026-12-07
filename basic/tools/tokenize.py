@@ -7,7 +7,7 @@ Encodings (spec section 9; established from genuine program specimens):
 keywords -> MAIN tokens; function names -> FFh + (value+80h); names ->
 first char + count byte + remaining chars [A-Z0-9.] + optional type
 suffix ($ % ! #); integers -> 10h+v (0..10), 0Fh+byte (11..255),
-1Ch+u16 (256..32767), 0Ch+u16 for &H literals; line references after
+1Ch+u16 (256..32767), 0Bh/0Ch+u16 for octal/hex literals; line references after
 GOTO/GOSUB/THEN/ELSE/RESTORE/RUN -> 0Eh+u16; decimal literals ->
 1Dh + MBF single (1Fh + MBF double when >7 significant digits or
 suffixed #); space runs -> count bytes 01h..08h; TAB -> 09h; strings
@@ -109,13 +109,18 @@ def tokenize_line(text):
             i += 1
             lineref = False
             continue
-        if ch == '&' and i + 1 < n and text[i + 1] in 'Hh':
-            j = i + 2
-            while j < n and text[j] in '0123456789ABCDEFabcdef':
+        if ch == '&' and i + 1 < n and text[i + 1] in 'HhOo01234567':
+            prefix = text[i + 1].upper()
+            base = 16 if prefix == 'H' else 8
+            start = i + (2 if prefix in 'HO' else 1)
+            j = start
+            digits = '0123456789ABCDEFabcdef' if base == 16 else '01234567'
+            while j < n and text[j] in digits:
                 j += 1
-            out.append(0x0C)
-            out += struct.pack("<H", int(text[i + 2:j] or '0', 16) & 0xFFFF)
+            out.append(0x0C if base == 16 else 0x0B)
+            out += struct.pack("<H", int(text[start:j] or '0', base) & 0xFFFF)
             i = j
+            lineref = False
             continue
         if ch.isalpha() or ch == '?':
             hit = None
@@ -158,7 +163,7 @@ def tokenize_line(text):
                 out.append(ord(text[i]))
                 i += 1
             continue
-        if ch.isdigit():
+        if ch.isdigit() or (ch == '.' and i + 1 < n and text[i + 1].isdigit()):
             j = i
             while j < n and text[j].isdigit():
                 j += 1

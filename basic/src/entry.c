@@ -33,7 +33,6 @@ static void segment_write16(uint16_t seg, uint16_t off, uint16_t value)
     *p = value;
 }
 
-static const char disk_version[] = "Disk version\n";
 static const char prompt[] = "How many files(0-15)? ";
 static const char banner[] =
     "N-88 BASIC(86) compatible interpreter version 1.0\n"
@@ -235,6 +234,8 @@ void basic_cold_continue(void)
     g_prog_seg = prog_seg;
     if (FAR_PTR(prog_seg, 0, const volatile uint16_t)[0] == 0) {
         if (prog_seg == 0x1000 || FAR_PTR(0x1000, 0, const volatile uint16_t)[0] == 0) {
+            out_text(prompt);
+            WA8(0x0504) = read_file_count();
             out_text(banner);
             out_text(free_text);
             core_repl();

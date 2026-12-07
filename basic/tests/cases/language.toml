@@ -487,7 +487,7 @@ source = '''10 PRINT 2 ^ 3 ^ 2 ; (37 \ 3 MOD 5) + 4 * 2 ; 1 + 2 * 3 >= 7 AND 3 <
 20 PRINT "A" < "B" : PRINT 5 > 4 ; NOT (2 = 2)
 30 PRINT (3 + 4) * 5 : PRINT "END"
 40 END'''
-run = """ 512  10 -1\u0020
+run = """ 64  10 -1\u0020
 -1\u0020
 -1  0\u0020
  35\u0020
@@ -558,8 +558,6 @@ run = '''Overflow in 10
 
 [[case]]
 name = "expr_string_concat_plus"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st05_strings / mt10_digits; spec/basic/expressions.md): + concatenates string operands. The current build raises ?SN. Un-defer when string + concatenation is implemented."
 source = '''10 A$="HELLO"
 20 B$="WORLD"
 30 C$=A$+" "+B$
@@ -570,8 +568,6 @@ run = '''HELLO WORLD
 
 [[case]]
 name = "expr_power_left_associative"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st16_logic_bits): 2^3^2 evaluates to 64 ((2^3)^2, left-associative). The current build prints 512. Un-defer when ^ associativity is fixed."
 source = '''10 PRINT 2^3^2
 20 END'''
 run = ''' 64 

@@ -10,10 +10,12 @@
   unbounded; UNVERIFIED.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `TAN` entry, printed
   p. 228.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** the measured `ops_funcs` corpus prints
+  `.546302` for `TAN(.5)` on the PC-9821 reference ROM.
 
 ## Tests
 
 - `TAN(0)` is 0.
+- `tan_half_radian_print` checks the measured single-precision display.
 - π/4 gives 1 within the precision of the mode.
 - UNVERIFIED: argument at π/2 and overflow handling.

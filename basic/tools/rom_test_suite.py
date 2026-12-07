@@ -93,7 +93,7 @@ def main():
         if "run" in case:
             total += 1
             source = case["source"]
-            expected = case.get("serial", case["run"])
+            expected = case.get("rom_run", case.get("serial", case["run"]))
             # Dedicated COM1 case already opens and writes to the serial file.
             if "serial" not in case and not case["name"].startswith("cls_"):
                 source = serialise_source(source)
@@ -107,6 +107,8 @@ def main():
             ports_ok = all(pair in machine.port_log for pair in expected_ports)
             if case["name"].startswith("cls_"):
                 ok = "VISIBLE" in screen and "ERASED" not in screen
+            elif "rom_screen_contains" in case:
+                ok = case["rom_screen_contains"] in screen and actual == case.get("rom_run", "")
             elif expected.startswith("?"):
                 ok = expected.strip() in screen
             else:
@@ -117,6 +119,8 @@ def main():
             if not ok:
                 print("  expected: %r" % expected)
                 print("  serial:   %r" % actual)
+                if "rom_screen_contains" in case:
+                    print("  expected screen text: %r" % case["rom_screen_contains"])
                 if not ports_ok:
                     print("  missing port writes: %r" %
                           [pair for pair in expected_ports

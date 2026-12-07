@@ -10,12 +10,12 @@
   p. 89.
 - **ROM applicability:** `COS(1)` measured on the genuine ROM (Unicorn
   serial-output diff, 2026-12-07; corpus `ops_funcs`): `COS(1)` prints
-  `.540302`, whereas the current in-tree build prints `.540269`.
+  `.540302`.
 
 ## Tests
 
 - `COS(0)` is 1.
-- `COS(1)` is `.540302` in single precision (pinned by the deferred case
+- `COS(1)` is `.540302` in single precision (pinned by the case
   `func_cos_one_precision` in
   [`../../../basic/tests/cases/functions/cos.toml`](../../../basic/tests/cases/functions/cos.toml)).
 - `COS(π)` is −1 within the precision of the mode.

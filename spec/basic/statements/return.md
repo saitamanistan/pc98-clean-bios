@@ -19,8 +19,8 @@
   p. 205.
 - **ROM applicability:** standalone `RETURN` measured on the genuine ROM
   (Unicorn serial-output diff, 2026-12-07; corpus `st03_gosub`): prints
-  `RETURN without GOSUB in <line>` (the current in-tree build prints the
-  two-letter code `?RG`).
+  `RETURN without GOSUB in <line>` on the console. The line number is
+  included for a stored program.
 
 ## Tests
 
@@ -29,5 +29,5 @@
 - A subroutine called by an interrupt ends with `RETURN` and resumes the
   interrupted instruction.
 - `RETURN` executed at the top level reports `RETURN without GOSUB in <line>`
-  (pinned by the deferred case `return_without_gosub_message` in
+  (covered by `return_without_gosub_message` in
   [`../../../basic/tests/cases/gosub-return.toml`](../../../basic/tests/cases/gosub-return.toml)).

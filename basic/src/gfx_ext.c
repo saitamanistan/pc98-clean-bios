@@ -367,6 +367,8 @@ static float NUMERIC_MATH_BODY numeric_sinf(float x)
     float x2, term, sum;
     while (x > 3.14159265f) x -= 6.28318530f;
     while (x < -3.14159265f) x += 6.28318530f;
+    if (x > 1.57079632f) x = 3.14159265f - x;
+    if (x < -1.57079632f) x = -3.14159265f - x;
     x2 = x * x; term = x; sum = x;
     term = -term * x2 / 6.0f; sum += term;
     term = -term * x2 / 20.0f; sum += term;
@@ -581,19 +583,12 @@ static double DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
         parser->p++;
         return numeric_from_integer((long)*parser->p++);
     }
-    if (token == 0x1c) {
+    if (token == 0x1c || token == 0x0b || token == 0x0c) {
         unsigned int raw;
         parser->p++;
         raw = (unsigned int)*parser->p++;
         raw |= (unsigned int)*parser->p++ << 8;
         return numeric_from_integer((long)(int)(short)raw);
-    }
-    if (token == 0x0c) {
-        unsigned int raw;
-        parser->p++;
-        raw = (unsigned int)*parser->p++;
-        raw |= (unsigned int)*parser->p++ << 8;
-        return numeric_from_integer((long)raw);
     }
     if (token >= 'A' && token <= 'Z') {
         char a = (char)*parser->p++, b = 0, type = '!';
@@ -624,12 +619,14 @@ static double DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
 static double DOUBLE_EVAL numeric_power(struct NumericParser *parser)
 {
     double value = numeric_primary(parser);
-    numeric_skip_space(parser);
-    if (*parser->p == 0xf7) {
+    for (;;) {
         unsigned int count, i;
         double exponent, base = value;
+        numeric_skip_space(parser);
+        if (*parser->p != 0xf7) return value;
         parser->p++;
-        exponent = numeric_power(parser);
+        numeric_skip_space(parser);
+        exponent = numeric_primary(parser);
         if (exponent < 0.0 || exponent > 127.0 || exponent != (long)exponent) {
             parser->error = -1;
             return 0.0;
@@ -638,7 +635,6 @@ static double DOUBLE_EVAL numeric_power(struct NumericParser *parser)
         value = 1.0;
         for (i = 0; i < count; i++) value *= base;
     }
-    return value;
 }
 
 static double DOUBLE_EVAL numeric_factor(struct NumericParser *parser)
@@ -721,7 +717,7 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
         if (!c || c == ':' || c == ';' || c == ',' || c == ')') break;
         if (c == 0x1f || c == '#') { has_double = 1; break; }
         if (c == 0x1d) { scan += 5; continue; }
-        if (c == 0x0e || c == 0x0c || c == 0x1c) { scan += 3; continue; }
+        if (c == 0x0e || c == 0x0b || c == 0x0c || c == 0x1c) { scan += 3; continue; }
         if (c == 0x0f) { scan += 2; continue; }
         if (c == 0xff) { has_double = 1; break; }
         if (c == '"') {
@@ -756,12 +752,14 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
 }
 
 static unsigned char __far * __attribute__((section(".control_wend"), noinline))
-find_matching_wend(
+find_loop_end(
     const unsigned char __far *start_rec, unsigned char __far *start_txt,
-    const unsigned char __far **wend_rec)
+    const unsigned char __far **end_rec, int for_loop)
 {
     const unsigned char __far *rec = start_rec;
     unsigned int nested = 0;
+    unsigned char open = for_loop ? 0x9e : 0xe0;
+    unsigned char close = for_loop ? 0xb7 : 0xe1;
     for (;;) {
         unsigned int link = (unsigned int)rec[0] | ((unsigned int)rec[1] << 8);
         unsigned char __far *p;
@@ -793,12 +791,26 @@ find_matching_wend(
                 continue;
             }
             if (c == 0x91) break;
-            if (c == 0xe0) { nested++; p++; continue; }
-            if (c == 0xe1) {
-                if (!nested) { *wend_rec = rec; return p + 1; }
-                nested--; p++; continue;
+            if (c == open) { nested++; p++; continue; }
+            if (c == close) {
+                p++;
+                do {
+                    if (for_loop) {
+                        while (p < end && *p >= 1 && *p <= 9) p++;
+                        if (p + 1 < end && *p >= 'A' && *p <= 'Z') {
+                            p += 2 + p[1];
+                            if (p < end && (*p == '%' || *p == '!')) p++;
+                        }
+                        while (p < end && *p >= 1 && *p <= 9) p++;
+                    }
+                    if (!nested) { *end_rec = rec; return p; }
+                    nested--;
+                    if (!for_loop || p >= end || *p != ',') break;
+                    p++;
+                } while (p < end);
+                continue;
             }
-            if (c == 0x0e || c == 0x0c || c == 0x1c) { p += 3; continue; }
+            if (c == 0x0e || c == 0x0b || c == 0x0c || c == 0x1c) { p += 3; continue; }
             if (c == 0x0f) { p += 2; continue; }
             if (c == 0x1d) { p += 5; continue; }
             if (c == 0x1f) { p += 9; continue; }
@@ -849,7 +861,7 @@ find_if_else(
             continue;
         }
         if (c == 0x91) break;           /* DATA owns the rest of the line */
-        if (c == 0x0E || c == 0x0C || c == 0x1C) { i += 3; continue; }
+        if (c == 0x0E || c == 0x0B || c == 0x0C || c == 0x1C) { i += 3; continue; }
         if (c == 0x0F) { i += 2; continue; }
         if (c == 0x1D) { i += 5; continue; }
         if (c == 0x1F) { i += 9; continue; }
@@ -879,10 +891,10 @@ typedef unsigned char __far *basic_control_token_ptr;
 basic_control_token_ptr __attribute__((section(".control_scan"), used))
 mdl_basic_control_scan(const unsigned char __far *rec,
                       unsigned char __far *from,
-                      const unsigned char __far **wend_rec)
+                      const unsigned char __far **end_rec, int for_loop)
 {
-    if (wend_rec)
-        return find_matching_wend(rec, from, wend_rec);
+    if (end_rec)
+        return find_loop_end(rec, from, end_rec, for_loop);
     return find_if_else(rec, from);
 }
 
@@ -912,19 +924,19 @@ float __far *__attribute__((section(".text.array_ref"), used))
 mdl_basic_array_ref_ext(char a, char b, char type, unsigned int __far *indices,
     unsigned int rank,
     unsigned char __far *raw, float __far *cells,
-    unsigned int __far *used, int implicit)
+    unsigned int __far *used, int implicit_size)
 {
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int i, n, offset = 0;
     int slot = array_slot(a, b, type, raw);
     if (slot < 0) {
-        if (!implicit || rank != 1 || (slot = array_free_slot(raw)) < 0 ||
-            *used + 11 > ARRAY_CELLS) return 0;
+        if (!implicit_size || rank != 1 || (slot = array_free_slot(raw)) < 0 ||
+            *used + implicit_size > ARRAY_CELLS) return 0;
         i = (unsigned int)slot;
         m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].first = *used;
-        m[i].count = 11; m[i].rank = 1; m[i].dims[0] = 11;
-        for (n = 0; n < 11; n++) cells[*used + n] = 0.0f;
-        *used += 11;
+        m[i].count = implicit_size; m[i].rank = 1; m[i].dims[0] = implicit_size;
+        for (n = 0; n < implicit_size; n++) cells[*used + n] = 0.0f;
+        *used += implicit_size;
     }
     i = (unsigned int)slot;
     if (rank != m[i].rank) return 0;
@@ -954,7 +966,7 @@ mdl_basic_array_dim_ext(char a, char b, unsigned int count,
 
 int __attribute__((section(".text.dim_statement"), used))
 mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
-    float __far *cells, unsigned int __far *used)
+    float __far *cells, unsigned int __far *used, unsigned int base)
 {
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int pos = 0;
@@ -977,7 +989,8 @@ mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
             else if (p[pos] == 0x0F) { pos++; value = p[pos++]; }
             else if (p[pos] == 0x1C) { pos++; value = p[pos++]; value |= (unsigned int)p[pos++] << 8; }
             else return -1;
-            if (value > 32767 || rank == ARRAY_DIMS) return -1;
+            if (value < base || value > 32767 || rank == ARRAY_DIMS) return -1;
+            value -= base;
             dims[rank++] = value + 1;
             if (value + 1 > ARRAY_CELLS - *used ||
                 count > (ARRAY_CELLS - *used) / (value + 1)) return -1;
@@ -1639,8 +1652,10 @@ kanji_service(struct BasicKanjiRequest __far *r)
  * (rec, pos) cursor pair, which the request carries in
  * and out.  A datum is a quoted string (a quote byte
  * inside an ESC K .. ESC H span is content, as in string
- * literals), a decimal integer, or an unquoted string
+ * literals), a decimal number, or an unquoted string
  * (the raw item text). */
+float mdl_val_ext(const unsigned char __far *data, unsigned int len);
+
 static int KEXT_SECTION
 data_service(struct BasicDataRequest __far *r)
 {
@@ -1693,7 +1708,7 @@ data_service(struct BasicDataRequest __far *r)
         const unsigned char __far *end;
         const unsigned char __far *p;
         unsigned long n = 0;
-        int sign = 1, digits = 0;
+        int sign = 1, digits = 0, fractional = 0;
         while (*q && *q != ',') q++;
         end = q;
         while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
@@ -1709,10 +1724,18 @@ data_service(struct BasicDataRequest __far *r)
             n = n * 10UL + (unsigned long)(*p++ - '0');
             digits++;
         }
+        if (p < end && *p == '.') {
+            fractional = 1;
+            p++;
+            while (p < end && *p >= '0' && *p <= '9') {
+                p++;
+                digits++;
+            }
+        }
         if (digits && p == end) {
             r->is_string = 0;
-            r->number = n;
-            r->sign = sign;
+            r->number = fractional ? mdl_val_ext(start, r->len) :
+                                     (float)((long)n * sign);
         } else {
             r->is_string = 1;
         }

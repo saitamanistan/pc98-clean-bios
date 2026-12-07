@@ -41,6 +41,8 @@ fraction discarded; `MOD` returns the integer remainder. Manual examples:
 ### String operations (chapter 1, §10.5; printed p. 18)
 
 - `+` concatenates strings.
+- A decimal fraction may omit the zero before the point. The reference
+  ROM accepts `STEP .5` in the measured `ed02_for_while_flow` program.
 - The relational operators compare strings character by character from the
   start, using the character codes; a shorter string that ends during the
   comparison is smaller, and blanks are significant.
@@ -67,8 +69,7 @@ argument.
 ## MEASURED (genuine ROM, 2026-12-07)
 
 - **Exponentiation `^` associativity** (corpus `st16_logic_bits`): `2^3^2`
-  evaluates to `64` (`(2^3)^2`, left-associative). The current in-tree
-  evaluator computes `512` (right-associative). Pinned by the deferred case
+  evaluates to `64` (`(2^3)^2`, left-associative). Pinned by the case
   `expr_power_left_associative` in
   [`../../basic/tests/cases/language.toml`](../../basic/tests/cases/language.toml).
 - **Integer `\` and `MOD` with negative operands** (corpus `st16_logic_bits`):
@@ -95,8 +96,8 @@ MBF literals are decoded for input, but arithmetic is not performed in MBF and
 double values are reduced to single precision. Exact ROM-compatible rounding,
 overflow recovery, type-suffix behavior and equal-precedence associativity
 remain UNVERIFIED. Comparisons between two string literals are implemented for
-all documented relational spellings. String-valued variables/functions as
-comparison operands and string concatenation remain unimplemented.
+all documented relational spellings. The measured string corpus also covers
+concatenation and comparisons with a string variable on the left.
 
 ## Tests
 
@@ -109,8 +110,8 @@ comparison operands and string concatenation remain unimplemented.
   unverified.
 - `string_relations` checks all documented relational spellings, character-code
   ordering, shorter-string ordering, and significant trailing blanks for
-  literal operands. String variables, string functions, and concatenation are
-  not covered by runtime tests or implemented as expression operands.
+  literal operands. `if_string_comparison` covers variable-led comparisons,
+  and `expr_string_concat_plus` covers concatenation.
 - `\\` and `MOD` follow the rounding rule for the manual's examples.
 - Integer-division and `MOD` precedence is checked against multiplication and
   addition using the documented precedence table.

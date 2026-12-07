@@ -100,6 +100,7 @@ run = '''Overflow in 10
 
 [[case]]
 name = "runtime_division_by_zero_real"
+rom_run = " 1.70141E+38 \n"
 source = '''10 PRINT 1/0
 20 END'''
 run = '''/0
@@ -273,13 +274,13 @@ run = ''' 0
 
 [[case]]
 name = "runtime_division_by_zero_negative"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st11_divzero_real): -1/0 saturates to negative -1.70141E+38. The current build prints positive 1.70141E+38. Un-defer when real division by zero preserves dividend sign."
+rom_run = "-1.70141E+38 \n"
 source = '''10 B=-1/0
 20 PRINT B
 30 END'''
-run = '''-1.70141E+38 
-'''
+run = """/0
+-1.70141E+38\u0020
+"""
 
 [[case]]
 name = "runtime_double_division_precision"

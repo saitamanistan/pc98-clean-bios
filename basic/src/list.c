@@ -39,6 +39,17 @@ static void list_float(const unsigned char __far *bytes, int is_double) {
     for (i = 0; i < length; i++) mdl_putc(list_numeric_buffer[i]);
 }
 
+static void list_octal(unsigned int value)
+{
+    int shift = 15;
+    out_str("&O");
+    while (shift && !(value >> shift)) shift -= 3;
+    do {
+        mdl_putc('0' + ((value >> shift) & 7));
+        shift -= 3;
+    } while (shift >= 0);
+}
+
 static void list_body(const unsigned char __far *p, unsigned int len) {
     unsigned int i = 0;
     int raw = 0;                   /* 1 = REM tail, 2 = DATA tail */
@@ -65,6 +76,7 @@ static void list_body(const unsigned char __far *p, unsigned int len) {
         if (c >= 0x01 && c <= 0x08) { int k; for (k = 0; k < c; k++) mdl_putc(' '); i++; continue; }
         if (c == 0x09) { mdl_putc('\t'); i++; continue; }
         if (c == 0x0A) { int k; for (k = 0; k < 10; k++) mdl_putc(' '); i++; continue; }
+        if (c == 0x0B) { list_octal((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
         if (c == 0x0C) { out_str("&H"); out_hex((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
         if (c == 0x0E) { out_unum((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
         if (c == 0x0F) { out_unum(p[i + 1]); i += 2; continue; }

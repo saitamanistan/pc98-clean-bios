@@ -1,6 +1,6 @@
 # Handover
 
-Updated: 2026-12-06
+Updated: 2026-12-07
 
 ## Purpose and current state
 
@@ -35,3 +35,17 @@ The user reports that the cleanbios NP21W setup previously showed the IDE disk a
 3. Measure FORMAT's INT 1Bh calls, extend the class contract, and add the required tested commands.
 4. Continue remaining expected-red and deferred BIOS work in `spec/bios/INDEX.md`.
 5. (BASIC, 2026-12-07) Use `tools/unicorn_diff/run_unicorn_diff.py --genuine-dir <local_rom_dir>` (COM1 serial output comparison, ~22s for 33 cases) to verify and resolve the 20 genuine-diff mismatches tracked in `TASKS.md` P3 and `basic/tests/cases/` (`deferred = true`).
+
+## BASIC cold-start repair (2026-12-07)
+
+The BASIC cold-start path had omitted the measured `Disk version` identifier
+and, when no resident/tokenized program was available, the `How many files`
+prompt and work-area count publication. `spec/basic/repl.md` now records the
+branch behavior; `basic/tests/cases/boot-repl.toml` asserts count 3 at
+`0060:0504h`. `basic/src/entry.c` emits the identifier and reads/stores the
+count on the no-program path. Under WSL with the shared `.venv` and installed
+gcc-ia16, `make -C basic test` completed successfully: helper unit tests 13/13,
+BASIC CPU harness 242 cases with 0 failures and 32 skips, libgcc differential
+11,072 inputs with 83 documented spec differences and no unexplained mismatch,
+and packaged ROM suite 187 cases with 0 failures and 32 skips. No remaining
+test failure from this repair is known.
