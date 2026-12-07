@@ -54,17 +54,22 @@ git diff --check
 
 ## 現在地
 
-最新の確定基準は **44件中34件一致・10件不一致・0エラー**。
-BASIC標準テストはCPUハーネス298件・パッケージROM 239件を実行し、
-失敗0件・スキップは各24件です。
-PRINT USINGと倍精度の印字・リテラル型付け(8桁以上→倍精度、
-`#`/`D`倍精度、`!`単精度、`%`整数)を実装済み。
+最新の確定基準は **44件中35件一致・9件不一致・0エラー**。
+BASIC標準テストはCPUハーネス299件で失敗0・スキップ14
+(パッケージROM実行も同水準)。
+PRINT USING、倍精度の印字・リテラル型付け(8桁以上→倍精度、
+`#`/`D`倍精度、`!`単精度、`%`整数)、微小リテラルのトークナイズ時
+フラッシュ(4.0E-39以下→0、4.1E-39以上は生存、境界はUNVERIFIED)
+を実装済み。
 本家ROMのDRAWは全モードで `Feature not available` を返すため、
 DRAWの本家VRAM差分比較は対象が存在しない(SPEC記録済み)。
+クリーンROM側のDRAW実装とBASIC_ENABLE_DRAWフラグは削除済み。
 残る不一致: `ed01_var_names_arrays`、`mt05_pi`、
 `ops_arith_lit`/`ops_arith_mix`/`ops_arith_var`(非2冪の倍精度除算の
 最終桁:ROMのMBF 55bit仮数とツリー内の53bit IEEE格納の構造差)、
-`st13_underflow`、`st14_type_conv`、`st15_deftype_swap`、
+`st14_type_conv`、`st15_deftype_swap`(DEF型/SWAP実装済みだが
+BASIC bank容量超過で確定保留・stash保全。bank 7に約17KB空きが
+あるためFARCALLで約950バイト押し出せば解消)、
 `st17_on_err_fn`、`st18_matrix_all_types`。
 詳細は `docs/agent/HANDOFF.md`。
 

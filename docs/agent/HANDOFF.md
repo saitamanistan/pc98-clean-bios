@@ -155,6 +155,24 @@ the first time: the reference ROM reports `Feature not available in
 nothing to compare; `spec/basic/statements/draw.md` records it and the
 DRAW cases stay deferred.
 
+2026-12-07 (third pass): the subnormal single-literal flush boundary was
+measured on the reference ROM - 3E-39, 3.5E-39 and 4E-39 print 0, 4.1E-39
+and larger survive; the exact boundary in (4.0E-39, 4.1E-39] is
+UNVERIFIED. The tokenizer now flushes those literals to the zero record
+at tokenize time, `runtime_underflow_literal_flush` is un-deferred and
+green, and the live comparison is 35 matches, 9 mismatches, zero runner
+errors out of 44 (`st13_underflow` now matches). A DEF-type / SWAP
+implementation stage (DEFINT/DEFDBL/DEFSTR ranges, type-default
+resolution in read_name, string SWAP) was built and passes 303 CPU
+cases but overflows the 64 KiB BASIC bank by about 950 bytes; the work
+is held in a stash with the specs updated
+(`spec/basic/statements/def-type.md`, `statements/swap.md`) and the
+paired cases in `basic/tests/cases/deftype-swap.toml`. It un-blocks when
+part of the extension surface is moved out of the BASIC bank (the BIOS
+bank 7 has about 17 KB free - the owner approved moving low-usage
+functions out via far call; note ia16-gcc ignores the `far` attribute on
+functions, so the call sites need hand-written `lcall` wrappers).
+
 2026-12-07: PRINT USING is implemented from 23 fresh one-line probe
 programs measured against the reference ROM. The ROM string fields are
 only `!` (first character) and `@` (whole string); `&` and a single
