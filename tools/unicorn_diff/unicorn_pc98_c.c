@@ -202,6 +202,10 @@ typedef struct {
     uint16_t gdc_mask;
     uint8_t gdc_pitch;
     uint8_t gdc_pram[16];
+    /* Text GDC state (ports 60h/62h) */
+    uint8_t tgdc_cmd;
+    uint8_t tgdc_param_cnt;
+    uint8_t tgdc_pram[16];
 } gr_session;
 
 static uint64_t reg_read(gr_session *s, int reg)
@@ -562,6 +566,17 @@ static void port_out(gr_session *s, uint32_t port, uint32_t value)
         if (!(value & 0x80))
             fd_reset(&s->fd);
         break;
+    case 0x60:
+        if ((s->tgdc_cmd & 0xF0u) == 0x70u) {
+            uint8_t idx = (uint8_t)((s->tgdc_cmd & 0x0Fu) + s->tgdc_param_cnt);
+            s->tgdc_pram[idx & 0x0Fu] = (uint8_t)value;
+        }
+        s->tgdc_param_cnt++;
+        break;
+    case 0x62:
+        s->tgdc_cmd = (uint8_t)value;
+        s->tgdc_param_cnt = 0;
+        break;
     case 0x68:
         s->mode_68 = (uint8_t)value;
         break;
@@ -728,6 +743,10 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
     uint16_t sp = (uint16_t)reg_read(s, UC_X86_REG_SP);
     uint16_t off, seg;
     (void)uc;
+    off = mem16(s, 4 * intno);
+    seg = mem16(s, 4 * intno + 2);
+    if (seg == 0 && off == 0)
+        return;
     sp = (uint16_t)(sp - 2);
     {
         uint16_t v = (uint16_t)reg_read(s, UC_X86_REG_EFLAGS);
@@ -746,8 +765,6 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
     reg_write(s, UC_X86_REG_SP, sp);
     reg_write(s, UC_X86_REG_EFLAGS,
               reg_read(s, UC_X86_REG_EFLAGS) & ~(uint64_t)0x300);
-    off = mem16(s, 4 * intno);
-    seg = mem16(s, 4 * intno + 2);
     reg_write(s, UC_X86_REG_CS, seg);
     reg_write(s, UC_X86_REG_IP, off);
 }
@@ -1311,4 +1328,10 @@ void gr_read_palette(void *vs, uint8_t *out4)
     gr_session *s = vs;
     if (out4)
         memcpy(out4, s->palette, 4);
+}
+
+uint16_t gr_text_start(void *vs)
+{
+    gr_session *s = vs;
+    return (uint16_t)(s->tgdc_pram[0] | ((s->tgdc_pram[1] & 0x1Fu) << 8));
 }
