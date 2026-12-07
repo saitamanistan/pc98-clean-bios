@@ -6,6 +6,7 @@
 #define BASIC_ERR_NUMERIC_OVERFLOW 3
 #define BASIC_ERR_INTEGER_DIVZERO 4
 #define BASIC_ERR_ILLEGAL_FUNCTION 5
+#define BASIC_ERR_TYPE_MISMATCH 9
 
 struct BasicNumericVariable {
     char n0, n1, type;

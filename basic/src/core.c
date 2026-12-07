@@ -85,6 +85,7 @@ typedef float (*basic_numeric_math_ext_fn)(unsigned char, float, float,
 #define ERR_OVERFLOW BASIC_ERR_NUMERIC_OVERFLOW
 #define ERR_INT_DIVZERO BASIC_ERR_INTEGER_DIVZERO
 #define ERR_ILLEGAL_FUNCTION BASIC_ERR_ILLEGAL_FUNCTION
+#define ERR_TYPE_MISMATCH BASIC_ERR_TYPE_MISMATCH
 #define ERR_DUPLICATE_DEFINITION 6
 #define ERR_SUBSCRIPT_RANGE 7
 #define ERR_RETURN_WITHOUT_GOSUB 8
@@ -93,7 +94,7 @@ static int err_fc(void) { out_str("?FC\n"); return 1; }
 
 static int has_runtime_error_message(void)
 {
-    return err >= ERR_OVERFLOW && err <= ERR_RETURN_WITHOUT_GOSUB;
+    return err >= ERR_OVERFLOW && err <= ERR_TYPE_MISMATCH;
 }
 
 static void runtime_error_output(unsigned int line)
@@ -102,6 +103,7 @@ static void runtime_error_output(unsigned int line)
     if (err == ERR_OVERFLOW) message = line ? "Overflow in " : "Overflow";
     else if (err == ERR_INT_DIVZERO) message = line ? "Division by Zero in " : "Division by Zero";
     else if (err == ERR_ILLEGAL_FUNCTION) message = line ? "Illegal function call in " : "Illegal function call";
+    else if (err == ERR_TYPE_MISMATCH) message = line ? "Type mismatch in " : "Type mismatch";
     else if (err == ERR_DUPLICATE_DEFINITION) message = line ? "Duplicate Definition in " : "Duplicate Definition";
     else if (err == ERR_SUBSCRIPT_RANGE) message = line ? "Subscript out of range in " : "Subscript out of range";
     else if (err == ERR_RETURN_WITHOUT_GOSUB) message = line ? "RETURN without GOSUB in " : "RETURN without GOSUB";
@@ -1876,6 +1878,358 @@ static int __attribute__((noinline)) expr_int(void)
     return (int)expr();
 }
 
+/* PRINT USING.  Field behaviour measured on the reference ROM
+   (2026-12-07, spec/basic/statements/print-using.md): '#'/'.' digit
+   runs with $$, **, a leading + and trailing +/- signs, ',' groups,
+   '^^^^' exponent form and the '%' overflow marker; '!' is the first
+   character and '@' the whole string, while '&' and a single '\' print
+   literally and '\\' is a numeric backslash field.  The pattern
+   repeats for each expression and stops at the first field without a
+   value. */
+#define USING_PREFIX_NONE 0
+#define USING_PREFIX_DOLLAR 1
+#define USING_PREFIX_STAR 2
+#define USING_PREFIX_PLUS 3
+#define USING_PREFIX_BACKSLASH 4
+#define USING_SUFFIX_NONE 0
+#define USING_SUFFIX_PLUS 1
+#define USING_SUFFIX_MINUS 2
+#define USING_MAX_REGION 18
+
+struct UsingNum {
+    unsigned char int_digits;
+    unsigned char frac_digits;
+    unsigned char prefix;
+    unsigned char suffix;
+    unsigned char comma;
+    unsigned char exponent;
+    char layout[USING_MAX_REGION];   /* '#' or ',' per integer slot */
+    unsigned char layout_len;
+};
+
+static const float using_pow10f[8] = {
+    1.0f, 10.0f, 100.0f, 1000.0f, 1.0e4f, 1.0e5f, 1.0e6f, 1.0e7f
+};
+static const long using_pow10l[8] = {
+    1L, 10L, 100L, 1000L, 10000L, 100000L, 1000000L, 10000000L
+};
+
+static void using_putc(int c) { print_putc(c); col++; }
+
+/* A numeric field starts at the digit run; prefixes need one to follow. */
+static int using_run_starts(const unsigned char *f, unsigned int len,
+                            unsigned int p)
+{
+    return p < len && (f[p] == '#' || f[p] == '.');
+}
+
+static unsigned int using_parse_numeric(const struct BasicString *fmt,
+                                        unsigned int pos,
+                                        struct UsingNum *n)
+{
+    const unsigned char *f = fmt->data;
+    unsigned int len = fmt->len, p = pos;
+    n->int_digits = 0; n->frac_digits = 0;
+    n->prefix = USING_PREFIX_NONE; n->suffix = USING_SUFFIX_NONE;
+    n->comma = 0; n->exponent = 0; n->layout_len = 0;
+    if (f[p] == '\\' && p + 1 < len && f[p + 1] == '\\') {
+        n->prefix = USING_PREFIX_BACKSLASH;
+        n->int_digits = 1;
+        n->layout[n->layout_len++] = '#';
+        return 2;
+    }
+    if (f[p] == '$' && p + 1 < len && f[p + 1] == '$' &&
+        using_run_starts(f, len, p + 2)) {
+        n->prefix = USING_PREFIX_DOLLAR; p += 2;
+    } else if (f[p] == '*' && p + 1 < len && f[p + 1] == '*' &&
+               using_run_starts(f, len, p + 2)) {
+        n->prefix = USING_PREFIX_STAR; p += 2;
+    } else if (f[p] == '+' && using_run_starts(f, len, p + 1)) {
+        n->prefix = USING_PREFIX_PLUS; p += 1;
+    }
+    while (p < len) {
+        if (f[p] == '#') {
+            if (n->layout_len < USING_MAX_REGION) n->layout[n->layout_len++] = '#';
+            n->int_digits++;
+            p++;
+        } else if (f[p] == ',' && p + 1 < len && f[p + 1] == '#') {
+            if (n->layout_len < USING_MAX_REGION) n->layout[n->layout_len++] = ',';
+            n->comma = 1;
+            p++;
+        } else break;
+    }
+    if (p < len && f[p] == '.' && p + 1 < len && f[p + 1] == '#') {
+        p++;
+        while (p < len && f[p] == '#') { n->frac_digits++; p++; }
+    }
+    if (p + 3 < len && f[p] == '^' && f[p + 1] == '^' &&
+        f[p + 2] == '^' && f[p + 3] == '^') {
+        n->exponent = 1; p += 4;
+    }
+    if (p < len && f[p] == '+') { n->suffix = USING_SUFFIX_PLUS; p++; }
+    else if (p < len && f[p] == '-') { n->suffix = USING_SUFFIX_MINUS; p++; }
+    if (n->int_digits == 0 && n->frac_digits == 0) return 0;
+    return p - pos;
+}
+
+/* '%', the sign, the full integer digits with optional comma groups,
+   the field's fraction digits and a trailing sign. */
+static void using_render_overflow(const struct UsingNum *n, float v)
+{
+    unsigned char neg = v < 0.0f;
+    float ipf = neg ? -v : v;
+    char rev[16];
+    int nr = 0, i;
+    long ipart;
+    using_putc('%');
+    if (neg) using_putc('-');
+    else if (n->prefix == USING_PREFIX_PLUS) using_putc('+');
+    if (ipf < 2.1474836e9f) {
+        ipart = (long)ipf;
+        if (ipart == 0) rev[nr++] = '0';
+        while (ipart > 0 && nr < 15) {
+            rev[nr++] = (char)('0' + (int)(ipart % 10));
+            ipart /= 10;
+        }
+    } else {
+        /* Beyond the long range the digits come from the float value
+           itself (unverified against the reference ROM). */
+        while (ipf >= 10.0f && nr < 15) {
+            float q = ipf * 0.1f;
+            long qi = (long)q;
+            rev[nr++] = (char)('0' + (int)(ipf - (float)qi * 10.0f));
+            ipf = (float)qi;
+        }
+        if (ipf > 0.0f && nr < 15) rev[nr++] = (char)('0' + (int)ipf);
+    }
+    for (i = nr - 1; i >= 0; i--) {
+        using_putc(rev[i]);
+        if (n->comma && i % 3 == 0 && i > 0) using_putc(',');
+    }
+    if (n->frac_digits) {
+        long fpart;
+        using_putc('.');
+        fpart = (long)((neg ? -v : v) * using_pow10f[n->frac_digits > 7 ? 7 : n->frac_digits]);
+        if (fpart < 0) fpart = -fpart;
+        fpart %= using_pow10l[n->frac_digits > 7 ? 7 : n->frac_digits];
+        for (i = (int)n->frac_digits - 1; i >= 0; i--) {
+            int d = 0;
+            if (i < 8) d = (int)((fpart / using_pow10l[i]) % 10);
+            using_putc('0' + d);
+        }
+    }
+    if (n->suffix == USING_SUFFIX_MINUS) using_putc(neg ? '-' : ' ');
+    else if (n->suffix == USING_SUFFIX_PLUS) using_putc(neg ? '-' : '+');
+}
+
+static void using_render_fixed(const struct UsingNum *n, float v)
+{
+    unsigned char fr = n->frac_digits;
+    unsigned char sc = fr > 7 ? 7 : fr;
+    float scaled = v * using_pow10f[sc];
+    long rounded, scale, ipart, fpart;
+    unsigned char neg, star, over = 0;
+    char pad, digits[16], region[USING_MAX_REGION + 1];
+    char lead = 0, trail = 0, prefix_lead = 0;
+    int nd = 0, i, first = -1, slots, di = 0;
+    int extra = (n->prefix == USING_PREFIX_PLUS ||
+                 n->prefix == USING_PREFIX_DOLLAR) ? 1 : 0;
+
+    if (scaled >= 2147483648.0f || scaled <= -2147483648.0f) {
+        using_render_overflow(n, v);
+        return;
+    }
+    rounded = (long)(scaled < 0 ? scaled - 0.5f : scaled + 0.5f);
+    neg = rounded < 0 || (rounded == 0 && v < 0.0f);
+    scale = using_pow10l[sc];
+    ipart = rounded / scale;
+    fpart = rounded % scale;
+    if (ipart < 0) ipart = -ipart;
+    if (fpart < 0) fpart = -fpart;
+    if (ipart == 0) digits[nd++] = '0';
+    while (ipart > 0 && nd < 15) {
+        digits[nd++] = (char)('0' + (int)(ipart % 10));
+        ipart /= 10;
+    }
+    if (ipart > 0 || nd > n->int_digits) over = 1;
+    star = n->prefix == USING_PREFIX_STAR;
+    pad = star ? '*' : ' ';
+    if (n->suffix == USING_SUFFIX_MINUS) trail = neg ? '-' : ' ';
+    else if (n->suffix == USING_SUFFIX_PLUS) trail = neg ? '-' : '+';
+    if (!n->suffix && neg) lead = '-';
+    else if (n->prefix == USING_PREFIX_PLUS) lead = neg ? '-' : '+';
+    else if (n->prefix == USING_PREFIX_DOLLAR && !neg) lead = '$';
+    if (over) {
+        using_render_overflow(n, v);
+        return;
+    }
+    slots = (n->layout_len ? n->layout_len : (int)n->int_digits) + extra;
+    if (slots > USING_MAX_REGION + 1) slots = USING_MAX_REGION + 1;
+    for (i = 0; i < slots; i++) region[i] = pad;
+    for (i = slots - 1; i >= extra; i--) {
+        char c = n->layout_len ? n->layout[i - extra] : '#';
+        if (c == ',') {
+            region[i] = (di > 0 && di < nd) ? ',' : pad;
+        } else if (di < nd) {
+            region[i] = digits[di++];
+        } else {
+            region[i] = pad;
+        }
+    }
+    for (i = 0; i < slots; i++) {
+        if (region[i] >= '0' && region[i] <= '9') { first = i; break; }
+    }
+    if (lead) {
+        if (first > 0) region[first - 1] = lead;
+        else if (n->prefix == USING_PREFIX_PLUS ||
+                 n->prefix == USING_PREFIX_DOLLAR) prefix_lead = lead;
+        else over = 1;
+    }
+    if (over) {
+        using_render_overflow(n, v);
+        return;
+    }
+    if (n->prefix == USING_PREFIX_DOLLAR) using_putc('$');
+    else if (star) { using_putc('*'); using_putc('*'); }
+    if (prefix_lead) using_putc(prefix_lead);
+    if (n->prefix == USING_PREFIX_BACKSLASH) using_putc('\\');
+    for (i = 0; i < slots; i++) using_putc(region[i]);
+    if (n->frac_digits) {
+        using_putc('.');
+        for (i = (int)fr - 1; i >= 0; i--) {
+            int d = 0;
+            if (i < 8) d = (int)((fpart / using_pow10l[i]) % 10);
+            using_putc('0' + d);
+        }
+    }
+    if (trail) using_putc(trail);
+}
+
+static void using_render_exponent(const struct UsingNum *n, float v)
+{
+    unsigned char fr = n->frac_digits > 7 ? 7 : n->frac_digits;
+    float m = v;
+    int neg = 0, exp = 0, i;
+    long r, base;
+    if (v < 0.0f) { neg = 1; m = -v; }
+    if (m != 0.0f) {
+        while (m >= 10.0f) { m *= 0.1f; exp++; }
+        while (m < 1.0f) { m *= 10.0f; exp--; }
+        r = (long)(m * using_pow10f[fr] + 0.5f);
+        base = using_pow10l[fr] * 10;
+        if (r >= base) { r /= 10; exp++; }
+    } else {
+        r = 0;
+    }
+    for (i = (int)n->int_digits - 1; i > 0; i--) using_putc(' ');
+    if (neg) using_putc('-');
+    using_putc('0' + (int)((r / using_pow10l[fr]) % 10));
+    if (fr) {
+        using_putc('.');
+        for (i = (int)fr - 1; i >= 0; i--) {
+            using_putc('0' + (int)((r / using_pow10l[i]) % 10));
+        }
+    }
+    using_putc('E');
+    using_putc(exp < 0 ? '-' : '+');
+    if (exp < 0) exp = -exp;
+    using_putc('0' + (exp / 10) % 10);
+    using_putc('0' + exp % 10);
+}
+
+/* Fetches the next expression for a field: 1 = value consumed,
+   0 = expression list empty (the caller stops), -1 = err set. */
+static int using_fetch_value(int want_string, float *v, struct BasicString *s)
+{
+    skip_ws();
+    if (rd() == 0 || rd() == ':') return 0;
+    if (rd() == '"' || is_string_function_token() || is_string_variable_token()) {
+        if (!want_string) { err = ERR_TYPE_MISMATCH; return -1; }
+        *s = string_value();
+        if (err) return -1;
+    } else {
+        if (want_string) { err = ERR_TYPE_MISMATCH; return -1; }
+        *v = expr();
+        if (err) return -1;
+    }
+    skip_ws();
+    if (rd() == ';' || rd() == ',') adv();
+    return 1;
+}
+
+/* Formats one pass of the pattern.  Returns 1 on error or when a
+   field finds no value (output stops there), 0 when it completes. */
+static int using_application(const struct BasicString *fmt)
+{
+    unsigned int pos = 0;
+    int saw_field = 0;
+    while (pos < fmt->len) {
+        unsigned char c = fmt->data[pos];
+        struct BasicString s;
+        struct UsingNum num;
+        float v;
+        unsigned int used;
+        int got;
+        if (c == '!' || c == '@') {
+            got = using_fetch_value(1, &v, &s);
+            if (got != 1) return 1;
+            saw_field = 1;
+            if (c == '!') {
+                if (s.len) using_putc(s.data[0]);
+            } else {
+                unsigned int i;
+                for (i = 0; i < s.len; i++) using_putc(s.data[i]);
+            }
+            pos++;
+            continue;
+        }
+        used = using_parse_numeric(fmt, pos, &num);
+        if (used) {
+            got = using_fetch_value(0, &v, &s);
+            if (got != 1) return 1;
+            saw_field = 1;
+            if (num.exponent) using_render_exponent(&num, v);
+            else using_render_fixed(&num, v);
+            pos += used;
+            continue;
+        }
+        if (c == '_' && pos + 1 < fmt->len) {
+            using_putc(fmt->data[pos + 1]);
+            pos += 2;
+            continue;
+        }
+        using_putc(c);
+        pos++;
+    }
+    if (!saw_field) { err = ERR_ILLEGAL_FUNCTION; return 1; }
+    return 0;
+}
+
+static void st_print_using(const struct BasicString *fmt)
+{
+    unsigned int i;
+    struct UsingNum probe;
+    int has_field = 0;
+    for (i = 0; i < fmt->len && !has_field; ) {
+        unsigned int used;
+        if (fmt->data[i] == '!' || fmt->data[i] == '@') {
+            has_field = 1;
+            break;
+        }
+        used = using_parse_numeric(fmt, i, &probe);
+        if (used) has_field = 1;
+        i += used ? used : 1;
+    }
+    if (!has_field) { err = ERR_ILLEGAL_FUNCTION; return; }
+    for (;;) {
+        skip_ws();
+        if (rd() == 0 || rd() == ':') return;
+        if (using_application(fmt)) return;
+        skip_ws();
+        if (rd() == ';' || rd() == ',') adv();
+    }
+}
+
 /* PRINT: items separated by ';' (no space) or ',' (zone 14). */
 static void st_print(void) {
     int tail_sep = 0;
@@ -1894,6 +2248,25 @@ static void st_print(void) {
     if (rd() == 0 || rd() == ':') { print_putc('\n'); col=0; print_com=0; return; }
     for (;;) {
         skip_ws();
+        if (rd() == 0xDC) {             /* USING */
+            struct BasicString fmt;
+            adv(); skip_ws();
+            if (rd() != '"' && !is_string_function_token() &&
+                !is_string_variable_token()) {
+                err = ERR_ILLEGAL_FUNCTION; return;
+            }
+            fmt = string_value();
+            if (err) return;
+            skip_ws();
+            if (rd() != ';') { out_str("?SN\n"); return; }
+            adv();
+            st_print_using(&fmt);
+            if (err) { print_com = 0; return; }
+            tail_sep = 0;
+            skip_ws();
+            if (rd() == 0 || rd() == ':') break;
+            continue;
+        }
         if (rd() == 0xd4) {             /* SPC is output control, not a value */
             float count;
             adv(); skip_ws();

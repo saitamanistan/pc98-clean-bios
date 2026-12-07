@@ -124,3 +124,27 @@ The full live comparison is now 32 matches, 12 mismatches, and zero
 runner errors out of 44 in 26.33 s. `edge/ed04_string_funcs` now matches.
 Known remaining live mismatches are intentionally tracked for the next
 implementation pass. See the [continuation prompt](BASIC-COMPATIBILITY-PROMPT.md).
+
+2026-12-07: PRINT USING is implemented from 23 fresh one-line probe
+programs measured against the reference ROM. The ROM string fields are
+only `!` (first character) and `@` (whole string); `&` and a single
+backslash print literally, `\\` is the numeric backslash field
+(`\5` for 5), a string value in a numeric field reports
+`Type mismatch in <line>`, and a format without any field reports
+`Illegal function call in <line>`. Numeric fields cover `#`/`.` runs
+with right justification, half-away-from-zero rounding, leading-zero
+units, `$$`, `**` fill, a leading `+`, a trailing `-` (space when
+positive), comma groups that survive overflow, `^^^^` exponent form,
+the `%` overflow marker, and `_` escapes. The pattern repeats per
+expression and stops at the first field without a value. The new
+`spec/basic/statements/print-using.md` records the measured contract
+and the manual deltas; `basic/tests/cases/print-using.toml` has the 18
+paired cases. The standard run passed 285 CPU and 226 packaged ROM
+cases with zero failures and 23 skips per suite. The live comparison is
+now 33 matches, 11 mismatches, and zero runner errors out of 44 —
+`edge/ed06_print_using_math` matches completely, and all 23 probes
+match the reference ROM. The recorded-serial failures stay at the same
+ten transcripts, unchanged. The remaining live mismatches are
+`ed01_var_names_arrays`, `mt05_pi`, `ops_arith_lit`, `ops_arith_mix`,
+`ops_arith_var`, `ops_convert`, `st13_underflow`, `st14_type_conv`,
+`st15_deftype_swap`, `st17_on_err_fn`, and `st18_matrix_all_types`.
