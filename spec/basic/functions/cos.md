@@ -11,6 +11,7 @@
 - **ROM applicability:** `COS(1)` measured on the genuine ROM (Unicorn
   serial-output diff, 2026-12-07; corpus `ops_funcs`): `COS(1)` prints
   `.540302`.
+- **ROM applicability:** manual contract; the ROM evaluation accuracy is MEASURED (2026-12-07) in [`../numeric-accuracy.md`](../numeric-accuracy.md) — single-precision core, fitted polynomial; a double-precision argument is evaluated at single precision.
 
 ## Tests
 

@@ -383,3 +383,199 @@ UNVERIFIED as recorded above.
   genuine numeric measurement note kept with the project notes.
 - Current-build link map (`basic/basic.map`) for the operation
   inventory above.
+
+## Implementation records (reverse audit, 2026-12-06)
+
+Recorded from the implementation at main `d54ca4b` by a
+code-to-SPEC reverse audit. These are design records of THIS
+implementation, not genuine-ROM measurements; where a record
+touches observable behaviour, genuine behaviour is UNVERIFIED
+unless a measurement is cited above.
+
+### Evaluator performance implementation
+
+No sheet previously recorded that the evaluator has a dual
+implementation or that benchmark instruction counts drive design.
+
+- **Integer fast-path evaluator.** `expr()` first tries an integer
+  evaluator (`try_int_expr` and its add/mul/idiv tail helpers and
+  atom, partly hand assembly) and returns `(float)iv` on success
+  (`basic/src/core.c:1421-1713`). The float evaluator above is the
+  fallback.
+- **Fast-path bail-out bounds.** Multiplication is attempted only
+  if both operands are within +/-4095; integer division only
+  within +/-32768; add/sub bails when a high-word guard
+  `(hi+255) > 510` trips. A bail restores the token pointer and
+  falls back to the float path, so the bounds are invisible in
+  results — but they are arbitrary project choices, recorded here
+  as design, not contract. (`core.c:1610-1658, 1694-1696`)
+- **Fast-path operator subset.** `^` is rejected in the integer
+  atom; logical operators 0xF8-0xFC force a bail; only a
+  restricted single-relation form is taken, including a special
+  0xF2-led form. (`core.c:1421-1460, 1670-1692`)
+- **Caches and invalidation.** The evaluator keeps an 8-slot
+  expression-result cache keyed by token-stream offset, a 64-slot
+  variable cache (hash `(offset ^ (offset>>7)) & 63`), a 2-slot
+  ELSE cache and a single-slot WHILE pairing; slots are
+  single-entry with silent overwrite. `clear_caches()` runs only
+  on CLEAR, RUN and line store. (`core.c:137-162, 340-344`, call
+  sites `core.c:172, 494, 1994, 3278, 3283`)
+- **Benchmark drivers.** Instruction count on two programs is a
+  de-facto design constraint: the Mexican-hat bench
+  (`basic/tools/bench_mexican_hat.py`, 1.5 G-instruction budget,
+  per-phase counts) and the `mt01_primes` genuine-diff corpus
+  program. No target or budget is asserted as a contract here;
+  this records that the constraint exists and where it is
+  measured.
+
+### Representation
+
+- **Lazy integer materialisation.** `%` variables and arrays keep
+  a separate `int_value` plus `int_dirty` flag and sync to the
+  float cell only on demand (`basic/src/basic_internal.h:11-19`;
+  `core.c:229-262`). The conversion rules above specify behaviour
+  only; the dual representation is an implementation choice.
+- **Capacity constants (main bank).** MAXVAR 32, MAXARRAY 24,
+  MAXDIMS 64, ARRAYCELLS 2816; string pool 1024 bytes, string
+  variables 79 chars (`core.c:26-35, 134-135`). The extension
+  bank's own copy uses ARRAY_CELLS 3072 (`gfx_ext.c:10-12`); the
+  two values coexist in the build. (The `dim.md` in-tree note
+  still quotes 3072 for the runtime as a whole — see the
+  divergence note there.)
+
+### In-house runtime internals
+
+The Operations section above lists operation names for the single
+runtime; the algorithms were not recorded, and the double runtime
+was not inventoried at all.
+
+- **`rsf_*` (single).** Arithmetic works on a 27-bit significand
+  with guard/round/sticky bits, rounding up iff the guard bit is
+  set; add/sub alignment is capped (`d > 27` reduces the operand
+  to sticky-only); multiply folds low product bits into sticky;
+  divide is a 28-iteration serial divider
+  (`basic/src/rsf_arith.c:79-239`).
+- **`rsf_pack` denormal band.** Results with
+  `0x200000 <= frac < 0x800000` are returned as IEEE denormal
+  encodings; only `frac < 0x200000` flushes to zero
+  (`rsf_arith.c:79-102`). The file header's "flushes to zero below
+  2^-128" does not state the retained band. The language layer
+  separately flushes `< 2.94e-39` in `single_saturate`
+  (`core.c:85-97`); the two floors are different and neither is a
+  genuine measurement.
+- **`rsf_conv` saturation values.** `__fixsfsi`: NaN -> 0, too
+  large -> 0x7FFFFFFF, too small -> 0x80000000; `__fixunssfsi`:
+  NaN -> 0, >= 2^32 -> 0xFFFFFFFF, negatives reinterpreted via the
+  signed helper (`rsf_conv.c:5-23, 57-90`). C leaves these cases
+  undefined, so the values are a project decision previously
+  recorded only in a code comment.
+- **NaN comparison codes.** In `rsf_cmp`/`rdf_cmp`, any NaN
+  operand yields +1 for the eq/ne/lt/le family and -1 for the
+  gt/ge family (`rsf_cmp.c:24-46`, `rdf_cmp.c:11-33`). The value
+  model above excludes NaN as a BASIC value; this is the plumbing
+  behaviour when an IEEE NaN reaches the helpers.
+- **`rdf_*` (double) inventory and choices.** The shipped double
+  runtime provides `__adddf3/__subdf3/__muldf3/__divdf3`, the
+  `__eqdf2` comparison family, `__extendsfdf2`, `__truncdfsf2`,
+  `__fixdfsi/__fixunsdfsi` and `__floatsidf`. Its choices,
+  previously unrecorded: every result with exponent <= 0 flushes
+  to signed zero (no gradual underflow, `rdf_arith.c:13-25`);
+  add/multiply/divide round ties-to-even on the kept bit
+  (`rdf_arith.c:83-90, 140-155, 186-196`); `__truncdfsf2` rounds
+  ties-to-even in the normal path but truncates with no rounding
+  in the denormal-shift path (`rdf_conv.c:55-87`);
+  `__fixdfsi/__fixunsdfsi` have no NaN case (a NaN exponent falls
+  into the saturation return, `rdf_conv.c:89-113`), unlike `rsf`;
+  `__extendsfdf2` preserves a NaN payload shifted <<29
+  (`rdf_conv.c:34-53`).
+- **Integer helpers.** `__ashlsi3/__lshrsi3` are now C
+  (`rint_shift.c`, commit 53f1654): a two-16-bit-word split so
+  gcc-ia16 uses word shifts, count masked &31, an `n >= 16`
+  single-word path. `__ashldi3/__lshrdi3/__muldi3` remain assembly
+  (`rint_di.S`). Edge contracts, previously only in code headers:
+  unsigned div-by-zero returns quotient all-ones and remainder =
+  dividend and never traps (`rint_divu.S`); `__clzsi2(0) = 32` by
+  a table-free bit scan (`rint_clz.S`); signed div/mod run via the
+  unsigned core with the remainder taking the dividend's sign
+  (`rint_divs.S`). The per-bank in-house-vs-libgcc inventory
+  exists only in `basic/tests/libgcc-inventory.md` (a test
+  document, not SPEC).
+
+### Conversion and formatting implementation
+
+- **MBF-double to IEEE-double decode rounding** is
+  round-to-nearest-even: `mantissa = fraction>>3`, incremented
+  when `(fraction&7) > 4 || ((fraction&7)==4 && (mantissa&1))`
+  (`gfx_ext.c:527-551`). The layout rules above give no conversion
+  rounding rule for this direction.
+- **Exact-integer shortcut in the ext-bank binary op.** If both
+  operands are exact integers < 2^23, word-sized operands
+  (exponent <= 14) are added/subtracted in `long`, multiplied
+  only if the exponent sum is <= 22; larger exact integers use
+  the native float op directly, bypassing the rounding path
+  below. (`gfx_ext.c:84-104`)
+- **Double-intermediate rounding.** Single arithmetic via
+  `numeric_round_operation` computes in C `double`, casts to
+  `float`, then fixes exact half-ulp ties away from zero by
+  comparing against the neighbouring floats (`gfx_ext.c:35-60`).
+  The rule above ("rounds to nearest, halves away from zero") is
+  implemented this way in the extension bank, and this function —
+  not `rsf_*` — is what the language layer's `runtime_binary`
+  calls (`core.c:99-103`).
+- **Elementary-function approximations.** ATN: 6-term series
+  after two range reductions; SIN: 5-term after a +/-2pi wrap;
+  EXP: 14-term after an ln2 split; LOG: 10-term atanh series;
+  SQR: 14 fixed Newton iterations; integer power by a linear
+  loop (`gfx_ext.c:341-465`). Guards: TAN with |cos| < 1e-6
+  errors (`core.c:1189`); EXP with x > 88 errors and x < -87
+  returns 0 (`core.c:632-636`). The sheets above state only that
+  the software functions are approximations, not bit-exact.
+
+### Shipped gate map (code-derived, not a contract)
+
+This sheet states that placement is not part of the contract.
+For the record, the shipped runtime is reached through fixed far
+gates: numeric op F000:3500, store-double F000:3800, format
+F000:3A00, MBF codec F000:3DA0, math F000:02C2, double eval
+F000:6452, kanji/DATA F000:7700 (`core.c:43-63` and call sites;
+`basic/src/basic_internal.h:21-27`; `list.c:9-10, 37-45`). These
+addresses are implementation facts of the current build, recorded
+so they are not mistaken for a specified interface.
+
+## Divergence notes (reverse audit, 2026-12-06)
+
+- **Negative / NaN saturation.** `single_saturate`
+  (`core.c:85-97`) returns the value unchanged when the exponent
+  field is 1..253 and saturates only on `value > max_single`
+  (printing `OV`, returning +1.7014117e38f). A negative overflow,
+  -Inf or NaN falls through and is returned as-is. This sheet's
+  value model says an IEEE Inf/NaN bit pattern is by construction
+  not a BASIC value, and its overflow rule is stated for the
+  positive case (the negative sign is marked UNVERIFIED above).
+  The code's pass-through is a behaviour no sheet states.
+  Recorded as a divergence; neither side changed.
+- **Real division-by-zero sign.** In `term()`, any `d == 0.0f`
+  prints `/0` and sets the result to +1.7014117e38f regardless of
+  the dividend's sign (`core.c:1248`). Above, the sign of the
+  saturated result for a negative dividend is marked UNVERIFIED;
+  the code has silently chosen +max. Recorded as a divergence in
+  the weak sense (an UNVERIFIED point settled by the code without
+  a measurement); neither side changed.
+- **Integer-to-float tie direction in the helper.** `rsf_from_mag`
+  rounds ties to even (`rsf_conv.c:92-117`), and its header states
+  this is deliberate because no genuine measurement pins the tie
+  direction for this conversion (`rsf_conv.c:20-23`). Above,
+  integer-to-real conversion is specified as "rounds to nearest,
+  halves away from zero", MEASURED on the genuine ROM. The code
+  comment's mitigation (the language evaluator converts via
+  double) is not in this sheet, and direct C-level callers of
+  `__floatsisf/__floatunsisf` get ties-to-even. Recorded as a
+  divergence; neither side changed.
+- **`rdf` divide with an Inf operand.** `__divdf3` returns NaN
+  whenever either operand's exponent is 0x7FF
+  (`rdf_arith.c:159-172`), so finite/Inf yields NaN rather than
+  0 and Inf/finite yields NaN rather than Inf. The plumbing
+  paragraph above makes bit-exactness against the requested C
+  operation the whole contract for compiler helpers; the add/mul
+  paths in the same file do propagate Inf, making the divide path
+  an outlier. Recorded as a divergence; neither side changed.

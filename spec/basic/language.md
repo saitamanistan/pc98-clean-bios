@@ -166,3 +166,34 @@ not sufficient evidence that the behavior matches N88-BASIC(86).
   that need ROM-level confirmation.
 - Project verification notes: `../../basic/STATUS.md`; executable tests:
   `../../basic/tests/cases.json`.
+
+## Implementation record (reverse audit, 2026-12-06)
+
+- **Type normalisation in the current build.** Any variable
+  suffix other than `%`/`#` is normalised to `!`, and variable
+  identity is the first two characters (`basic/src/core.c:222-225,
+  328-329`). Section 3 above notes the two-character limit as a
+  project limitation; the `%`/`#`-only type distinction in the
+  current build was not recorded in `numeric-model.md`.
+
+## Divergence note (reverse audit, 2026-12-06) — stale statements
+
+Two statements above no longer describe the implementation at
+main `d54ca4b`, and both are contradicted by newer sheets:
+
+- Section 3.2's "the body executes at least once, including when
+  the initial value is already beyond the limit" is the current
+  code's behaviour, but `statements/for-next.md` records the
+  measured genuine contract as skipping a zero-trip body and
+  flags the in-tree build as deviating. (On the unmerged branch
+  `basic/mismatch-fixes`, worktree state, the code is changed to
+  skip — which makes this sheet contradict that branch's code
+  instead. The sentence is stale in both directions.)
+- The claims that the implementation's internal arithmetic uses
+  32-bit float with double precision UNVERIFIED, and that a type
+  suffix is ignored during evaluation, predate the double
+  evaluator and `%`/`#` typing (`gfx_ext.c:711-753`,
+  `core.c:222-285`).
+
+Recorded as SPEC-internal divergences; the statements have not
+been rewritten.

@@ -223,3 +223,17 @@ Case specifications: `tests/minimal-boot.md` MB-3/MB-4.
 - VERIFY's buffer behaviour and the diagnostic READ's
   byte-level semantics (`spec-1b-01.md`,
   `spec-1b-52.md` UNVERIFIED sections).
+
+## Status correction note (reverse audit, 2026-12-06)
+
+The "Current status in this tree" statement under "The INT 1Bh
+surface of this stage" above says the router registers no class in
+the minimal image and every INT 1Bh call returns with CF set. At
+main `d54ca4b` that no longer holds: POST registers classes 1, 3, 7
+and 9 (`src/bios/post.c:190-193`), and the `src/bios/int1b.c` header
+now describes the far-call discipline rather than an unregistered
+router. The router code itself still matches this sheet's contract
+(class = AL high nibble, table at 04B0h + 2*class, entry offset
+18h, CF set in the stacked FLAGS word for an unregistered class).
+The original statement is left in place as the record of the stage
+it described; this note records the current tree state.

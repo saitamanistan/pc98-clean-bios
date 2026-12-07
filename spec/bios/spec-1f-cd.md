@@ -54,3 +54,14 @@ lists explicitly).
   pair test for this item needs a probe that enters with CF
   set and checks it after the call — straightforward, but not
   in the first test batch.
+
+## Divergence note (reverse audit, 2026-12-06)
+
+The implementation at main `d54ca4b` diverges from this sheet: POST
+installs a bare IRET stub for INT 1Fh (`src/bios/post.c:181`), so
+every AH returns with the caller's flags untouched — the CF=0
+return this sheet guarantees for AH outside {90h, 91h, 93h, CEh} is
+not forced, and none of the four provided functions is served.
+`spec/bios/INDEX.md` already records this as expected-red
+(CORE-INT1F-NOOP). Recorded as a divergence; neither side has been
+changed.

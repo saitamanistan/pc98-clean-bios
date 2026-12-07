@@ -121,3 +121,26 @@ concatenation and comparisons with a string variable on the left.
 NEC *N88-BASIC(86) Reference Manual*: §10.2–§10.6, printed pp. 21–25.
 Relation results and string comparison are in §10.2 and §10.5; logical
 16-bit conversion and bit operations are in §10.3; precedence is in §10.6.
+
+## Implementation records (reverse audit, 2026-12-06)
+
+- **`^` associativity, as implemented.** This sheet records
+  associativity of `^` as UNVERIFIED. The implementation makes
+  two different choices: the single-precision path is
+  left-associative and the exponent cannot itself be a power
+  (`power()` takes `factor()` as the exponent,
+  `basic/src/core.c:1229-1233`), while the double path recurses
+  and is right-associative (`gfx_ext.c:624-641`). Recorded as
+  code-derived; the genuine behaviour remains UNVERIFIED and the
+  two in-tree paths disagree with each other.
+
+## Divergence note (reverse audit, 2026-12-06) — stale gap statement
+
+The "Current implementation gap" above states that arithmetic is
+not performed in MBF and double values are reduced to single
+precision. At main `d54ca4b` the implementation evaluates double
+literals at double precision and retains double in `#` scalars
+(`gfx_ext.c:514-551, 711-753`), and `numeric-model.md`'s "ROM
+implementation status" says the opposite of the gap statement.
+This is a SPEC-internal divergence (a stale sheet), recorded so
+it is visible; the gap statement has not been rewritten.

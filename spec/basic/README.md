@@ -31,6 +31,7 @@ DRAW rotation reference: *N88-BASIC(86) DRAW命令*,
 - [`functions/README.md`](functions/README.md) — built-in function contracts.
 - [`numeric-model.md`](numeric-model.md) — numeric types, literals, operators and arithmetic model.
 - [`numeric-runtime.md`](numeric-runtime.md) — the in-house numeric runtime contract (the libgcc replacement): value model, required operations, conversion and edge behaviour, judged against genuine BASIC behaviour, not libgcc.
+- [`numeric-accuracy.md`](numeric-accuracy.md) — the measured accuracy contract of the genuine ROM: SIN/COS/TAN/ATN algorithms and fitted coefficient tables, routine-level rounding of + − * / (ties away from zero), per-operation underflow flush points, the single/double overflow asymmetry, and the MBF-only discriminators against IEEE 754.
 - [`expressions.md`](expressions.md) — arithmetic expression behavior, precedence, division and remainder.
 - [`console.md`](console.md) — cursor model, control codes and keyboard interaction.
 - [`kanji-display.md`](kanji-display.md) — kanji display: the text path (codes to text RAM, hardware CG renders) and the graphics path (glyph fetch from the font ROM, dots plotted by software), with the in-tree gap list.

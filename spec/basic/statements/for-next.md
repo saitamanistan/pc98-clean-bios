@@ -43,3 +43,39 @@
 - Nested loops with distinct variables iterate correctly.
 - UNVERIFIED: assignment of a real value to an integer loop variable, and the
   effect of changing the loop variable inside the body.
+
+## Implementation record (reverse audit, 2026-12-06)
+
+- **Integer loop frame.** `st_for` converts limit/step via
+  `decode_exact_float_long` and marks the frame integer only for
+  `%` variables with in-range exact values
+  (`basic/src/core.c:2385-2405`); `st_next` then steps the
+  integer value directly and raises `ERR_OVERFLOW` when the step
+  leaves +/-32768 (`core.c:2425-2437`). This sheet previously
+  said nothing about a dual float/int loop implementation or
+  the overflow-on-step path. Code-derived; the genuine behaviour
+  for the overflow-on-step point is UNVERIFIED.
+
+## Branch record (reverse audit, 2026-12-06) — basic/mismatch-fixes
+
+The following behaviours exist only on branch
+`basic/mismatch-fixes` (the zero-trip work is UNCOMMITTED
+worktree state in `/tmp/pc98-clean-bios-mismatch-wt` at audit
+time) and are recorded here so they are not lost; they are not
+in main and not genuine measurements.
+
+- **Zero-trip NEXT pairing is by nesting count only.** The skip
+  scan increments on FOR (0x9e) and decrements/returns on NEXT
+  (0xb7) without comparing variable names (`core.c:1794-1851`
+  branch version). This sheet records pairing rules beyond
+  nesting as UNVERIFIED; the branch code settles them as pure
+  nesting.
+- **A multi-variable NEXT is consumed whole as the skip
+  target**, so a zero-tripped inner loop whose `NEXT I,J` also
+  closes an outer loop skips that outer loop's NEXT action too
+  (`core.c:1853-1879` branch version).
+- **Zero-trip FOR with no matching NEXT fails silently**: the
+  code sets an error flag and returns with no diagnostic text
+  (`core.c:1907-1909` branch version). This sheet has no error
+  entry for FOR-without-NEXT, and `language.md` covers only the
+  converse (`NEXT` without FOR prints `?NF`).

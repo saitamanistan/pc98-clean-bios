@@ -463,3 +463,97 @@ them. (Added 2026-12-04, with the M0 implementation.)
 - Bank packaging: each composed bank's byte sum is
   adjusted to 0 mod 256 (last byte) - this project's own
   packaging gate, not a hardware requirement.
+
+## Code-derived records (reverse audit, 2026-12-06)
+
+Recorded from the implementation at main `d54ca4b` by a code-to-SPEC
+reverse audit. These statements describe THIS implementation only;
+they are not genuine-ROM measurements, and genuine behaviour is
+UNVERIFIED for each item unless a measurement is cited.
+
+### POST
+
+- **PIC (8259 x2) programming.** POST programs the master PIC at
+  ports 00h/02h (ICW1-4, vector base 08h, slave on IRQ2, OCW1 = FDh:
+  only IRQ1 unmasked) and the slave at ports 08h/0Ah (vector base 70h,
+  OCW1 = FFh: fully masked). Section 2 above requires only IVT
+  installation; this programming is a project implementation choice.
+  (`src/bios/post.c:111-123`)
+- **Memory-probe algorithm.** Each 16 KiB block from segment 1000h is
+  probed by writing 55AAh/AA55h at the block start and reading back,
+  restoring the original word afterwards; the published [0401h] word
+  is `blocks/8` (floor). Section 11 fixes only the cell unit and the
+  block granularity. (`src/bios/post.c:76-97`)
+- **[0501h] BIOS_FLAG1** is published by POST as
+  `0x20 | ((units-1) & 7)` with `units = (blocks+4)/8` — a different
+  rounding from the [0401h] value. The cell itself is specified in
+  `spec/memory-map.md`; this note records that POST is the writer.
+  (`src/bios/post.c:98-105`)
+- **Display-init pre-writes.** Before the mode set, POST writes
+  WA_CRT_AREA = 0, WA_CRT_CURAD = 0, CURON = 1, BLINK = 1, DISPON = 0,
+  CRT_LINES = 8, then calls the mode set with AL = 00h, so the initial
+  published CRT_MODE is 00h and the pre-written raster value 8 is
+  overwritten by the mode set. Section 2 requires the mode set but
+  fixes no initial values. (`src/bios/post.c:202-208`)
+- **INT 19h / INT 1Ah vectors.** POST installs both vectors
+  (`ivt_set(0x19, ...)` / `ivt_set(0x1A, ...)`). Section 9 lists both
+  interrupts as outside the minimal set; this records the post-M0
+  growth on the SPEC side. The functions themselves are specified in
+  `int19-project.md` and `spec-1a-cmt.md`. (`src/bios/post.c:176-177`)
+
+### Display (INT 18h, display.c)
+
+- **40-column and high-resolution variants.** In the AH=0Ah mode set,
+  AL bit 0 selects a distinct 8-byte SYNC table (`sync_40`) and AL
+  bit 3 (MODE_HIRES_CRT) selects raster height 16 instead of 8 from
+  the cell table; the table's 20-line column is never used. Section 4
+  names AH=0Ah only and section 1 fixes the assumed 80x25 layout.
+  (`src/bios/display.c:92-106, 158-171`; genuine-derived per the file
+  header, NEC TDB BIOS vol. ch. 3.)
+- **Text-GDC programming encodings.** Every GDC command waits for
+  FIFO-empty (status port 60h bit 2) before writing port 62h; CSRFORM
+  encodes blink as param bit 0x40 (steady 0x20), cursor-off as
+  top = 0x1F, and the bottom param as `bottom | (12<<5)`; PRAM area
+  entries OR 0x10 into the high lines byte; CURS always sends dot
+  address 0. A mode set re-issues GDC START only if the display was
+  already on. (`src/bios/display.c:108-154, 186-187`; genuine-derived
+  per the file header, uPD7220 datasheet.)
+- **AH=0Eh empties areas 1-3.** In addition to programming area 0
+  from DX, slots 1, 2 and 3 are loaded with start 0 / lines 0.
+  Section 4 describes AH=0Eh as a single-area set only.
+  (`src/bios/display.c:235-243`)
+- **AH=10h input domain.** Every non-zero AL is treated as "steady":
+  `WA_CRT_BLINK = (AL == 0)`. No sheet states the behaviour for
+  AL >= 2. (`src/bios/display.c:245-249`)
+- **AH=16h fill semantics.** Both planes are filled with 4096 words
+  each (character plane at A0000h, attribute plane at A2000h): the
+  character word is DL zero-extended (high byte 00h), the attribute
+  word is DH zero-extended. Section 4 lists AH=16h by name only.
+  (`src/bios/display.c:190-201`)
+
+### Keyboard (INT 18h, keyboard.c)
+
+- **The keymap.** Make codes 00h-34h map through JIS-layout
+  unshifted/shifted tables (ESC at 00h, BS 0Eh, TAB 0Fh, CR 1Ch,
+  space at 34h); codes >= 35h never queue. Section 5 specifies the
+  function surface but no keymap. (`src/bios/keyboard.c:63-84`;
+  genuine-derived layout claim in the file header.)
+- **Modifier translation.** CTRL+letter (either case) yields
+  `ASCII & 0x1F`; CTRL has no effect on non-letters; GRPH is tracked
+  in [053Ah] bit 2 but never alters translation; break codes of
+  non-modifier keys are discarded entirely. Section 11 fixes only the
+  [053Ah] bit assignment. (`src/bios/keyboard.c:134-160`)
+- **Buffer-full policy.** When the [0528h] count reaches 16 slots, a
+  new key is silently dropped (no overwrite, no beep, no flag).
+  Section 5 requires FIFO buffering only. (`src/bios/keyboard.c:88-102`)
+- **8251 initialisation sequence.** Three 00h bytes, 40h (internal
+  reset), mode 6Eh, command 15h to port 43h; the init also clears the
+  shift-state byte [053Ah], which section 5's AH=03h description does
+  not mention. (`src/bios/keyboard.c:124-142`)
+- **ISR spurious-interrupt handling.** If RXRDY (status bit 02h) is
+  clear, the ISR reads no data byte but still emits EOI (20h to
+  port 00h); EOI is emitted on every path, including modifier-only
+  and dropped keys. (`src/bios/keyboard.c:146-162, 178-180`)
+- **AH=02h return shape.** AL := [053Ah] and AH is preserved (so AH
+  returns as 02h). Section 5 lists AH=02h by name only.
+  (`src/bios/keyboard.c:251-253`)

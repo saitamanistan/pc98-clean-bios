@@ -12,6 +12,7 @@
   p. 228.
 - **ROM applicability:** the measured `ops_funcs` corpus prints
   `.546302` for `TAN(.5)` on the PC-9821 reference ROM.
+- **ROM applicability:** manual contract; the ROM evaluation accuracy is MEASURED (2026-12-07) in [`../numeric-accuracy.md`](../numeric-accuracy.md) — single-precision core, fitted polynomial; a double-precision argument is evaluated at single precision.
 
 ## Tests
 

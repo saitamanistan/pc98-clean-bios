@@ -114,6 +114,15 @@ Rules the reference follows and this sheet adopts as contract
 until measured otherwise:
 
 - N greater than 3 on a transfer or FORMAT → **20h**.
+- CH is not a parameter of the other commands at all:
+  SEEK, INITIALIZE, SENSE, RECALIBRATE, READ ID and
+  MODE SET ignore it, however stale.  Measured in the
+  MS-DOS 3.3D boot trace (2026-12-06): the kernel loader
+  issues RECALIBRATE and SENSE with CH=126 left over from
+  its own state, SENSE answers AH=01h, and the kernel
+  load proceeds; an earlier build of this class rejected
+  both with AH=20h and IO.SYS stopped with its MSDOS.SYS
+  load error (case CORE-FD-STALE-N).
 - A controller that does not answer or an unavailable unit →
   **60h**.
 - A transfer or positioning that the controller reports as
@@ -271,6 +280,10 @@ New core cases (written red-first against the current
 - CORE-FD-READID — AH=0Ah returns CH/CL/DH/DL from the ID.
 - CORE-FD-BADCMD — nibbles 8/9/Bh/Ch/Fh → AH=40h, CF=1;
   N>3 transfer → AH=20h, CF=1.
+- CORE-FD-STALE-N — the non-transfer commands issued with
+  a stale CH=126 (the MS-DOS kernel-load pattern) behave
+  as with a well-formed CH; the transfer commands still
+  reject the same CH with AH=20h, CF=1.
 - CORE-FD-FORMAT-PARAM — BX < 4 × spt and unsupported N →
   AH=20h, CF=1.
 - CORE-FD-MODESET — AH=0Eh / 8Eh succeed, AH=00h CF=0.
@@ -300,3 +313,63 @@ Verified under NP21W with HLE BIOS disabled:
   `INITIALIZE (03h)`.
 - **INT 1Bh internal stack**: uses `0030:00FE` (the reserved BIOS stack area)
   rather than `0030:FFFE` (which overlaps DOS user buffers around `10000h`).
+## Code-derived records (reverse audit, 2026-12-06)
+
+Recorded from the implementation at main `d54ca4b` (`src/bios/fd.c`).
+These describe THIS implementation only; genuine behaviour is
+UNVERIFIED for each item unless a measurement is cited.
+
+- **SPECIFY parameter bytes.** `fdc_specify` issues opcode 03h with
+  parameters DFh (step-rate/head-unload) and 01h (head-load,
+  non-DMA). It is issued by INITIALIZE, by SEEK-without-modifier's
+  else-path, and once by the IPL attempt. This sheet names
+  INITIALIZE's contract only. (`fd.c:147-154`; "conventional" per
+  the code comment.)
+- **Transfer command framing and result-echo check.** READ/WRITE are
+  issued as 9-byte commands with EOT = the sector number itself
+  (single-sector transfers), GPL = 1Bh, DTL = FFh. After the result
+  phase, the echoed C/H/R/N (res[3..6]) must equal the requested
+  values or the transfer fails as an I/O error. The Transfers
+  section above covers geometry and the partial-tail rule only.
+  (`fd.c:212-220, 239-243`)
+- **Write-side filler byte.** When BX is not a whole number of
+  sectors, the remainder of the final write sector is fed 00h bytes
+  to the data port. The Transfers section covers the read tail only.
+  (`fd.c:227-228`)
+- **Bounded-poll discipline.** Every FDC wait is capped at
+  FDC_SPIN = 0xFFFF polls of the MSR, after which the command fails.
+  `spec-fd-ipl.md` states a bounded-time contract for the IPL
+  fall-through; no poll bound for class-handler calls appears above.
+  (`fd.c:59-73`)
+- **Recorded-position cell.** The per-unit current-cylinder state
+  lives at [05F6h + unit]. The Transfers section specifies the
+  positional behaviour but not the cell; the cell appears in no SPEC
+  sheet. (`fd.c:134-142`)
+- **Interface bring-up composed bytes and repetition.** `fd_if_init`
+  writes BEh = 07h and 94h = 88h and is re-executed on every
+  fd_dispatch entry, every probe and the IPL attempt — so any
+  INT 1Bh call, including SENSE, rewrites BEh/4BEh/94h. The
+  interface table above describes the individual bits and requires
+  bring-up "before the first command"; the composed values and the
+  per-call repetition are not stated there. (`fd.c:125-132, 446`)
+
+## Divergence notes (reverse audit, 2026-12-06)
+
+- **Class 7xh MODE SET is served.** POST registers class 7 to the
+  same FD handler (`src/bios/post.c:191`), so an AL=7xh MODE SET
+  updates [0493h] and returns AH=00h, CF=0 (`fd.c:479-489`). The
+  MODE SET section above states the measured genuine behaviour on
+  `pc9801` with 2HD drives as "AL=7xh is unregistered and returns
+  AH=40h, CF=1" (measured 2026-12-05), while the Classes section
+  lists 70h among the classes the reference serves. The measured
+  MODE SET statement is the more specific claim; the contradiction
+  inside this sheet and the code's choice both need an owner
+  decision. Neither side has been changed.
+- **Bad-command nibbles are gated by readiness first.** The
+  dispatch checks `fd_ready(unit)` (AH=60h) at `fd.c:490-493`
+  before the command switch, so nibbles {8,9,B,C,F} on a not-ready
+  drive return AH=60h, not the AH=40h the command table assigns
+  them; the Status bytes section separately assigns 60h to an
+  unavailable unit. This sheet does not state the precedence; the
+  code chooses readiness-first. Recorded as a divergence; neither
+  side has been changed.

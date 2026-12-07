@@ -19,3 +19,15 @@
 ## Tests
 
 Measure numeric formatting and precision separately by numeric type.
+
+## Branch record (reverse audit, 2026-12-06) — basic/mismatch-fixes
+
+On branch `basic/mismatch-fixes` (commit 7814f6e, not in main),
+STR$ applies a hard generalised notation boundary: values with
+exp10 in -7..5 are written in fixed notation, everything else in
+scientific notation (`basic/src/core.c:588` branch version, in
+`make_number_string`). This sheet gives measured points only and
+leaves other notation boundaries UNVERIFIED; the branch code
+generalises beyond the measured points. Recorded so the
+generalisation is visible; the genuine boundary remains
+UNVERIFIED beyond the measured points.
