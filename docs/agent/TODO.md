@@ -35,5 +35,7 @@ The specification, tests, implementation, ROM image, and evidence agree. Emulato
 - [x] Verify the measured CLEAR reset, declaration syntax, double SWAP precision and numeric SWAP type mismatch.
 - [x] Make numeric CDBL expressions retain double precision in the measured large-integer addition case.
 - [x] Implement stored DEF FN for single-precision numeric parameters and verify st17's function and computed-branch output.
-- [ ] Implement and test ON ERROR GOTO, ERROR, ERR/ERL and RESUME with the measured same-line continuation and handler failures. Allow for the 276-byte remaining BASIC window by placing suitable helpers in bank 7.
+- [x] Fix the mt05_pi single-precision display rounding and verify the entire transcript.
+- [x] Preserve CVD double results in measured compound arithmetic, including a CVD on the right of an operator and parenthesized expressions.
+- [ ] Implement and test ON ERROR GOTO, ERROR, ERR/ERL and RESUME with the measured same-line continuation and handler failures. Allow for the 452-byte remaining BASIC window by placing suitable helpers in bank 7.
 - [ ] Close the remaining transcript differences in double arithmetic, conversions, variable names, arrays, and error handling/user functions. Use the current live transcript report before choosing the next fixture.

@@ -12,3 +12,15 @@ source = '''10 A$=MKD$(1234567890123#)
 20 PRINT CVD(A$)
 30 END'''
 run = " 1234567890123 \n"
+
+[[case]]
+name = "func_cvd_compound_arithmetic_preserves_double"
+source = '''10 A$=MKD$(16777217#)
+20 PRINT CVD(A$)+1;2*CVD(A$);CVD(A$)-CVD(A$)'''
+run = " 16777218  33554434  0 \n"
+
+[[case]]
+name = "func_cvd_obeys_operator_precedence"
+source = '''10 A$=MKD$(1.5#)
+20 PRINT 1+CVD(A$)*2;(CVD(A$)+2)*3;(1)+CVD(A$)'''
+run = " 4  10.5  2.5 \n"

@@ -2,6 +2,15 @@
 
 Updated: 2026-12-07
 
+## Compound CVD expressions — measured cases resolved
+
+- Reproduce with `A$=MKD$(16777217#)` and
+  `PRINT CVD(A$)+1;2*CVD(A$);CVD(A$)-CVD(A$)`. The reference emits
+  16777218, 33554434 and 0. CLEAN-ROM emitted 1.67772E+07, 3.35544E+07
+  and 16777217 in the local comparison.
+- The double parser now uses the string-aware decoder for these operands.
+  The paired regression also covers parentheses and operator precedence.
+
 ## st17 error handling remains open
 
 - Compare with `tools/unicorn_diff/run_unicorn_diff.py --filter st17` and

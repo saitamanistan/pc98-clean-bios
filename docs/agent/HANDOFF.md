@@ -4,6 +4,35 @@ Updated: 2026-12-07
 
 ## Current BASIC compatibility stage
 
+2026-12-07, goal 7: compound CVD now passes decoded double operands
+to the double evaluator. The evaluator checks the surrounding grammar
+before evaluating string operands to avoid evaluating them twice on a
+fallback. Regression cases cover either side of an operator, repeated
+calls and grouped precedence. The runtime single formatter moved to the
+F800:400C gate. The packaged BASIC body is 65,084 bytes, leaving 452
+bytes in the BASIC window and 4,980 bytes after the cold code in bank 7.
+The full run passed 317 CPU and 258 packaged-ROM checks with 13 skips
+each. The genuine comparison is 38/44, with six differences and no
+runner errors. Use the bank bounds above when implementing goal 1.
+The standalone
+`basic_gfx_ext.bin` build has fixed-section overlaps, reproduced with
+the parent commit in an isolated build directory. The packaged ROM uses
+the linked BASIC image and does not require that standalone build.
+
+2026-12-07, goal 5/7/1: mt05_pi now matches. At I=49 both ROMs
+produced MBF bytes 36 C8 47 82, but only the clean formatter rounded
+the displayed result up. Decimal scaling now takes place at double
+precision. The full run passed 315 CPU and 256 packaged-ROM checks,
+with 13 skips each. Live comparison is 38/44, with six mismatches
+and no runner errors. The packaged BASIC body is 65,414 bytes,
+leaving 122 bytes in its window and 10,182 bytes in bank 7.
+This stage used the local WSL build and reference ROM only.
+
+Next, preserve the exact CVD result across numeric operators, beginning
+with the reproductions in `spec/basic/functions/mkd-string.md`.
+Then implement the measured error-handler cases from `on-error-goto.md`
+and `resume.md`. Both stages must verify packaged bank placement.
+
 2026-12-07 continuation: stored numerical DEF FN definitions now support
 multiple single-precision parameters, parameter shadowing, free-variable
 lookup and redefinition. The same st17 comparison now reaches the handler

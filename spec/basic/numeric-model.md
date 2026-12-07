@@ -14,6 +14,11 @@ ROM compatibility behavior.
 | Single real | 7 significant digits; approximately ±1.70141E+38 | Decimal real; `!` suffix; `E` exponent |
 | Double real | 16 significant digits; approximately ±1.701411834604692D+38 | `#` suffix; `D` exponent; 8 or more significant digits |
 
+The reference ROM prints the single-precision value with MBF bytes
+`36 C8 47 82` as `3.12159`. Widening the same value to double prints
+`3.121594905853271`. Decimal formatting must distinguish this value from
+the rounding boundary at `3.121595`.
+
 Without a declaration, numeric values default to single precision. `%`, `!`,
 and `#` identify integer, single-real, and double-real variables. `DEFINT` can
 change the default variable type. The OCR transcription of the double range

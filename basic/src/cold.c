@@ -230,3 +230,72 @@ int __attribute__((used, noinline)) basic_cold_mbf_encode(struct BasicColdMbf *r
     p[7] = (unsigned char)(exponent - 894);
     return 0;
 }
+
+static unsigned int cold_format_put(unsigned char __far *buffer,
+                                   unsigned int length, int c)
+{
+    buffer[length] = (unsigned char)c;
+    return length + 1;
+}
+
+unsigned int __attribute__((used, noinline))
+basic_cold_single_print(const struct BasicColdSinglePrint *request)
+{
+    unsigned char __far *buffer = request->buffer;
+    unsigned long sig, scale = 100000UL;
+    unsigned int length = 0;
+    char digs[6];
+    double x = *request->value;
+    int neg = x < 0.0f, exp10 = 0, i, n = 6, point;
+    if (neg) x = -x;
+    if (x == 0.0f) {
+        length = cold_format_put(buffer, length, neg ? '-' : ' ');
+        length = cold_format_put(buffer, length, '0');
+        length = cold_format_put(buffer, length, ' ');
+        return length;
+    }
+    while (x >= 10.0) { x /= 10.0; exp10++; }
+    while (x < 1.0) { x *= 10.0; exp10--; }
+    /* Keep single-precision rounding out of the decimal scaling step. */
+    sig = (unsigned long)(x * 100000.0 + 0.5);
+    if (sig >= 1000000UL) { sig /= 10UL; exp10++; }
+    scale = 100000UL;
+    for (i = 0; i < 6; i++) {
+        digs[i] = (char)(sig / scale);
+        sig %= scale;
+        scale /= 10UL;
+    }
+    length = cold_format_put(buffer, length, neg ? '-' : ' ');
+    point = exp10 + 1;
+    if (exp10 >= -7 && exp10 < 6) {
+        if (point <= 0) {
+            length = cold_format_put(buffer, length, '.');
+            for (i = 0; i < -point; i++) length = cold_format_put(buffer, length, '0');
+            while (n > 1 && digs[n - 1] == 0) n--;
+            for (i = 0; i < n; i++) length = cold_format_put(buffer, length, '0' + digs[i]);
+        } else {
+            for (i = 0; i < point && i < 6; i++) length = cold_format_put(buffer, length, '0' + digs[i]);
+            for (i = 6; i < point; i++) length = cold_format_put(buffer, length, '0');
+            n = 6 - point;
+            while (n > 0 && digs[point + n - 1] == 0) n--;
+            if (n > 0) {
+                length = cold_format_put(buffer, length, '.');
+                for (i = 0; i < n; i++) length = cold_format_put(buffer, length, '0' + digs[point + i]);
+            }
+        }
+    } else {
+        length = cold_format_put(buffer, length, '0' + digs[0]);
+        while (n > 1 && digs[n - 1] == 0) n--;
+        if (n > 1) {
+            length = cold_format_put(buffer, length, '.');
+            for (i = 1; i < n; i++) length = cold_format_put(buffer, length, '0' + digs[i]);
+        }
+        length = cold_format_put(buffer, length, 'E');
+        length = cold_format_put(buffer, length, exp10 < 0 ? '-' : '+');
+        if (exp10 < 0) exp10 = -exp10;
+        length = cold_format_put(buffer, length, '0' + exp10 / 10);
+        length = cold_format_put(buffer, length, '0' + exp10 % 10);
+    }
+    length = cold_format_put(buffer, length, ' ');
+    return length;
+}

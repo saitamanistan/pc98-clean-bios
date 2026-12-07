@@ -71,4 +71,7 @@ void out_num(int value);
 void out_unum(unsigned int value);
 void out_hex(unsigned int value);
 
+typedef int (*basic_cvd_operand_fn)(const unsigned char __far **cursor,
+                                   double *value);
+
 #endif

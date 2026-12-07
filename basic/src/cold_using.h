@@ -36,4 +36,9 @@ struct BasicColdMbf {
     double value;
 };
 
+struct BasicColdSinglePrint {
+    const float __far *value;
+    unsigned char __far *buffer;
+};
+
 #endif

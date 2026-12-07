@@ -298,3 +298,7 @@ source = '''10 PRINT CDBL(16777216) + 1
 20 END'''
 run = ''' 16777217 
 '''
+[[case]]
+name = "runtime_single_print_below_decimal_halfway"
+source = "10 A=3.121594905853271#:PRINT A"
+run = " 3.12159 \n"

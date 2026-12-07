@@ -60,7 +60,7 @@ typedef float (*basic_rnd_ext_fn)(uint16_t __far *, float __far *,
 typedef float (*basic_numeric_op_ext_fn)(float, float, unsigned char);
 typedef int (*basic_numeric_eval_ext_fn)(unsigned char __far *,
     struct BasicNumericVariable __far *, double __far *, float __far *,
-    const unsigned char __far *, unsigned int *);
+    const unsigned char __far *, unsigned int *, basic_cvd_operand_fn);
 typedef int (*basic_numeric_store_double_ext_fn)(
     struct BasicNumericVariable __far *, float __far *, float,
     const double __far *, float, int);
@@ -1945,6 +1945,17 @@ fail:
     return 0;
 }
 
+static int cvd_operand(const unsigned char __far **cursor, double *value)
+{
+    unsigned char __far *saved = txt;
+    txt = (unsigned char __far *)*cursor;
+    numeric_function(0x1a);
+    *cursor = txt;
+    *value = last_expr_double;
+    txt = saved;
+    return !err;
+}
+
 static float expr(void)
 {
     basic_numeric_eval_ext_fn evaluate =
@@ -1969,8 +1980,12 @@ static float expr(void)
     }
     result = evaluate(txt, vars, (double __far *)&last_expr_double,
                       (float __far *)&last_expr_single, def_type_table,
-                      &consumed);
+                      &consumed, cvd_operand);
     last_expr_is_double = 0;
+    if (result == -2) {
+        if (!err) err = 1;
+        return 0.0f;
+    }
     if (result <= 0) {
         if (cached) *cached = offset;
         goto single;

@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include "mdl.h"
 #include "basic_internal.h"
+#include "cold_using.h"
 
 #define ARRAY_SLOTS 24
 #define ARRAY_DIMS 64
@@ -368,60 +369,10 @@ mdl_numeric_format_ext(const float __far *value,
                        unsigned char __far *buffer)
 {
     if (mbf) return numeric_format_mbf(mbf, is_double, buffer);
-    unsigned long sig, scale = 100000UL;
-    unsigned int length = 0;
-    char digs[6];
-    float x = *value;
-    int neg = x < 0.0f, exp10 = 0, i, n = 6, point;
-    if (neg) x = -x;
-    if (x == 0.0f) {
-        length = numeric_format_put(buffer, length, neg ? '-' : ' ');
-        length = numeric_format_put(buffer, length, '0');
-        length = numeric_format_put(buffer, length, ' ');
-        return length;
-    }
-    while (x >= 10.0f) { x /= 10.0f; exp10++; }
-    while (x < 1.0f) { x *= 10.0f; exp10--; }
-    sig = (unsigned long)(x * (float)scale + 0.5f);
-    if (sig >= 1000000UL) { sig /= 10UL; exp10++; }
-    scale = 100000UL;
-    for (i = 0; i < 6; i++) {
-        digs[i] = (char)(sig / scale);
-        sig %= scale;
-        scale /= 10UL;
-    }
-    length = numeric_format_put(buffer, length, neg ? '-' : ' ');
-    point = exp10 + 1;
-    if (exp10 >= -7 && exp10 < 6) {
-        if (point <= 0) {
-            length = numeric_format_put(buffer, length, '.');
-            for (i = 0; i < -point; i++) length = numeric_format_put(buffer, length, '0');
-            while (n > 1 && digs[n - 1] == 0) n--;
-            for (i = 0; i < n; i++) length = numeric_format_put(buffer, length, '0' + digs[i]);
-        } else {
-            for (i = 0; i < point && i < 6; i++) length = numeric_format_put(buffer, length, '0' + digs[i]);
-            for (i = 6; i < point; i++) length = numeric_format_put(buffer, length, '0');
-            n = 6 - point;
-            while (n > 0 && digs[point + n - 1] == 0) n--;
-            if (n > 0) {
-                length = numeric_format_put(buffer, length, '.');
-                for (i = 0; i < n; i++) length = numeric_format_put(buffer, length, '0' + digs[point + i]);
-            }
-        }
-    } else {
-        length = numeric_format_put(buffer, length, '0' + digs[0]);
-        while (n > 1 && digs[n - 1] == 0) n--;
-        if (n > 1) {
-            length = numeric_format_put(buffer, length, '.');
-            for (i = 1; i < n; i++) length = numeric_format_put(buffer, length, '0' + digs[i]);
-        }
-        length = numeric_format_put(buffer, length, 'E');
-        length = numeric_format_put(buffer, length, exp10 < 0 ? '-' : '+');
-        if (exp10 < 0) exp10 = -exp10;
-        if (exp10 < 10) length = numeric_format_put(buffer, length, '0');
-        length = numeric_format_unsigned(buffer, length, (unsigned int)exp10);
-    }
-    length = numeric_format_put(buffer, length, ' ');
+    struct BasicColdSinglePrint request = { value, buffer };
+    unsigned int length = (unsigned int)&request;
+    __asm__ volatile ("lcall $0xf800, $0x400c"
+                      : "+a" (length) : : "bx", "cx", "dx", "cc", "memory");
     return length;
 }
 
@@ -577,6 +528,8 @@ struct NumericParser {
     const unsigned char __far *def_types;
     int found_double;
     int error;
+    basic_cvd_operand_fn cvd;
+    int saw_cvd, evaluate_cvd;
 };
 
 static void DOUBLE_EVAL numeric_skip_space(struct NumericParser *parser)
@@ -643,12 +596,49 @@ static double DOUBLE_EVAL numeric_mbf_double(const unsigned char __far **cursor)
     return value.d;
 }
 
+/* Walk the string operand without evaluating it. The numeric parser may
+   decline a surrounding expression and hand it back to the caller. */
+static int DOUBLE_EVAL numeric_skip_cvd_argument(struct NumericParser *parser)
+{
+    unsigned int depth = 1;
+    while (*parser->p && *parser->p != ':') {
+        unsigned char token = *parser->p++;
+        if (token == '(') depth++;
+        else if (token == ')' && --depth == 0) return 1;
+        else if (token == '"') {
+            while (*parser->p && *parser->p != '"') parser->p++;
+            if (!*parser->p) return 0;
+            parser->p++;
+        } else if (token >= 'A' && token <= 'Z') {
+            unsigned int count = *parser->p++;
+            parser->p += count;
+        } else if (token == 0x1d) parser->p += 4;
+        else if (token == 0x1f) parser->p += 8;
+        else if (token == 0x0f || token == 0xff) parser->p++;
+        else if (token == 0x0b || token == 0x0c || token == 0x0e ||
+                 token == 0x1c) parser->p += 2;
+    }
+    return 0;
+}
+
 static double DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
 {
     unsigned char token;
     double value = 0.0;
     numeric_skip_space(parser);
     token = *parser->p;
+    if (token == 0xff && parser->p[1] == 0x9a && parser->cvd) {
+        int valid;
+        if (parser->error) return value;
+        parser->p += 2;
+        numeric_skip_space(parser);
+        if (*parser->p++ != '(') { parser->p--; parser->error = -1; return 0.0; }
+        parser->saw_cvd = parser->found_double = 1;
+        if (parser->evaluate_cvd) valid = parser->cvd(&parser->p, &value);
+        else valid = numeric_skip_cvd_argument(parser);
+        if (!valid) parser->error = -1;
+        return value;
+    }
     if (token == '(' || (token == 0xff && parser->p[1] == 0x97)) {
         int convert = token != '(';
         parser->p += convert ? 2 : 1;
@@ -730,6 +720,7 @@ static double DOUBLE_EVAL numeric_power(struct NumericParser *parser)
         parser->p++;
         numeric_skip_space(parser);
         exponent = numeric_primary(parser);
+        if (parser->saw_cvd && !parser->evaluate_cvd) continue;
         if (exponent < 0.0 || exponent > 127.0 || exponent != (long)exponent) {
             parser->error = -1;
             return 0.0;
@@ -759,6 +750,7 @@ static double DOUBLE_EVAL numeric_term(struct NumericParser *parser)
         if (op != 0xf5 && op != 0xf6) return value;
         parser->p++;
         right = numeric_factor(parser);
+        if (parser->saw_cvd && !parser->evaluate_cvd) continue;
         if (op == 0xf5) value *= right;
         else {
             if (right == 0.0) { parser->error = -1; return 0.0; }
@@ -810,15 +802,18 @@ int __attribute__((section(".double_api"), used))
 mdl_numeric_eval_ext(unsigned char __far *tokens,
     struct BasicNumericVariable __far *variables, double __far *double_result,
     float __far *single_result, const unsigned char __far *def_types,
-    unsigned int *consumed)
+    unsigned int *consumed, basic_cvd_operand_fn cvd)
 {
     struct NumericParser parser;
     double result;
     const unsigned char __far *scan = tokens;
     int has_double = 0;
+    unsigned int depth = 0;
     for (;;) {
         unsigned char c = *scan;
-        if (!c || c == ':' || c == ';' || c == ',' || c == ')') break;
+        if (!c || c == ':' || c == ';' || (!depth && (c == ',' || c == ')'))) break;
+        if (c == '(') depth++;
+        if (c == ')') depth--;
         if (c == 0x1f || c == '#') { has_double = 1; break; }
         if (c == 0x1d) { scan += 5; continue; }
         if (c == 0x0e || c == 0x0b || c == 0x0c || c == 0x1c) { scan += 3; continue; }
@@ -834,7 +829,7 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
     }
     if (!has_double) {
         int i;
-        for (i = 0; i < 64 && variables[i].n0; i++) {
+        for (i = 0; i < MAXVAR && variables[i].n0; i++) {
             if (variables[i].type == '#') { has_double = 1; break; }
         }
         if (!has_double) return 0;
@@ -844,12 +839,21 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
     parser.def_types = def_types;
     parser.found_double = 0;
     parser.error = 0;
+    parser.cvd = cvd;
+    parser.saw_cvd = parser.evaluate_cvd = 0;
     result = numeric_expression(&parser);
     if (parser.error) return parser.error;
     numeric_skip_space(&parser);
     if (*parser.p != 0 && *parser.p != ':' && *parser.p != ';' &&
         *parser.p != ',' && *parser.p != ')') return 0;
     if (!parser.found_double) return 0;
+    if (parser.saw_cvd) {
+        parser.p = tokens;
+        parser.evaluate_cvd = 1;
+        result = numeric_expression(&parser);
+        if (parser.error) return -2;
+        numeric_skip_space(&parser);
+    }
     *double_result = result;
     *single_result = (float)result;
     *consumed = (unsigned int)(parser.p - tokens);

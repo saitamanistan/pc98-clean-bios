@@ -31,7 +31,7 @@ src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 	$(CC) $(CFLAGS) -c $< -o $@
 
 src/core.o src/list.o src/program.o src/entry.o: src/basic_internal.h
-src/core.o src/cold.o: src/cold_using.h
+src/core.o src/cold.o src/gfx_ext.o: src/cold_using.h
 src/core.o src/tokenizer.o: src/tokenizer.h
 src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o: src/mdl.h
 
@@ -64,7 +64,8 @@ EXT_UFLAGS := $(foreach s,$(EXT_USYMS),-Wl,-u,$(s))
 COLD_USYMS := __divsi3 __modsi3 __ia16_ldivmods __ia16_ldivmodu __ashldi3 \
 	__ashlsi3 __lshrsi3 __clzsi2 __muldi3 __lshrdi3 \
 	__addsf3 __subsf3 __mulsf3 __nesf2 __ltsf2 __lesf2 __gtsf2 __gesf2 \
-	__fixsfsi __floatsisf
+	__fixsfsi __floatsisf __extendsfdf2 __muldf3 __divdf3 __adddf3 \
+	__ltdf2 __gedf2 __eqdf2 __fixunsdfsi
 COLD_UFLAGS := $(foreach s,$(COLD_USYMS),-Wl,-u,$(s))
 
 # The C runtime sources are built as fat LTO objects: a slim-LTO
@@ -92,7 +93,7 @@ basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime
 basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a gfx_ext.ld
 	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_sf.a src/runtime_df.a -o $@
 
-basic_cold.elf: src/cold_entry.o src/cold.o src/runtime.a src/runtime_sf.a cold.ld Makefile
+basic_cold.elf: src/cold_entry.o src/cold.o src/runtime.a src/runtime_sf.a src/runtime_df.a cold.ld Makefile
 	$(CC) $(CFLAGS) -T cold.ld -Wl,-Map=basic_cold.map $(COLD_UFLAGS) $(filter %.o %.a,$^) -o $@
 
 basic_cold.bin: basic_cold.elf

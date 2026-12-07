@@ -16,6 +16,9 @@
   In a separate probe, the resumed statement saw `ERR=0` and
   `ERL=20`. `RESUME 30` transferred to line 30. `RESUME NEXT`
   outside a handler on line 10 printed `RESUME without error in 10`.
+  In a probe with `N=N+1:A=5\X:PRINT N;A` on the failing line, the
+  handler assigned `X=1`. Both `RESUME` and `RESUME 0` printed
+  `1  5`: they retried the division without incrementing N again.
 
 ## Tests
 
