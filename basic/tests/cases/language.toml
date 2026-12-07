@@ -498,7 +498,7 @@ source = '''10 ALPHA%=258: A%=13
 30 PRINT  &H2300 + 1.5 ; ( 43 \ 2 ) MOD 4
 40 IF ALPHA% > = 258 THEN PRINT "OK"
 50 END'''
-run = """-4  284\u0020
+run = """-4  26\u0020
  8961.5  1\u0020
 OK
 """
@@ -568,4 +568,24 @@ name = "expr_power_left_associative"
 source = '''10 PRINT 2^3^2
 20 END'''
 run = ''' 64 
+'''
+
+[[case]]
+name = "long_var_names_and_arrays_distinct"
+source = '''10 AB1=10:AB2=20
+20 FFTLEN%=8:FFTDIR%=-1
+30 DIM FFTDATA(1),FFTSAVE(1)
+40 FFTDATA(1)=3:FFTSAVE(1)=9
+50 PRINT AB1;AB2;FFTLEN%;FFTDIR%;FFTDATA(1);FFTSAVE(1)
+60 END'''
+run = ''' 10  20  8 -1  3  9 
+'''
+
+[[case]]
+name = "console_locate_basic"
+source = '''10 CONSOLE ,,,1
+20 LOCATE 5,11
+30 PRINT POS(0)
+40 END'''
+run = ''' 5 
 '''

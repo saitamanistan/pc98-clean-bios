@@ -16,6 +16,7 @@ SECTIONS {
   ASSERT(basic_cold_single_print_entry == 0x400c, "BASIC cold single print gate moved")
   ASSERT(basic_cold_statement_end_entry == 0x4014, "BASIC cold statement scan gate moved")
   ASSERT(basic_cold_error_text_entry == 0x401c, "BASIC cold error text gate moved")
+  ASSERT(basic_cold_gfx_draw_entry == 0x4024, "BASIC cold gfx draw gate moved")
   . = ALIGN(2);
   .rodata : { *(.rodata) *(.rodata.*) }
   ASSERT(. <= 0x7FF0, "basic_cold.bin exceeds F800:4000..7FEF slot")

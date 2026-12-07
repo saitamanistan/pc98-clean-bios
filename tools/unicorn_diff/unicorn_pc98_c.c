@@ -181,6 +181,7 @@ typedef struct {
     size_t com_tx_len, com_tx_cap;
     uint8_t com_cmd;
     int trace_gfx;
+    int force_80col;
     /* Graphics hardware state: GVRAM, GRCG, palette, and graphic GDC */
     uint8_t gvram[2][4][0x8000];
     uint8_t vram_dirty[4];
@@ -504,8 +505,12 @@ static uint8_t port_in(gr_session *s, uint32_t port)
         return 0x00;
     case 0x33:
         return 0x00; /* ~CD=0, ~CS=0, ~DSR=0: online */
-    case 0x91: return 0x00; /* CMT read_data, no stream */
-    case 0x93: return 0x05; /* CMT status: TxRDY | TxEMPTY */
+    case 0x91:
+        if (s->tape && s->tape_pos < s->tape_len)
+            return s->tape[s->tape_pos++];
+        return 0x00;
+    case 0x93:
+        return (uint8_t)(0x05u | ((s->tape && s->tape_pos < s->tape_len) ? 0x02u : 0x00u));
     case 0x90: /* FD MSR (data_out always empty, see fd_read_data) */
         return (s->fd.res_pos < s->fd.res_len) ? 0xD0 : 0x80;
     case 0x92: return fd_read_data(&s->fd);
@@ -641,7 +646,7 @@ static int cmt_serve(gr_session *s, uint32_t intno)
 {
     uint16_t ax;
     uint8_t ah, al;
-    if (intno != 0x1A || !s->tape)
+    if (intno != 0x1A || !s->tape || s->force_80col)
         return 0;
     ax = (uint16_t)reg_read(s, UC_X86_REG_AX);
     ah = (uint8_t)(ax >> 8);
@@ -879,7 +884,7 @@ static void do_slice(gr_session *s, uint32_t budget)
 static uint32_t screen_text(gr_session *s, char *buf)
 {
     uint8_t raw[0x4000];
-    int wide = (mem16(s, 0xA74) & 2) == 0;
+    int wide = !s->force_80col && (mem16(s, 0xA74) & 2) == 0;
     char lines[50][41];
     int nlines = 0;
     uint32_t out = 0;
@@ -1281,6 +1286,11 @@ uint64_t gr_emu_calls(void *vs)
 void gr_set_trace_gfx(void *vs, int enable)
 {
     ((gr_session *)vs)->trace_gfx = enable;
+}
+
+void gr_set_80col(void *vs, int enable)
+{
+    ((gr_session *)vs)->force_80col = enable;
 }
 
 uint32_t gr_read_gvram(void *vs, int plane, uint8_t *out, uint32_t cap)

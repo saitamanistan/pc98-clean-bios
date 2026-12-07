@@ -275,3 +275,38 @@ source = '''10 B$="ABC"
 run = '''EQ
 LT
 '''
+
+[[case]]
+name = "if_goto_line"
+source = '''10 X=1
+20 IF X<>0 GOTO 40
+30 PRINT "SKIP"
+40 PRINT "OK"
+50 END'''
+run = '''OK
+'''
+
+[[case]]
+name = "gosub_goto_label"
+source = '''10 GOSUB *SUBA
+20 GOTO *DONELBL
+30 *SUBA
+40 PRINT "IN_SUB"
+50 RETURN
+60 *DONELBL
+70 PRINT "DONE"
+80 END'''
+run = '''IN_SUB
+DONE
+'''
+
+[[case]]
+name = "for_integer_var_reentry_after_larger_loop"
+source = '''10 N%=5
+20 FOR I%=0 TO 10: NEXT
+30 C%=0
+40 FOR I%=0 TO N%-1: C%=C%+1: NEXT
+50 PRINT C%
+60 END'''
+run = ''' 5 
+'''

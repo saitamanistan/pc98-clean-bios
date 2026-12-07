@@ -53,8 +53,9 @@ is specified. The case names refer to `basic/tests/cases.json`.
   implementation's internal arithmetic uses 32-bit float; double precision,
   exact MBF arithmetic, and ROM-level numerical equivalence are UNVERIFIED.
 - `LET A=...` and bare `A=...` assign numeric values; an unseen variable
-  starts at zero. The current subset identifies variables by their first two
-  name characters and ignores a type suffix during evaluation. That restricted
+  starts at zero. Variables and arrays are distinguished by their full name
+  beyond the first two characters (matching the genuine ROM's behaviour
+  measured on `edge/ed01_var_names_arrays`).
   identity rule is a project limitation, not a general N88 language claim.
   Cases: `var_assign`, `let_assignment`, `enc_long_names`, `enc_dotted_name`,
   `enc_suffix_name`, `if_then_stmt_false`, `repl_run_clears_variables`.

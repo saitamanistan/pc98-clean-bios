@@ -12,20 +12,20 @@ graphics path rests on is
 
 ## The two paths
 
-The machine has two character-output mechanisms, and which
-one applies is decided by the screen the interpreter is
-writing to, not by the string:
+The machine has two video planes (text RAM at `A0000h` and graphics VRAM at
+`A8000h`/`B0000h`/`B8000h`/`E0000h`), which the display CRTC mixes on output:
 
-- **Text screen: code out, hardware renders.** The writer
-  stores character codes in text RAM; the character
-  generator (CG) hardware turns codes into glyphs from the
-  font ROM. Software never touches a glyph bitmap on this
-  path.
-- **Graphics screen: glyph fetch, software plots.** The
-  graphics VRAM has no character hardware. The writer
-  fetches each glyph pattern from the font ROM (through
-  the BIOS font read, INT 18h AH=14h, or the CG port
-  window) and plots the dots into graphics VRAM itself.
+- **Text screen (console output, all `SCREEN` modes): code out, hardware
+  renders.** Console output (`PRINT`, `LOCATE`, error messages, `Ok` prompt)
+  always writes character codes and attributes into text RAM (`A0000h`),
+  regardless of `SCREEN` mode (`SCREEN 0`–`3`, measured on genuine ROM
+  2026-12-07). The character generator (CG) hardware turns codes into glyphs
+  from the font ROM. Software never plots `PRINT` text into graphics VRAM.
+- **Graphics screen (drawing statements + program-driven CG reads):**
+  Graphics statements (`LINE`, `CIRCLE`, `PSET`, `PAINT`) write pixels into
+  graphics VRAM. A program that wants to render glyphs into graphics VRAM
+  fetches each glyph pattern from the font ROM (through the BIOS font read,
+  `INT 18h AH=14h`, or the CG port window) and plots the dots itself.
 
 ## Text path — contract
 
@@ -53,27 +53,13 @@ writing to, not by the string:
 
 ## Graphics path — contract
 
-- When the console writes to a graphics screen (SCREEN
-  modes 0–3, statements/screen.md), each character of a
-  PRINT is plotted as dots: the glyph pattern is fetched
-  from the font ROM and the set dots are written to the
-  graphics VRAM in the current drawing colour.
-- Cell geometry (MANUAL / platform convention): an ANK
-  character plots its 8x16 pattern and advances 8 dots; a
-  kanji character plots its 16x16 pattern and advances 16
-  dots. On the 640x400 screens this gives the same 80x25
-  character grid as the text screen.
-- The fetch is the AH=14h buffer form
-  (../bios/spec-18-14.md): ANK through the DH = 80h form,
-  kanji through the JIS row/cell form. A program may also
-  fetch and plot patterns itself with the same call — the
-  interpreter path and the program path share the BIOS
-  contract.
-- Reverse video, blinking and the text attributes have no
-  graphics counterpart; the plotted dots take the current
-  foreground colour and the background is untouched
-  (transparent plotting). This clause is MANUAL-level;
-  the ROM behaviour is UNVERIFIED (below).
+- **Correction (MEASURED 2026-12-07 on genuine ROM):** `SCREEN` (modes 0–3)
+  does **not** redirect `PRINT` or console output into graphics VRAM.
+  `PRINT` continues to write to text RAM (`A0000h`) on all `SCREEN` modes,
+  and graphics VRAM remains untouched by `PRINT`.
+- `INT 18h AH=14h` (`../bios/spec-18-14.md`) remains available for programs
+  that explicitly fetch font glyphs (ANK through `DH = 80h`, kanji through
+  JIS row/cell) to plot into graphics VRAM themselves.
 
 ## In-tree status (at fc6e212)
 
@@ -124,17 +110,9 @@ Both paths are implemented, closing gap-list items 1–4
   for ANK; rows 29h–2Bh take one cell. The harness leg
   writes the same words into its VRAM shadow, so both
   legs assert through the cases' vram mechanism.
-- Graphics path: SCREEN moves the console to the
-  graphics screen in both MDL legs. Characters plot
-  transparently (set dots only) in the current foreground
-  colour (COLOR's graphics field, default 7): ANK and
-  half-width pairs plot 8x16 with an 8-dot advance,
-  full-width pairs 16x16 with a 16-dot advance. The
-  packaged leg fetches glyphs through the BIOS font read
-  (INT 18h AH=14h, ../bios/spec-18-14.md); the harness
-  leg fetches from the project font image the harness
-  loads at segment 5000h. A BIOS without AH=14h leaves
-  the fetch buffer zeroed and the character plots blank.
+- Console output in `SCREEN 0–3`: stays on the text path
+  (both MDL legs write to text RAM, matching genuine ROM).
+  `INT 18h AH=14h` remains wired for explicit BIOS font reads.
 - Bench runner: run_basic.py reads listings as latin-1
   bytes and its text extraction interprets ESC K … ESC H
   spans, placing JIS pairs as kanji code words (the
@@ -196,12 +174,8 @@ in dependency order:
 
 ## Tests
 
-BASIC cases in basic/tests/cases/kanji.toml:
-kanji_print_text_screen (the text-RAM code-pair
-expectation) and kanji_print_graphics_screen (the plotted
-cell expectation), both active since 2026-12-05 through
-the cases' vram assertion mechanism (text words on both
-bench legs; graphics probes read off the project font
-image's glyphs). Neither asserts a genuine glyph bitmap
-(../font/font.md §1: coverage is the requirement, shapes
-are not).
+BASIC cases in `basic/tests/cases/kanji.toml`:
+`kanji_print_text_screen` (the text-RAM code-pair expectation) and
+`kanji_print_graphics_screen` (verifies that `PRINT` after `SCREEN 3`
+still writes the JIS code pairs to text RAM and leaves graphics VRAM
+clear).

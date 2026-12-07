@@ -2,6 +2,7 @@
    SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef BASIC_INTERNAL_H
 #define BASIC_INTERNAL_H
+#include <stdint.h>
 
 #define BASIC_ERR_NUMERIC_OVERFLOW 3
 #define BASIC_ERR_INTEGER_DIVZERO 4
@@ -54,6 +55,13 @@ struct BasicDataRequest {
     const unsigned char __far *text;    /* out: datum text,
                                            in the program image */
     unsigned int len;   /* out: datum text length */
+};
+
+struct BasicDrawRequest {
+    int16_t x1, y1, x2, y2;
+    int16_t colour, rectangle;
+    uint16_t pattern;
+    int16_t clip_x1, clip_y1, clip_x2, clip_y2;
 };
 
 const unsigned char __far *basic_prog_base(void);

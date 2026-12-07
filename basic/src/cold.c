@@ -4,6 +4,7 @@
    Keep the BASIC data and stack segments across the far gate. */
 #include "cold_using.h"
 #include <stdint.h>
+#include "basic_internal.h"
 
 const char __attribute__((used)) basic_cold_sig[8] = "PC98CLD1";
 
@@ -384,4 +385,156 @@ basic_cold_error_text(unsigned int code)
     case 74: return "Illegal operation";
     default: return "Unprintable error";
     }
+}
+
+static inline void cold_outb(uint16_t port, uint8_t val)
+{
+    uint16_t v = val;
+    __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
+}
+
+static inline void cold_grcg_begin(uint8_t mode, uint8_t colour)
+{
+    cold_outb(0x7c, mode);
+    cold_outb(0x7e, (colour & 1) ? 0xff : 0x00);
+    cold_outb(0x7e, (colour & 2) ? 0xff : 0x00);
+    cold_outb(0x7e, (colour & 4) ? 0xff : 0x00);
+    cold_outb(0x7e, 0x00);
+}
+
+static void cold_pixel_write(int x, int y, int colour)
+{
+    volatile uint8_t __far *p;
+    if (x < 0 || x >= 640 || y < 0 || y >= 400) return;
+    cold_grcg_begin(0xc8, (uint8_t)colour);
+    p = (volatile uint8_t __far *)(((uint32_t)0xa800U << 16) |
+                                   (uint16_t)(y * 80 + (x >> 3)));
+    *p = (uint8_t)(0x80U >> (x & 7));
+    cold_outb(0x7c, 0x00);
+}
+
+static uint16_t cold_rev16_pat(unsigned int pat)
+{
+    uint16_t r = 0;
+    int i;
+    for (i = 0; i < 16; i++)
+        if (pat & (0x8000U >> i))
+            r |= (uint16_t)(1U << i);
+    return r;
+}
+
+static void cold_gdc_segment(int x1, int y1, int x2, int y2, int colour,
+                             unsigned int pattern)
+{
+    int dx = x2 - x1, dy = y2 - y1;
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    int maj = ax >= ay ? ax : ay, min = ax >= ay ? ay : ax;
+    uint8_t dir;
+    uint16_t ead = (uint16_t)(0x4000U + (uint16_t)y1 * 40U + (uint16_t)(x1 >> 4));
+    uint16_t dc = (uint16_t)maj;
+    uint16_t d1 = (uint16_t)(2 * min);
+    int16_t d = (int16_t)(d1 - maj);
+    int16_t d2 = (int16_t)(d - maj);
+    uint16_t gdc_pat = pattern == 0xffffU ? 0xffffU : cold_rev16_pat(pattern);
+
+    if (dx >= 0)
+        dir = (dy >= 0) ? (ax >= ay ? 1 : 0) : (ax >= ay ? 2 : 3);
+    else
+        dir = (dy < 0) ? (ax >= ay ? 5 : 4) : (ax >= ay ? 6 : 7);
+
+    cold_outb(0xa2, 0x78);
+    cold_outb(0xa0, (uint8_t)gdc_pat);
+    cold_outb(0xa0, (uint8_t)(gdc_pat >> 8));
+    cold_outb(0xa2, 0x23);
+    cold_grcg_begin(0xc8, (uint8_t)colour);
+    cold_outb(0xa2, 0x49);
+    cold_outb(0xa0, (uint8_t)ead);
+    cold_outb(0xa0, (uint8_t)(ead >> 8));
+    cold_outb(0xa0, (uint8_t)((x1 & 15) << 4));
+    cold_outb(0xa2, 0x4c);
+    cold_outb(0xa0, (uint8_t)(0x08U | dir));
+    cold_outb(0xa0, (uint8_t)dc);
+    cold_outb(0xa0, (uint8_t)(dc >> 8));
+    cold_outb(0xa0, (uint8_t)(d & 0xff));
+    cold_outb(0xa0, (uint8_t)((d >> 8) & 0x3f));
+    cold_outb(0xa0, (uint8_t)(d2 & 0xff));
+    cold_outb(0xa0, (uint8_t)((d2 >> 8) & 0x3f));
+    cold_outb(0xa0, (uint8_t)(d1 & 0xff));
+    cold_outb(0xa0, (uint8_t)((d1 >> 8) & 0x3f));
+    cold_outb(0xa2, 0x6c);
+    cold_outb(0x7c, 0x00);
+}
+
+static int cold_outcode(int x, int y, int x1, int y1, int x2, int y2)
+{
+    int c = 0;
+    if (x < x1) c |= 1; else if (x > x2) c |= 2;
+    if (y < y1) c |= 4; else if (y > y2) c |= 8;
+    return c;
+}
+
+static int cold_clip_line(int *px1, int *py1, int *px2, int *py2,
+                          int cx1, int cy1, int cx2, int cy2)
+{
+    int x1 = *px1, y1 = *py1, x2 = *px2, y2 = *py2;
+    int c1 = cold_outcode(x1, y1, cx1, cy1, cx2, cy2);
+    int c2 = cold_outcode(x2, y2, cx1, cy1, cx2, cy2);
+    for (;;) {
+        int c, x = 0, y = 0;
+        if (!(c1 | c2)) { *px1 = x1; *py1 = y1; *px2 = x2; *py2 = y2; return 1; }
+        if (c1 & c2) return 0;
+        c = c1 ? c1 : c2;
+        if (c & 8) { x = x1 + (int)((long)(x2 - x1) * (cy2 - y1) / (y2 - y1)); y = cy2; }
+        else if (c & 4) { x = x1 + (int)((long)(x2 - x1) * (cy1 - y1) / (y2 - y1)); y = cy1; }
+        else if (c & 2) { y = y1 + (int)((long)(y2 - y1) * (cx2 - x1) / (x2 - x1)); x = cx2; }
+        else { y = y1 + (int)((long)(y2 - y1) * (cx1 - x1) / (x2 - x1)); x = cx1; }
+        if (c == c1) { x1 = x; y1 = y; c1 = cold_outcode(x1, y1, cx1, cy1, cx2, cy2); }
+        else { x2 = x; y2 = y; c2 = cold_outcode(x2, y2, cx1, cy1, cx2, cy2); }
+    }
+}
+
+static void cold_rect_edge(int x1, int y1, int x2, int y2, int colour,
+                           int cx1, int cy1, int cx2, int cy2)
+{
+    if (cold_clip_line(&x1, &y1, &x2, &y2, cx1, cy1, cx2, cy2))
+        cold_gdc_segment(x1, y1, x2, y2, colour, 0xffffU);
+}
+
+void __attribute__((used)) basic_cold_gfx_draw(struct BasicDrawRequest *req)
+{
+    int x1 = req->x1, y1 = req->y1, x2 = req->x2, y2 = req->y2;
+    int colour = req->colour, cx1 = req->clip_x1, cy1 = req->clip_y1;
+    int cx2 = req->clip_x2, cy2 = req->clip_y2;
+    unsigned int pat = req->pattern;
+    if (!req->rectangle) {
+        if (pat == 0xffffU) {
+            if (cold_clip_line(&x1, &y1, &x2, &y2, cx1, cy1, cx2, cy2))
+                cold_gdc_segment(x1, y1, x2, y2, colour, 0xffffU);
+            return;
+        }
+        if (x1 >= cx1 && x1 <= cx2 && x2 >= cx1 && x2 <= cx2 &&
+            y1 >= cy1 && y1 <= cy2 && y2 >= cy1 && y2 <= cy2) {
+            cold_gdc_segment(x1, y1, x2, y2, colour, pat);
+            return;
+        }
+        {
+            int dx = x2 - x1, dy = y2 - y1;
+            int axd = dx < 0 ? -dx : dx, ayd = dy < 0 ? -dy : dy;
+            int count = axd > ayd ? axd : ayd, j;
+            for (j = 0; j <= count; j++) {
+                int x = count ? x1 + (dx < 0 ? -1 : 1) *
+                        (axd >= ayd ? j : (axd * j + count / 2) / count) : x1;
+                int y = count ? y1 + (dy < 0 ? -1 : 1) *
+                        (ayd >= axd ? j : (ayd * j + count / 2) / count) : y1;
+                if ((pat & (0x8000U >> (j & 15))) &&
+                    x >= cx1 && x <= cx2 && y >= cy1 && y <= cy2)
+                    cold_pixel_write(x, y, colour);
+            }
+        }
+        return;
+    }
+    cold_rect_edge(x1, y1, x2, y1, colour, cx1, cy1, cx2, cy2);
+    cold_rect_edge(x2, y1, x2, y2, colour, cx1, cy1, cx2, cy2);
+    cold_rect_edge(x2, y2, x1, y2, colour, cx1, cy1, cx2, cy2);
+    cold_rect_edge(x1, y2, x1, y1, colour, cx1, cy1, cx2, cy2);
 }

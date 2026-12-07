@@ -24,7 +24,6 @@ extern unsigned int mdl_numeric_format_ext();
 extern int mdl_numeric_store_double_ext();
 extern float __far *mdl_basic_array_ref_ext();
 extern int mdl_parse_input_values_ext();
-extern int mdl_basic_dim_statement_ext();
 extern float mdl_numeric_math_ext();
 extern float mdl_mbf_ext();
 extern int basic_kanji_data_ext();
@@ -46,6 +45,7 @@ struct BasicNumericVariable __attribute__((used)) vars[MAXVAR];
 #define ARRAYCELLS 2816
 static struct BasicArray {
     char n0, n1, type;
+    uint16_t name_hash;
     unsigned int first, count, rank, dims[MAXDIMS];
 } arrays[MAXARRAY];
 static float array_cells[ARRAYCELLS];
@@ -173,13 +173,13 @@ static int view_x1, view_y1, view_x2 = 639, view_y2 = 399;
 static int view_border_enabled;
 static int window_active, window_x1, window_y1, window_x2, window_y2;
 struct BasicString { unsigned char *data; unsigned int len; };
-struct BasicStringVariable { char n0, n1; unsigned char len, data[79]; };
+struct BasicStringVariable { char n0, n1; uint16_t name_hash; unsigned char len, data[79]; };
 typedef int (*basic_strrel_ext_fn)(const unsigned char __far *,
                                          unsigned int *);
 typedef int (*basic_relop_ext_fn)(const unsigned char __far *,
                                         unsigned int *);
 typedef float __far *basic_far_float_ptr;
-typedef basic_far_float_ptr (*basic_array_ref_ext_fn)(char, char,
+typedef basic_far_float_ptr (*basic_array_ref_ext_fn)(char, char, uint16_t,
     char, unsigned int __far *, unsigned int, unsigned char __far *,
     float __far *, unsigned int __far *, int);
 typedef int (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
@@ -325,9 +325,16 @@ static void __attribute__((noinline)) sync_var_ptr(float __far *target)
 
 static float __attribute__((noinline)) read_numeric_cell(float __far *vp, char type)
 {
-    if (type == '%' &&
-        (unsigned int)(unsigned long)vp - (unsigned int)(unsigned long)vars >= sizeof(vars))
+    if (type == '%') {
+        unsigned int off = (unsigned int)(unsigned long)vp -
+                           (unsigned int)(unsigned long)vars;
+        if (off < sizeof(vars)) {
+            struct BasicNumericVariable *slot = &vars[off / sizeof(vars[0])];
+            if (slot->int_dirty) return (float)slot->int_value;
+            return *vp;
+        }
         return (float)*(short __far *)vp;
+    }
     return *vp;
 }
 
@@ -367,15 +374,24 @@ static void store_double(float __far *target, float projection)
                single_saturate(projection), 1)) err = 1;
 }
 
+static uint16_t last_name_hash;
+static uint16_t vars_hash[MAXVAR];
+
 static float __far *find_var(char a, char b, char type) {
     int i;
     type = normalized_type(type);
     for (i = 0; i < MAXVAR; i++) {
-        if (vars[i].n0 == a && vars[i].n1 == b && vars[i].type == type) {
+        if (vars[i].n0 == a && vars[i].n1 == b &&
+            vars_hash[i] == last_name_hash && vars[i].type == type) {
             sync_int_slot(&vars[i]);
             return &vars[i].v;
         }
-        if (vars[i].n0 == 0) { vars[i].n0 = a; vars[i].n1 = b; vars[i].type = type; vars[i].v = 0; vars[i].double_value = 0.0; return &vars[i].v; }
+        if (vars[i].n0 == 0) {
+            vars[i].n0 = a; vars[i].n1 = b;
+            vars_hash[i] = last_name_hash;
+            vars[i].type = type; vars[i].v = 0; vars[i].double_value = 0.0;
+            return &vars[i].v;
+        }
     }
     err = 1; return &vars[0].v;
 }
@@ -384,11 +400,13 @@ static struct BasicStringVariable *find_string_var(char a, char b, int create)
 {
     int i;
     for (i = 0; i < MAXVAR; i++) {
-        if (string_vars[i].n0 == a && string_vars[i].n1 == b)
+        if (string_vars[i].n0 == a && string_vars[i].n1 == b &&
+            string_vars[i].name_hash == last_name_hash)
             return &string_vars[i];
         if (create && string_vars[i].n0 == 0) {
             string_vars[i].n0 = a;
             string_vars[i].n1 = b;
+            string_vars[i].name_hash = last_name_hash;
             string_vars[i].len = 0;
             return &string_vars[i];
         }
@@ -415,8 +433,14 @@ static void read_name(char *pa, char *pb, char *ptype) {
     char a = (char)adv(), b = 0;
     char type = '!';
     unsigned char cnt = adv();
+    uint16_t h = 21661U;
     int k;
-    for (k = 0; k < cnt; k++) { char c = (char)adv(); if (k == 0) b = c; }
+    for (k = 0; k < cnt; k++) {
+        char c = (char)adv();
+        if (k == 0) b = c;
+        h = (uint16_t)((h ^ (unsigned char)c) * 16777U);
+    }
+    last_name_hash = (uint16_t)(h ^ cnt);
     if (rd() == '$' || rd() == '%' || rd() == '!' || rd() == '#') type = (char)adv();
     else {
         unsigned char d = (unsigned char)(a >= 'a' && a <= 'z' ? a - 'a' + 'A' : a);
@@ -501,6 +525,7 @@ static float __far *variable_pointer(void) {
     variable_type = normalized_type(type);
     skip_ws();
     if (rd() == '(') {
+        uint16_t name_hash = last_name_hash;
         unsigned int indices[MAXDIMS], rank = 0;
         unsigned int lparen_off = (unsigned int)(unsigned long)txt;
         adv();
@@ -527,7 +552,8 @@ static float __far *variable_pointer(void) {
                 indices[i] -= array_base;
             }
             basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
-            float __far *v = ref(a, b, normalized_type(type), indices, rank, (unsigned char __far *)arrays,
+            float __far *v = ref(a, b, name_hash, normalized_type(type), indices, rank,
+                                 (unsigned char __far *)arrays,
                                  (float __far *)array_cells, &array_used,
                                  11 - array_base);
             if (!v) { err = array_base ? ERR_SUBSCRIPT_RANGE : 1; return &vars[0].v; }
@@ -536,6 +562,7 @@ static float __far *variable_pointer(void) {
                 struct BasicArray *ap;
                 for (ap = arrays; ap < arrays + MAXARRAY && ap->n0; ap++) {
                     if (ap->n0 == a && ap->n1 == b &&
+                        ap->name_hash == name_hash &&
                         ap->type == variable_type && ap->rank == 1) {
                         vc->offset = offset;
                         vc->len = (unsigned char)(lparen_off - offset);
@@ -583,11 +610,38 @@ static unsigned int read_serial_record(void)
 
 static int st_dim(void)
 {
-    basic_dim_stmt_ext_fn dim = (basic_dim_stmt_ext_fn)mdl_basic_dim_statement_ext;
-    int n = dim(txt, (unsigned char __far *)arrays, array_cells,
-                &array_used, array_base);
-    if (n < 0) { err = 1; return 1; }
-    txt += n;
+    basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
+    for (;;) {
+        char a, b, type;
+        uint16_t name_hash;
+        unsigned int dims[MAXDIMS];
+        unsigned int rank = 0;
+        skip_ws();
+        if (!(rd() >= 'A' && rd() <= 'Z')) { err = 1; return 1; }
+        read_name(&a, &b, &type);
+        name_hash = last_name_hash;
+        if (err || type == '$') { err = 1; return 1; }
+        skip_ws();
+        if (rd() != '(') { err = 1; return 1; }
+        adv();
+        for (;;) {
+            int iv = expr_int();
+            if (err || iv < array_base || rank == MAXDIMS) { err = 1; return 1; }
+            dims[rank++] = (unsigned int)(iv - array_base) + 1U;
+            skip_ws();
+            if (rd() == ')') { adv(); break; }
+            if (rd() != ',') { err = 1; return 1; }
+            adv();
+        }
+        if (!ref(a, b, name_hash, normalized_type(type), dims, rank,
+                 (unsigned char __far *)arrays, (float __far *)array_cells,
+                 &array_used, -1)) {
+            err = 1; return 1;
+        }
+        skip_ws();
+        if (rd() != ',') break;
+        adv();
+    }
     clear_caches();
     return 0;
 }
@@ -2915,10 +2969,78 @@ static int cond(void) {
 /* Statement handlers: 0 = next statement, 1 = halt,
    2 = stop this line (transfer set, or rest of line skipped). */
 
-static int st_goto(void) {              /* GOTO token already consumed */
+static int read_label_sig(const unsigned char __far *p, char *pa, char *pb,
+                          uint16_t *phash, unsigned int *consumed)
+{
+    unsigned int pos = 0;
+    unsigned char a, cnt;
+    char b = 0;
+    uint16_t h = 21661U;
+    int k;
+    while (p[pos] >= 1 && p[pos] <= 10) pos++;
+    a = p[pos++];
+    if (a >= 'a' && a <= 'z') a -= 'a' - 'A';
+    if (a < 'A' || a > 'Z') return 0;
+    cnt = p[pos++];
+    for (k = 0; k < cnt; k++) {
+        unsigned char c = p[pos++];
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        if (k == 0) b = (char)c;
+        h = (uint16_t)((h ^ c) * 16777U);
+    }
+    *pa = (char)a;
+    *pb = b;
+    *phash = (uint16_t)(h ^ cnt);
+    if (consumed) *consumed = pos;
+    return 1;
+}
+
+static const unsigned char __far *find_label_record(char a, char b, uint16_t h)
+{
+    const unsigned char __far *p = basic_prog_base();
+    for (;;) {
+        unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+        unsigned int ln = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+        unsigned int pos = 4;
+        char ca, cb;
+        uint16_t ch;
+        if (link == 0 || ((link & 0xFF) == 0x1A && ln == 0)) return 0;
+        while (p[pos] >= 1 && p[pos] <= 10) pos++;
+        if (p[pos] == 0xF5 && read_label_sig(p + pos + 1, &ca, &cb, &ch, 0) &&
+            ca == a && cb == b && ch == h)
+            return p;
+        p += link;
+    }
+}
+
+static int read_jump_target(const unsigned char __far **out_rec)
+{
     unsigned int no;
-    if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
-    if (do_goto(no)) return 1;
+    skip_ws();
+    if (rd() == 0x0E) {
+        if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
+        *out_rec = find_line(no);
+    } else if (rd() == 0xF5) {
+        char a, b;
+        uint16_t h;
+        unsigned int len = 0;
+        adv();
+        if (!read_label_sig(txt, &a, &b, &h, &len)) {
+            out_str("?SN\n"); return 1;
+        }
+        txt += len;
+        *out_rec = find_label_record(a, b, h);
+    } else {
+        out_str("?SN\n"); return 1;
+    }
+    if (!*out_rec) return legacy_runtime_error(8, "?UL\n");
+    return 0;
+}
+
+static int st_goto(void) {              /* GOTO token already consumed */
+    const unsigned char __far *r;
+    if (read_jump_target(&r)) return 1;
+    jump_rec = r; jump_txt = 0;
     return 2;
 }
 
@@ -2935,9 +3057,14 @@ static int do_gosub(unsigned int no)
 }
 
 static int st_gosub(void) {             /* GOSUB token already consumed */
-    unsigned int no;
-    if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
-    return do_gosub(no);
+    const unsigned char __far *r;
+    if (read_jump_target(&r)) return 1;
+    if (gosub_sp >= MAXGOSUB) return legacy_runtime_error(7, "?OM\n");
+    gosubstk[gosub_sp].rec = cur_rec;
+    gosubstk[gosub_sp].txt = txt;
+    gosub_sp++;
+    jump_rec = r; jump_txt = 0;
+    return 2;
 }
 
 static int st_return(void) {            /* RETURN token already consumed */
@@ -3226,11 +3353,12 @@ static int st_wend(void)
 
 static int st_if(void) {                /* IF token already consumed */
     int c = cond();
-    unsigned int no;
     unsigned char __far *els;
+    int is_goto = 0;
     if (err) return 1;
     FAST_SKIP_WS();
     if (*txt == 0xD6) FAST_ADV();            /* THEN */
+    else if (*txt == 0xA3) { FAST_ADV(); is_goto = 1; } /* GOTO */
     else { out_str("?SN\n"); return 1; }
     FAST_SKIP_WS();
     if (!c) {
@@ -3253,16 +3381,18 @@ static int st_if(void) {                /* IF token already consumed */
         if (!els) { txt = (unsigned char __far *)(cur_rec + ((unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8)) - 1); return 2; }
         txt = els;
         skip_ws();
-        if (rd() == 0x0E) {
-            if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
-            if (do_goto(no)) return 1;
+        if (rd() == 0x0E || rd() == 0xF5) {
+            const unsigned char __far *r;
+            if (read_jump_target(&r)) return 1;
+            jump_rec = r; jump_txt = 0;
             return 2;
         }
         return 0;
     }
-    if (rd() == 0x0E) {                 /* THEN <line> */
-        if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
-        if (do_goto(no)) return 1;
+    if (is_goto || rd() == 0x0E || rd() == 0xF5) {
+        const unsigned char __far *r;
+        if (read_jump_target(&r)) return 1;
+        jump_rec = r; jump_txt = 0;
         return 2;
     }
     return 0;                           /* THEN <statements>: fall in */
@@ -3604,6 +3734,42 @@ static int st_def_fn(void)
     return 0;
 }
 
+static int read_opt_int_args(int *vals, int max_args)
+{
+    int i;
+    for (i = 0; i < max_args; i++) {
+        skip_ws();
+        if (!rd() || rd() == ':' || rd() == 0x99) return 0;
+        if (rd() != ',') {
+            vals[i] = expr_int();
+            if (err) return 1;
+        }
+        skip_ws();
+        if (rd() == ',') { adv(); continue; }
+        break;
+    }
+    skip_ws();
+    if (rd() && rd() != ':' && rd() != 0x99) { out_str("?SN\n"); return 1; }
+    return 0;
+}
+
+static int st_console(void)
+{
+    int a[5];
+    return read_opt_int_args(a, 5);
+}
+
+static int st_locate(void)
+{
+    int a[3] = {0, -1, -1};
+    if (read_opt_int_args(a, 3)) return 1;
+    if (a[0] < 0 || a[0] > 79 || a[1] > 24 || (a[1] < 0 && a[1] != -1))
+        return err_fc();
+    col = a[0];
+    mdl_set_cursor(a[0], a[1]);
+    return 0;
+}
+
 static int exec_line(void) {
     for (;;) {
         unsigned char c = *txt;
@@ -3701,6 +3867,19 @@ static int exec_line(void) {
                                                   ERR_ILLEGAL_FUNCTION;
             return 1;
         }
+        if (c == 0xF5) {
+            char a, b;
+            uint16_t h;
+            unsigned int len = 0;
+            adv();
+            if (!read_label_sig(txt, &a, &b, &h, &len)) {
+                out_str("?SN\n"); return 1;
+            }
+            txt += len;
+            continue;
+        }
+        if (c == 0x84) { adv(); if (st_console()) return 1; continue; } /* CONSOLE */
+        if (c == 0xAC) { adv(); if (st_locate()) return 1; continue; }  /* LOCATE */
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         out_str("?SN\n"); return 1;   /* unsupported statement in v1 */
     }

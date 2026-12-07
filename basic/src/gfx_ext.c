@@ -1009,15 +1009,19 @@ mdl_basic_control_scan(const unsigned char __far *rec,
 
 struct BasicArrayMeta {
     char n0, n1, type;
+    uint16_t name_hash;
     unsigned int first, count, rank, dims[ARRAY_DIMS];
 };
 
-static int array_slot(char a, char b, char type, unsigned char __far *raw)
+static int array_slot(char a, char b, uint16_t name_hash, char type,
+                      unsigned char __far *raw)
 {
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int i;
     for (i = 0; i < ARRAY_SLOTS; i++)
-        if (m[i].n0 == a && m[i].n1 == b && m[i].type == type) return (int)i;
+        if (m[i].n0 == a && m[i].n1 == b &&
+            m[i].name_hash == name_hash && m[i].type == type)
+            return (int)i;
     return -1;
 }
 
@@ -1030,19 +1034,36 @@ static int array_free_slot(unsigned char __far *raw)
 }
 
 float __far *__attribute__((section(".text.array_ref"), used))
-mdl_basic_array_ref_ext(char a, char b, char type, unsigned int __far *indices,
-    unsigned int rank,
+mdl_basic_array_ref_ext(char a, char b, uint16_t name_hash, char type,
+    unsigned int __far *indices, unsigned int rank,
     unsigned char __far *raw, float __far *cells,
     unsigned int __far *used, int implicit_size)
 {
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int i, n, offset = 0;
-    int slot = array_slot(a, b, type, raw);
+    int slot = array_slot(a, b, name_hash, type, raw);
+    if (implicit_size < 0) {
+        unsigned int count = 1;
+        if (slot >= 0 || rank == 0 || (slot = array_free_slot(raw)) < 0) return 0;
+        for (i = 0; i < rank; i++) {
+            if (!indices[i] || indices[i] > ARRAY_CELLS - *used ||
+                count > (ARRAY_CELLS - *used) / indices[i]) return 0;
+            count *= indices[i];
+        }
+        i = (unsigned int)slot;
+        m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].name_hash = name_hash;
+        m[i].first = *used; m[i].count = count; m[i].rank = rank;
+        for (n = 0; n < rank; n++) m[i].dims[n] = indices[n];
+        for (n = 0; n < count; n++) cells[*used + n] = 0.0f;
+        *used += count;
+        return &cells[m[i].first];
+    }
     if (slot < 0) {
         if (!implicit_size || rank != 1 || (slot = array_free_slot(raw)) < 0 ||
             *used + implicit_size > ARRAY_CELLS) return 0;
         i = (unsigned int)slot;
-        m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].first = *used;
+        m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].name_hash = name_hash;
+        m[i].first = *used;
         m[i].count = implicit_size; m[i].rank = 1; m[i].dims[0] = implicit_size;
         for (n = 0; n < implicit_size; n++) cells[*used + n] = 0.0f;
         *used += implicit_size;
@@ -1064,63 +1085,15 @@ mdl_basic_array_dim_ext(char a, char b, unsigned int count,
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int i;
     int slot;
-    if (array_slot(a, b, '%', raw) >= 0 || count > ARRAY_CELLS - *used ||
+    if (array_slot(a, b, 21661U, '%', raw) >= 0 || count > ARRAY_CELLS - *used ||
         (slot = array_free_slot(raw)) < 0) return -1;
     i = (unsigned int)slot;
-    m[i].n0 = a; m[i].n1 = b; m[i].type = '%'; m[i].first = *used;
+    m[i].n0 = a; m[i].n1 = b; m[i].type = '%'; m[i].name_hash = 21661U;
+    m[i].first = *used;
     m[i].count = count;
     while (count--) cells[(*used)++] = 0.0f;
     return 0;
 }
-
-int __attribute__((section(".text.dim_statement"), used))
-mdl_basic_dim_statement_ext(unsigned char __far *p, unsigned char __far *raw,
-    float __far *cells, unsigned int __far *used, unsigned int base)
-{
-    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
-    unsigned int pos = 0;
-    for (;;) {
-        unsigned int count = 1, value, i, rank = 0;
-        unsigned int dims[ARRAY_DIMS];
-        char a, b = 0, type = '!';
-        int slot;
-        while (p[pos] >= 1 && p[pos] <= 10) pos++;
-        a = (char)p[pos++];
-        i = p[pos++];
-        if (i) { b = (char)p[pos++]; i--; while (i--) pos++; }
-        if (p[pos] == '$') return -1;
-        if (p[pos] == '%' || p[pos] == '#' || p[pos] == '!') type = (char)p[pos++];
-        while (p[pos] >= 1 && p[pos] <= 10) pos++;
-        if (p[pos++] != '(') return -1;
-        for (;;) {
-            while (p[pos] >= 1 && p[pos] <= 10) pos++;
-            if (p[pos] >= 0x10 && p[pos] <= 0x1A) value = p[pos++] - 0x10;
-            else if (p[pos] == 0x0F) { pos++; value = p[pos++]; }
-            else if (p[pos] == 0x1C) { pos++; value = p[pos++]; value |= (unsigned int)p[pos++] << 8; }
-            else return -1;
-            if (value < base || value > 32767 || rank == ARRAY_DIMS) return -1;
-            value -= base;
-            dims[rank++] = value + 1;
-            if (value + 1 > ARRAY_CELLS - *used ||
-                count > (ARRAY_CELLS - *used) / (value + 1)) return -1;
-            count *= value + 1;
-            while (p[pos] >= 1 && p[pos] <= 10) pos++;
-            if (p[pos] != ',') break;
-            pos++;
-        }
-        if (p[pos++] != ')') return -1;
-        if (array_slot(a, b, type, raw) >= 0 || count > ARRAY_CELLS - *used ||
-            (slot = array_free_slot(raw)) < 0) return -1;
-        m[slot].n0 = a; m[slot].n1 = b; m[slot].type = type; m[slot].first = *used;
-        m[slot].count = count; m[slot].rank = rank;
-        for (i = 0; i < rank; i++) m[slot].dims[i] = dims[i];
-        while (count--) cells[(*used)++] = 0.0f;
-        while (p[pos] >= 1 && p[pos] <= 10) pos++;
-        if (p[pos] != ',') return (int)pos;
-        pos++;
-    }
-}
-
 
 static inline void gfx_outb(uint16_t port, uint8_t val)
 {
@@ -1135,31 +1108,6 @@ static inline void grcg_begin(uint8_t mode, uint8_t colour)
     gfx_outb(0x7e, (colour & 2) ? 0xff : 0x00);
     gfx_outb(0x7e, (colour & 4) ? 0xff : 0x00);
     gfx_outb(0x7e, 0x00);
-}
-
-static void pixel_write(int x, int y, int colour)
-{
-    volatile uint8_t __far *p;
-    if (x < 0 || x >= 640 || y < 0 || y >= 400) return;
-    grcg_begin(0xc8, (uint8_t)colour);
-    p = (volatile uint8_t __far *)(((uint32_t)0xa800U << 16) |
-                                   (uint16_t)(y * 80 + (x >> 3)));
-    *p = (uint8_t)(0x80U >> (x & 7));
-    gfx_outb(0x7c, 0x00);
-}
-
-static void direction_steps(int dir, int *x1, int *y1, int *x2, int *y2)
-{
-    switch (dir & 7) {
-    case 0: *x1=0;  *y1=1;  *x2=1;  *y2=0;  break;
-    case 1: *x1=1;  *y1=1;  *x2=1;  *y2=-1; break;
-    case 2: *x1=1;  *y1=0;  *x2=0;  *y2=-1; break;
-    case 3: *x1=1;  *y1=-1; *x2=-1; *y2=-1; break;
-    case 4: *x1=0;  *y1=-1; *x2=-1; *y2=0;  break;
-    case 5: *x1=-1; *y1=-1; *x2=-1; *y2=1;  break;
-    case 6: *x1=-1; *y1=0;  *x2=0;  *y2=1;  break;
-    default:*x1=-1; *y1=1;  *x2=1;  *y2=1;  break;
-    }
 }
 
 static const char fkey_bar_labels[61] =
@@ -1252,117 +1200,23 @@ mdl_com_load_ext(int op, char *buf)
     }
 }
 
-static uint16_t rev16_pat(unsigned int pat)
-{
-    uint16_t r = 0;
-    int i;
-    for (i = 0; i < 16; i++)
-        if (pat & (0x8000U >> i))
-            r |= (uint16_t)(1U << i);
-    return r;
-}
-
-static void gdc_draw_segment_hw(int x1, int y1, int x2, int y2, int colour,
-                                unsigned int pattern)
-{
-    int dx = x2 - x1, dy = y2 - y1;
-    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-    int maj = ax >= ay ? ax : ay, min = ax >= ay ? ay : ax;
-    uint8_t dir;
-    uint16_t ead = (uint16_t)(0x4000U + (uint16_t)y1 * 40U + (uint16_t)(x1 >> 4));
-    uint16_t dc = (uint16_t)maj;
-    uint16_t d1 = (uint16_t)(2 * min);
-    int16_t d = (int16_t)(d1 - maj);
-    int16_t d2 = (int16_t)(d - maj);
-    uint16_t gdc_pat = pattern == 0xffffU ? 0xffffU : rev16_pat(pattern);
-
-    if (dx >= 0)
-        dir = (dy >= 0) ? (ax >= ay ? 1 : 0) : (ax >= ay ? 2 : 3);
-    else
-        dir = (dy < 0) ? (ax >= ay ? 5 : 4) : (ax >= ay ? 6 : 7);
-
-    gfx_outb(0xa2, 0x78);
-    gfx_outb(0xa0, (uint8_t)gdc_pat);
-    gfx_outb(0xa0, (uint8_t)(gdc_pat >> 8));
-    gfx_outb(0xa2, 0x23);
-    grcg_begin(0xc8, (uint8_t)colour);
-    gfx_outb(0xa2, 0x49);
-    gfx_outb(0xa0, (uint8_t)ead);
-    gfx_outb(0xa0, (uint8_t)(ead >> 8));
-    gfx_outb(0xa0, (uint8_t)((x1 & 15) << 4));
-    gfx_outb(0xa2, 0x4c);
-    gfx_outb(0xa0, (uint8_t)(0x08U | dir));
-    gfx_outb(0xa0, (uint8_t)dc);
-    gfx_outb(0xa0, (uint8_t)(dc >> 8));
-    gfx_outb(0xa0, (uint8_t)(d & 0xff));
-    gfx_outb(0xa0, (uint8_t)((d >> 8) & 0x3f));
-    gfx_outb(0xa0, (uint8_t)(d2 & 0xff));
-    gfx_outb(0xa0, (uint8_t)((d2 >> 8) & 0x3f));
-    gfx_outb(0xa0, (uint8_t)(d1 & 0xff));
-    gfx_outb(0xa0, (uint8_t)((d1 >> 8) & 0x3f));
-    gfx_outb(0xa2, 0x6c);
-    gfx_outb(0x7c, 0x00);
-}
-
 void __attribute__((section(".text.entry")))
 mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
                  int rectangle, unsigned int pattern,
                  int clip_x1, int clip_y1, int clip_x2, int clip_y2)
 {
-    int dx = x2 - x1, dy = y2 - y1;
-    uint8_t dir = dx >= 0 ? (dy >= 0 ? 0 : 2) : (dy <= 0 ? 4 : 6);
-    if (x1 < clip_x1 || x1 > clip_x2 || x2 < clip_x1 || x2 > clip_x2 ||
-        y1 < clip_y1 || y1 > clip_y2 || y2 < clip_y1 || y2 > clip_y2 ||
-        (rectangle && pattern != 0xffffU)) {
-        if (!rectangle) {
-            int axd = dx < 0 ? -dx : dx, ayd = dy < 0 ? -dy : dy;
-            int count = axd > ayd ? axd : ayd, j;
-            if (!count) {
-                if (x1 >= clip_x1 && x1 <= clip_x2 &&
-                    y1 >= clip_y1 && y1 <= clip_y2)
-                    pixel_write(x1, y1, colour);
-                return;
-            }
-            for (j = 0; j <= count; j++) {
-                int x = x1 + (dx < 0 ? -1 : 1) *
-                        (axd >= ayd ? j : (axd * j + count / 2) / count);
-                int y = y1 + (dy < 0 ? -1 : 1) *
-                        (ayd >= axd ? j : (ayd * j + count / 2) / count);
-                if ((pattern & (0x8000U >> (j & 15))) &&
-                    x >= clip_x1 && x <= clip_x2 &&
-                    y >= clip_y1 && y <= clip_y2)
-                    pixel_write(x, y, colour);
-            }
-        } else {
-            int axd = dx < 0 ? -dx : dx, ayd = dy < 0 ? -dy : dy;
-            int d = (dir & 3) == 0 ? ayd : axd;
-            int d2 = (dir & 3) == 0 ? axd : ayd;
-            int x = x1, y = y1, s1x, s1y, s2x, s2y, side, j, n = 0;
-            direction_steps(dir, &s1x, &s1y, &s2x, &s2y);
-            for (side = 0; side < 4; side++) {
-                int len = (side & 1) ? d2 : d;
-                for (j = 0; j < len; j++, n++) {
-                    if ((pattern & (0x8000U >> (n & 15))) &&
-                        x >= clip_x1 && x <= clip_x2 &&
-                        y >= clip_y1 && y <= clip_y2)
-                        pixel_write(x, y, colour);
-                    if (side == 0) { x += s1x; y += s1y; }
-                    else if (side == 1) { x += s2x; y += s2y; }
-                    else if (side == 2) { x -= s1x; y -= s1y; }
-                    else { x -= s2x; y -= s2y; }
-                }
-            }
-        }
-        return;
-    }
-    if (!rectangle) {
-        gdc_draw_segment_hw(x1, y1, x2, y2, colour, pattern);
-    } else {
-        gdc_draw_segment_hw(x1, y1, x2, y1, colour, 0xffffU);
-        gdc_draw_segment_hw(x2, y1, x2, y2, colour, 0xffffU);
-        gdc_draw_segment_hw(x2, y2, x1, y2, colour, 0xffffU);
-        gdc_draw_segment_hw(x1, y2, x1, y1, colour, 0xffffU);
-    }
+    struct BasicDrawRequest req;
+    uint16_t ax;
+    req.x1 = (int16_t)x1; req.y1 = (int16_t)y1;
+    req.x2 = (int16_t)x2; req.y2 = (int16_t)y2;
+    req.colour = (int16_t)colour;
+    req.rectangle = (int16_t)rectangle;
+    req.pattern = (uint16_t)pattern;
+    req.clip_x1 = (int16_t)clip_x1; req.clip_y1 = (int16_t)clip_y1;
+    req.clip_x2 = (int16_t)clip_x2; req.clip_y2 = (int16_t)clip_y2;
+    ax = (uint16_t)(unsigned long)&req;
+    __asm__ volatile ("lcall $0xf800, $0x4024"
+                      : "+a" (ax) : : "bx", "cx", "dx", "cc", "memory");
 }
 
 int __attribute__((section(".text.paint_engine"), used))

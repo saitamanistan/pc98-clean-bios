@@ -103,6 +103,16 @@ source = '''10 A%(0)=7
 run = "Duplicate Definition in 20\n"
 
 [[case]]
+name = "dim_expression_subscript_with_variables"
+source = '''10 FFTLEN%=8: TBLOFS%=2
+20 DIM SINTBL(FFTLEN%+TBLOFS%), FFTDATA(FFTLEN%*2-1)
+30 SINTBL(10)=42: FFTDATA(15)=99
+40 PRINT SINTBL(10);FFTDATA(15)
+50 END'''
+run = ''' 42  99 
+'''
+
+[[case]]
 name = "dim_all_types_matrix_and_erase"
 deferred = true
 deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st18_matrix_all_types): 2D/3D arrays of %, !, #, $ types and ERASE + re-DIM. The current build produces no output. Un-defer when typed multi-dimensional arrays and ERASE are implemented."

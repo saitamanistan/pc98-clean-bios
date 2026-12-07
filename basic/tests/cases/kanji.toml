@@ -104,19 +104,9 @@ vram = { text_words = [[0, 0x4C2B], [2, 0x2413], [4, 0x3B26]] }
 [[case]]
 name = "kanji_print_graphics_screen"
 # The contract (spec/basic/kanji-display.md): on a graphics
-# screen the two kanji are plotted as 16x16 glyphs in
-# adjacent cells (16-dot advance) in the current drawing
-# colour, the patterns fetched through the font read. The
-# probes are read off the project font image's glyphs
-# (build/font/pc98font.bin): NICHI (JIS 467Ch) has set dots
-# at (8,1) and (4,2) of its cell and empty rows 0 and 15;
-# HON (JIS 4B5Ch) has set dots at local (8,0) and (1,4),
-# i.e. (24,0) and (17,4) in the second cell; (32,0) is past
-# the second cell and stays clear. No run field: the
-# expectation is in VRAM, not in console output. The
-# genuine geometry/colour measurement is still UNVERIFIED
-# (kanji-display.md); the case pins the manual geometry.
+# screen (SCREEN 3), PRINT still writes the JIS code pairs
+# into text RAM (A0000h) and leaves graphics VRAM clear.
 source = """10 SCREEN 3
 20 PRINT "\u001bK\u0046\u007c\u004b\u005c\u001bH"
 30 END"""
-vram = { gfx_set = [[8, 1], [4, 2], [24, 0], [17, 4]], gfx_clear = [[0, 0], [32, 0], [15, 15]] }
+vram = { text_words = [[0, 0x7C26], [2, 0x5C2B]], gfx_clear = [[8, 1], [4, 2], [24, 0], [17, 4]] }

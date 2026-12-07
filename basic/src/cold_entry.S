@@ -37,3 +37,7 @@ basic_cold_error_text_entry:
     call basic_cold_error_text
     pop %ds
     lret
+.globl basic_cold_gfx_draw_entry
+basic_cold_gfx_draw_entry:
+    call basic_cold_gfx_draw
+    lret

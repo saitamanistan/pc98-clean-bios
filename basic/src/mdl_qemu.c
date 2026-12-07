@@ -62,11 +62,9 @@ void mdl_gfx_set_mode(int mode, int display_switch)
     ax = display_switch < 2 ? 0x4000 : 0x4100;
     __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
                       : : "cc", "memory");
-    /* SCREEN moves the console to the graphics screen
-       (kanji-display.md, graphics path). */
-    con_gfx = 1;
-    gfx_cur_x = 0;
-    gfx_cur_y = 0;
+    /* Console output stays on the text path across all SCREEN modes
+       (kanji-display.md, measured on genuine ROM). */
+    con_gfx = 0;
 }
 
 void mdl_gfx_set_foreground(int colour)
@@ -388,6 +386,19 @@ void mdl_cls(void)
         attrs[i * 2] = 0xe1;
     }
     mdl_init();
+}
+
+void mdl_set_cursor(int x, int y)
+{
+    if (x >= 0 && x < 80) {
+        *cursor_col() = (uint16_t)x;
+        if (con_gfx) gfx_cur_x = x * 8;
+    }
+    if (y >= 0 && y < 25) {
+        *cursor_row() = (uint16_t)y;
+        if (con_gfx) gfx_cur_y = y * 16;
+    }
+    if (!con_gfx) sync_cursor();
 }
 
 int mdl_getkey(void)

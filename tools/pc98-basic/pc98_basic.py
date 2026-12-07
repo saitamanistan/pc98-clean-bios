@@ -146,7 +146,8 @@ class Machine:
         self.window = 4
         uc.mem_write(0xF8000, banks[4])
         self.fdc = FDStub()
-        self.kbd_rx = bytearray()   # the 8251 receive queue
+        self.kbd_rx = bytearray()
+        self.errors = 0   # the 8251 receive queue
         self.cmt_rx = bytearray(cmt_stream)
         self.serial_tx = bytearray()
         self.port_log = []
@@ -391,6 +392,62 @@ def load_banks(banks_dir):
                              % (path, len(data)))
         banks.append(data)
     return banks
+
+
+class _CUnicornAdapter:
+    """Adapter running either clean or genuine ROM on libunicorn_pc98.so."""
+
+    def __init__(self, rom_kind, banks_dir=None, genuine_dir=None):
+        import ctypes
+        from pathlib import Path
+        ud_dir = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "unicorn_diff")
+        )
+        if ud_dir not in sys.path:
+            sys.path.insert(0, ud_dir)
+        import run_unicorn_diff as ud
+
+        self._ctypes = ctypes
+        gdir = Path(genuine_dir).resolve() if genuine_dir else Path(
+            os.path.join(repo_root(), "np21w-0.86-rev107beta9_genuine_rom", "bin")
+        )
+        self._gr = ud.load_genuine_mod(gdir)
+        self._lib = self._gr.lib()
+        if rom_kind == "genuine":
+            self._r = self._gr.GenuineRun()
+        else:
+            self._r = ud.CleanRun(self._gr, Path(banks_dir).resolve())
+        self.kbd_rx = bytearray()
+        self.errors = 0
+
+    def start(self):
+        self._r.boot()
+
+    def run_slice(self, budget=60000):
+        self._lib.gr_slice(self._r._sess, budget)
+
+    def inject_irq1(self):
+        if self.kbd_rx:
+            data = bytes(self.kbd_rx)
+            self.kbd_rx.clear()
+            self._lib.gr_type_makes(self._r._sess, data, len(data), 4)
+
+    def text_region(self):
+        return self._r.mem_read(TEXT_CHARS, 0x4000)
+
+    def plane(self, idx):
+        buf = self._ctypes.create_string_buffer(PLANE_SIZE)
+        n = self._lib.gr_read_gvram(self._r._sess, idx, buf, PLANE_SIZE)
+        return buf.raw[:n]
+
+    def write_plane(self, idx, offset, data):
+        self._r.mem_write(GFX_PLANES[idx] + offset, data)
+
+    def screen_text(self):
+        return self._r.screen_text()
+
+    def close(self):
+        self._r.close()
 
 
 # ---------------------------------------------------------------- keyboard
@@ -767,6 +824,11 @@ def main():
     ap.add_argument("--banks", default=None,
                     help="bank set directory (default: build/banks "
                          "of this repository)")
+    ap.add_argument("--rom", choices=("clean", "genuine"), default=None,
+                    help="ROM set to boot: clean (default) or genuine")
+    ap.add_argument("--genuine-dir", default=None,
+                    help="directory containing genuine bios.rom/itf.rom "
+                         "(implies --rom genuine)")
     ap.add_argument("--font", default=None,
                     help="PC-98 CG font image (default: build/font/pc98font.bin; or $PC98FONT)")
     ap.add_argument("--view", default="text", choices=list(VIEWS),
@@ -786,13 +848,17 @@ def main():
                     help="accept JSON line submissions from a local UI")
     args = ap.parse_args()
 
+    rom_kind = args.rom or ("genuine" if args.genuine_dir else "clean")
+    genuine_dir = (args.genuine_dir or os.environ.get("PC98_GENUINE_DIR")
+                   or os.path.join(repo_root(), "np21w-0.86-rev107beta9_genuine_rom", "bin"))
     banks_dir = args.banks or os.path.join(repo_root(), "build", "banks")
     font_path = (args.font or os.environ.get("PC98FONT")
                  or os.path.join(repo_root(), "build", "font", "pc98font.bin"))
     if not font_path:
         ap.error("no font: run 'make -C font', pass --font, or set PC98FONT")
     try:
-        banks = load_banks(banks_dir)
+        if rom_kind == "clean":
+            banks = load_banks(banks_dir)
         with open(font_path, "rb") as f:
             font = Font(f.read())
     except OSError as exc:
@@ -805,7 +871,10 @@ def main():
     scale = max(1, args.scale)
     window = pygame.display.set_mode((640 * scale, 400 * scale))
     renderer = Renderer(pygame, font)
-    machine = Machine(banks)
+    if rom_kind == "genuine":
+        machine = _CUnicornAdapter("genuine", genuine_dir=genuine_dir)
+    else:
+        machine = _CUnicornAdapter("clean", banks_dir=banks_dir, genuine_dir=genuine_dir)
     machine.start()
 
     view = args.view

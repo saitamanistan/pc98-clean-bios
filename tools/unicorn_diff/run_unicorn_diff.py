@@ -25,7 +25,7 @@ _REPO = Path(__file__).resolve().parents[2]
 _GENUINE_DIFF_DIR = _REPO / "basic" / "tests" / "genuine_diff"
 _BASIC_DIR = _REPO / "basic"
 _RUN_BASIC = _BASIC_DIR / "tools" / "run_basic.py"
-_LOCAL_LIB = Path(__file__).resolve().parent / "libunicorn_genuine.so"
+_LOCAL_LIB = Path(__file__).resolve().parent / "libunicorn_pc98.so"
 
 
 def load_genuine_mod(genuine_dir: Path):
@@ -51,6 +51,7 @@ def load_genuine_mod(genuine_dir: Path):
         lib.gr_read_gvram.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
         lib.gr_read_gvram.restype = ctypes.c_uint32
         lib.gr_read_palette.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.gr_set_80col.argtypes = [ctypes.c_void_p, ctypes.c_int]
         gr._LIB = lib
     return gr
 
@@ -84,6 +85,71 @@ def boot_genuine(gr_mod) -> object:
     inject_keys(r, "\r")
     if not r.wait_screen("Ok", cap=200):
         raise RuntimeError("Ok prompt never appeared\n" + r.screen_text())
+    return r
+
+
+class CleanRun:
+    """CLEAN-ROM session running on the same C Unicorn harness as GenuineRun."""
+
+    def __init__(self, gr_mod, banks_dir: Path):
+        import struct
+
+        self._lib = gr_mod.lib()
+        banks = b"".join(
+            (banks_dir / f"pc98bank{i}.bin").read_bytes() for i in range(8)
+        )
+        writes = struct.pack("<I", 0xFFFFFFFF)
+        self._sess = self._lib.gr_create(banks, writes, len(writes))
+        if not self._sess:
+            raise RuntimeError("unicorn_pc98_c: gr_create failed")
+        self._lib.gr_set_80col(self._sess, 1)
+
+    def close(self):
+        if getattr(self, "_sess", None):
+            self._lib.gr_destroy(self._sess)
+            self._sess = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def boot(self):
+        self._lib.gr_boot_regs(self._sess)
+        self._lib.gr_run_at(self._sess, 0xFFFF, 0x0000, 200000)
+        if not self.wait_screen("How many files", cap=600):
+            raise RuntimeError("files prompt never appeared\n" + self.screen_text())
+        inject_keys(self, "\r")
+        if not self.wait_screen("Ok", cap=600):
+            raise RuntimeError("Ok prompt never appeared\n" + self.screen_text())
+
+    def mem_read(self, addr, n):
+        buf = ctypes.create_string_buffer(n)
+        self._lib.gr_mem_read(self._sess, addr, buf, n)
+        return buf.raw
+
+    def mem_write(self, addr, data):
+        self._lib.gr_mem_write(self._sess, addr, data, len(data))
+
+    def idle(self, slices):
+        self._lib.gr_idle(self._sess, slices)
+
+    def screen_text(self):
+        buf = ctypes.create_string_buffer(4096)
+        n = self._lib.gr_screen_text(self._sess, buf, 4096)
+        return buf.raw[:n].decode("ascii", "replace")
+
+    def wait_screen(self, needle, cap=600):
+        return bool(self._lib.gr_wait_screen(self._sess, needle.encode("ascii"), cap))
+
+    def wait_stable(self, cap=500):
+        return bool(self._lib.gr_wait_stable(self._sess, cap))
+
+
+def boot_clean(gr_mod, banks_dir: Path | None = None) -> CleanRun:
+    r = CleanRun(gr_mod, banks_dir or (_REPO / "build" / "banks"))
+    r.boot()
     return r
 
 
@@ -374,6 +440,127 @@ def save_gvram_png(gr_mod, r, out_path: Path) -> dict[str, int]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(png)
     return counts
+
+
+def save_screen_png(
+    gr_mod,
+    r,
+    out_path: Path,
+    font_path: Path | None = None,
+    include_gvram: bool = True,
+    include_tvram: bool = True,
+) -> dict[str, int]:
+    """Render GVRAM and/or TVRAM (using pc98font.bin) to a 640x400 PNG."""
+    import struct
+    import zlib
+
+    lib = gr_mod.lib()
+    counts: dict[str, int] = {}
+    rgb_lut = [
+        (0, 0, 0),       # 0: Black
+        (0, 0, 255),     # 1: Blue
+        (255, 0, 0),     # 2: Red
+        (255, 0, 255),   # 3: Magenta
+        (0, 255, 0),     # 4: Green
+        (0, 255, 255),   # 5: Cyan
+        (255, 255, 0),   # 6: Yellow
+        (255, 255, 255), # 7: White
+    ]
+    fb = bytearray(640 * 400 * 3)
+
+    if include_gvram:
+        planes: list[bytes] = []
+        for p, name in enumerate(("B", "R", "G", "E")):
+            buf = ctypes.create_string_buffer(0x8000)
+            n = lib.gr_read_gvram(r._sess, p, buf, 0x8000)
+            raw = buf.raw[:n]
+            planes.append(raw)
+            counts[name] = sum(1 for b in raw if b != 0)
+        for y in range(400):
+            base = y * 80
+            row_off = y * 640 * 3
+            for xb in range(80):
+                b0 = planes[0][base + xb]
+                b1 = planes[1][base + xb]
+                b2 = planes[2][base + xb]
+                for bit in range(7, -1, -1):
+                    c = ((b0 >> bit) & 1) | (((b1 >> bit) & 1) << 1) | (((b2 >> bit) & 1) << 2)
+                    if c:
+                        px = row_off + (xb * 8 + (7 - bit)) * 3
+                        fb[px:px + 3] = bytes(rgb_lut[c])
+
+    if include_tvram:
+        fpath = font_path or (_REPO / "build" / "font" / "pc98font.bin")
+        font_data = Path(fpath).read_bytes()
+        tvram = r.mem_read(0xA0000, 0x4000)
+        wide = not isinstance(r, CleanRun) and (int.from_bytes(r.mem_read(0x0A74, 2), "little") & 2) == 0
+        tv_chars = 0
+        for row in range(25):
+            for col in range(80):
+                off = (row * 160 + col * 2) * (2 if wide else 1)
+                if off + 1 >= 0x2000:
+                    continue
+                lo = tvram[off]
+                hi = tvram[off + 1]
+                attr = tvram[0x2000 + off]
+                if not (attr & 1):  # secret
+                    continue
+                rev = bool(attr & 4)
+                fg = ((attr >> 7) & 1) << 2 | ((attr >> 6) & 1) << 1 | ((attr >> 5) & 1)
+                # PC-98 attr bits 7..5 are G, R, B -> rgb_lut index uses B=1, R=2, G=4
+                fg_rgb = rgb_lut[((attr >> 5) & 1) | (((attr >> 6) & 1) << 1) | (((attr >> 7) & 1) << 2)]
+                if hi == 0:
+                    if lo in (0, 0x20) and not rev:
+                        continue
+                    glyph_off = 0x800 + lo * 16
+                    glyph = font_data[glyph_off:glyph_off + 16]
+                    tv_chars += 1
+                    for gy in range(16):
+                        bits = glyph[gy] ^ (0xFF if rev else 0)
+                        if not bits:
+                            continue
+                        py = row * 16 + gy
+                        for gx in range(8):
+                            if (bits >> (7 - gx)) & 1:
+                                px = (py * 640 + col * 8 + gx) * 3
+                                fb[px:px + 3] = bytes(fg_rgb)
+                else:
+                    ku = (lo & 0x7F) + 0x20
+                    ten = hi & 0x7F
+                    if 0x21 <= ku <= 0x7E and 0x21 <= ten <= 0x7E:
+                        slot = (ku - 0x21) * 96 + (ten - 0x21)
+                        glyph_off = 0x1800 + slot * 32
+                        glyph = font_data[glyph_off:glyph_off + 32]
+                        tv_chars += 1
+                        for gy in range(16):
+                            bits = glyph[gy * 2 + (1 if (lo & 0x80) else 0)] ^ (0xFF if rev else 0)
+                            if not bits:
+                                continue
+                            py = row * 16 + gy
+                            for gx in range(8):
+                                if (bits >> (7 - gx)) & 1:
+                                    px = (py * 640 + col * 8 + gx) * 3
+                                    fb[px:px + 3] = bytes(fg_rgb)
+        counts["TVRAM_cells"] = tv_chars
+
+    rows = bytearray()
+    for y in range(400):
+        rows.append(0)
+        rows.extend(fb[y * 640 * 3:(y + 1) * 640 * 3])
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 640, 400, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b"")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(png)
+    return counts
+
+
+def save_tvram_png(gr_mod, r, out_path: Path, font_path: Path | None = None) -> dict[str, int]:
+    """Render TVRAM only to a 640x400 PNG."""
+    return save_screen_png(gr_mod, r, out_path, font_path=font_path, include_gvram=False, include_tvram=True)
 
 
 def run_gfx_check(gr_mod, png_path: Path | None) -> None:

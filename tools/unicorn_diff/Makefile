@@ -2,10 +2,10 @@ CC := cc
 CFLAGS := -O2 -fPIC -Wall -Wextra
 UC_INC := $(shell ../../.venv/bin/python -c "import unicorn, os; print(os.path.join(os.path.dirname(unicorn.__file__), 'include'))")
 
-all: libunicorn_genuine.so
+all: libunicorn_pc98.so
 
-libunicorn_genuine.so: unicorn_genuine_c.c
+libunicorn_pc98.so: unicorn_pc98_c.c
 	$(CC) $(CFLAGS) -I$(UC_INC) -shared -o $@ $<
 
 clean:
-	rm -f libunicorn_genuine.so
+	rm -f libunicorn_pc98.so

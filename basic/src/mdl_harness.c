@@ -222,6 +222,18 @@ void mdl_cls(void)
     con_row = 0;
 }
 
+void mdl_set_cursor(int x, int y)
+{
+    if (x >= 0 && x < 80) {
+        con_col = x;
+        if (con_gfx) gfx_cur_x = x * 8;
+    }
+    if (y >= 0 && y < 25) {
+        con_row = y;
+        if (con_gfx) gfx_cur_y = y * 16;
+    }
+}
+
 static inline void h_outb(uint16_t port, uint8_t val)
 {
     uint16_t v = val;
@@ -269,11 +281,9 @@ void mdl_gfx_set_mode(int mode, int display_switch)
 {
     (void)display_switch;
     *at(0x3000, 2) = (uint8_t)mode;
-    /* SCREEN moves the console to the graphics screen
-       (kanji-display.md, graphics path). */
-    con_gfx = 1;
-    gfx_cur_x = 0;
-    gfx_cur_y = 0;
+    /* Console output stays on the text path across all SCREEN modes
+       (kanji-display.md, measured on genuine ROM). */
+    con_gfx = 0;
 }
 
 void mdl_gfx_set_foreground(int colour)
