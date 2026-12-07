@@ -501,6 +501,7 @@ def save_screen_png(
         wide = not isinstance(r, CleanRun) and (int.from_bytes(r.mem_read(0x0A74, 2), "little") & 2) == 0
         tv_chars = 0
         for row in range(25):
+            prev_kanji = None
             for col in range(80):
                 off = (row * 160 + col * 2) * (2 if wide else 1)
                 if off + 1 >= 0x2000:
@@ -509,12 +510,13 @@ def save_screen_png(
                 hi = tvram[off + 1]
                 attr = tvram[0x2000 + off]
                 if not (attr & 1):  # secret
+                    prev_kanji = None
                     continue
                 rev = bool(attr & 4)
-                fg = ((attr >> 7) & 1) << 2 | ((attr >> 6) & 1) << 1 | ((attr >> 5) & 1)
                 # PC-98 attr bits 7..5 are G, R, B -> rgb_lut index uses B=1, R=2, G=4
                 fg_rgb = rgb_lut[((attr >> 5) & 1) | (((attr >> 6) & 1) << 1) | (((attr >> 7) & 1) << 2)]
                 if hi == 0:
+                    prev_kanji = None
                     if lo in (0, 0x20) and not rev:
                         continue
                     glyph_off = 0x800 + lo * 16
@@ -537,7 +539,9 @@ def save_screen_png(
                         glyph_off = 0x1800 + slot * 32
                         glyph = font_data[glyph_off:glyph_off + 32]
                         tv_chars += 1
-                        half_base = 16 if (lo & 0x80) else 0
+                        is_right = bool(lo & 0x80) or (prev_kanji == (ku, ten))
+                        prev_kanji = None if is_right else (ku, ten)
+                        half_base = 16 if is_right else 0
                         for gy in range(16):
                             bits = glyph[half_base + gy] ^ (0xFF if rev else 0)
                             if not bits:
@@ -547,6 +551,8 @@ def save_screen_png(
                                 if (bits >> (7 - gx)) & 1:
                                     px = (py * 640 + col * 8 + gx) * 3
                                     fb[px:px + 3] = bytes(fg_rgb)
+                    else:
+                        prev_kanji = None
         counts["TVRAM_cells"] = tv_chars
 
     rows = bytearray()
