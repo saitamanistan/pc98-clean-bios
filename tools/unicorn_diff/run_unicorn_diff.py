@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Fast Unicorn-based differential runner: genuine bios.rom vs clean-room BASIC.
+
+Uses Unicorn (UC_ARCH_X86 / UC_MODE_16) with the C hot-loop engine
+(basic/tests/genuine_diff/libgenuine_run_c.so) and reliable BIOS keyboard-buffer
+injection (0000:0502-0528) to boot a local genuine bios.rom to the Ok prompt,
+load/run BASIC programs from basic/tests/genuine_diff/corpus/, and compare
+TVRAM/stdout outputs and execution times against clean-room BASIC
+(basic/tools/run_basic.py).
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parents[2]
+_GENUINE_DIFF_DIR = _REPO / "basic" / "tests" / "genuine_diff"
+_BASIC_DIR = _REPO / "basic"
+_RUN_BASIC = _BASIC_DIR / "tools" / "run_basic.py"
+_LOCAL_LIB = Path(__file__).resolve().parent / "libunicorn_genuine.so"
+
+
+def load_genuine_mod(genuine_dir: Path):
+    os.environ["PC98_GENUINE_DIR"] = str(genuine_dir)
+    if str(_GENUINE_DIFF_DIR) not in sys.path:
+        sys.path.insert(0, str(_GENUINE_DIFF_DIR))
+    import genuine_run as gr  # noqa: E402
+
+    if _LOCAL_LIB.exists():
+        orig = gr.lib()
+        lib = ctypes.CDLL(str(_LOCAL_LIB))
+        for fn_name in dir(orig):
+            if fn_name.startswith("gr_"):
+                src_fn = getattr(orig, fn_name, None)
+                dst_fn = getattr(lib, fn_name, None)
+                if src_fn is not None and dst_fn is not None:
+                    dst_fn.argtypes = src_fn.argtypes
+                    dst_fn.restype = src_fn.restype
+        lib.gr_set_com_rx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        lib.gr_get_com_tx.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        lib.gr_get_com_tx.restype = ctypes.c_uint32
+        lib.gr_clear_com_tx.argtypes = [ctypes.c_void_p]
+        gr._LIB = lib
+    return gr
+
+
+def inject_keys(r, text: str, max_idle_iters: int = 80) -> None:
+    """Inject ASCII text one character at a time into the PC-98 BIOS keyboard buffer."""
+    for ch in text:
+        for _ in range(max_idle_iters):
+            if r.mem_read(0x0528, 1)[0] == 0:
+                break
+            r.idle(5)
+        wptr = int.from_bytes(r.mem_read(0x0526, 2), "little")
+        asc = 0x0D if ch == "\n" else ord(ch)
+        sc = 0x1C if asc == 0x0D else 0x00
+        r.mem_write(wptr, bytes([asc, sc]))
+        wptr += 2
+        if wptr >= 0x0522:
+            wptr = 0x0502
+        r.mem_write(0x0526, wptr.to_bytes(2, "little"))
+        r.mem_write(0x0528, b"\x01")
+        for _ in range(max_idle_iters):
+            if r.mem_read(0x0528, 1)[0] == 0:
+                break
+            r.idle(5)
+    r.idle(20)
+
+
+def boot_genuine(gr_mod) -> object:
+    r = gr_mod.GenuineRun()
+    r.boot()
+    inject_keys(r, "\r")
+    if not r.wait_screen("Ok", cap=200):
+        raise RuntimeError("Ok prompt never appeared\n" + r.screen_text())
+    return r
+
+
+def extract_run_output(lines: list[str]) -> list[str]:
+    start = 0
+    for i, line in enumerate(lines):
+        if line.strip() == "RUN":
+            start = i + 1
+    out: list[str] = []
+    for line in lines[start:]:
+        if line.strip() == "Ok":
+            break
+        out.append(line.rstrip())
+    while out and not out[0]:
+        out.pop(0)
+    while out and not out[-1]:
+        out.pop()
+    return out
+
+
+def wrap_for_serial(source: str) -> str:
+    """Rewrite PRINT statements (outside quotes/REM) to PRINT #1, and wrap with COM1 open/close."""
+    if 'OPEN "COM1:"' in source.upper():
+        return source
+
+    out_lines: list[str] = ['5 OPEN "COM1:" AS #1']
+    for raw_line in source.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if re.match(r"^\d+\s+REM\b", line, re.IGNORECASE):
+            out_lines.append(line)
+            continue
+
+        res: list[str] = []
+        i = 0
+        in_str = False
+        n = len(line)
+        while i < n:
+            ch = line[i]
+            if ch == '"':
+                in_str = not in_str
+                res.append(ch)
+                i += 1
+                continue
+            if not in_str:
+                if line[i : i + 5].upper() == "PRINT" and (i == 0 or not line[i - 1].isalnum()) and (i + 5 == n or not line[i + 5].isalnum()):
+                    rest = line[i + 5 :].lstrip()
+                    if not rest.startswith("#"):
+                        res.append("PRINT #1,")
+                        i += 5
+                        if i < n and line[i] == " ":
+                            i += 1
+                        continue
+                if line[i : i + 3].upper() == "END" and (i == 0 or not line[i - 1].isalnum()) and (i + 3 == n or not line[i + 3].isalnum()):
+                    res.append("GOTO 30000")
+                    i += 3
+                    continue
+            res.append(ch)
+            i += 1
+        out_lines.append("".join(res))
+
+    out_lines.append('30000 PRINT #1,"__END__"')
+    out_lines.append("30010 CLOSE #1")
+    out_lines.append("30020 END")
+    return "\n".join(out_lines)
+
+
+def _split_serial_output(raw_bytes: bytes) -> tuple[list[str], bool]:
+    text = raw_bytes.decode("ascii", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    lines: list[str] = []
+    ended = False
+    for ln in text.split("\n"):
+        if ln.strip() == "__END__":
+            ended = True
+            break
+        lines.append(ln.rstrip())
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines, ended
+
+
+def run_genuine_serial(gr_mod, source: str) -> tuple[list[str], float]:
+    t0 = time.perf_counter()
+    lib = gr_mod.lib()
+    wrapped = wrap_for_serial(source)
+    r = boot_genuine(gr_mod)
+    try:
+        prog = wrapped.strip().replace("\r\n", "\n").replace("\n", "\r").encode("ascii") + b"\r\x1a\r"
+        lib.gr_set_com_rx(r._sess, prog, len(prog))
+        lib.gr_clear_com_tx(r._sess)
+        inject_keys(r, 'LOAD "COM:"\r')
+        r.wait_stable(300)
+        inject_keys(r, "RUN\r")
+        r.wait_stable(600)
+        ser_bytes = get_com_tx(gr_mod, r)
+        lines, ended = _split_serial_output(ser_bytes)
+        if not ended:
+            tv_lines = extract_run_output(r.logical_lines())
+            for ln in tv_lines:
+                if ln not in lines:
+                    lines.append(ln)
+        return lines, time.perf_counter() - t0
+    finally:
+        r.close()
+
+
+def run_genuine_program(gr_mod, source: str) -> tuple[list[str], float]:
+    t0 = time.perf_counter()
+    lib = gr_mod.lib()
+    r = boot_genuine(gr_mod)
+    try:
+        prog = source.strip().replace("\r\n", "\n").replace("\n", "\r").encode("ascii") + b"\r\x1a\r"
+        lib.gr_set_com_rx(r._sess, prog, len(prog))
+        inject_keys(r, 'LOAD "COM:"\r')
+        r.wait_stable(300)
+        inject_keys(r, "CLS\r")
+        r.idle(20)
+        inject_keys(r, "RUN\r")
+        r.wait_stable(600)
+        lines = r.logical_lines()
+        out = extract_run_output(lines)
+        return out, time.perf_counter() - t0
+    finally:
+        r.close()
+
+
+def get_com_tx(gr_mod, r) -> bytes:
+    lib = gr_mod.lib()
+    n = lib.gr_get_com_tx(r._sess, None, 0)
+    if n == 0:
+        return b""
+    buf = ctypes.create_string_buffer(n)
+    lib.gr_get_com_tx(r._sess, buf, n)
+    return buf.raw
+
+
+def run_serial_check(gr_mod) -> None:
+    lib = gr_mod.lib()
+    print("[serial-check] booting genuine...", flush=True)
+    t0 = time.perf_counter()
+    r = boot_genuine(gr_mod)
+    print(f"[serial-check] booted in {time.perf_counter()-t0:.2f}s", flush=True)
+    try:
+        # 1. OPEN "COM1:" AS #1 + PRINT #1
+        lib.gr_clear_com_tx(r._sess)
+        inject_keys(r, '10 OPEN "COM1:" AS #1\r')
+        inject_keys(r, '20 PRINT #1,"SERIAL_OK=";2+3\r')
+        inject_keys(r, "30 CLOSE #1\r")
+        inject_keys(r, "RUN\r")
+        r.wait_stable(300)
+        ser_out = get_com_tx(gr_mod, r)
+        print(f"1. OPEN \"COM1:\" + PRINT #1 captured ({len(ser_out)}B): {ser_out!r}")
+
+        # 2. SAVE "COM:"
+        lib.gr_clear_com_tx(r._sess)
+        inject_keys(r, 'SAVE "COM:"\r')
+        r.wait_stable(300)
+        saved_bytes = get_com_tx(gr_mod, r)
+        print(f"2. SAVE \"COM:\" captured ({len(saved_bytes)}B): {saved_bytes!r}")
+
+        # 3. LOAD "COM:"
+        inject_keys(r, "NEW\r")
+        r.idle(10)
+        prog = b'10 PRINT "COM_LOAD_OK:";1+2\r\x1a\r'
+        lib.gr_set_com_rx(r._sess, prog, len(prog))
+        print("[serial-check] typing LOAD COM:...", flush=True)
+        inject_keys(r, 'LOAD "COM:"\r')
+        r.wait_stable(300)
+        print("[serial-check] after LOAD:\n" + r.screen_text(), flush=True)
+        inject_keys(r, "CLS\r")
+        r.idle(20)
+        inject_keys(r, "RUN\r")
+        r.wait_stable(300)
+        load_out = extract_run_output(r.logical_lines())
+        print(f"3. LOAD \"COM:\" + RUN output ({time.perf_counter()-t0:.2f}s): {load_out}")
+    finally:
+        r.close()
+
+    # 4. Compare PRINT #1 against clean-room BASIC (run_basic.py --serial-output)
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        bas_p = Path(td) / "ser.bas"
+        out_p = Path(td) / "ser.out"
+        bas_p.write_text('10 OPEN "COM1:" AS #1\n20 PRINT #1,"SERIAL_OK=";2+3\n30 CLOSE #1\n40 END\n', encoding="ascii")
+        subprocess.run(
+            [sys.executable, str(_RUN_BASIC), "--serial-output", str(out_p), str(bas_p)],
+            check=True,
+            cwd=str(_BASIC_DIR),
+            capture_output=True,
+        )
+        clean_ser = out_p.read_bytes()
+    print(f"4. clean BASIC --serial-output ({len(clean_ser)}B): {clean_ser!r}")
+
+
+def run_clean_serial(source: str) -> tuple[int, list[str], float]:
+    t0 = time.perf_counter()
+    wrapped = wrap_for_serial(source)
+    with tempfile.TemporaryDirectory() as td:
+        bas_p = Path(td) / "prog.bas"
+        out_p = Path(td) / "ser.out"
+        bas_p.write_text(wrapped + "\n", encoding="ascii")
+        proc = subprocess.run(
+            [sys.executable, str(_RUN_BASIC), "--serial-output", str(out_p), str(bas_p)],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            cwd=str(_BASIC_DIR),
+        )
+        dt = time.perf_counter() - t0
+        ser_bytes = out_p.read_bytes() if out_p.exists() else b""
+    lines, ended = _split_serial_output(ser_bytes)
+    if not ended and proc.stdout.strip():
+        for ln in normalise(proc.stdout):
+            if ln not in lines:
+                lines.append(ln)
+    return proc.returncode, lines, dt
+
+
+def run_clean_program(listing_path: Path) -> tuple[int, list[str], float]:
+    t0 = time.perf_counter()
+    proc = subprocess.run(
+        [sys.executable, str(_RUN_BASIC), str(listing_path)],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        cwd=str(_BASIC_DIR),
+    )
+    dt = time.perf_counter() - t0
+    lines = normalise(proc.stdout)
+    return proc.returncode, lines, dt
+
+
+def normalise(text: str) -> list[str]:
+    lines = [ln.rstrip() for ln in text.replace("\r\n", "\n").split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Unicorn genuine bios.rom vs clean-room BASIC runner")
+    ap.add_argument("--genuine-dir", required=True, type=Path, help="Directory containing genuine bios.rom (and itf.rom)")
+    ap.add_argument("--boot-check", action="store_true", help="Boot genuine bios.rom to Ok and run PRINT 1+2")
+    ap.add_argument("--serial-check", action="store_true", help="Test LOAD/SAVE/PRINT #1 over COM1 in Unicorn")
+    ap.add_argument("--filter", default="", help="Substring filter for corpus/*.bas")
+    ap.add_argument("--limit", type=int, default=0, help="Max number of corpus cases to run (0 = all)")
+    ap.add_argument("--tvram", action="store_true", help="Compare TVRAM instead of COM1 serial output")
+    args = ap.parse_args()
+
+    gr = load_genuine_mod(args.genuine_dir.resolve())
+
+    if args.serial_check:
+        run_serial_check(gr)
+        return
+
+    if args.boot_check:
+        t0 = time.perf_counter()
+        r = boot_genuine(gr)
+        t_boot = time.perf_counter() - t0
+        inject_keys(r, "PRINT 1+2\r")
+        r.wait_stable(100)
+        scr = r.screen_text()
+        r.close()
+        print(f"Booted to Ok in {t_boot:.3f}s")
+        print(scr)
+        if " 3" not in scr:
+            raise SystemExit("BOOT CHECK FAILED: expected ' 3' in TVRAM")
+        print("BOOT CHECK OK: PRINT 1+2 -> ' 3'")
+        return
+
+    corpus_dir = _GENUINE_DIFF_DIR / "corpus"
+    cases = sorted(corpus_dir.rglob("*.bas"))
+    if args.filter:
+        cases = [p for p in cases if args.filter in str(p.relative_to(corpus_dir))]
+    if args.limit > 0:
+        cases = cases[: args.limit]
+    if not cases:
+        raise SystemExit("No matching corpus cases")
+
+    matches = mismatches = errors = 0
+    t_all0 = time.perf_counter()
+    for p in cases:
+        rel = str(p.relative_to(corpus_dir))
+        src = p.read_text(encoding="ascii")
+        if args.tvram:
+            rc_c, out_c, dt_c = run_clean_program(p)
+        else:
+            rc_c, out_c, dt_c = run_clean_serial(src)
+        try:
+            if args.tvram:
+                out_g_raw, dt_g = run_genuine_program(gr, src)
+            else:
+                out_g_raw, dt_g = run_genuine_serial(gr, src)
+            out_g = normalise("\n".join(out_g_raw))
+            err_g = None
+        except Exception as exc:
+            out_g = []
+            dt_g = 0.0
+            err_g = str(exc)
+
+        if rc_c != 0 or err_g is not None:
+            errors += 1
+            print(f"ERROR    {rel:32s} clean={dt_c:.2f}s | genuine={dt_g:.2f}s ({err_g or f'rc={rc_c}'})", flush=True)
+            continue
+
+        if out_c == out_g:
+            matches += 1
+            print(f"MATCH    {rel:32s} clean={dt_c:.2f}s | genuine={dt_g:.2f}s", flush=True)
+        else:
+            mismatches += 1
+            print(f"MISMATCH {rel:32s} clean={dt_c:.2f}s | genuine={dt_g:.2f}s", flush=True)
+            diff_idx = next(
+                (i for i in range(max(len(out_c), len(out_g)))
+                 if (out_c[i] if i < len(out_c) else None) != (out_g[i] if i < len(out_g) else None)),
+                0,
+            )
+            print(
+                f"  first diff @ line {diff_idx} (len clean={len(out_c)}, genuine={len(out_g)}): "
+                f"clean={out_c[diff_idx] if diff_idx < len(out_c) else '<EOF>'!r} | "
+                f"genuine={out_g[diff_idx] if diff_idx < len(out_g) else '<EOF>'!r}",
+                flush=True,
+            )
+
+    total_s = time.perf_counter() - t_all0
+    print(
+        f"\nSummary: {len(cases)} cases, {matches} match, {mismatches} mismatch, {errors} error "
+        f"in {total_s:.2f}s",
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    main()

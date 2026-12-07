@@ -64,12 +64,21 @@ Elementary mathematical functions return single precision for an integer or
 single-precision argument, and double precision for a double-precision
 argument.
 
+## MEASURED (genuine ROM, 2026-12-07)
+
+- **Exponentiation `^` associativity** (corpus `st16_logic_bits`): `2^3^2`
+  evaluates to `64` (`(2^3)^2`, left-associative). The current in-tree
+  evaluator computes `512` (right-associative). Pinned by the deferred case
+  `expr_power_left_associative` in
+  [`../../basic/tests/cases/language.toml`](../../basic/tests/cases/language.toml).
+- **Integer `\` and `MOD` with negative operands** (corpus `st16_logic_bits`):
+  `-7 \ 2` evaluates to `-3` and `-7 MOD 3` evaluates to `-1` (truncation
+  toward zero, dividend sign for `MOD`).
+
 ## UNVERIFIED
 
-- Associativity of equal-precedence operators, in particular `^` and the
-  right-to-left order of the logical operators.
+- Right-to-left order of the logical operators.
 - Tie behavior for negative half values and precise overflow recovery.
-- Rounding of negative operands in `\\` and `MOD`.
 - Exact ROM error codes and messages for division by zero and overflow, and
   the result value left behind.
 - Whether the ROM BASIC includes the double-precision elementary functions

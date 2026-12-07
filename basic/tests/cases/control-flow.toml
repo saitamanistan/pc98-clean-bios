@@ -250,3 +250,15 @@ source = '''10 FOR K=1 TO 0
 50 END'''
 run = '''DONE
 '''
+
+[[case]]
+name = "if_string_comparison"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st04_if): string relational conditions in IF execute THEN branches. The current build produces no output after the string assignment/comparison. Un-defer when string relations in IF are implemented."
+source = '''10 B$="ABC"
+20 IF B$="ABC" THEN PRINT "EQ"
+30 IF B$<"ABD" THEN PRINT "LT"
+40 END'''
+run = '''EQ
+LT
+'''

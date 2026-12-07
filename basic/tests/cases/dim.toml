@@ -57,3 +57,34 @@ source = '''10 PRINT E%(11)
 30 END'''
 run = ""
 
+[[case]]
+name = "option_base_one_basic"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st07_option_base; spec/basic/statements/option-base.md): OPTION BASE 1 sets array lower bound to 1. The current build raises ?SN. Un-defer when OPTION BASE is implemented."
+source = '''10 OPTION BASE 1
+20 DIM D(3)
+30 D(1)=11: D(3)=33
+40 PRINT D(1);D(3)
+50 PRINT D(2)
+60 END'''
+run = ''' 11  33 
+ 0 
+'''
+
+[[case]]
+name = "dim_all_types_matrix_and_erase"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st18_matrix_all_types): 2D/3D arrays of %, !, #, $ types and ERASE + re-DIM. The current build produces no output. Un-defer when typed multi-dimensional arrays and ERASE are implemented."
+source = '''10 DIM A%(1,1), B!(1,1), D#(1,1), S$(1,1), T%(1,1,1)
+20 A%(0,0)=2.5: A%(0,1)=-2.5
+30 B!(0,0)=1.25
+40 D#(0,0)=16777216#: D#(0,1)=1#
+50 S$(0,0)="R0C0": S$(1,1)="R1C1"
+60 T%(1,0,1)=99
+70 PRINT A%(0,0);A%(0,1);B!(0,0);D#(0,0)+D#(0,1);S$(0,0);T%(1,0,1)
+80 ERASE A%: DIM A%(2): A%(2)=77: PRINT A%(2)
+90 END'''
+run = ''' 3 -3  1.25  16777217 R0C0 99 
+ 77 
+'''
+

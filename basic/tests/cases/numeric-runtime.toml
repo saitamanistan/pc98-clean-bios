@@ -270,3 +270,34 @@ source = '''10 PRINT 3E-39
 20 END'''
 run = ''' 0 
 '''
+
+[[case]]
+name = "runtime_division_by_zero_negative"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st11_divzero_real): -1/0 saturates to negative -1.70141E+38. The current build prints positive 1.70141E+38. Un-defer when real division by zero preserves dividend sign."
+source = '''10 B=-1/0
+20 PRINT B
+30 END'''
+run = '''-1.70141E+38 
+'''
+
+[[case]]
+name = "runtime_double_division_precision"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus ops_arith_mix / ops_arith_var): 14 / 3# prints 4.666666666666667 and 2# / 3# prints .6666666666666667. The current build prints 6-digit single-rounded values (4.66667 / .666667). Un-defer when double division and output formatting preserve 16 digits."
+source = '''10 PRINT 14 / 3#
+20 A#=2#: B#=3#
+30 PRINT A# / B#
+40 END'''
+run = ''' 4.666666666666667 
+ .6666666666666667 
+'''
+
+[[case]]
+name = "runtime_cdbl_large_int_ops"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus ops_convert): CDBL(16777216) + 1 prints 16777217. The current build prints 1.67772E+07. Un-defer when CDBL and double arithmetic preserve exact integer precision."
+source = '''10 PRINT CDBL(16777216) + 1
+20 END'''
+run = ''' 16777217 
+'''

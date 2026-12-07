@@ -9,3 +9,11 @@ __pycache__/
 *.map
 /basic/tests/genuine-rom/*
 !/basic/tests/genuine-rom/README.md
+np21w*
+*.png
+*.d88
+*.hdi
+*.nhd
+*.rom
+*.ROM
+*.so

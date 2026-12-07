@@ -86,3 +86,12 @@ source = '''10 GOSUB 10
 run = '''?OM
 '''
 
+[[case]]
+name = "return_without_gosub_message"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st03_gosub): prints 'RETURN without GOSUB in 100'. The current build prints '?RG'. Un-defer when full error messages with line numbers are implemented."
+source = '''100 RETURN
+110 END'''
+run = '''RETURN without GOSUB in 100
+'''
+

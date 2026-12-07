@@ -44,3 +44,22 @@ run = ''' 1
  3 
 '''
 
+[[case]]
+name = "data_read_poly_colon_chain"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus mt09_poly): READ X with colon-chained assignments inside FOR...NEXT prints polynomial evaluations. The current build produces no output. Un-defer when this DATA/READ/colon-chain issue is fixed."
+source = '''10 FOR K=1 TO 4
+20 READ X
+30 C=2
+40 C=C*X-3: D=C
+50 C=C*X+5: E=C
+60 C=C*X-7
+70 PRINT "P"; X; ":"; D; E; C
+80 NEXT K
+90 DATA 0.5, 1, 2, 3.5'''
+run = '''P .5 :-2  4 -5 
+P 1 :-1  4 -3 
+P 2 : 1  7  7 
+P 3.5 : 4  19  59.5 
+'''
+

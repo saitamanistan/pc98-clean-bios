@@ -16,7 +16,11 @@
   UNVERIFIED.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `IF…THEN～ELSE /
   IF…GOTO～ELSE` entry, printed p. 118.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** string-comparison conditions (`IF B$="ABC" THEN ...`,
+  `IF B$<"ABD" THEN ...`) measured on the genuine ROM (Unicorn serial-output
+  diff, 2026-12-07; corpus `st04_if`): the genuine ROM evaluates string
+  relations inside `IF` and executes the `THEN` branch; the current in-tree
+  build stops/omits output on string-comparison `IF` conditions.
 
 ## Tests
 
@@ -27,5 +31,8 @@
 - `IF … GOTO` transfers to the target line; the remainder of the current line
   is not executed.
 - Nested `IF` inside `THEN`/`ELSE` selects only one branch.
+- String relational conditions (`=`, `<`) in `IF` select the expected branch
+  (pinned by the deferred case `if_string_comparison` in
+  [`../../../basic/tests/cases/control-flow.toml`](../../../basic/tests/cases/control-flow.toml)).
 - UNVERIFIED: exact behaviour of a missing `THEN` token and of a line that
   exceeds 255 bytes.

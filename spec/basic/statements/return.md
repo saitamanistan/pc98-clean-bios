@@ -17,7 +17,10 @@
   "RETURN without GOSUB" error.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `RETURN` entry, printed
   p. 205.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** standalone `RETURN` measured on the genuine ROM
+  (Unicorn serial-output diff, 2026-12-07; corpus `st03_gosub`): prints
+  `RETURN without GOSUB in <line>` (the current in-tree build prints the
+  two-letter code `?RG`).
 
 ## Tests
 
@@ -25,4 +28,6 @@
   call and the following line run in the documented order.
 - A subroutine called by an interrupt ends with `RETURN` and resumes the
   interrupted instruction.
-- `RETURN` executed at the top level reports "RETURN without GOSUB".
+- `RETURN` executed at the top level reports `RETURN without GOSUB in <line>`
+  (pinned by the deferred case `return_without_gosub_message` in
+  [`../../../basic/tests/cases/gosub-return.toml`](../../../basic/tests/cases/gosub-return.toml)).

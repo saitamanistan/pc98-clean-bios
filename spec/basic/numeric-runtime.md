@@ -330,6 +330,27 @@ MEASURED evidence:
   and `PRINT 1E-30*1E-20` prints ` 0 `; the latter two match the
   current build.
 
+## Differential-rig findings (2026-12-07, Unicorn serial-output sweep)
+
+Full 33-case corpus comparison (`tools/unicorn_diff/run_unicorn_diff.py`,
+COM1 serial output mode) between the genuine ROM and the current
+in-tree build added the following MEASURED findings:
+
+- **Negative real division by zero** (corpus `st11_divzero_real`): `-1/0`
+  prints `-1.70141E+38` on the genuine ROM (signed saturation matching the
+  dividend sign), whereas the current build prints positive ` 1.70141E+38 `.
+  Pinned by the deferred case `runtime_division_by_zero_negative`.
+- **Double-precision mixed/variable division and `CDBL`** (corpus
+  `ops_arith_mix`, `ops_arith_var`, `ops_convert`): `14 / 3#` prints
+  `4.666666666666667`, `2# / 3#` prints `.6666666666666667`, and
+  `CDBL(16777216) + 1` prints `16777217` on the genuine ROM; the current
+  build outputs single-rounded 6-digit values (`4.66667`, `.666667`,
+  `1.67772E+07`). Pinned by the deferred cases
+  `runtime_double_division_precision` and `runtime_cdbl_large_int_ops`.
+- **Single-precision rounding/display** (corpus `mt05_pi`): at iteration 49
+  of the Leibniz series the genuine ROM prints `PI 49 : 3.12159`, whereas
+  the current build prints `PI 49 : 3.1216` (6-digit display rounding).
+
 ## Tests
 
 [`../../basic/tests/cases/numeric-runtime.toml`](../../basic/tests/cases/numeric-runtime.toml)

@@ -555,3 +555,24 @@ source = '''10 PRINT 32767.5\1
 20 PRINT "UNREACHED"'''
 run = '''Overflow in 10
 '''
+
+[[case]]
+name = "expr_string_concat_plus"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st05_strings / mt10_digits; spec/basic/expressions.md): + concatenates string operands. The current build raises ?SN. Un-defer when string + concatenation is implemented."
+source = '''10 A$="HELLO"
+20 B$="WORLD"
+30 C$=A$+" "+B$
+40 PRINT C$
+50 END'''
+run = '''HELLO WORLD
+'''
+
+[[case]]
+name = "expr_power_left_associative"
+deferred = true
+deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus st16_logic_bits): 2^3^2 evaluates to 64 ((2^3)^2, left-associative). The current build prints 512. Un-defer when ^ associativity is fixed."
+source = '''10 PRINT 2^3^2
+20 END'''
+run = ''' 64 
+'''
