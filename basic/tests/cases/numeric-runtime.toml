@@ -265,8 +265,6 @@ DD/2: 41152263
 
 [[case]]
 name = "runtime_underflow_literal_flush"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-05; corpus st13_underflow U02): the literal 3E-39 is flushed to zero at tokenize time and prints 0 (it also LISTs as 0! -- see enc_list_underflow_literal_flush). The current build prints 3E-39, keeping a subnormal-scale value. The division path is pinned separately by the active runtime_underflow_probe. Un-defer when the literal parser flushes below-floor literals."
 source = '''10 PRINT 3E-39
 20 END'''
 run = ''' 0 

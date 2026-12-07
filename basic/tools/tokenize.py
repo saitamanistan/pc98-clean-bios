@@ -35,6 +35,12 @@ def mbf_pack(frac, double):
     """Pack a non-negative Fraction as Microsoft Binary Format bytes."""
     if frac == 0:
         return bytes(8 if double else 4)
+    if not double and frac < Fraction("4.1e-39"):
+        # The reference ROM's tokenizer flushes tiny single literals to the
+        # zero record: 3E-39 and 4E-39 print 0, 4.1E-39 survives (measured
+        # 2026-12-07; the exact boundary in (4.0e-39, 4.1e-39] is
+        # UNVERIFIED - spec/basic/numeric-runtime.md).
+        return bytes(4)
     e = 0
     v = frac
     while v >= 2:
