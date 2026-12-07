@@ -15,8 +15,7 @@ endif
 CC       := $(if $(IA16BIN),$(IA16BIN)/,)ia16-elf-gcc
 OBJCOPY  := $(if $(IA16BIN),$(IA16BIN)/,)ia16-elf-objcopy
 AR       := $(if $(IA16BIN),$(IA16BIN)/,)ia16-elf-ar
-BASIC_ENABLE_DRAW ?= 0
-CFLAGS   := -march=i8086 -Os -flto -fno-inline-functions-called-once -fno-ipa-cp -fno-reorder-blocks -fno-tree-dominator-opts -fno-tree-vrp -mregparmcall -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc -DBASIC_ENABLE_DRAW=$(BASIC_ENABLE_DRAW)
+CFLAGS   := -march=i8086 -Os -flto -fno-inline-functions-called-once -fno-ipa-cp -fno-reorder-blocks -fno-tree-dominator-opts -fno-tree-vrp -mregparmcall -ffreestanding -nostdlib -fno-jump-tables -Wall -Isrc
 LDFLAGS  := -T bank.ld -Wl,--no-check-sections
 
 OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o src/gfx_ext.o src/kwtab.o

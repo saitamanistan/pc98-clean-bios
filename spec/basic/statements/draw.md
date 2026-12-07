@@ -1,10 +1,19 @@
 # DRAW
 
-> **Status: Temporarily shelved (build-time excluded) — 2026-12-04**
+> **Status: removed from the in-tree build — 2026-12-07**
 >
-> - **Reason:** Free space in the 32 KiB BASIC ROM bank (`basic.bin`) while keeping all source code and test cases intact.
-> - **Current runtime behavior:** `DRAW` is excluded at build time (`BASIC_ENABLE_DRAW ?= 0` in `basic/Makefile`). Executing `DRAW` falls through to the interpreter's unsupported-statement error (`?SN`). Tokenization and `LIST` remain intact.
-> - **How to restore:** Build with `BASIC_ENABLE_DRAW=1` (or change `BASIC_ENABLE_DRAW ?= 0` to `BASIC_ENABLE_DRAW ?= 1` in `basic/Makefile`), and remove `deferred = true` from `basic/tests/cases/graphics/draw.toml` (and remove/defer the shelved `?SN` check).
+> - **Reason:** the reference ROM never executes DRAW (`Feature not
+>   available`, measured — see the ROM applicability note below), so the
+>   statement is out of ROM scope. The in-tree DRAW interpreter
+>   (`st_draw` and the feature flag `BASIC_ENABLE_DRAW`) has been deleted
+>   from the ROM build to keep the interpreter surface and the source free
+>   of an out-of-scope feature.
+> - **Current runtime behavior:** `DRAW` falls through to the
+>   unsupported-statement error (`?SN`); tokenization and `LIST` keep the
+>   reserved word, so a DRAW program still loads and lists.
+> - **Case registry:** `gfx_draw_reports_sn` pins the unsupported-statement
+>   error; the nine deferred manual-contract DRAW cases were removed with
+>   the implementation.
 
 ## Contract
 
@@ -38,15 +47,20 @@
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `DRAW` entry, printed
   pp. 96–99.
 - **ROM applicability (measured 2026-12-07, genuine-diff rig):** the
-  reference PC-9821 ROM reports `Feature not available in <line>` for
-  `DRAW` in every tested context (direct mode, after `SCREEN 2`, with or
-  without subcommand modifiers). The ROM never renders a DRAW sequence, so
-  a genuine-ROM VRAM differential has nothing to compare: the only
-  ROM-observable is the error text itself. `BASIC_ENABLE_DRAW=1` keeps the
-  in-tree DRAW behind the same flag for a build that goes beyond the ROM
-  surface, and that code path currently does not compile (a pre-existing
-  `find_var` call arity error in the shelved block) — restoring it is
-  separate from ROM compatibility work.
+  reference PC-9821 ROM reports error 30 `Feature not available in <line>`
+  for `DRAW` in every tested context (direct mode, after `SCREEN 2`, after
+  `SCREEN 3`); `SCREEN 4` reports `Illegal function call in 10` for the mode
+  itself. This matches the DISK-mode classification in
+  [`../rom-vs-disk.md`](../rom-vs-disk.md) (the `DRAW` command is listed as
+  an extension DISK mode adds over ROM mode) and resolves that sheet's
+  per-item question: the ROM never renders a DRAW sequence, so a
+  genuine-ROM VRAM differential has nothing to compare — the only
+  ROM-observable is the error text. PSET/LINE pixel readbacks DO work on
+  the reference ROM (`SCREEN 2: PSET(10,10): PRINT POINT(10,10)` prints
+  ` 1 `). The in-tree DRAW interpreter has been deleted along with its
+  `BASIC_ENABLE_DRAW` build flag for the same reason; the shelved block
+  never compiled at that flag anyway (a pre-existing `find_var` call
+  arity error).
 
 ## Tests
 

@@ -34,7 +34,10 @@ Priorities follow dependencies. Recheck the SPEC and case ledger before taking a
 
 - [ ] Add executable fixtures for inventory entries without fixtures after checking ROM applicability.
 - [ ] Break broad numeric, graphics, function-boundary, and state gaps into testable requirements.
-- [ ] Keep DRAW's build/test deferral aligned with its feature flag and case registry.
+- [x] Remove the out-of-ROM-scope `DRAW` interpreter and its
+    `BASIC_ENABLE_DRAW` build flag (the reference ROM reports
+    `Feature not available` for `DRAW` in every mode - measured
+    2026-12-07; see `spec/basic/statements/draw.md`).
 - [ ] Resolve Unicorn genuine-diff findings (`tools/unicorn_diff/run_unicorn_diff.py`, 2026-12-07; 38 corpus cases: 18 match, 20 mismatch):
   - Implement string `+` concatenation (`expr_string_concat_plus`), string comparisons in `IF` (`if_string_comparison`), `OPTION BASE 1` (`option_base_one_basic`), and `FOR` zero-trip skip (`for_zero_trip_skips_body` / update `for_initial_outside_limit`).
   - Implement/fix double-precision mixed/variable arithmetic & 16-digit formatting (`runtime_double_division_precision`, `runtime_cdbl_large_int_ops`, `runtime_literal_large_operand_ops`), underflow literal flush (`runtime_underflow_literal_flush`), and `COS(1)` accuracy (`func_cos_one_precision`).

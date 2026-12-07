@@ -1,9 +1,6 @@
 /* Copyright (C) 2026 @saitamanistan
    SPDX-License-Identifier: GPL-2.0-or-later */
 
-#ifndef BASIC_ENABLE_DRAW
-#define BASIC_ENABLE_DRAW 0
-#endif
 /* Minimal N88-BASIC(86) interpreter core -- Phase 2 + control flow.
    Statements: PRINT, LIST (via core_list), LET/assignment, END, REM,
    GOTO, FOR/NEXT, IF/THEN (comparisons in the condition),
@@ -140,13 +137,6 @@ static int last_point_x, last_point_y;
 static int last_point_sx, last_point_sy;
 static int graphics_foreground = 7;
 static int graphics_mode = 3;
-#if BASIC_ENABLE_DRAW
-static int draw_colour = 7, draw_scale = 1;
-static int draw_angle;
-static int draw_fill_colour = 7;
-static int draw_fill_explicit;
-static unsigned int draw_pattern = 0xffff;
-#endif
 static int view_x1, view_y1, view_x2 = 639, view_y2 = 399;
 static int view_border_enabled;
 static int window_active, window_x1, window_y1, window_x2, window_y2;
@@ -3353,225 +3343,6 @@ static int st_line(void)
     return 0;
 }
 
-#if BASIC_ENABLE_DRAW
-static int draw_number(const unsigned char *s, unsigned int len,
-                       unsigned int *pos, int *value)
-{
-    unsigned int hex = 0;
-    int sign = 1, n = 0, have = 0;
-    if (*pos < len && s[*pos] == '=') {
-        char a, b = 0;
-        float __far *vp;
-        (*pos)++;
-        if (*pos >= len || !((s[*pos] >= 'A' && s[*pos] <= 'Z') ||
-                             (s[*pos] >= 'a' && s[*pos] <= 'z')))
-            return 0;
-        a = (char)s[(*pos)++];
-        if (a >= 'a' && a <= 'z') a -= 'a' - 'A';
-        if (*pos < len && ((s[*pos] >= 'A' && s[*pos] <= 'Z') ||
-                           (s[*pos] >= 'a' && s[*pos] <= 'z'))) {
-            b = (char)s[(*pos)++];
-            if (b >= 'a' && b <= 'z') b -= 'a' - 'A';
-        }
-        if (*pos < len && (s[*pos] == '%' || s[*pos] == '!' ||
-                           s[*pos] == '#')) (*pos)++;
-        if (*pos >= len || s[(*pos)++] != ';') return 0;
-        vp = find_var(a, b);
-        *value = (int)*vp;
-        return !err;
-    }
-    if (*pos + 1 < len && s[*pos] == '&' &&
-        (s[*pos + 1] == 'H' || s[*pos + 1] == 'h')) {
-        *pos += 2;
-        while (*pos < len) {
-            unsigned char c = s[*pos];
-            unsigned int digit;
-            if (c >= '0' && c <= '9') digit = c - '0';
-            else if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
-            else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
-            else break;
-            hex = (hex << 4) | digit;
-            (*pos)++; have = 1;
-        }
-        if (!have || *pos >= len || s[(*pos)++] != ';') return 0;
-        *value = (int)hex;
-        return 1;
-    }
-    if (*pos < len && (s[*pos] == '+' || s[*pos] == '-')) {
-        if (s[(*pos)++] == '-') sign = -1;
-    }
-    while (*pos < len && s[*pos] >= '0' && s[*pos] <= '9') {
-        n = n * 10 + s[(*pos)++] - '0';
-        have = 1;
-    }
-    if (!have) return 0;
-    if (*pos < len && s[*pos] == ';') (*pos)++;
-    *value = sign * n;
-    return 1;
-}
-
-static void draw_line_world(int x1, int y1, int x2, int y2, int colour,
-                            unsigned int pattern)
-{
-    int sx1, sy1, sx2, sy2;
-    if (window_active) {
-        if (!gfx_map_point(x1, y1, &sx1, &sy1) ||
-            !gfx_map_point(x2, y2, &sx2, &sy2)) return;
-    } else { sx1 = x1; sy1 = y1; sx2 = x2; sy2 = y2; }
-    mdl_gfx_draw(sx1, sy1, sx2, sy2, colour, 0, pattern,
-                 view_x1, view_y1, view_x2, view_y2);
-}
-
-static int draw_rect_world(int x1, int y1, int x2, int y2, int fill)
-{
-    int sx1, sy1, sx2, sy2;
-    if (window_active) {
-        if (!gfx_map_point(x1, y1, &sx1, &sy1) ||
-            !gfx_map_point(x2, y2, &sx2, &sy2)) return 0;
-    } else { sx1 = x1; sy1 = y1; sx2 = x2; sy2 = y2; }
-    mdl_gfx_draw(sx1, sy1, sx2, sy2, draw_colour, 1, draw_pattern,
-                 view_x1, view_y1, view_x2, view_y2);
-    if (fill && mdl_gfx_fill_rect(sx1, sy1, sx2, sy2, draw_colour,
-                                  view_x1, view_y1,
-                                  view_x2, view_y2) == -2) {
-        out_str("?DE\n");
-        return 1;
-    }
-    return 0;
-}
-
-static void draw_rotate_vector(int *dx, int *dy)
-{
-    int x = *dx, y = *dy;
-    switch (draw_angle) {
-    case 1: *dx = -y; *dy = x; break;
-    case 2: *dx = -x; *dy = -y; break;
-    case 3: *dx = y; *dy = -x; break;
-    }
-}
-
-static int gfx_paint_fill(int sx, int sy, int fill, int border);
-
-/* DRAW's integer straight-movement subset. */
-static int st_draw(void)
-{
-    skip_ws();
-    struct BasicString program = string_value();
-    unsigned int pos = 0;
-    if (err) return 1;
-    while (pos < program.len) {
-        int blank = 0, no_update = 0, x1 = last_point_x;
-        int y1 = last_point_y, x2, y2, amount = 0, amount2;
-        unsigned char command;
-        while (pos < program.len &&
-               (program.data[pos] == ' ' || program.data[pos] == '\t' ||
-                program.data[pos] == ',' || program.data[pos] == ';')) pos++;
-        if (pos >= program.len) break;
-        while (pos < program.len &&
-               (program.data[pos] == 'B' || program.data[pos] == 'N')) {
-            if (program.data[pos] == 'B') blank = 1;
-            else no_update = 1;
-            pos++;
-        }
-        if (pos >= program.len) { err = 1; return 1; }
-        command = program.data[pos++];
-        if (command == 'P') {
-            while (pos < program.len && program.data[pos] == ' ') pos++;
-            amount = draw_colour;
-            if (pos < program.len &&
-                ((program.data[pos] >= '0' && program.data[pos] <= '9') ||
-                 program.data[pos] == '+' || program.data[pos] == '-' ||
-                 program.data[pos] == '&')) {
-                if (!draw_number(program.data, program.len, &pos, &amount)) {
-                    err = 1; return 1;
-                }
-            }
-        } else if (!draw_number(program.data, program.len, &pos, &amount)) {
-            err = 1; return 1;
-        }
-        if (command == 'C') {
-            draw_colour = amount;
-            if (!draw_fill_explicit) draw_fill_colour = amount;
-            continue;
-        }
-        if (command == 'A') {
-            if (amount < 0 || amount > 3) { err = 1; return 1; }
-            draw_angle = amount;
-            continue;
-        }
-        if (command == 'Z') {
-            draw_fill_colour = amount;
-            draw_fill_explicit = 1;
-            continue;
-        }
-        if (command == 'S') {
-            if (amount <= 0) { err = 1; return 1; }
-            draw_scale = amount;
-            continue;
-        }
-        if (command == 'Y') { draw_pattern = (unsigned int)amount; continue; }
-        if (command == 'P') {
-            int sx, sy;
-            if (!blank) {
-                if (!gfx_map_point(last_point_x, last_point_y, &sx, &sy)) {
-                    return err_fc();
-                }
-                if (gfx_paint_fill(sx, sy, draw_fill_colour, amount)) return 1;
-            }
-            if (no_update) gfx_update_last_point(0, 0);
-            else gfx_update_last_point(last_point_x, last_point_y);
-            continue;
-        }
-        x2 = x1; y2 = y1;
-        if (command == 'M' || command == 'W' ||
-            command == 'Q' || command == 'T') {
-            while (pos < program.len && program.data[pos] == ' ') pos++;
-            if (pos >= program.len || program.data[pos++] != ',' ||
-                !draw_number(program.data, program.len, &pos, &amount2)) {
-                err = 1; return 1;
-            }
-            if (command == 'M') { x2 = amount; y2 = amount2; }
-            else if (command == 'W') {
-                x2 += amount * draw_scale;
-                y2 += amount2 * draw_scale;
-            } else {
-                x2 += amount * draw_scale;
-                y2 += amount2 * draw_scale;
-            }
-        } else {
-            amount *= draw_scale;
-        switch (command) {
-        case 'D': y2 += amount; break;
-        case 'E': x2 += amount; y2 -= amount; break;
-        case 'F': x2 -= amount; y2 -= amount; break;
-        case 'G': x2 -= amount; y2 += amount; break;
-        case 'H': x2 += amount; y2 += amount; break;
-        case 'L': x2 -= amount; break;
-        case 'R': x2 += amount; break;
-        case 'U': y2 -= amount; break;
-        default: err = 1; return 1;
-        }
-        }
-        if (command == 'D' || command == 'E' || command == 'F' ||
-            command == 'G' || command == 'H' || command == 'L' ||
-            command == 'R' || command == 'U') {
-            int dx = x2 - x1, dy = y2 - y1;
-            draw_rotate_vector(&dx, &dy);
-            x2 = x1 + dx; y2 = y1 + dy;
-        }
-        if (!blank) {
-            if (command == 'Q' || command == 'T') {
-                if (draw_rect_world(x1, y1, x2, y2, command == 'T'))
-                    return 1;
-            }
-            else draw_line_world(x1, y1, x2, y2, draw_colour, draw_pattern);
-        }
-        if (no_update) gfx_update_last_point(0, 0);
-        else gfx_update_last_point(x2, y2);
-    }
-    return 0;
-}
-#endif /* BASIC_ENABLE_DRAW */
 
 static int circle_round(float value)
 {
@@ -3770,9 +3541,6 @@ static int exec_line(void) {
         if (c == 0xC0) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
         if (c == 0xC3) { adv(); if (st_pset(0)) return 1; continue; } /* PSET */
         if (c == 0xC4) { adv(); if (st_pset(1)) return 1; continue; } /* PRESET */
-#if BASIC_ENABLE_DRAW
-        if (c == 0xA2) { adv(); if (st_draw()) return 1; continue; } /* DRAW */
-#endif
         if (c == 0x8D) { adv(); if (st_circle()) return 1; continue; } /* CIRCLE */
         if (c == 0xC5) { adv(); if (st_paint()) return 1; continue; } /* PAINT */
         if (c == 0x8E) { adv(); if (st_color()) return 1; continue; } /* COLOR */
