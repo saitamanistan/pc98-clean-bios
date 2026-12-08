@@ -18,6 +18,9 @@ PYTHON ?= python3
 ARCHIVE = shinonome-0.9.11p1.tar.bz2
 ARCHIVE_URL = http://openlab.jp/efont/dist/shinonome/$(ARCHIVE)
 ARCHIVE_SHA256 = 95663c95c92ba5765f63ccbdf033eb93b707be01812a989c548db943479c838f
+FONT8X8 = font8x8_basic.h
+FONT8X8_URL = https://raw.githubusercontent.com/dhepper/font8x8/master/$(FONT8X8)
+FONT8X8_SHA256 = 49d8df366296b203ca3211bc0672cf2a762135bf12710735b6292756b19dffd5
 VENDOR = vendor
 BDF_DIR = $(VENDOR)/shinonome-0.9.11/bdf
 OUT_DIR = ../build/font
@@ -30,12 +33,17 @@ $(VENDOR)/$(ARCHIVE):
 	curl -fL -o $@ $(ARCHIVE_URL)
 	echo "$(ARCHIVE_SHA256)  $@" | sha256sum -c -
 
+$(VENDOR)/$(FONT8X8):
+	mkdir -p $(VENDOR)
+	curl -fL -o $@ $(FONT8X8_URL)
+	echo "$(FONT8X8_SHA256)  $@" | sha256sum -c -
+
 $(BDF_DIR)/shnmk16.bdf: $(VENDOR)/$(ARCHIVE)
 	tar -C $(VENDOR) -xjf $(VENDOR)/$(ARCHIVE)
 	touch $@
 
-$(IMAGE): build_font.py $(BDF_DIR)/shnmk16.bdf
-	$(PYTHON) build_font.py --bdf-dir $(BDF_DIR) --out-dir $(OUT_DIR)
+$(IMAGE): build_font.py $(BDF_DIR)/shnmk16.bdf $(VENDOR)/$(FONT8X8)
+	$(PYTHON) build_font.py --bdf-dir $(BDF_DIR) --font8x8 $(VENDOR)/$(FONT8X8) --out-dir $(OUT_DIR)
 
 audit: $(IMAGE)
 	$(PYTHON) audit_font.py $(IMAGE) --bdf-dir $(BDF_DIR)

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef BASIC_COLD_USING_H
 #define BASIC_COLD_USING_H
+#include "mbf.h"
 
 #define USING_PREFIX_NONE 0
 #define USING_PREFIX_DOLLAR 1
@@ -26,18 +27,18 @@ struct UsingNum {
 /* The longest numeric field has at most 255 fractional positions. */
 struct UsingRender {
     const struct UsingNum *number;
-    float value;
+    mbf32_t value;
     unsigned int length;
     unsigned char bytes[288];
 };
 
 struct BasicColdMbf {
     unsigned char *bytes;
-    double value;
+    mbf64_t value;
 };
 
 struct BasicColdSinglePrint {
-    const float __far *value;
+    const mbf32_t __far *value;
     unsigned char __far *buffer;
 };
 

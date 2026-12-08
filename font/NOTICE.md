@@ -31,6 +31,18 @@ only.
 The archive itself is not stored in this repository; the
 Makefile fetches it and verifies the hash above.
 
+### Native 8x8 ASCII font (public domain)
+
+- File: `font8x8_basic.h` (from `dhepper/font8x8`)
+- Source: https://raw.githubusercontent.com/dhepper/font8x8/master/font8x8_basic.h
+- SHA-256:
+  `49d8df366296b203ca3211bc0672cf2a762135bf12710735b6292756b19dffd5`
+- Licence: public domain (header states "License: Public Domain",
+  based on public-domain IBM VGA 8x8 ROM fonts).
+- Coverage used: printable ASCII `0x20..0x7E` in the 8x8 ANK area
+  (`0x0000..0x07FF`), bit-reversed per row from LSB-left to the
+  PC-98 MSB-left convention.
+
 ## Identity tables used for mapping
 
 Mapping-first (kaz, 2026-12-04): where a cell's identity is

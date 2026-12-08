@@ -79,14 +79,18 @@ run = """ 8
 """
 
 [[case]]
-name = "kanji_input_stores_bracketed"
-deferred = true
-deferred_reason = "Blocked twice: in-tree INPUT is numeric-only (string INPUT unimplemented), and the bench key-input fixture is ASCII-only, so no kanji key input can be expressed today. The expectation records the storage model of spec/basic/kanji-strings.md -- a kanji string entered at INPUT is stored with its KI/KO bracketing, so LEN is 8 for a two-kanji entry -- but genuine INPUT storage is UNVERIFIED (the sheet names the NP2kai measurement: enter kanji through the machine kana-kanji conversion and dump the stored bytes). If that measurement shows unbracketed storage (LEN 4), correct this case and the sheet together. Un-defer when string INPUT, a kanji-capable input fixture, and the measurement all exist."
+name = "kanji_input_stores_raw_kana"
+# MEASURED on the genuine ROM (2026-12-08): bare ROM INPUT has no
+# kana-kanji conversion; halfwidth katakana is stored directly as
+# raw JIS X 0201 bytes (C6 AF CE DF DD for ﾆｯﾎﾟﾝ, LEN = 5).
 source = """10 INPUT A$
-20 PRINT LEN(A$)
+20 PRINT LEN(A$);ASC(MID$(A$,1,1));ASC(MID$(A$,5,1))
 30 END"""
-run = """ 8 
+keys = "\u00c6\u00af\u00ce\u00df\u00dd\r"
+run = """? \u00c6\u00af\u00ce\u00df\u00dd
+ 5  198  221 
 """
+memory_only = true
 
 [[case]]
 name = "kanji_print_text_screen"

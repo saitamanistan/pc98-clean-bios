@@ -120,15 +120,21 @@ MEASURED.
 
 **There is no double-precision transcendental evaluation.** A
 double argument is converted to single, the single core runs, and
-the single result is stored into the double with the low 4 bytes
-zero. MEASURED (byte probes): for x ∈ {0.5, 1, 2, 10, 100}, SIN(x#)
-and ATN(x#) all have low bytes `00000000` and high 4 bytes identical
-to the single result; SIN(1.0000000001#) is byte-identical to
-SIN(1) — the argument itself is rounded to single before
+the function returns a **single-precision (`!`)** result. MEASURED
+(Unicorn genuine-ROM probes, 2026-12-08): `PRINT SIN(1#)`, `COS(1#)`,
+`TAN(1#)`, `ATN(1#)`, `SQR(2#)`, `LOG(10#)`, `EXP(1#)` all print 6
+significant digits (`.841471`, `.540302`, `1.55741`, `.785398`,
+`1.41421`, `2.30259`, `2.71828`). When assigned to a double variable
+(`R# = SIN(1#)`) or combined with a double (`SIN(1#) + 0#`), that
+single-precision result is promoted to double with the low 4 bytes
+zero. MEASURED (byte probes): for x ∈ {0.5, 1, 2, 10, 100}, `R# = SIN(x#)`
+and `R# = ATN(x#)` all have low bytes `00000000` and high 4 bytes identical
+to the single result; `R# = SIN(1.0000000001#)` is byte-identical to
+`SIN(1)` — the argument itself is rounded to single before
 evaluation. This refines the manual's precision wording on the
 function sheets ([`functions/sin.md`](functions/sin.md) and
-siblings): a double argument yields a double-*typed* result whose
-value is the single-precision result.
+siblings): transcendental functions always return single precision
+regardless of argument type.
 
 One PRINT-level observation (MEASURED 2026-12-08): the double
 formed by storing SIN(1)'s single result (stored value
@@ -288,6 +294,44 @@ audit sections of [`numeric-runtime.md`](numeric-runtime.md)):
   genuine value model cannot represent at all;
 - `CSNG` never raises `Overflow`;
 - `CDBL` does not actually widen a single to a double.
+
+## EXP
+
+MEASURED on the genuine ROM (Unicorn `VARPTR`/`PEEK` byte probes and ROM
+confirmation, 2026-12-08, 2,189/2,189 bit-exact points):
+
+1. **Range reduction:** `s = FMUL(x, LOG2E_S)` in single MBF arithmetic, where
+   `LOG2E_S` is `0x8138AA3B` (`bytes 3B AA 38 81`, MBF32 nearest to `log2(e)`).
+2. **Pre-checks on `s`'s exponent byte `E_s`:**
+   - `E_s >= 0x88` (`|s| >= 128`): if `s > 0`, raise Overflow (`ERR 6`);
+     if `s < 0`, return `s` with its exponent byte zeroed (`0`).
+   - `E_s <= 0x68` (`|s| < 2^-24`): return `1.0` (`0x81000000`).
+3. **Floor split:** `n = floor(s)` (`INT(s)` semantics, also for negative `s`).
+   If `(uint8_t)(n + 0x81) == 0` (`n == 127`), raise Overflow (`ERR 6`).
+   Otherwise `f = s - n` in `[0, 1)`.
+4. **Core polynomial:** degree-6 Horner in `f` using single MBF32 `FMUL`/`FADD`
+   (ties away from zero) with coefficients (highest degree first):
+   `0x7459887C`, `0x772697E0`, `0x7A1E1DC4`, `0x7C63505E`, `0x7E75FE1A`,
+   `0x80317218` (`LN2_S`), `0x81000000` (`1.0`).
+5. **Scaling:** `FMUL` by pure power of two `2^n` (exponent byte `n + 0x81`,
+   mantissa `0`). Double arguments convert to single before evaluation and
+   zero-extend the low 4 bytes.
+6. **Overflow threshold:** `0x87300F33` (`88.029686`) returns `0xFF7F82A8`;
+   `0x87300F34` (`88.029694`) raises Overflow (`ERR 6`).
+
+## SQR and power (^)
+
+MEASURED on the genuine ROM (Unicorn `MKS$` byte probes, 2026-12-08):
+
+- `SQR(M)` evaluates via `EXP(0.5 * LOG(M))` (identical to `M ^ 0.5`),
+  not via an exact Newton-Raphson square root. For `X = -1.9238795`
+  (`B0:41:F6:81`) and `M = X * X` (`4F:E2:6C:82`), `SQR(M)`, `M ^ 0.5`,
+  and `EXP(0.5 * LOG(M))` all produce `B1:41:76:81` (whereas exact
+  square root rounds to `B0:41:76:81`).
+- Non-zero power `X ^ Y` (including integer exponents such as `X ^ 2`)
+  evaluates via `EXP(Y * LOG(|X|))`, negating the result when `X < 0`
+  and `Y` is an odd integer. For `X = -1.9238795` (`B0:41:F6:81`),
+  `X ^ 2` produces `50:E2:6C:82` (1 ulp above `X * X = 4F:E2:6C:82`).
 
 ## Tests
 

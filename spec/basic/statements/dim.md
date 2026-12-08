@@ -45,17 +45,15 @@
 
 ## Current in-tree scope
 
-- Implement integer arrays declared with the `%` suffix, with lower bound 0.
+- Implement integer (`%`), single (`!`), double (`#`), and string (`$`)
+  arrays, with `OPTION BASE` (0 or 1) and `ERASE` re-dimensioning.
 - Support up to 64 dimensions and multiple array declarations in one `DIM`
-  statement. Undeclared integer arrays retain the documented default maximum
+  statement. Undeclared arrays retain the documented default maximum
   subscript of 10.
-- String arrays, real arrays, `OPTION BASE`, and `ERASE` are outside this
-  implementation scope. Measurements also establish half-away-from-zero
-  conversion for scalar and array integer assignments, exact range and
-  duplicate-definition diagnostics, and a 32,767-element total limit. These
-  measured behaviors are not yet implemented in-tree: `%` assignment
-  conversion and diagnostic text remain gaps, and the current runtime has 24
-  array descriptors with 3072 total element slots.
+- The current runtime provides 24 array descriptors, 2816 cell slots (double
+  elements use 2 slots each), and a 2048-byte string-array pool. Half-away-from-zero
+  conversion for `%` assignments is implemented; exact diagnostic text and
+  the 32,767-element total limit remain gaps.
 
 ## Divergence notes (reverse audit, 2026-12-06)
 

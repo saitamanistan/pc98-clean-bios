@@ -97,8 +97,11 @@ def main():
             # Dedicated COM1 case already opens and writes to the serial file.
             if "serial" not in case and not case["name"].startswith("cls_"):
                 source = serialise_source(source)
-            machine = run_program(banks, source)
+            serial_in = case["serial_in"].encode("latin-1") if "serial_in" in case else None
+            machine = run_program(banks, source, serial_in=serial_in)
             actual = bytes(machine.serial_tx).decode("ascii", "replace")
+            if "serial" not in case and not case["name"].startswith("cls_"):
+                actual = actual.replace("\r\n", "\n")
             path = os.path.join(args.output_dir, case["name"] + "-run.txt")
             with open(path, "w", encoding="ascii", newline="") as f:
                 f.write(actual)

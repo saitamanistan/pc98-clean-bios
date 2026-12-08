@@ -140,8 +140,14 @@ def main():
           % (len(required), n_ph))
 
     # ---- ANK 8x8 derivation consistency (spec 5.3)
+    # 0x20..0x7E come from native 8x8 ASCII (font8x8_basic.h);
+    # all other codes are row-pair OR-merged from 8x16.
     bad = 0
     for code in range(0x100):
+        if 0x20 <= code <= 0x7E:
+            if code >= 0x21 and not any(img.ank8(code)):
+                bad += 1
+            continue
         rows = img.ank16(code)
         expect = [rows[2 * i] | rows[2 * i + 1] for i in range(8)]
         if img.ank8(code) != expect:

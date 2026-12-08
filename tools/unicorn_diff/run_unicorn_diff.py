@@ -51,6 +51,8 @@ def load_genuine_mod(genuine_dir: Path):
         lib.gr_read_gvram.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
         lib.gr_read_gvram.restype = ctypes.c_uint32
         lib.gr_read_palette.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.gr_text_start.argtypes = [ctypes.c_void_p]
+        lib.gr_text_start.restype = ctypes.c_uint16
         lib.gr_set_80col.argtypes = [ctypes.c_void_p, ctypes.c_int]
         gr._LIB = lib
     return gr
@@ -499,13 +501,12 @@ def save_screen_png(
         font_data = Path(fpath).read_bytes()
         tvram = r.mem_read(0xA0000, 0x4000)
         wide = not isinstance(r, CleanRun) and (int.from_bytes(r.mem_read(0x0A74, 2), "little") & 2) == 0
+        sad1 = lib.gr_text_start(r._sess)
         tv_chars = 0
         for row in range(25):
             prev_kanji = None
             for col in range(80):
-                off = (row * 160 + col * 2) * (2 if wide else 1)
-                if off + 1 >= 0x2000:
-                    continue
+                off = ((sad1 * 2 + row * 160 + col * 2) * (2 if wide else 1)) & 0x1FFF
                 lo = tvram[off]
                 hi = tvram[off + 1]
                 attr = tvram[0x2000 + off]
@@ -515,8 +516,23 @@ def save_screen_png(
                 rev = bool(attr & 4)
                 # PC-98 attr bits 7..5 are G, R, B -> rgb_lut index uses B=1, R=2, G=4
                 fg_rgb = rgb_lut[((attr >> 5) & 1) | (((attr >> 6) & 1) << 1) | (((attr >> 7) & 1) << 2)]
-                if hi == 0:
+                if prev_kanji is not None:
+                    ku, ten = prev_kanji
                     prev_kanji = None
+                    slot = (ku - 0x21) * 96 + (ten - 0x20)
+                    glyph_off = 0x1800 + slot * 32
+                    glyph = font_data[glyph_off:glyph_off + 32]
+                    tv_chars += 1
+                    for gy in range(16):
+                        bits = glyph[16 + gy] ^ (0xFF if rev else 0)
+                        if not bits:
+                            continue
+                        py = row * 16 + gy
+                        for gx in range(8):
+                            if (bits >> (7 - gx)) & 1:
+                                px = (py * 640 + col * 8 + gx) * 3
+                                fb[px:px + 3] = bytes(fg_rgb)
+                elif hi == 0:
                     if lo in (0, 0x20) and not rev:
                         continue
                     glyph_off = 0x800 + lo * 16
@@ -539,11 +555,9 @@ def save_screen_png(
                         glyph_off = 0x1800 + slot * 32
                         glyph = font_data[glyph_off:glyph_off + 32]
                         tv_chars += 1
-                        is_right = bool(lo & 0x80) or (prev_kanji == (ku, ten))
-                        prev_kanji = None if is_right else (ku, ten)
-                        half_base = 16 if is_right else 0
+                        prev_kanji = (ku, ten)
                         for gy in range(16):
-                            bits = glyph[half_base + gy] ^ (0xFF if rev else 0)
+                            bits = glyph[gy] ^ (0xFF if rev else 0)
                             if not bits:
                                 continue
                             py = row * 16 + gy
@@ -551,8 +565,6 @@ def save_screen_png(
                                 if (bits >> (7 - gx)) & 1:
                                     px = (py * 640 + col * 8 + gx) * 3
                                     fb[px:px + 3] = bytes(fg_rgb)
-                    else:
-                        prev_kanji = None
         counts["TVRAM_cells"] = tv_chars
 
     rows = bytearray()

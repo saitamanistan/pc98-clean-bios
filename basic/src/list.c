@@ -29,7 +29,7 @@ static void out_tab(const unsigned char *tab, unsigned char tok) {
    Printed with P significant digits (7 single / 15 double), rounding
    half up at the first dropped digit, %g-style notation. */
 extern unsigned int mdl_numeric_format_ext(
-    const float __far *, const unsigned char __far *, int, unsigned char __far *);
+    const mbf32_t __far *, const unsigned char __far *, int, unsigned char __far *);
 static unsigned char list_numeric_buffer[32];
 
 static void list_float(const unsigned char __far *bytes, int is_double) {

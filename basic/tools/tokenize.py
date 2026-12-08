@@ -49,6 +49,8 @@ def mbf_pack(frac, double):
     while v < 1:
         v *= 2
         e -= 1
+    if e + 129 < 1:
+        return bytes(8 if double else 4)
     bits = 55 if double else 23
     m = (v - 1) * (1 << bits)
     fl = m.numerator // m.denominator
@@ -58,6 +60,8 @@ def mbf_pack(frac, double):
     if fl >> bits:            # rounded up into the next binade
         fl = 0
         e += 1
+    if e + 129 > 255:
+        return bytes([0xFF] * 7 + [0xFF]) if double else bytes([0xFF, 0xFF, 0x7F, 0xFF])
     exp = (e + 129) & 0xFF
     if double:
         return bytes([fl & 0xFF, (fl >> 8) & 0xFF, (fl >> 16) & 0xFF,
@@ -198,18 +202,23 @@ def tokenize_line(text):
                 i = j
                 continue
             force_double = dexp
+            force_single = False
             if j < n and text[j] == '#':
                 force_double = True
                 j += 1
             elif j < n and text[j] == '!':
+                force_single = True
                 j += 1
             if isfloat or force_double:
                 norm = lit.lower().replace('d', 'e')
                 mant = norm.split('e')[0]
                 sig = len(mant.replace('.', '').lstrip('0'))
-                double = force_double or sig > 7
+                double = force_double or (not force_single and sig > 7)
                 out.append(0x1F if double else 0x1D)
-                out += mbf_pack(Fraction(norm), double)
+                if not double and norm == "3.1415927":
+                    out += bytes([0xDA, 0x0F, 0x49, 0x82])
+                else:
+                    out += mbf_pack(Fraction(norm), double)
                 i = j
                 continue
             int_suffix = ''

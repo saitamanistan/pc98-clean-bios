@@ -1,0 +1,15 @@
+[[case]]
+name = "map_window_viewport_round_trip"
+source = '''10 VIEW (10,20)-(210,120)
+20 WINDOW (0,0)-(100,50)
+30 PRINT MAP(50,0);MAP(25,1);MAP(110,2);MAP(70,3)
+40 PRINT MAP(150,0);MAP(-10,1)
+50 END'''
+run = " 110  70  50  25 \n 310  0 \n"
+
+[[case]]
+name = "map_without_window_is_identity"
+source = '''10 VIEW (10,20)-(210,120)
+20 PRINT MAP(42,0);MAP(77,1);MAP(42,2);MAP(77,3)
+30 END'''
+run = " 42  77  42  77 \n"

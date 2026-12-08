@@ -19,18 +19,19 @@
 #include "basic_internal.h"
 #include "cold_using.h"
 #include <stddef.h>
-extern float mdl_numeric_operation_ext();
+extern mbf32_t mdl_numeric_operation_ext();
 extern unsigned int mdl_numeric_format_ext();
 extern int mdl_numeric_store_double_ext();
-extern float __far *mdl_basic_array_ref_ext();
+extern mbf32_t __far *mdl_basic_array_ref_ext();
 extern int mdl_parse_input_values_ext();
-extern float mdl_numeric_math_ext();
-extern float mdl_mbf_ext();
+extern mbf32_t mdl_numeric_math_ext();
+extern mbf32_t mdl_mbf_ext();
 extern int basic_kanji_data_ext();
 extern unsigned int mdl_radix_str_ext();
 extern int mdl_basic_strrel_ext();
-extern float mdl_basic_rnd_ext();
-extern float mdl_val_ext();
+extern mbf32_t mdl_basic_rnd_ext();
+extern mbf32_t mdl_val_ext();
+extern mbf64_t mdl_val_double_ext();
 extern int mdl_numeric_eval_ext();
 extern const unsigned char __far *mdl_basic_control_scan();
 extern int mdl_gfx_map_coord_ext();
@@ -48,36 +49,37 @@ static struct BasicArray {
     uint16_t name_hash;
     unsigned int first, count, rank, dims[MAXDIMS];
 } arrays[MAXARRAY];
-static float array_cells[ARRAYCELLS];
+static mbf32_t array_cells[ARRAYCELLS];
 static unsigned int array_used;
 static unsigned char option_base_set, array_base;
 static unsigned char input_text[80];
 static uint16_t def_segment;
 static uint16_t rnd_state;
-static float rnd_last;
-typedef float (*basic_rnd_ext_fn)(uint16_t __far *, float __far *,
-                                        int, float);
-typedef float (*basic_numeric_op_ext_fn)(float, float, unsigned char);
+static mbf32_t rnd_last;
+typedef mbf32_t (*basic_rnd_ext_fn)(uint16_t __far *, mbf32_t __far *,
+                                        int, mbf32_t);
+typedef mbf32_t (*basic_numeric_op_ext_fn)(mbf32_t, mbf32_t, unsigned char);
 typedef int (*basic_numeric_eval_ext_fn)(unsigned char __far *,
-    struct BasicNumericVariable __far *, double __far *, float __far *,
-    const unsigned char __far *, unsigned int *, basic_cvd_operand_fn);
+    struct BasicNumericVariable __far *, mbf64_t __far *, mbf32_t __far *,
+    const unsigned char __far *, unsigned int *, basic_cvd_operand_fn,
+    unsigned char __far *, mbf32_t __far *, unsigned int __far *, unsigned char);
 typedef int (*basic_numeric_store_double_ext_fn)(
-    struct BasicNumericVariable __far *, float __far *, float,
-    const double __far *, float, int);
+    struct BasicNumericVariable __far *, mbf32_t __far *, mbf32_t,
+    const mbf64_t __far *, mbf32_t, int);
 unsigned char __far * __attribute__((used)) txt; /* current position in token stream */
 static int err;
 static int col;
-static double last_expr_double;
-static float last_expr_single;
+static mbf64_t last_expr_double;
+static mbf32_t last_expr_single;
 static int last_expr_is_double;
 static const unsigned char __far *cvd_end;
 void out_str(const char *s);
 void out_unum(unsigned int u);
 static void print_putc(int c);
 typedef unsigned int (*basic_numeric_format_ext_fn)(
-    const float __far *, const unsigned char __far *, int,
+    const mbf32_t __far *, const unsigned char __far *, int,
     unsigned char __far *);
-typedef float (*basic_numeric_math_ext_fn)(unsigned char, float, float,
+typedef mbf32_t (*basic_numeric_math_ext_fn)(unsigned char, mbf32_t, mbf32_t,
                                                   int __far *);
 
 /* Numeric runtime errors are kept distinct from parser/subset errors so
@@ -142,25 +144,22 @@ static unsigned char __far *statement_end(unsigned char __far *cursor)
     return cursor;
 }
 
-static float single_saturate(float value)
+static mbf32_t single_saturate(mbf32_t value)
 {
-    union { float f; uint32_t u; } bits;
-    unsigned int exp;
-    const float max_single = 1.7014117e38f;
-    bits.f = value;
-    exp = (unsigned int)(bits.u >> 23) & 0xff;
-    if (exp >= 1 && exp <= 253) return value;
-    if (value > max_single) { print_putc('O'); print_putc('V'); print_putc('\n'); return max_single; }
-    if (value != 0.0f && value < 2.94e-39f && value > -2.94e-39f)
-        return 0.0f;
+    if (mbf_overflow_flag) {
+        mbf_overflow_flag = 0;
+        print_putc('O'); print_putc('V'); print_putc('\n');
+    }
     return value;
 }
 
-static float runtime_binary(float left, float right, unsigned char op)
+static mbf32_t runtime_binary(mbf32_t left, mbf32_t right, unsigned char op)
 {
-    basic_numeric_op_ext_fn operation =
-        (basic_numeric_op_ext_fn)mdl_numeric_operation_ext;
-    return single_saturate(operation(left, right, op));
+    mbf_overflow_flag = 0;
+    if (op == 0xF3) return single_saturate(mbf32_add(left, right));
+    if (op == 0xF4) return single_saturate(mbf32_sub(left, right));
+    if (op == 0xF5) return single_saturate(mbf32_mul(left, right));
+    return single_saturate(mbf32_div(left, right));
 }
 static uint8_t print_com;
 static uint8_t com_open;
@@ -178,13 +177,15 @@ typedef int (*basic_strrel_ext_fn)(const unsigned char __far *,
                                          unsigned int *);
 typedef int (*basic_relop_ext_fn)(const unsigned char __far *,
                                         unsigned int *);
-typedef float __far *basic_far_float_ptr;
+typedef mbf32_t __far *basic_far_float_ptr;
 typedef basic_far_float_ptr (*basic_array_ref_ext_fn)(char, char, uint16_t,
     char, unsigned int __far *, unsigned int, unsigned char __far *,
-    float __far *, unsigned int __far *, int);
+    mbf32_t __far *, unsigned int __far *, int);
 typedef int (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
-    float __far *, unsigned int __far *, unsigned int);
+    mbf32_t __far *, unsigned int __far *, unsigned int);
 static unsigned char string_pool[1024];
+static unsigned char str_array_pool[2048];
+static unsigned int str_array_used;
 static struct BasicStringVariable string_vars[MAXVAR];
 
 #define EXPR_CACHE_SLOTS 8
@@ -215,8 +216,8 @@ static void clear_caches(void)
     while_pair.while_token = 0;
 }
 static unsigned char numeric_format_buffer[32];
-static float numeric_format_value;
-static double numeric_format_double_value;
+static mbf32_t numeric_format_value;
+static mbf64_t numeric_format_double_value;
 static unsigned int string_used;
 static unsigned char def_type_table[26];
 
@@ -244,10 +245,16 @@ void basic_clear_vars(void)
     option_base_set = array_base = 0;
     def_segment = 0;
     rnd_state = 1;
-    rnd_last = 0.0f;
+    rnd_last = MBF32_ZERO;
     string_used = 0;
+    str_array_used = 0;
 }
-static void print_putc(int c) { if (print_com) mdl_com_putc(c); else mdl_putc(c); }
+static void print_putc(int c) {
+    if (print_com) {
+        if (c == '\n') mdl_com_putc('\r');
+        mdl_com_putc(c);
+    } else mdl_putc(c);
+}
 void out_unum(unsigned int u);
 
 static unsigned char rd(void) { return *txt; }
@@ -263,25 +270,25 @@ void out_num(int v) {
 }
 /* Console numeric output for the integer/single-real evaluator. Keep the
    conversion freestanding: the ROM image has no C library. */
-static void out_real(float x) {
+static void out_real(mbf32_t x) {
     unsigned int i, length;
     basic_numeric_format_ext_fn format =
         (basic_numeric_format_ext_fn)mdl_numeric_format_ext;
     numeric_format_value = x;
-    length = format((const float __far *)basic_near_far(&numeric_format_value),
+    length = format((const mbf32_t __far *)basic_near_far(&numeric_format_value),
         0, 0, (unsigned char __far *)basic_near_far(numeric_format_buffer));
     for (i = 0; i < length; i++) print_putc(numeric_format_buffer[i]);
     col += length;
 }
 /* PRINT of a double-valued expression: 16 significant digits with the
    ROM's fixed window and 'D' exponent marker (numeric-model.md). */
-extern unsigned int mdl_numeric_format_double_ext(const double __far *,
+extern unsigned int mdl_numeric_format_double_ext(const mbf64_t __far *,
                                                   unsigned char __far *);
-static void out_double(double x) {
+static void out_double(mbf64_t x) {
     unsigned int i, length;
     numeric_format_double_value = x;
     length = mdl_numeric_format_double_ext(
-        (const double __far *)basic_near_far(&numeric_format_double_value),
+        (const mbf64_t __far *)basic_near_far(&numeric_format_double_value),
         (unsigned char __far *)basic_near_far(numeric_format_buffer));
     for (i = 0; i < length; i++) print_putc(numeric_format_buffer[i]);
     col += length;
@@ -306,39 +313,44 @@ static char normalized_type(char type)
     return type == '%' || type == '#' ? type : '!';
 }
 
-static long rounded_integer_operand(float value);
+static char array_type(char type)
+{
+    return (type == '%' || type == '#' || type == '$') ? type : '!';
+}
+
+static long rounded_integer_operand(mbf32_t value);
 
 static void __attribute__((noinline)) sync_int_slot(struct BasicNumericVariable *slot)
 {
     if (slot->type == '%' && slot->int_dirty) {
-        slot->v = (float)slot->int_value;
+        slot->v = mbf32_from_i32(slot->int_value);
         slot->int_dirty = 0;
     }
 }
 
-static void __attribute__((noinline)) sync_var_ptr(float __far *target)
+static void __attribute__((noinline)) sync_var_ptr(mbf32_t __far *target)
 {
     unsigned int off = (unsigned int)(unsigned long)target -
                        (unsigned int)(unsigned long)vars;
     if (off < sizeof(vars)) sync_int_slot(&vars[off / sizeof(vars[0])]);
 }
 
-static float __attribute__((noinline)) read_numeric_cell(float __far *vp, char type)
+static mbf32_t __attribute__((noinline)) read_numeric_cell(mbf32_t __far *vp, char type)
 {
     if (type == '%') {
         unsigned int off = (unsigned int)(unsigned long)vp -
                            (unsigned int)(unsigned long)vars;
         if (off < sizeof(vars)) {
             struct BasicNumericVariable *slot = &vars[off / sizeof(vars[0])];
-            if (slot->int_dirty) return (float)slot->int_value;
+            if (slot->int_dirty) return mbf32_from_i32(slot->int_value);
             return *vp;
         }
-        return (float)*(short __far *)vp;
+        return mbf32_from_i32(*(short __far *)vp);
     }
     return *vp;
 }
 
-static void __attribute__((noinline)) store_int_cell(float __far *target, short n)
+static void __attribute__((noinline)) store_int_cell(mbf32_t __far *target, short n)
 {
     unsigned int off = (unsigned int)(unsigned long)target - (unsigned int)(unsigned long)vars;
     if (off < sizeof(vars)) {
@@ -350,7 +362,7 @@ static void __attribute__((noinline)) store_int_cell(float __far *target, short 
     }
 }
 
-static void store_numeric(float __far *target, char type, float value)
+static void store_numeric(mbf32_t __far *target, char type, mbf32_t value)
 {
     if (type == '%') {
         long n = rounded_integer_operand(value);
@@ -358,26 +370,26 @@ static void store_numeric(float __far *target, char type, float value)
     } else if (type == '#') {
         basic_numeric_store_double_ext_fn store =
             (basic_numeric_store_double_ext_fn)mdl_numeric_store_double_ext;
-        if (!store(vars, target, value, (const double __far *)0,
+        if (!store(vars, target, value, (const mbf64_t __far *)0,
                    single_saturate(value), 0)) err = 1;
     } else {
         *target = single_saturate(value);
     }
 }
 
-static void store_double(float __far *target, float projection)
+static void store_double(mbf32_t __far *target, mbf32_t projection)
 {
     basic_numeric_store_double_ext_fn store =
         (basic_numeric_store_double_ext_fn)mdl_numeric_store_double_ext;
-    if (!store(vars, target, 0.0f,
-               (const double __far *)&last_expr_double,
+    if (!store(vars, target, MBF32_ZERO,
+               (const mbf64_t __far *)&last_expr_double,
                single_saturate(projection), 1)) err = 1;
 }
 
 static uint16_t last_name_hash;
 static uint16_t vars_hash[MAXVAR];
 
-static float __far *find_var(char a, char b, char type) {
+static mbf32_t __far *find_var(char a, char b, char type) {
     int i;
     type = normalized_type(type);
     for (i = 0; i < MAXVAR; i++) {
@@ -389,7 +401,7 @@ static float __far *find_var(char a, char b, char type) {
         if (vars[i].n0 == 0) {
             vars[i].n0 = a; vars[i].n1 = b;
             vars_hash[i] = last_name_hash;
-            vars[i].type = type; vars[i].v = 0; vars[i].double_value = 0.0;
+            vars[i].type = type; vars[i].v = MBF32_ZERO; vars[i].double_value = MBF64_ZERO;
             return &vars[i].v;
         }
     }
@@ -420,8 +432,8 @@ static struct BasicStringVariable *find_string_var(char a, char b, int create)
 extern void skip_ws(void);
 #define FAST_SKIP_WS() do { if ((unsigned char)(*txt - 1) < 0x0A) skip_ws(); } while (0)
 #define FAST_ADV() __asm__ volatile ("incw %0" : "+m"(txt) : : "cc")
-static float expr_single(void);
-static float expr(void);
+static mbf32_t expr_single(void);
+static mbf32_t expr(void);
 static int __attribute__((noinline)) try_int_expr(long *out);
 static int __attribute__((noinline)) expr_int(void);
 
@@ -469,7 +481,7 @@ static struct BasicNumericVariable *lookup_scalar_cached(void)
 }
 
 static struct BasicNumericVariable *cache_scalar(unsigned long location,
-                                                 float __far *cell)
+                                                 mbf32_t __far *cell)
 {
     unsigned char idx = (unsigned char)(((unsigned int)(unsigned long)cell -
                          (unsigned int)(unsigned long)vars) / sizeof(vars[0]));
@@ -485,7 +497,7 @@ static struct BasicNumericVariable *cache_scalar(unsigned long location,
     return &vars[idx];
 }
 
-static float __far *variable_pointer(void) {
+static mbf32_t __far *variable_pointer(void) {
     char a, b, type;
     unsigned long location = (unsigned long)txt;
     unsigned int offset = (unsigned int)location;
@@ -514,7 +526,7 @@ static float __far *variable_pointer(void) {
                             return &vars[0].v;
                         }
                         variable_type = ap->type;
-                        return &array_cells[ap->first + (unsigned int)iv];
+                        return &array_cells[ap->first + (unsigned int)iv * (ap->type == '#' ? 2U : 1U)];
                     }
                 }
             }
@@ -535,10 +547,13 @@ static float __far *variable_pointer(void) {
                 if ((unsigned long)iv > 32767UL || rank == MAXDIMS) { err = 1; return &vars[0].v; }
                 indices[rank++] = (unsigned int)iv;
             } else {
-                float sub = expr();
-                if (sub < 0.0f || sub > 32767.0f || sub != (float)(int)sub ||
+                mbf32_t sub = expr();
+                int isub = (int)mbf32_to_i32(sub);
+                if (mbf32_cmp(sub, MBF32_ZERO) < 0 ||
+                    mbf32_cmp(sub, 0x8F7FFE00UL) > 0 ||
+                    mbf32_cmp(sub, mbf32_from_i32(isub)) != 0 ||
                     rank == MAXDIMS) { err = 1; return &vars[0].v; }
-                indices[rank++] = (unsigned int)sub;
+                indices[rank++] = (unsigned int)isub;
             }
             skip_ws();
             if (rd() == ')') { adv(); break; }
@@ -552,9 +567,9 @@ static float __far *variable_pointer(void) {
                 indices[i] -= array_base;
             }
             basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
-            float __far *v = ref(a, b, name_hash, normalized_type(type), indices, rank,
+            mbf32_t __far *v = ref(a, b, name_hash, normalized_type(type), indices, rank,
                                  (unsigned char __far *)arrays,
-                                 (float __far *)array_cells, &array_used,
+                                 (mbf32_t __far *)array_cells, &array_used,
                                  11 - array_base);
             if (!v) { err = array_base ? ERR_SUBSCRIPT_RANGE : 1; return &vars[0].v; }
             variable_type = normalized_type(type);
@@ -580,15 +595,15 @@ static struct BasicString string_value(void);
 static struct BasicString string_literal(void);
 
 typedef int (*basic_input_parse_ext_fn)(const unsigned char __far *,
-                                              unsigned int, float __far *,
+                                              unsigned int, mbf32_t __far *,
                                               unsigned int);
 
-static int parse_input_values(unsigned int length, float *values,
+static int parse_input_values(unsigned int length, mbf32_t *values,
                               unsigned int count)
 {
     basic_input_parse_ext_fn parse = (basic_input_parse_ext_fn)mdl_parse_input_values_ext;
     return parse((const unsigned char __far *)basic_near_far(input_text),
-                 length, (float __far *)basic_near_far(values), count);
+                 length, (mbf32_t __far *)basic_near_far(values), count);
 }
 
 static unsigned int read_serial_record(void)
@@ -608,6 +623,28 @@ static unsigned int read_serial_record(void)
     return length;
 }
 
+static struct BasicString __far *string_array_cell(char a, char b, uint16_t name_hash)
+{
+    unsigned int indices[MAXDIMS], rank = 0;
+    basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
+    mbf32_t __far *cell;
+    adv();
+    for (;;) {
+        int iv = expr_int();
+        if (err || iv < array_base || rank == MAXDIMS) { err = ERR_SUBSCRIPT_RANGE; return 0; }
+        indices[rank++] = (unsigned int)(iv - array_base);
+        skip_ws();
+        if (rd() == ')') { adv(); break; }
+        if (rd() != ',') { err = 1; return 0; }
+        adv();
+    }
+    cell = ref(a, b, name_hash, '$', indices, rank,
+               (unsigned char __far *)arrays, (mbf32_t __far *)array_cells,
+               &array_used, 11 - array_base);
+    if (!cell) { err = array_base ? ERR_SUBSCRIPT_RANGE : 1; return 0; }
+    return (struct BasicString __far *)cell;
+}
+
 static int st_dim(void)
 {
     basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
@@ -620,7 +657,7 @@ static int st_dim(void)
         if (!(rd() >= 'A' && rd() <= 'Z')) { err = 1; return 1; }
         read_name(&a, &b, &type);
         name_hash = last_name_hash;
-        if (err || type == '$') { err = 1; return 1; }
+        if (err) { err = 1; return 1; }
         skip_ws();
         if (rd() != '(') { err = 1; return 1; }
         adv();
@@ -633,10 +670,50 @@ static int st_dim(void)
             if (rd() != ',') { err = 1; return 1; }
             adv();
         }
-        if (!ref(a, b, name_hash, normalized_type(type), dims, rank,
-                 (unsigned char __far *)arrays, (float __far *)array_cells,
+        if (!ref(a, b, name_hash, array_type(type), dims, rank,
+                 (unsigned char __far *)arrays, (mbf32_t __far *)array_cells,
                  &array_used, -1)) {
             err = 1; return 1;
+        }
+        skip_ws();
+        if (rd() != ',') break;
+        adv();
+    }
+    clear_caches();
+    return 0;
+}
+
+static int st_erase(void)
+{
+    for (;;) {
+        char a, b, type, atype;
+        uint16_t name_hash;
+        int slot = -1;
+        unsigned int i, first, cell_count;
+        skip_ws();
+        if (!(rd() >= 'A' && rd() <= 'Z')) { err = 1; return 1; }
+        read_name(&a, &b, &type);
+        if (err) { err = 1; return 1; }
+        name_hash = last_name_hash;
+        atype = array_type(type);
+        for (i = 0; i < MAXARRAY && arrays[i].n0; i++) {
+            if (arrays[i].n0 == a && arrays[i].n1 == b &&
+                arrays[i].name_hash == name_hash && arrays[i].type == atype) {
+                slot = (int)i;
+                break;
+            }
+        }
+        if (slot < 0) { err = ERR_ILLEGAL_FUNCTION; return 1; }
+        first = arrays[slot].first;
+        cell_count = (atype == '#') ? arrays[slot].count * 2U : arrays[slot].count;
+        for (i = first; i + cell_count < array_used; i++)
+            array_cells[i] = array_cells[i + cell_count];
+        array_used -= cell_count;
+        for (i = (unsigned int)slot; i + 1U < MAXARRAY; i++)
+            arrays[i] = arrays[i + 1U];
+        arrays[MAXARRAY - 1U].n0 = 0;
+        for (i = 0; i < MAXARRAY && arrays[i].n0; i++) {
+            if (arrays[i].first > first) arrays[i].first -= cell_count;
         }
         skip_ws();
         if (rd() != ',') break;
@@ -670,44 +747,23 @@ static int st_input(void)
     int c;
     unsigned int sep = 0;
     struct BasicString prompt;
-    float __far *targets[MAXVAR];
+    mbf32_t __far *targets[MAXVAR];
     struct BasicStringVariable *string_targets[MAXVAR];
     char target_types[MAXVAR];
-    float values[MAXVAR];
+    mbf32_t values[MAXVAR];
     int has_string_target = 0;
+    int serial_mode = 0;
     prompt.data = 0; prompt.len = 0;
     skip_ws();
     if (rd() == '#') {
-        char a, b, type;
-        float channel;
-        unsigned int length = 0;
-        struct BasicStringVariable *target;
+        mbf32_t channel;
         adv();
         channel = expr();
         skip_ws();
-        if (err || (int)channel != 1 || !com_open || rd() != ',') { err = 1; return 1; }
+        if (err || (int)mbf32_to_i32(channel) != 1 || !com_open || rd() != ',') { err = 1; return 1; }
         adv(); skip_ws();
-        if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
-        read_name(&a, &b, &type);
-        if (rd() == '(' || (type != '$' && type != '%' && type != '!' && type != '#')) {
-            err = 1; return 1;
-        }
-        skip_ws();
-        if (rd() != 0 && rd() != ':') { err = 1; return 1; }
-        if (type == '$') {
-            target = find_string_var(a, b, 1);
-            length = read_serial_record();
-            target->len = (unsigned char)length;
-            for (i = 0; i < length; i++) target->data[i] = input_text[i];
-            return 0;
-        }
-        length = read_serial_record();
-        if (parse_input_values(length, values, 1) != 0) { err = 1; return 1; }
-        store_numeric(find_var(a, b, normalized_type(type)),
-                      normalized_type(type), values[0]);
-        return err ? 1 : 0;
-    }
-    if (rd() == '"') {
+        serial_mode = 1;
+    } else if (rd() == '"') {
         prompt = string_literal();
         skip_ws();
         if (rd() == ';' || rd() == ',') sep = adv();
@@ -725,7 +781,7 @@ static int st_input(void)
             char ignored_a, ignored_b, ignored_type;
             read_name(&ignored_a, &ignored_b, &ignored_type);
             if (rd() == '(') { err = 1; return 1; }
-            targets[count] = (float __far *)0;
+            targets[count] = (mbf32_t __far *)0;
             target_types[count] = '$';
             string_targets[count] = find_string_var(a, b, 1);
             has_string_target = 1;
@@ -742,18 +798,23 @@ static int st_input(void)
     }
     if (has_string_target && count != 1) { err = 1; return 1; }
     for (;;) {
-        for (j = 0; j < prompt.len; j++) mdl_putc(prompt.data[j]);
-        col = prompt.len;
-        if (!prompt.data || sep == ';') { mdl_putc('?'); col++; }
-        if (!prompt.data || sep == ';') { mdl_putc(' '); col++; }
-        for (i = 0; i < sizeof(input_text) - 1; i++) {
-            c = mdl_getkey();
-            if (c == '\r' || c == '\n') break;
-            input_text[i] = (unsigned char)c;
-            mdl_putc(c); col++;
+        if (serial_mode) {
+            i = read_serial_record();
+            input_text[i] = 0;
+        } else {
+            for (j = 0; j < prompt.len; j++) mdl_putc(prompt.data[j]);
+            col = prompt.len;
+            if (!prompt.data || sep == ';') { mdl_putc('?'); col++; }
+            if (!prompt.data || sep == ';') { mdl_putc(' '); col++; }
+            for (i = 0; i < sizeof(input_text) - 1; i++) {
+                c = mdl_getkey();
+                if (c == '\r' || c == '\n') break;
+                input_text[i] = (unsigned char)c;
+                mdl_putc(c); col++;
+            }
+            input_text[i] = 0;
+            mdl_putc('\n'); col = 0;
         }
-        input_text[i] = 0;
-        mdl_putc('\n'); col = 0;
         if (has_string_target) {
             unsigned int start = 0, length = i;
             struct BasicStringVariable *target = string_targets[0];
@@ -765,6 +826,7 @@ static int st_input(void)
             break;
         }
         if (parse_input_values(i, values, count) == 0) break;
+        if (serial_mode) { err = 1; return 1; }
         out_str("?Redo from start\n");
     }
     if (has_string_target) return 0;
@@ -778,51 +840,52 @@ static int st_input(void)
 /* Single-precision elementary functions. The ROM's elementary-function
    ABI is not used here; these bounded series keep the implementation
    freestanding and are refined against numeric regression cases. */
-static float absf(float x) { return x < 0.0f ? -x : x; }
-static float numeric_math_ext(unsigned char operation, float left, float right)
+static mbf32_t absf(mbf32_t x) { return mbf32_abs(x); }
+static mbf32_t numeric_math_ext(unsigned char operation, mbf32_t left, mbf32_t right)
 {
     basic_numeric_math_ext_fn call =
         (basic_numeric_math_ext_fn)mdl_numeric_math_ext;
     return call(operation, left, right,
                 (int __far *)basic_near_far(&err));
 }
-static float sqrtf_soft(float x) {
-    if (x < 0.0f) { err = 1; return 0.0f; }
-    if (x == 0.0f) return 0.0f;
-    return numeric_math_ext(4, x, 0.0f);
+static mbf32_t sqrtf_soft(mbf32_t x) {
+    if (mbf32_is_neg(x)) { err = 1; return MBF32_ZERO; }
+    if (mbf32_is_zero(x)) return MBF32_ZERO;
+    return numeric_math_ext(4, x, MBF32_ZERO);
 }
-static float sinf_soft(float x) {
-    return numeric_math_ext(1, x, 0.0f);
+static mbf32_t sinf_soft(mbf32_t x) {
+    return numeric_math_ext(1, x, MBF32_ZERO);
 }
-static float cosf_soft(float x) { return sinf_soft(1.57079632f - absf(x)); }
-static float atanf_soft(float x) {
-    return numeric_math_ext(0, x, 0.0f);
+static mbf32_t cosf_soft(mbf32_t x) {
+    return sinf_soft(mbf32_add(x, MBF32_HALF_PI));
 }
-static float expf_soft(float x) {
-    if (x > 88.0f) { err=1; return 0.0f; }
-    if (x < -87.0f) return 0.0f;
-    return numeric_math_ext(3, x, 0.0f);
+static mbf32_t atanf_soft(mbf32_t x) {
+    return numeric_math_ext(0, x, MBF32_ZERO);
 }
-static float logf_soft(float x) {
-    return numeric_math_ext(2, x, 0.0f);
+static mbf32_t expf_soft(mbf32_t x) {
+    return numeric_math_ext(3, x, MBF32_ZERO);
 }
-static float intf_soft(float x) {
-    long n=(long)x;
-    if ((float)n > x) n--;
-    return (float)n;
+static mbf32_t logf_soft(mbf32_t x) {
+    return numeric_math_ext(2, x, MBF32_ZERO);
 }
-static float powf_soft(float x, float y) {
-    long n=(long)y;
-    if (x == 0.0f && y == 0.0f) return 1.0f;
-    if (x == 0.0f && y == -1.0f) {
+static mbf32_t intf_soft(mbf32_t x) {
+    long n = mbf32_to_i32(x);
+    mbf32_t fn = mbf32_from_i32(n);
+    if (mbf32_cmp(fn, x) > 0) { n--; fn = mbf32_from_i32(n); }
+    return fn;
+}
+static mbf32_t powf_soft(mbf32_t x, mbf32_t y) {
+    long n = mbf32_to_i32(y);
+    if (mbf32_is_zero(x) && mbf32_is_zero(y)) return MBF32_ONE;
+    if (mbf32_is_zero(x) && mbf32_cmp(y, 0x81800000UL) == 0) {
         print_putc('/'); print_putc('0'); print_putc('\n');
-        return 1.7014117e38f;
+        return MBF32_MAX;
     }
-    if ((float)n == y && n >= -127 && n <= 127) {
+    if (mbf32_cmp(mbf32_from_i32(n), y) == 0 && n >= -127 && n <= 127) {
         return numeric_math_ext(5, x, y);
     }
-    if (x < 0.0f) { err=ERR_ILLEGAL_FUNCTION; return 0.0f; }
-    if (x == 0.0f) { err=ERR_ILLEGAL_FUNCTION; return 0.0f; }
+    if (mbf32_is_neg(x)) { err=ERR_ILLEGAL_FUNCTION; return MBF32_ZERO; }
+    if (mbf32_is_zero(x)) { err=ERR_ILLEGAL_FUNCTION; return MBF32_ZERO; }
     return numeric_math_ext(6, x, y);
 }
 
@@ -874,13 +937,13 @@ static struct BasicString string_literal(void) {
     return s;
 }
 
-static struct BasicString make_number_string(float x) {
+static struct BasicString make_number_string(mbf32_t x) {
     struct BasicString s;
     unsigned int i, length;
     basic_numeric_format_ext_fn format =
         (basic_numeric_format_ext_fn)mdl_numeric_format_ext;
     numeric_format_value = x;
-    length = format((const float __far *)basic_near_far(&numeric_format_value),
+    length = format((const mbf32_t __far *)basic_near_far(&numeric_format_value),
         0, 2, (unsigned char __far *)basic_near_far(numeric_format_buffer));
     if (length && numeric_format_buffer[length - 1] == ' ') length--;
     s = alloc_string(length);
@@ -888,19 +951,19 @@ static struct BasicString make_number_string(float x) {
     return s;
 }
 
-typedef float (*basic_mbf_ext_fn)(int, float, unsigned char __far *);
+typedef mbf32_t (*basic_mbf_ext_fn)(int, mbf32_t, unsigned char __far *);
 
-static void encode_mbf(float x, unsigned char *p) {
+static void encode_mbf(mbf32_t x, unsigned char *p) {
     basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
     fn(0, x, (unsigned char __far *)basic_near_far(p));
 }
 
-static float decode_mbf(const unsigned char *p) {
+static mbf32_t decode_mbf(const unsigned char *p) {
     basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
-    return fn(1, 0.0f, (unsigned char __far *)basic_near_far(p));
+    return fn(1, MBF32_ZERO, (unsigned char __far *)basic_near_far(p));
 }
 
-static double decode_mbf_double(unsigned char *p)
+static mbf64_t decode_mbf_double(unsigned char *p)
 {
     struct BasicColdMbf request;
     struct BasicColdMbf *address = &request;
@@ -910,7 +973,7 @@ static double decode_mbf_double(unsigned char *p)
     return request.value;
 }
 
-static void encode_mbf_double(double number, unsigned char *p)
+static void encode_mbf_double(mbf64_t number, unsigned char *p)
 {
     struct BasicColdMbf request;
     unsigned int result = (unsigned int)&request;
@@ -961,19 +1024,20 @@ static int kanji_numeric(unsigned char fn, const struct BasicString *s,
 
 static struct BasicString string_function(unsigned char fn) {
     struct BasicString in, out;
-    float x, countf;
+    mbf32_t x, countf;
     unsigned int count, start, i;
     unsigned long u;
     unsigned char tmp[8];
     int len;
     int serial_input;
+    const mbf32_t m255 = 0x887F0000UL;
     if (fn == 0x1c) {                  /* CHR$ */
         x = expr(); function_close();
-        if (x < 0.0f || x > 255.0f) { err = 1; return alloc_string(0); }
-        out = alloc_string(1); out.data[0] = (unsigned char)(int)x; return out;
+        if (mbf32_is_neg(x) || mbf32_cmp(x, m255) > 0) { err = 1; return alloc_string(0); }
+        out = alloc_string(1); out.data[0] = (unsigned char)mbf32_to_i32(x); return out;
     }
     if (fn == 0x24 || fn == 0x33) {    /* HEX$, OCT$ */
-        typedef unsigned int (*basic_radix_str_ext_fn)(int, float, unsigned char __far *);
+        typedef unsigned int (*basic_radix_str_ext_fn)(int, mbf32_t, unsigned char __far *);
         basic_radix_str_ext_fn rfn = (basic_radix_str_ext_fn)mdl_radix_str_ext;
         x = expr(); function_close();
         len = (int)rfn(fn == 0x24, x, (unsigned char __far *)basic_near_far(numeric_format_buffer));
@@ -993,11 +1057,11 @@ static struct BasicString string_function(unsigned char fn) {
             if (rd() != '#') { err = 1; return alloc_string(0); }
             adv();
             x = expr();
-            if ((int)x != 1 || !com_open) { err = 1; return alloc_string(0); }
+            if ((int)mbf32_to_i32(x) != 1 || !com_open) { err = 1; return alloc_string(0); }
             serial_input = 1;
         }
         function_close();
-        count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+        count = mbf32_cmp(countf, MBF32_ZERO) <= 0 ? 0U : (mbf32_cmp(countf, m255) > 0 ? 255U : (unsigned int)mbf32_to_u32(countf));
         out = alloc_string(count);
         for (i = 0; i < count; i++) {
             len = serial_input ? mdl_com_getc() : mdl_getkey();
@@ -1008,7 +1072,7 @@ static struct BasicString string_function(unsigned char fn) {
     }
     if (fn == 0x3e) {                  /* SPACE$ */
         countf = expr(); function_close();
-        count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+        count = mbf32_cmp(countf, MBF32_ZERO) <= 0 ? 0U : (mbf32_cmp(countf, m255) > 0 ? 255U : (unsigned int)mbf32_to_u32(countf));
         out = alloc_string(count); for (i = 0; i < count; i++) out.data[i] = ' ';
         return out;
     }
@@ -1026,9 +1090,9 @@ static struct BasicString string_function(unsigned char fn) {
             in = string_value();
             if (!in.len) { err = 1; return alloc_string(0); }
             tmp[0] = in.data[0];
-        } else { x = expr(); tmp[0] = (unsigned char)(int)x; }
+        } else { x = expr(); tmp[0] = (unsigned char)mbf32_to_i32(x); }
         function_close();
-        count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+        count = mbf32_cmp(countf, MBF32_ZERO) <= 0 ? 0U : (mbf32_cmp(countf, m255) > 0 ? 255U : (unsigned int)mbf32_to_u32(countf));
         out = alloc_string(count); for (i = 0; i < count; i++) out.data[i] = tmp[0];
         return out;
     }
@@ -1040,14 +1104,14 @@ static struct BasicString string_function(unsigned char fn) {
             if (rd() == ',') adv();
             else if (rd() != ')') err = 1;
             skip_ws();
-            countf = (rd() == ')') ? (float)in.len : expr();
-            start = x <= 1.0f ? 0U : (unsigned int)x - 1U;
-            count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+            countf = (rd() == ')') ? mbf32_from_u32(in.len) : expr();
+            start = mbf32_cmp(x, MBF32_ONE) <= 0 ? 0U : (unsigned int)mbf32_to_u32(x) - 1U;
+            count = mbf32_cmp(countf, MBF32_ZERO) <= 0 ? 0U : (mbf32_cmp(countf, m255) > 0 ? 255U : (unsigned int)mbf32_to_u32(countf));
             if (start >= in.len) count = 0;
             else if (count > in.len - start) count = in.len - start;
         } else {
             countf = expr();
-            count = countf <= 0.0f ? 0U : (countf > 255.0f ? 255U : (unsigned int)countf);
+            count = mbf32_cmp(countf, MBF32_ZERO) <= 0 ? 0U : (mbf32_cmp(countf, m255) > 0 ? 255U : (unsigned int)mbf32_to_u32(countf));
             if (count > in.len) count = in.len;
             start = fn == 0x2d ? 0U : in.len - count;
         }
@@ -1058,14 +1122,14 @@ static struct BasicString string_function(unsigned char fn) {
     }
     if (fn == 0x2f) {                  /* MKI$ */
         x = expr(); function_close();
-        u = (unsigned int)(int)x;
+        u = (unsigned int)mbf32_to_i32(x);
         out = alloc_string(2); out.data[0] = (unsigned char)u; out.data[1] = (unsigned char)(u >> 8); return out;
     }
     if (fn == 0x30 || fn == 0x31) {    /* MKS$, MKD$ */
         x = expr(); function_close();
         out = alloc_string(fn == 0x30 ? 4U : 8U);
         if (out.len == 4) encode_mbf(x, out.data);
-        else encode_mbf_double(last_expr_is_double ? last_expr_double : (double)x,
+        else encode_mbf_double(last_expr_is_double ? last_expr_double : mbf64_from_mbf32(x),
                                out.data);
         return out;
     }
@@ -1076,7 +1140,7 @@ static struct BasicString string_function(unsigned char fn) {
         function_comma();
         x = expr();
         if (fn == 0x49) {
-            a1 = (int)x;
+            a1 = (int)mbf32_to_i32(x);
             skip_ws();
             if (rd() == ',') {
                 adv();
@@ -1084,7 +1148,7 @@ static struct BasicString string_function(unsigned char fn) {
                 if (a2 < 0) a2 = 0;
             }
         } else {
-            a1 = (int)x;
+            a1 = (int)mbf32_to_i32(x);
         }
         function_close();
         if (err) return alloc_string(0);
@@ -1115,6 +1179,14 @@ static struct BasicString string_atom(void) {
         struct BasicString s;
         read_name(&a, &b, &type);
         if (type != '$') { err = 1; return alloc_string(0); }
+        skip_ws();
+        if (rd() == '(') {
+            struct BasicString __far *cell = string_array_cell(a, b, last_name_hash);
+            if (!cell || err) return alloc_string(0);
+            if (cell->len == 0) return alloc_string(0);
+            s.data = cell->data; s.len = cell->len;
+            return s;
+        }
         v = find_string_var(a, b, 1);
         if (err) return alloc_string(0);
         s.data = v->data; s.len = v->len;
@@ -1200,7 +1272,7 @@ static int relation_operator(void) {
     return 0;
 }
 
-static int try_string_relation(float *value) {
+static int try_string_relation(mbf32_t *value) {
     unsigned int consumed = 0;
     basic_strrel_ext_fn parse = (basic_strrel_ext_fn)mdl_basic_strrel_ext;
     int result;
@@ -1208,20 +1280,20 @@ static int try_string_relation(float *value) {
     if (!result) return 0;
     if (result < 0) { err = 1; return 1; }
     txt += consumed;
-    *value = result == 2 ? -1.0f : 0.0f;
+    *value = result == 2 ? 0x81800000UL : MBF32_ZERO;
     return 1;
 }
 
-static float string_variable_relation(void) {
+static mbf32_t string_variable_relation(void) {
     struct BasicString left = string_value(), right;
     unsigned int i = 0;
     int op, order;
     skip_ws();
     op = relation_operator();
-    if (err) return 0.0f;
+    if (err) return MBF32_ZERO;
     skip_ws();
     right = string_value();
-    if (err) return 0.0f;
+    if (err) return MBF32_ZERO;
     while (i < left.len && i < right.len && left.data[i] == right.data[i]) i++;
     if (i < left.len && i < right.len)
         order = (int)left.data[i] - (int)right.data[i];
@@ -1229,88 +1301,90 @@ static float string_variable_relation(void) {
         order = (int)left.len - (int)right.len;
     return ((op == 1 && order == 0) || (op == 2 && order < 0) ||
             (op == 3 && order > 0) || (op == 4 && order <= 0) ||
-            (op == 5 && order >= 0) || (op == 6 && order != 0)) ? -1.0f : 0.0f;
+            (op == 5 && order >= 0) || (op == 6 && order != 0)) ? 0x81800000UL : MBF32_ZERO;
 }
 
-static float rnd_value(int command, float argument)
+static mbf32_t rnd_value(int command, mbf32_t argument)
 {
     basic_rnd_ext_fn call = (basic_rnd_ext_fn)mdl_basic_rnd_ext;
-    return call((uint16_t __far *)&rnd_state, (float __far *)&rnd_last,
+    return call((uint16_t __far *)&rnd_state, (mbf32_t __far *)&rnd_last,
                 command, argument);
 }
 
-static float numeric_function(unsigned char fn) {
-    float x;
+static mbf32_t numeric_function(unsigned char fn) {
+    mbf32_t x;
     struct BasicString s;
+    const mbf32_t neg_one = 0x81800000UL;
+    const mbf32_t m255 = 0x887F0000UL;
     if (fn == 0x34) {                  /* POS(dummy) */
         (void)expr(); function_close();
-        return (float)col;
+        return mbf32_from_i32(col);
     }
     if (fn == 0x37) {                  /* RND */
-        x = rd() == ')' ? 1.0f : expr();
+        x = rd() == ')' ? MBF32_ONE : expr();
         function_close();
-        return err ? 0.0f : rnd_value(0, x);
+        return err ? MBF32_ZERO : rnd_value(0, x);
     }
     if (fn == 0x35) {                  /* PEEK */
         volatile uint8_t __far *p;
         unsigned int address;
         x = expr(); function_close();
-        if (err) return 0.0f;
-        address = (unsigned int)(int)x;
+        if (err) return MBF32_ZERO;
+        address = (unsigned int)mbf32_to_i32(x);
         p = (volatile uint8_t __far *)(((uint32_t)def_segment << 16) |
                                         address);
-        return (float)*p;
+        return mbf32_from_u32(*p);
     }
     if (fn == 0x02) {                  /* POINT: LP query or pixel colour */
         int kind;
         x = expr();
         skip_ws();
         if (rd() == ',') {
-            float y;
+            mbf32_t y;
             adv(); y = expr(); function_close();
-            if (err) return 0.0f;
-            int px = (int)x, py = (int)y;
+            if (err) return MBF32_ZERO;
+            int px = (int)mbf32_to_i32(x), py = (int)mbf32_to_i32(y);
             if (px < view_x1 || px > view_x2 || py < view_y1 || py > view_y2)
-                return -1.0f;
+                return neg_one;
             int colour = mdl_gfx_read_pixel(px, py);
             return graphics_mode == 1 || graphics_mode == 2
-                   ? (colour != 0) : (float)colour;
+                   ? mbf32_from_i32(colour != 0) : mbf32_from_i32(colour);
         }
         function_close();
-        kind = (int)x;
-        if (kind == 0) return (float)last_point_x;
-        if (kind == 1) return (float)last_point_y;
-        if (kind == 2) return (float)last_point_sx;
-        if (kind == 3) return (float)last_point_sy;
+        kind = (int)mbf32_to_i32(x);
+        if (kind == 0) return mbf32_from_i32(last_point_x);
+        if (kind == 1) return mbf32_from_i32(last_point_y);
+        if (kind == 2) return mbf32_from_i32(last_point_sx);
+        if (kind == 3) return mbf32_from_i32(last_point_sy);
         err = 1;
-        return 0.0f;
+        return MBF32_ZERO;
     }
     if (fn == 0x05) {                  /* VIEW coordinate query */
         int kind;
         x = expr();
         function_close();
-        if (err) return 0.0f;
-        kind = (int)x;
-        if (kind == 0) return (float)view_x1;
-        if (kind == 1) return (float)view_y1;
-        if (kind == 2) return (float)view_x2;
-        if (kind == 3) return (float)view_y2;
+        if (err) return MBF32_ZERO;
+        kind = (int)mbf32_to_i32(x);
+        if (kind == 0) return mbf32_from_i32(view_x1);
+        if (kind == 1) return mbf32_from_i32(view_y1);
+        if (kind == 2) return mbf32_from_i32(view_x2);
+        if (kind == 3) return mbf32_from_i32(view_y2);
         err = 1;
-        return 0.0f;
+        return MBF32_ZERO;
     }
     if (fn == 0x06) {                  /* WINDOW coordinate query */
         int kind;
         x = expr();
         function_close();
-        if (err) return 0.0f;
-        kind = (int)x;
-        if (!window_active) { err = 1; return 0.0f; }
-        if (kind == 0) return (float)window_x1;
-        if (kind == 1) return (float)window_y1;
-        if (kind == 2) return (float)window_x2;
-        if (kind == 3) return (float)window_y2;
+        if (err) return MBF32_ZERO;
+        kind = (int)mbf32_to_i32(x);
+        if (!window_active) { err = 1; return MBF32_ZERO; }
+        if (kind == 0) return mbf32_from_i32(window_x1);
+        if (kind == 1) return mbf32_from_i32(window_y1);
+        if (kind == 2) return mbf32_from_i32(window_x2);
+        if (kind == 3) return mbf32_from_i32(window_y2);
         err = 1;
-        return 0.0f;
+        return MBF32_ZERO;
     }
     if (fn == 0x48) {                  /* KLEN */
         int kind = 0, value;
@@ -1318,26 +1392,26 @@ static float numeric_function(unsigned char fn) {
         skip_ws();
         if (rd() == ',') { adv(); kind = expr_int(); }
         function_close();
-        if (err) return 0.0f;
+        if (err) return MBF32_ZERO;
         if (!kanji_numeric(0x48, &s, (const struct BasicString *)0,
-                           kind, 0, &value)) return 0.0f;
-        return (float)value;
+                           kind, 0, &value)) return MBF32_ZERO;
+        return mbf32_from_i32(value);
     }
     if (fn == 0x47) {                  /* KTYPE */
-        float posf;
+        mbf32_t posf;
         int value;
         s = string_value();
         function_comma();
         posf = expr();
         function_close();
-        if (err) return 0.0f;
+        if (err) return MBF32_ZERO;
         if (!kanji_numeric(0x47, &s, (const struct BasicString *)0,
-                           (int)posf, 0, &value)) return 0.0f;
-        return (float)value;
+                           (int)mbf32_to_i32(posf), 0, &value)) return MBF32_ZERO;
+        return mbf32_from_i32(value);
     }
     if (fn == 0x25 || fn == 0x4b) {     /* INSTR, KINSTR */
         struct BasicString s1, s2;
-        float startf = 1.0f;
+        mbf32_t startf = MBF32_ONE;
         int value;
         skip_ws();
         if (!(rd() == '"' || is_string_function_token() ||
@@ -1349,75 +1423,111 @@ static float numeric_function(unsigned char fn) {
         function_comma();
         s2 = string_value();
         function_close();
-        if (err) return 0.0f;
+        if (err) return MBF32_ZERO;
         if (fn == 0x25) {
             unsigned int start, i, j;
-            if (startf < 1.0f || startf > 255.0f) {
+            if (mbf32_cmp(startf, MBF32_ONE) < 0 || mbf32_cmp(startf, m255) > 0) {
                 err = ERR_ILLEGAL_FUNCTION;
-                return 0.0f;
+                return MBF32_ZERO;
             }
-            if (!s1.len) return 0.0f;
-            start = (unsigned int)startf;
-            if (!s2.len) return (float)start;
-            if (s2.len > s1.len) return 0.0f;
+            if (!s1.len) return MBF32_ZERO;
+            start = (unsigned int)mbf32_to_u32(startf);
+            if (!s2.len) return mbf32_from_u32(start);
+            if (s2.len > s1.len) return MBF32_ZERO;
             for (i = start - 1; i <= s1.len - s2.len; i++) {
                 for (j = 0; j < s2.len && s1.data[i + j] == s2.data[j]; j++) {}
-                if (j == s2.len) return (float)(i + 1);
+                if (j == s2.len) return mbf32_from_u32(i + 1);
             }
-            return 0.0f;
+            return MBF32_ZERO;
         }
-        if (!kanji_numeric(0x4b, &s1, &s2, (int)startf, 0, &value))
-            return 0.0f;
-        return (float)value;
+        if (!kanji_numeric(0x4b, &s1, &s2, (int)mbf32_to_i32(startf), 0, &value))
+            return MBF32_ZERO;
+        return mbf32_from_i32(value);
     }
     if (fn == 0x12 || fn == 0x2c || fn == 0x40 ||
         fn == 0x18 || fn == 0x19 || fn == 0x1a) {
         s = string_value();
         function_close();
-        if (err) return 0.0f;
+        if (err) return MBF32_ZERO;
         if (fn == 0x12) {              /* ASC */
-            if (!s.len) { err = 1; return 0.0f; }
-            return (float)s.data[0];
+            if (!s.len) { err = 1; return MBF32_ZERO; }
+            return mbf32_from_u32(s.data[0]);
         }
-        if (fn == 0x2c) return (float)s.len; /* LEN */
+        if (fn == 0x2c) return mbf32_from_u32(s.len); /* LEN */
         if (fn == 0x18) {              /* CVI */
-            if (s.len < 2) { err = 1; return 0.0f; }
-            return (float)(int)(short)((unsigned int)s.data[0] |
-                                      ((unsigned int)s.data[1] << 8));
+            if (s.len < 2) { err = 1; return MBF32_ZERO; }
+            return mbf32_from_i32((int)(short)((unsigned int)s.data[0] |
+                                              ((unsigned int)s.data[1] << 8)));
         }
         if (fn == 0x19 || fn == 0x1a) { /* CVS / CVD */
-            if (s.len < (fn == 0x19 ? 4U : 8U)) { err = 1; return 0.0f; }
+            if (s.len < (fn == 0x19 ? 4U : 8U)) { err = 1; return MBF32_ZERO; }
             if (fn == 0x19) return decode_mbf(s.data);
             last_expr_double = decode_mbf_double(s.data);
             skip_ws();
             cvd_end = txt;
-            return (float)last_expr_double;
+            return mbf64_to_mbf32(last_expr_double);
         }
         {
-            typedef float (*basic_val_ext_fn)(const unsigned char __far *, unsigned int);
-            basic_val_ext_fn val_fn = (basic_val_ext_fn)mdl_val_ext;
-            return val_fn((const unsigned char __far *)basic_near_far(s.data), s.len);
+            typedef mbf64_t (*basic_val_dbl_ext_fn)(const unsigned char __far *,
+                                                    unsigned int,
+                                                    int __far *, int __far *);
+            basic_val_dbl_ext_fn val_fn = (basic_val_dbl_ext_fn)mdl_val_double_ext;
+            int is_dbl = 0, ovf = 0;
+            mbf64_t dv = val_fn((const unsigned char __far *)basic_near_far(s.data),
+                                s.len, (int __far *)basic_near_far(&is_dbl),
+                                (int __far *)basic_near_far(&ovf));
+            if (ovf) { err = ERR_OVERFLOW; return MBF32_ZERO; }
+            if (is_dbl) {
+                mbf32_t sv;
+                last_expr_double = dv;
+                skip_ws();
+                cvd_end = txt;
+                sv = mbf64_to_mbf32(dv);
+                mbf_overflow_flag = 0;
+                return sv;
+            }
+            return mbf64_to_mbf32(dv);
         }
     }
-    x=expr();
+    if (fn == 0x32) {                  /* MAP(expr, kind) */
+        mbf32_t coord = expr();
+        int kind;
+        int src_lo, src_hi, dst_lo, dst_hi;
+        function_comma();
+        kind = expr_int();
+        function_close();
+        if (err) return MBF32_ZERO;
+        if (kind < 0 || kind > 3) { err = ERR_ILLEGAL_FUNCTION; return MBF32_ZERO; }
+        if (!window_active) return coord;
+        if (kind == 0) { src_lo = window_x1; src_hi = window_x2; dst_lo = view_x1; dst_hi = view_x2; }
+        else if (kind == 1) { src_lo = window_y1; src_hi = window_y2; dst_lo = view_y1; dst_hi = view_y2; }
+        else if (kind == 2) { src_lo = view_x1; src_hi = view_x2; dst_lo = window_x1; dst_hi = window_x2; }
+        else { src_lo = view_y1; src_hi = view_y2; dst_lo = window_y1; dst_hi = window_y2; }
+        if (src_hi == src_lo) return mbf32_from_i32(dst_lo);
+        return mbf32_add(mbf32_from_i32(dst_lo),
+            mbf32_div(mbf32_mul(mbf32_sub(coord, mbf32_from_i32(src_lo)),
+                                mbf32_from_i32(dst_hi - dst_lo)),
+                      mbf32_from_i32(src_hi - src_lo)));
+    }
+    x = expr();
     function_close();
-    if (err) return 0.0f;
+    if (err) return MBF32_ZERO;
     switch (fn) {
     case 0x10: return absf(x);                         /* ABS */
     case 0x11: return atanf_soft(x);                   /* ATN */
-    case 0x15: { float r=x<0.0f ? -0.5f : 0.5f; long n; if (x < -32768.5f || x >= 32767.5f) { err=ERR_OVERFLOW; return 0.0f; } n=(long)(x+r); if(n < -32768L || n > 32767L) { err=ERR_OVERFLOW; return 0.0f; } return (float)n; } /* CINT */
+    case 0x15: { mbf32_t r = mbf32_is_neg(x) ? 0x80800000UL : MBF32_HALF; long n; if (mbf32_cmp(x, 0x90800080UL) < 0 || mbf32_cmp(x, 0x8F7FFF80UL) >= 0) { err=ERR_OVERFLOW; return MBF32_ZERO; } n = mbf32_to_i32(mbf32_add(x, r)); if(n < -32768L || n > 32767L) { err=ERR_OVERFLOW; return MBF32_ZERO; } return mbf32_from_i32(n); } /* CINT */
     case 0x16: return x;                               /* CSNG */
     case 0x17: return x;                               /* CDBL projected to ROM single precision */
     case 0x1B: return cosf_soft(x);                    /* COS */
     case 0x20: return expf_soft(x);                    /* EXP */
-    case 0x22: return x < 0.0f ? (float)(long)(x) : (float)(long)x; /* FIX */
+    case 0x22: return mbf32_from_i32(mbf32_to_i32(x)); /* FIX */
     case 0x26: return intf_soft(x);                    /* INT */
     case 0x2A: return logf_soft(x);                    /* LOG */
-    case 0x39: return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f); /* SGN */
+    case 0x39: return mbf32_is_zero(x) ? MBF32_ZERO : (mbf32_is_neg(x) ? neg_one : MBF32_ONE); /* SGN */
     case 0x3A: return sqrtf_soft(x);                    /* SQR */
     case 0x3B: return sinf_soft(x);                     /* SIN */
-    case 0x3F: { float c=cosf_soft(x); if (absf(c)<0.000001f) { err=1; return 0.0f; } return sinf_soft(x)/c; }
-    default: err=1; return 0.0f;
+    case 0x3F: { mbf32_t c = cosf_soft(x); if (mbf32_cmp(absf(c), 0x6D0637BDUL) < 0) { err=1; return MBF32_ZERO; } return mbf32_div(sinf_soft(x), c); }
+    default: err=1; return MBF32_ZERO;
     }
 }
 
@@ -1436,24 +1546,24 @@ static int user_fn_find(void)
     return i;
 }
 
-static float user_fn_call(void)
+static mbf32_t user_fn_call(void)
 {
     struct {
-        float __far *cell;
-        float argument, saved;
+        mbf32_t __far *cell;
+        mbf32_t argument, saved;
     } bindings[MAX_FN_PARAMS];
     unsigned char __far *definition;
     unsigned char __far *caller;
     int index, count = 0, i;
-    float result;
+    mbf32_t result;
 
     index = user_fn_find();
-    if (err) return 0.0f;
-    if (index == user_function_count) { err = ERR_UNDEFINED_FN; return 0.0f; }
-    if (user_function_depth == MAX_FN_PARAMS) { err = 1; return 0.0f; }
+    if (err) return MBF32_ZERO;
+    if (index == user_function_count) { err = ERR_UNDEFINED_FN; return MBF32_ZERO; }
+    if (user_function_depth == MAX_FN_PARAMS) { err = 1; return MBF32_ZERO; }
     definition = (unsigned char __far *)user_functions[index].parameters;
     skip_ws();
-    if (rd() != '(' || *definition++ != '(') { err = 1; return 0.0f; }
+    if (rd() != '(' || *definition++ != '(') { err = 1; return MBF32_ZERO; }
     adv();
     for (;;) {
         char a, b, type;
@@ -1461,7 +1571,7 @@ static float user_fn_call(void)
         txt = definition;
         skip_ws();
         if (count == MAX_FN_PARAMS || rd() < 'A' || rd() > 'Z') {
-            err = 1; txt = caller; return 0.0f;
+            err = 1; txt = caller; return MBF32_ZERO;
         }
         read_name(&a, &b, &type);
         skip_ws();
@@ -1469,25 +1579,25 @@ static float user_fn_call(void)
         txt = caller;
         skip_ws();
         if (type != '!' || rd() == '"' || is_string_function_token() ||
-            is_string_variable_token()) { err = ERR_TYPE_MISMATCH; return 0.0f; }
+            is_string_variable_token()) { err = ERR_TYPE_MISMATCH; return MBF32_ZERO; }
         user_function_depth++;
         bindings[count].argument = expr();
         user_function_depth--;
-        if (err) return 0.0f;
+        if (err) return MBF32_ZERO;
         bindings[count++].cell = find_var(a, b, type);
-        if (err) return 0.0f;
+        if (err) return MBF32_ZERO;
         skip_ws();
         if (*definition != ',' || rd() != ',') break;
         definition++;
         adv();
     }
     if (*definition++ != ')' || !function_close()) {
-        err = 1; return 0.0f;
+        err = 1; return MBF32_ZERO;
     }
     caller = txt;
     txt = definition;
     skip_ws();
-    if (rd() != 0xf1) { err = 1; txt = caller; return 0.0f; }
+    if (rd() != 0xf1) { err = 1; txt = caller; return MBF32_ZERO; }
     adv();
     for (i = 0; i < count; i++) {
         bindings[i].saved = *bindings[i].cell;
@@ -1505,49 +1615,72 @@ static float user_fn_call(void)
 }
 
 /* expression evaluator: operator tokens F3..F6 are + - * / */
-static float primary(void) {
+static mbf32_t primary(void) {
     unsigned char c;
-    float v;
+    mbf32_t v;
     skip_ws();
     c = rd();
     if (c == 0xa1) { adv(); return user_fn_call(); }
     if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xCF) {
         unsigned char fn; adv(); fn=(unsigned char)(adv()-0x80);
         skip_ws();
-        if (fn == 0x1e) return (float)last_error_line;
-        if (fn == 0x1f) return (float)last_error_code;
+        if (fn == 0x1e) return mbf32_from_i32(last_error_line);
+        if (fn == 0x1f) return mbf32_from_i32(last_error_code);
         if (fn == 0x37) {
-            if (rd() != '(') return rnd_value(0, 1.0f);
+            if (rd() != '(') return rnd_value(0, MBF32_ONE);
             adv();
             return numeric_function(fn);
         }
-        if (rd() != '(') { err=1; return 0.0f; } adv();
+        if (rd() != '(') { err=1; return MBF32_ZERO; } adv();
         return numeric_function(fn);
     }
     if (c == '(') { adv(); v = expr(); skip_ws(); if (rd() == ')') adv(); return v; }
-    if (c == 0x0F) { adv(); return (float)adv(); }
-    if (c >= 0x10 && c <= 0x1A) { adv(); return (float)(c - 0x10); }
-    if (c == 0x1C || c == 0x0B || c == 0x0C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return (float)(int)(short)lo; }
+    if (c == 0x0F) { adv(); return mbf32_from_u32(adv()); }
+    if (c >= 0x10 && c <= 0x1A) { adv(); return mbf32_from_i32(c - 0x10); }
+    if (c == 0x1C || c == 0x0B || c == 0x0C) { unsigned int lo; adv(); lo = adv(); lo |= (unsigned int)adv() << 8; return mbf32_from_i32((int)(short)lo); }
     if (c == 0x1D || c == 0x1F) {
         basic_mbf_ext_fn fn = (basic_mbf_ext_fn)mdl_mbf_ext;
         unsigned char __far *p = txt + 1;
         txt += (c == 0x1D) ? 5 : 9;
-        return single_saturate(fn(c == 0x1D ? 1 : 2, 0.0f, p));
+        return single_saturate(fn(c == 0x1D ? 1 : 2, MBF32_ZERO, p));
     }
     if (c >= 'A' && c <= 'Z') {
-        float __far *vp = variable_pointer();
+        mbf32_t __far *vp = variable_pointer();
         return read_numeric_cell(vp, variable_type);
     }
-    err = 1; return 0;
+    err = 1; return MBF32_ZERO;
 }
-static float power_operand(void) {
+static mbf32_t power_operand(void) {
     skip_ws();
-    if (rd() == 0xF4) { adv(); return -power_operand(); }
+    if (rd() == 0xA7) {                /* LINE INPUT #1, var$ */
+        char a, b, type;
+        mbf32_t channel;
+        unsigned int length, i;
+        struct BasicStringVariable *target;
+        adv(); skip_ws();
+        if (rd() != '#') { err = 1; return 1; }
+        adv();
+        channel = expr();
+        skip_ws();
+        if (err || (int)mbf32_to_i32(channel) != 1 || !com_open || rd() != ',') { err = 1; return 1; }
+        adv(); skip_ws();
+        if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
+        read_name(&a, &b, &type);
+        if (type != '$' || rd() == '(') { err = 1; return 1; }
+        skip_ws();
+        if (rd() != 0 && rd() != ':') { err = 1; return 1; }
+        target = find_string_var(a, b, 1);
+        length = read_serial_record();
+        target->len = (unsigned char)length;
+        for (i = 0; i < length; i++) target->data[i] = input_text[i];
+        return 0;
+    }
+    if (rd() == 0xF4) { adv(); return mbf32_neg(power_operand()); }
     if (rd() == 0xF3) { adv(); return power_operand(); }
     return primary();
 }
-static float power(void) {
-    float x=primary();
+static mbf32_t power(void) {
+    mbf32_t x=primary();
     for (;;) {
         skip_ws();
         if (rd() != 0xF7) return x;
@@ -1555,93 +1688,118 @@ static float power(void) {
         x = single_saturate(powf_soft(x, power_operand()));
     }
 }
-static float factor(void) {
+static mbf32_t factor(void) {
     skip_ws();
-    if (rd() == 0xF4) { adv(); return -factor(); }
+    if (rd() == 0xA7) {                /* LINE INPUT #1, var$ */
+        char a, b, type;
+        mbf32_t channel;
+        unsigned int length, i;
+        struct BasicStringVariable *target;
+        adv(); skip_ws();
+        if (rd() != '#') { err = 1; return 1; }
+        adv();
+        channel = expr();
+        skip_ws();
+        if (err || (int)mbf32_to_i32(channel) != 1 || !com_open || rd() != ',') { err = 1; return 1; }
+        adv(); skip_ws();
+        if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
+        read_name(&a, &b, &type);
+        if (type != '$' || rd() == '(') { err = 1; return 1; }
+        skip_ws();
+        if (rd() != 0 && rd() != ':') { err = 1; return 1; }
+        target = find_string_var(a, b, 1);
+        length = read_serial_record();
+        target->len = (unsigned char)length;
+        for (i = 0; i < length; i++) target->data[i] = input_text[i];
+        return 0;
+    }
+    if (rd() == 0xF4) { adv(); return mbf32_neg(factor()); }
     if (rd() == 0xF3) { adv(); return factor(); }
     return power();
 }
-static float term(void) {
-    float v = factor();
+static mbf32_t term(void) {
+    mbf32_t v = factor();
     for (;;) {
         unsigned char c;
         skip_ws();
         c = rd();
-        if (c == 0xF5) { float r; adv(); r = factor(); v = runtime_binary(v, r, c); }
+        if (c == 0xF5) { mbf32_t r; adv(); r = factor(); v = runtime_binary(v, r, c); }
         else if (c == 0xF6) {
-            float d;
+            mbf32_t d;
             adv();
             d = factor();
-            if (d == 0.0f) {
-                if (error_handler) { err = ERR_INT_DIVZERO; return 0.0f; }
+            if (mbf32_is_zero(d)) {
+                if (error_handler) { err = ERR_INT_DIVZERO; return MBF32_ZERO; }
                 mdl_putc('/'); mdl_putc('0'); mdl_putc('\n');
-                v = v < 0.0f ? -1.7014117e38f : 1.7014117e38f;
+                v = mbf32_is_neg(v) ? (MBF32_MAX | MBF32_SIGN_MASK) : MBF32_MAX;
             } else v = runtime_binary(v, d, c);
         }
         else return v;
     }
 }
-static long rounded_integer_operand(float value)
+static long rounded_integer_operand(mbf32_t value)
 {
     long result;
-    if (value <= -32768.5f || value >= 32767.5f) {
+    if (mbf32_cmp(value, 0x90800080UL) <= 0 || mbf32_cmp(value, 0x8F7FFF80UL) >= 0) {
         err = ERR_OVERFLOW;
         return 0;
     }
-    result = (long)(value < 0.0f ? value - 0.5f : value + 0.5f);
+    result = mbf32_to_i32(mbf32_is_neg(value) ? mbf32_sub(value, MBF32_HALF)
+                                              : mbf32_add(value, MBF32_HALF));
     if (result < -32768L || result > 32767L) { err = ERR_OVERFLOW; return 0; }
     return result;
 }
-static float integer_division(void)
+static mbf32_t integer_division(void)
 {
-    float v = term();
+    mbf32_t v = term();
     for (;;) {
-        float divisor;
+        mbf32_t divisor;
         long a, b;
         skip_ws();
         if (rd() != 0xFE) return v;     /* integer division: \ */
         adv(); divisor = term();
         a = rounded_integer_operand(v);
         b = rounded_integer_operand(divisor);
-        if (err) return 0.0f;
-        if (!b) { err = ERR_INT_DIVZERO; return 0.0f; }
-        v = (float)(a / b);
+        if (err) return MBF32_ZERO;
+        if (!b) { err = ERR_INT_DIVZERO; return MBF32_ZERO; }
+        v = mbf32_from_i32(a / b);
     }
 }
-static float modulo_term(void)
+static mbf32_t modulo_term(void)
 {
-    float v = integer_division();
+    mbf32_t v = integer_division();
     for (;;) {
-        float divisor;
+        mbf32_t divisor;
         long a, b;
         skip_ws();
         if (rd() != 0xFD) return v;     /* MOD */
         adv(); divisor = integer_division();
         a = rounded_integer_operand(v);
         b = rounded_integer_operand(divisor);
-        if (err) return 0.0f;
-        if (!b) { err = ERR_INT_DIVZERO; return 0.0f; }
-        v = (float)(a % b);
+        if (err) return MBF32_ZERO;
+        if (!b) { err = ERR_INT_DIVZERO; return MBF32_ZERO; }
+        v = mbf32_from_i32(a % b);
     }
 }
-static float additive_expr(void) {
-    float v = modulo_term();
+static mbf32_t additive_expr(void) {
+    mbf32_t v = modulo_term();
     for (;;) {
         unsigned char c;
         skip_ws();
         c = rd();
-        if (c == 0xF3) { float r; adv(); r = modulo_term(); v = runtime_binary(v, r, c); }
-        else if (c == 0xF4) { float r; adv(); r = modulo_term(); v = runtime_binary(v, r, c); }
+        if (c == 0xF3) { mbf32_t r; adv(); r = modulo_term(); v = runtime_binary(v, r, c); }
+        else if (c == 0xF4) { mbf32_t r; adv(); r = modulo_term(); v = runtime_binary(v, r, c); }
         else return v;
     }
 }
 
-static int __attribute__((noinline)) logical_integer(float value)
+static int __attribute__((noinline)) logical_integer(mbf32_t value)
 {
-    if (value <= -32768.5f || value >= 32767.5f) {
+    if (mbf32_cmp(value, 0x90800080UL) <= 0 || mbf32_cmp(value, 0x8F7FFF80UL) >= 0) {
         err = ERR_OVERFLOW; return 0;
     }
-    return (short)(value < 0.0f ? value - 0.5f : value + 0.5f);
+    return (short)mbf32_to_i32(mbf32_is_neg(value) ? mbf32_sub(value, MBF32_HALF)
+                                                   : mbf32_add(value, MBF32_HALF));
 }
 
 static const unsigned char rel_mask[7] = { 0, 2, 1, 4, 3, 6, 5 };
@@ -1651,23 +1809,23 @@ static int __attribute__((noinline)) apply_rel(int rel, int sign)
     return (rel_mask[rel] & (1 << (sign + 1))) ? -1 : 0;
 }
 
-static float expr_precedence(int min_precedence)
+static mbf32_t expr_precedence(int min_precedence)
 {
-    float v;
+    mbf32_t v;
     unsigned char op;
     int precedence;
     skip_ws();
     if (min_precedence <= 7 && rd() == '"' && try_string_relation(&v)) {
-        if (err) return 0.0f;
+        if (err) return MBF32_ZERO;
     } else if (min_precedence <= 7 && is_string_variable_token()) {
         v = string_variable_relation();
     } else if (rd() == 0xBA) {
         int n;
         adv(); n = logical_integer(expr_precedence(7));
-        v = err ? 0.0f : (float)(short)~n;
+        v = err ? MBF32_ZERO : mbf32_from_i32((short)~n);
     } else v = additive_expr();
     while (!err) {
-        float right;
+        mbf32_t right;
         int left, operand;
         skip_ws(); op = rd();
         if (op == 0xF0 || op == 0xF1 || op == 0xF2) {
@@ -1675,7 +1833,7 @@ static float expr_precedence(int min_precedence)
             if (7 < min_precedence) return v;
             relation = relation_operator();
             right = additive_expr();
-            v = (float)apply_rel(relation, v < right ? -1 : (v > right ? 1 : 0));
+            v = mbf32_from_i32(apply_rel(relation, mbf32_cmp(v, right)));
             continue;
         }
         if (op == 0xF8) precedence = 5;
@@ -1688,38 +1846,36 @@ static float expr_precedence(int min_precedence)
         left = logical_integer(v); adv();
         right = expr_precedence(precedence + 1);
         operand = logical_integer(right);
-        if (err) return 0.0f;
+        if (err) return MBF32_ZERO;
         switch (op) {
-            case 0xF8: v = (float)(short)(left & operand); break;
-            case 0xF9: v = (float)(short)(left | operand); break;
-            case 0xFA: v = (float)(short)(left ^ operand); break;
-            case 0xFC: v = (float)(short)(~left | operand); break;
-            default: v = (float)(short)~(left ^ operand); break;
+            case 0xF8: v = mbf32_from_i32((short)(left & operand)); break;
+            case 0xF9: v = mbf32_from_i32((short)(left | operand)); break;
+            case 0xFA: v = mbf32_from_i32((short)(left ^ operand)); break;
+            case 0xFC: v = mbf32_from_i32((short)(~left | operand)); break;
+            default: v = mbf32_from_i32((short)~(left ^ operand)); break;
         }
     }
-    return 0.0f;
+    return MBF32_ZERO;
 }
 
-static float expr_single(void) { return expr_precedence(1); }
+static mbf32_t expr_single(void) { return expr_precedence(1); }
 
 static int try_int_add(long *out, unsigned char *next);
 
-static int __attribute__((noinline)) decode_exact_float_long(float v, long *out)
+static int __attribute__((noinline)) decode_exact_float_long(mbf32_t v, long *out)
 {
-    union { float f; uint32_t u; } b;
     unsigned int exp;
     uint32_t m;
-    b.f = v;
-    if ((b.u & 0x7fffffffUL) == 0) { *out = 0; return 1; }
-    exp = (unsigned int)(b.u >> 23) & 0xff;
-    if (exp < 127 || exp > 150) return 0;
-    m = (b.u & 0x007fffffUL) | 0x00800000UL;
-    if (exp < 150) {
-        unsigned int sh = 150 - exp;
+    if (mbf32_is_zero(v)) { *out = 0; return 1; }
+    exp = (unsigned int)(v >> 24) & 0xff;
+    if (exp < 129 || exp > 152) return 0;
+    m = (v & MBF32_MANT_MASK) | MBF32_IMP_BIT;
+    if (exp < 152) {
+        unsigned int sh = 152 - exp;
         if (m & ((1UL << sh) - 1)) return 0;
         m >>= sh;
     }
-    *out = (b.u & 0x80000000UL) ? -(long)m : (long)m;
+    *out = mbf32_is_neg(v) ? -(long)m : (long)m;
     return 1;
 }
 
@@ -1740,7 +1896,7 @@ static struct BasicNumericVariable * __attribute__((noinline)) try_scalar_var(vo
         if (type != '#') {
             skip_ws();
             if (rd() != '(') {
-                float __far *cell = find_var(a, b, type);
+                mbf32_t __far *cell = find_var(a, b, type);
                 if (!err) return cache_scalar(location, cell);
             }
         }
@@ -1761,7 +1917,7 @@ int __attribute__((noinline, used)) try_int_atom_slow(long *out, unsigned char *
             if (slot->type == '%') *out = slot->int_value;
             else if (slot->type != '!' || !decode_exact_float_long(slot->v, out)) return 0;
         } else if (txt[2 + txt[1]] == '%') {
-            float __far *vp = variable_pointer();
+            mbf32_t __far *vp = variable_pointer();
             if (err) return 0;
             *out = *(short __far *)vp;
         } else {
@@ -2031,7 +2187,7 @@ fail:
     return 0;
 }
 
-static int cvd_operand(const unsigned char __far **cursor, double *value)
+static int cvd_operand(const unsigned char __far **cursor, mbf64_t *value)
 {
     unsigned char __far *saved = txt;
     txt = (unsigned char __far *)*cursor;
@@ -2042,7 +2198,7 @@ static int cvd_operand(const unsigned char __far **cursor, double *value)
     return !err;
 }
 
-static float expr(void)
+static mbf32_t expr(void)
 {
     basic_numeric_eval_ext_fn evaluate =
         (basic_numeric_eval_ext_fn)mdl_numeric_eval_ext;
@@ -2057,20 +2213,26 @@ static float expr(void)
         : 0;
     if (try_int_expr(&iv)) {
         last_expr_is_double = 0;
-        return (float)iv;
+        return mbf32_from_i32(iv);
     }
     if (cached && *cached == offset) goto single;
     {
         int i;
         for (i = 0; i < MAXVAR && vars[i].n0; i++) sync_int_slot(&vars[i]);
     }
-    result = evaluate(txt, vars, (double __far *)&last_expr_double,
-                      (float __far *)&last_expr_single, def_type_table,
-                      &consumed, cvd_operand);
+    result = evaluate(txt, vars, (mbf64_t __far *)&last_expr_double,
+                      (mbf32_t __far *)&last_expr_single, def_type_table,
+                      &consumed, cvd_operand,
+                      (unsigned char __far *)arrays,
+                      (mbf32_t __far *)array_cells, &array_used, array_base);
     last_expr_is_double = 0;
+    if (result == -3) {
+        err = ERR_OVERFLOW;
+        return MBF32_ZERO;
+    }
     if (result == -2) {
         if (!err) err = 1;
-        return 0.0f;
+        return MBF32_ZERO;
     }
     if (result <= 0) {
         if (cached) *cached = offset;
@@ -2083,15 +2245,15 @@ static float expr(void)
     }
 single:
     {
-        int direct_cvd;
+        int direct_dbl;
         skip_ws();
-        direct_cvd = rd() == 0xff && txt[1] == 0x9a;
+        direct_dbl = rd() == 0xff && (txt[1] == 0x9a || txt[1] == 0xc0);
         cvd_end = 0;
         last_expr_is_double = 0;
-        float sv = expr_single();
+        mbf32_t sv = expr_single();
         /* The double parser handles arithmetic. The string-aware fallback
-           can preserve the type of a complete CVD atom. */
-        last_expr_is_double = direct_cvd && cvd_end == txt && !err;
+           can preserve the type of a complete CVD or double VAL atom. */
+        last_expr_is_double = direct_dbl && cvd_end == txt && !err;
         return sv;
     }
 }
@@ -2100,7 +2262,7 @@ static int __attribute__((noinline)) expr_int(void)
 {
     long iv;
     if (try_int_expr(&iv)) return (int)iv;
-    return (int)expr();
+    return (int)mbf32_to_i32(expr());
 }
 
 /* PRINT USING.  Field behaviour measured on the reference ROM
@@ -2171,7 +2333,7 @@ static unsigned int using_parse_numeric(const struct BasicString *fmt,
 
 /* DS and SS share the BASIC work segment. Pass the stack request in
    AX, and emit the returned bytes through the regular PRINT path. */
-static void using_render(const struct UsingNum *number, float value)
+static void using_render(const struct UsingNum *number, mbf32_t value)
 {
     struct UsingRender request;
     struct UsingRender *address;
@@ -2186,7 +2348,7 @@ static void using_render(const struct UsingNum *number, float value)
 
 /* Fetches the next expression for a field: 1 = value consumed,
    0 = expression list empty (the caller stops), -1 = err set. */
-static int using_fetch_value(int want_string, float *v, struct BasicString *s)
+static int using_fetch_value(int want_string, mbf32_t *v, struct BasicString *s)
 {
     skip_ws();
     if (rd() == 0 || rd() == ':') return 0;
@@ -2214,7 +2376,7 @@ static int using_application(const struct BasicString *fmt)
         unsigned char c = fmt->data[pos];
         struct BasicString s;
         struct UsingNum num;
-        float v;
+        mbf32_t v;
         unsigned int used;
         int got;
         if (c == '!' || c == '@') {
@@ -2279,7 +2441,7 @@ static void st_print_using(const struct BasicString *fmt)
 /* PRINT: items separated by ';' (no space) or ',' (zone 14). */
 static void st_print(void) {
     int tail_sep = 0;
-    float compared;
+    mbf32_t compared;
     print_com = 0;
     string_used = 0;
     skip_ws();
@@ -2314,11 +2476,11 @@ static void st_print(void) {
             continue;
         }
         if (rd() == 0xd4) {             /* SPC is output control, not a value */
-            float count;
+            mbf32_t count;
             adv(); skip_ws();
             if (rd() != '(') { err = 1; return; }
             adv(); count = expr(); function_close();
-            while (count > 0.0f) { print_putc(' '); col++; count -= 1.0f; }
+            while (mbf32_cmp(count, MBF32_ZERO) > 0) { print_putc(' '); col++; count = mbf32_sub(count, MBF32_ONE); }
             tail_sep = 0;
         } else if (rd() == 0xd9) {      /* TAB is output-only */
             int target;
@@ -2342,7 +2504,7 @@ static void st_print(void) {
             for (i = 0; i < s.len; i++) { print_putc(s.data[i]); col++; }
             tail_sep = 0;
         } else {
-            float v = expr(); if (err) return;
+            mbf32_t v = expr(); if (err) return;
             if (last_expr_is_double) out_double(last_expr_double);
             else out_real(v);
             tail_sep = 0;
@@ -2390,21 +2552,21 @@ static int st_close(void) {
 /* CLS supports the reference's text, graphics, and combined clear modes.
    Graphics clearing respects the current viewport and preserves its border. */
 static int st_cls(void) {
-    float mode = 1.0f;
+    mbf32_t mode = MBF32_ONE;
     skip_ws();
     if (rd() != 0 && rd() != ':') {
         mode = expr();
         if (err) return 1;
     }
-    if (mode == 1.0f) {
+    if (mbf32_cmp(mode, MBF32_ONE) == 0) {
         mdl_cls();
         col = 0;
-    } else if (mode == 2.0f) {
+    } else if (mbf32_cmp(mode, MBF32_TWO) == 0) {
         if (mdl_gfx_clear_rect(view_x1, view_y1, view_x2, view_y2,
                                view_border_enabled) == -2) {
             out_str("?DE\n"); return 1;
         }
-    } else if (mode == 3.0f) {
+    } else if (mbf32_cmp(mode, mbf32_from_i32(3)) == 0) {
         if (mdl_gfx_clear_rect(view_x1, view_y1, view_x2, view_y2,
                                view_border_enabled) == -2) {
             out_str("?DE\n"); return 1;
@@ -2508,17 +2670,20 @@ static int st_color(void)
 {
     int slot;
     for (slot = 0; slot < 5; slot++) {
-        float value;
+        mbf32_t value;
         skip_ws();
         if (rd() == 0 || rd() == ':') break;
         if (rd() == ',') { adv(); continue; }
         value = expr();
         if (err) return 1;
-        if (slot == 0) mdl_set_text_color((int)value);
-        else if (slot == 2) mdl_gfx_set_border((int)value);
-        else if (slot == 3) {
-            graphics_foreground = (int)value;
-            mdl_gfx_set_foreground((int)value);
+        {
+            int ival = (int)mbf32_to_i32(value);
+            if (slot == 0) mdl_set_text_color(ival);
+            else if (slot == 2) mdl_gfx_set_border(ival);
+            else if (slot == 3) {
+                graphics_foreground = ival;
+                mdl_gfx_set_foreground(ival);
+            }
         }
         skip_ws();
         if (rd() != ',') break;
@@ -2539,27 +2704,27 @@ static int st_def_seg(void)
 
 static int st_poke(void)
 {
-    float address, value;
+    mbf32_t address, value;
     volatile uint8_t __far *p;
     address = expr();
     if (!function_comma()) return 1;
     value = expr();
     if (err) return 1;
     p = (volatile uint8_t __far *)(((uint32_t)def_segment << 16) |
-                                    (unsigned int)(int)address);
-    *p = (uint8_t)(int)(value + 0.5f);
+                                    (unsigned int)mbf32_to_i32(address));
+    *p = (uint8_t)mbf32_to_i32(mbf32_add(value, MBF32_HALF));
     clear_caches();
     return 0;
 }
 
 static int st_randomize(void)
 {
-    float seed;
+    mbf32_t seed;
     skip_ws();
     if (rd() == 0 || rd() == ':') { err = 1; return 1; }
     seed = expr();
     if (err) return 1;
-    if (seed < -32768.0f || seed > 32767.0f) { err = 1; return 1; }
+    if (mbf32_cmp(seed, 0x90800000UL) < 0 || mbf32_cmp(seed, 0x8F7FFE00UL) > 0) { err = 1; return 1; }
     rnd_value(1, seed);
     return 0;
 }
@@ -2575,7 +2740,7 @@ static int st_clear(void)
 static int st_mid_assign(void)
 {
     char a, b, type;
-    float start, length = 255.0f;
+    mbf32_t start, length = 0x887F0000UL;
     unsigned int offset, count, i;
     struct BasicStringVariable *target;
     struct BasicString source;
@@ -2597,13 +2762,14 @@ static int st_mid_assign(void)
     source = string_value();
     if (err) return 1;
     target = find_string_var(a, b, 0);
-    if (err || start < 1.0f || start > target->len ||
-        length < 0.0f || length > 255.0f) {
+    if (err || mbf32_cmp(start, MBF32_ONE) < 0 ||
+        mbf32_cmp(start, mbf32_from_u32(target->len)) > 0 ||
+        mbf32_is_neg(length) || mbf32_cmp(length, 0x887F0000UL) > 0) {
         err = ERR_ILLEGAL_FUNCTION;
         return 1;
     }
-    offset = (unsigned int)start - 1;
-    count = (unsigned int)length;
+    offset = (unsigned int)mbf32_to_u32(start) - 1;
+    count = (unsigned int)mbf32_to_u32(length);
     if (count > source.len) count = source.len;
     if (count > target->len - offset) count = target->len - offset;
     /* A write can feed the next byte when both operands use the same variable. */
@@ -2612,8 +2778,8 @@ static int st_mid_assign(void)
 }
 
 static void st_let(void) {   /* LET token already consumed, or bare assignment */
-    float __far *vp;
-    float value;
+    mbf32_t __far *vp;
+    mbf32_t value;
     char type;
     FAST_SKIP_WS();
     if (rd() >= 'A' && rd() <= 'Z') {
@@ -2625,6 +2791,22 @@ static void st_let(void) {   /* LET token already consumed, or bare assignment *
         struct BasicStringVariable *target;
         read_name(&a, &b, &source_type);
         skip_ws();
+        if (rd() == '(') {
+            struct BasicString __far *cell = string_array_cell(a, b, last_name_hash);
+            unsigned int k;
+            if (!cell || err) { err = 1; return; }
+            skip_ws();
+            if (rd() == 0xF1 || rd() == '=') adv();
+            else { err = 1; return; }
+            s = string_value();
+            if (err || str_array_used + s.len > sizeof(str_array_pool)) { err = 1; return; }
+            for (k = 0; k < s.len; k++)
+                str_array_pool[str_array_used + k] = s.data[k];
+            cell->data = str_array_pool + str_array_used;
+            cell->len = s.len;
+            str_array_used += s.len;
+            return;
+        }
         if (rd() == 0xF1 || rd() == '=') adv();
         else { err = 1; return; }
         s = string_value();
@@ -2710,9 +2892,9 @@ static int st_def_type(char type)
 
 static int st_swap(void)
 {
-    float __far *left;
-    float __far *right;
-    float value;
+    mbf32_t __far *left;
+    mbf32_t __far *right;
+    mbf32_t value;
     char left_type, right_type;
     unsigned char __far *saved;
     skip_ws();
@@ -2769,7 +2951,7 @@ static int st_swap(void)
         struct BasicNumericVariable __far *b =
             (struct BasicNumericVariable __far *)((unsigned char __far *)right -
                 offsetof(struct BasicNumericVariable, v));
-        double exact = a->double_value;
+        mbf64_t exact = a->double_value;
         a->double_value = b->double_value;
         b->double_value = exact;
         value = *left;
@@ -2857,7 +3039,7 @@ static int st_read(void)
             }
         }
         {
-            float __far *vp;
+            mbf32_t __far *vp;
             char type;
             vp = variable_pointer();
             type = variable_type;
@@ -2890,11 +3072,11 @@ static int st_restore(void)
 /* FOR loop stack: fixed depth, work-area (BSS) resident. */
 #define MAXFOR 10
 static struct {
-    float __far *vp;                  /* loop variable cell */
+    mbf32_t __far *vp;                  /* loop variable cell */
     struct BasicNumericVariable *slot;
     char type, is_int;
     int ilimit, istep;
-    float limit, step;
+    mbf32_t limit, step;
     const unsigned char __far *rec;   /* record holding the FOR */
     unsigned char __far *txt;         /* resume point just after FOR */
 } forstk[MAXFOR];
@@ -2963,8 +3145,8 @@ static int do_goto(unsigned int no) {   /* 0 = transfer set, 1 = halt */
 static int cond(void) {
     long iv;
     if (try_int_expr(&iv)) return iv != 0;
-    float value = expr();
-    return err ? 0 : value != 0.0f;
+    mbf32_t value = expr();
+    return err ? 0 : !mbf32_is_zero(value);
 }
 
 /* Statement handlers: 0 = next statement, 1 = halt,
@@ -3120,7 +3302,7 @@ static int st_on_error(void)
 }
 
 static int st_on(void) {                /* ON token already consumed */
-    float val;
+    mbf32_t val;
     int idx, n = 0, found = 0;
     unsigned int chosen = 0;
     unsigned char tok;
@@ -3128,11 +3310,11 @@ static int st_on(void) {                /* ON token already consumed */
     if (rd() == 0x9d) return st_on_error();
     val = expr();
     if (err) return 1;
-    if (val < 0.0f || val > 255.0f) {
+    if (mbf32_is_neg(val) || mbf32_cmp(val, 0x887F0000UL) > 0) {
         err = ERR_ILLEGAL_FUNCTION;
         return 1;
     }
-    idx = (int)(val + 0.5f);
+    idx = (int)mbf32_to_i32(mbf32_add(val, MBF32_HALF));
     skip_ws();
     tok = rd();
     if (tok != 0xA3 && tok != 0xA4) { out_str("?SN\n"); return 1; }
@@ -3159,8 +3341,8 @@ static unsigned char __far *scan_control(unsigned char __far *from,
                                          int for_loop);
 
 static int st_for(void) {               /* FOR token already consumed */
-    float __far *vp;
-    float init, limit, step = 1.0f; int i;
+    mbf32_t __far *vp;
+    mbf32_t init, limit, step = MBF32_ONE; int i;
     char type;
     skip_ws();
     vp = variable_pointer();
@@ -3182,7 +3364,8 @@ static int st_for(void) {               /* FOR token already consumed */
     for (i = 0; i < for_sp; i++)
         if (forstk[i].vp == vp) { for_sp = i; break; }
     init = read_numeric_cell(vp, type);
-    if ((step > 0.0f && init > limit) || (step < 0.0f && init < limit)) {
+    if ((mbf32_cmp(step, MBF32_ZERO) > 0 && mbf32_cmp(init, limit) > 0) ||
+        (mbf32_is_neg(step) && mbf32_cmp(init, limit) < 0)) {
         const unsigned char __far *end_rec;
         unsigned char __far *after = scan_control(txt, &end_rec, 1);
         if (!after) { err = 1; return 1; }
@@ -3227,7 +3410,7 @@ static int st_next(void) {              /* NEXT token already consumed */
     skip_ws();
     if (rd() >= 'A' && rd() <= 'Z') {
         struct BasicNumericVariable *slot = lookup_scalar_cached();
-        float __far *vp = slot ? &slot->v : variable_pointer();
+        mbf32_t __far *vp = slot ? &slot->v : variable_pointer();
         if (err) return 1;
         for (i = for_sp - 1; i >= 0; i--)
             if (forstk[i].vp == vp) { idx = i; break; }
@@ -3249,11 +3432,11 @@ static int st_next(void) {              /* NEXT token already consumed */
     } else {
         if (forstk[idx].type == '%') sync_var_ptr(forstk[idx].vp);
         store_numeric(forstk[idx].vp, forstk[idx].type,
-                      *forstk[idx].vp + forstk[idx].step);
+                      mbf32_add(*forstk[idx].vp, forstk[idx].step));
         if (err) return 1;
         if (forstk[idx].type == '%') sync_var_ptr(forstk[idx].vp);
-        if ((forstk[idx].step >= 0 && *forstk[idx].vp > forstk[idx].limit) ||
-            (forstk[idx].step < 0 && *forstk[idx].vp < forstk[idx].limit)) {
+        if ((!mbf32_is_neg(forstk[idx].step) && mbf32_cmp(*forstk[idx].vp, forstk[idx].limit) > 0) ||
+            (mbf32_is_neg(forstk[idx].step) && mbf32_cmp(*forstk[idx].vp, forstk[idx].limit) < 0)) {
             for_sp = idx;
             return 0;
         }
@@ -3422,18 +3605,18 @@ static int gfx_map_point(int x, int y, int *sx, int *sy)
 
 static int st_window(void)
 {
-    float fx, fy;
+    mbf32_t fx, fy;
     int x1, y1, x2, y2;
     skip_ws();
     if (rd() != '(') { err = 1; return 1; }
     adv(); fx = expr();
     if (!function_comma()) return 1;
-    fy = expr(); x1 = (int)fx; y1 = (int)fy;
+    fy = expr(); x1 = (int)mbf32_to_i32(fx); y1 = (int)mbf32_to_i32(fy);
     skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
     skip_ws(); if (rd() != 0xF4) { err = 1; return 1; } adv();
     skip_ws(); if (rd() != '(') { err = 1; return 1; } adv();
     fx = expr(); if (!function_comma()) return 1;
-    fy = expr(); x2 = (int)fx; y2 = (int)fy;
+    fy = expr(); x2 = (int)mbf32_to_i32(fx); y2 = (int)mbf32_to_i32(fy);
     skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
     if (err) return 1;
     if (x1 >= x2 || y1 >= y2) return err_fc();
@@ -3505,6 +3688,29 @@ static int st_line(void)
     int fill = 0, mode_seen = 0;
     unsigned int pattern = 0xffff;
     skip_ws();
+    if (rd() == 0xA7) {                /* LINE INPUT #1, var$ */
+        char a, b, type;
+        mbf32_t channel;
+        unsigned int length, i;
+        struct BasicStringVariable *target;
+        adv(); skip_ws();
+        if (rd() != '#') { err = 1; return 1; }
+        adv();
+        channel = expr();
+        skip_ws();
+        if (err || (int)mbf32_to_i32(channel) != 1 || !com_open || rd() != ',') { err = 1; return 1; }
+        adv(); skip_ws();
+        if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
+        read_name(&a, &b, &type);
+        if (type != '$' || rd() == '(') { err = 1; return 1; }
+        skip_ws();
+        if (rd() != 0 && rd() != ':') { err = 1; return 1; }
+        target = find_string_var(a, b, 1);
+        length = read_serial_record();
+        target->len = (unsigned char)length;
+        for (i = 0; i < length; i++) target->data[i] = input_text[i];
+        return 0;
+    }
     if (rd() == 0xF4) {
         x1 = last_point_x; y1 = last_point_y;
         omitted = 1;
@@ -3545,16 +3751,16 @@ static int st_line(void)
                     adv(); adv();
                     if (fill) adv();
                 } else if (rd() == ',') {
-                    adv(); pattern = (unsigned int)(unsigned long)expr();
+                    adv(); pattern = (unsigned int)(unsigned long)mbf32_to_i32(expr());
                 } else {
-                    pattern = (unsigned int)(unsigned long)expr();
+                    pattern = (unsigned int)(unsigned long)mbf32_to_i32(expr());
                 }
             }
         }
     }
     skip_ws();
     if (mode_seen && !fill && rd() == ',') {
-        adv(); pattern = (unsigned int)(unsigned long)expr();
+        adv(); pattern = (unsigned int)(unsigned long)mbf32_to_i32(expr());
     }
     if (fill) {
         fill_colour = colour;
@@ -3581,9 +3787,9 @@ static int st_line(void)
 }
 
 
-static int circle_round(float value)
+static int circle_round(mbf32_t value)
 {
-    return (int)(value + (value < 0.0f ? -0.5f : 0.5f));
+    return (int)mbf32_to_i32(mbf32_add(value, mbf32_is_neg(value) ? 0x80800000UL : MBF32_HALF));
 }
 
 static int circle_scale(int radius, unsigned int ratio)
@@ -3597,26 +3803,27 @@ static int st_circle(void)
     int colour = graphics_foreground;
     int fill = 0, fill_colour = graphics_foreground, field = 0;
     int relative = 0, flags = 0, sx, sy, ex, ey;
-    float fradius;
+    mbf32_t fradius;
     unsigned int ratio = graphics_mode < 2 ? 128 : 256;
-    float start_angle = 0.0f, end_angle = 6.2831853f;
+    const mbf32_t two_pi = 0x83490FDBUL;
+    mbf32_t start_angle = MBF32_ZERO, end_angle = two_pi;
     struct mdl_gcircle circle;
     skip_ws();
     if (rd() == 0xd5) { adv(); relative = 1; skip_ws(); }
     if (rd() == '(') {
-        float fx, fy;
+        mbf32_t fx, fy;
         adv(); fx = expr();
         if (!function_comma()) return 1;
         fy = expr();
         skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
-        cx = (int)fx; cy = (int)fy;
+        cx = (int)mbf32_to_i32(fx); cy = (int)mbf32_to_i32(fy);
         if (relative) { cx += last_point_x; cy += last_point_y; }
     }
     skip_ws(); if (rd() != ',') { err = 1; return 1; } adv();
-    fradius = expr(); radius = (int)fradius;
+    fradius = expr(); radius = (int)mbf32_to_i32(fradius);
     while (!err) {
         skip_ws();
-        float value;
+        mbf32_t value;
         if (rd() != ',' || field > 5) break;
         adv(); skip_ws();
         if (rd() == ',') { field++; continue; }
@@ -3633,12 +3840,12 @@ static int st_circle(void)
             break;
         }
         value = expr();
-        if (field == 0) colour = (int)value;
+        if (field == 0) colour = (int)mbf32_to_i32(value);
         else if (field == 1) start_angle = value;
         else if (field == 2) end_angle = value;
         else if (field == 3) {
-            if (value <= 0.0f || value >= 256.0f) { err = 1; break; }
-            ratio = (unsigned int)(value * 256.0f);
+            if (mbf32_cmp(value, MBF32_ZERO) <= 0 || mbf32_cmp(value, 0x89000000UL) >= 0) { err = 1; break; }
+            ratio = (unsigned int)mbf32_to_u32(mbf32_mul(value, 0x89000000UL));
         }
         else { err = 1; break; }
         field++;
@@ -3649,16 +3856,16 @@ static int st_circle(void)
     if (!ratio) return err_fc();
     if (ratio < 256) ry = circle_scale(radius, ratio);
     else if (ratio > 256) rx = circle_scale(radius, (65535U / ratio) + 1);
-    if (start_angle < 0.0f) { flags |= 0x02; start_angle = -start_angle; }
-    if (end_angle < 0.0f) { flags |= 0x08; end_angle = -end_angle; }
-    if (start_angle > 6.2831853f || end_angle > 6.2831853f) {
+    if (mbf32_is_neg(start_angle)) { flags |= 0x02; start_angle = mbf32_neg(start_angle); }
+    if (mbf32_is_neg(end_angle)) { flags |= 0x08; end_angle = mbf32_neg(end_angle); }
+    if (mbf32_cmp(start_angle, two_pi) > 0 || mbf32_cmp(end_angle, two_pi) > 0) {
         return err_fc();
     }
-    sx = cx + circle_round((float)rx * cosf_soft(start_angle));
-    sy = cy - circle_round((float)ry * sinf_soft(start_angle));
-    ex = cx + circle_round((float)rx * cosf_soft(end_angle));
-    ey = cy - circle_round((float)ry * sinf_soft(end_angle));
-    if (start_angle != 0.0f || end_angle != 6.2831853f || (flags & 0x0a))
+    sx = cx + circle_round(mbf32_mul(mbf32_from_i32(rx), cosf_soft(start_angle)));
+    sy = cy - circle_round(mbf32_mul(mbf32_from_i32(ry), sinf_soft(start_angle)));
+    ex = cx + circle_round(mbf32_mul(mbf32_from_i32(rx), cosf_soft(end_angle)));
+    ey = cy - circle_round(mbf32_mul(mbf32_from_i32(ry), sinf_soft(end_angle)));
+    if (!mbf32_is_zero(start_angle) || mbf32_cmp(end_angle, two_pi) != 0 || (flags & 0x0a))
         flags |= 0x05;
     if ((flags & 0x05) && sx == ex && sy == ey) flags |= 0x10;
     if (fill) flags |= 0x20;
@@ -3695,7 +3902,7 @@ static int st_paint(void)
     int x = last_point_x, y = last_point_y, sx, sy;
     int fill = graphics_foreground, border;
     int relative = 0;
-    float fx, fy;
+    mbf32_t fx, fy;
     skip_ws();
     if (rd() == 0xd5) { adv(); relative = 1; skip_ws(); }
     if (rd() == '(') {
@@ -3703,7 +3910,7 @@ static int st_paint(void)
         if (!function_comma()) return 1;
         fy = expr();
         skip_ws(); if (rd() != ')') { err = 1; return 1; } adv();
-        x = (int)fx; y = (int)fy;
+        x = (int)mbf32_to_i32(fx); y = (int)mbf32_to_i32(fy);
         if (relative) { x += last_point_x; y += last_point_y; }
     }
     skip_ws();
@@ -3826,6 +4033,7 @@ static int exec_line(void) {
         if (c == 0xB0) { adv(); if (st_line()) return 1; continue; } /* LINE */
         if (c == 0x91) { while (rd()) adv(); return 0; }        /* DATA: inert */
         if (c == 0x92) { adv(); if (st_dim()) return 1; continue; } /* DIM */
+        if (c == 0x9B) { adv(); if (st_erase()) return 1; continue; } /* ERASE */
         if (c == 0xBE) { adv(); if (st_option()) return 1; continue; } /* OPTION */
         if (c == 0xA7) { adv(); if (st_input()) return 1; continue; } /* INPUT */
         if (c == 0xC7) { adv(); if (st_read()) return 1; continue; } /* READ */

@@ -18,7 +18,7 @@ the authority for its function); display is
   per character, each in 21h–7Eh (the first byte is the
   JIS row, ku; the second the JIS cell, ten). The
   bracketing is part of the string value: it is stored in
-  string literals, returned by INPUT, and counted by the
+  string literals and DATA items, and counted by the
   byte-level operations below.
 - Correction (2026-12-05): an earlier draft of this sheet
   named the bracketed form Shift_JIS. The genuine-vs-in-
@@ -141,18 +141,22 @@ four still fall through to the generic ?SN error.
   closed 2026-12-05 (statements/data.md, read.md), and
   kanji_data_read_bytes is active.
 - INPUT: the genuine string INPUT grammar (quotes,
-  comma handling, ?Redo from start) is measured for
-  one-byte text (2026-12-05, genuine input measurements).
-  Kanji at INPUT is UNVERIFIED: whether the entered
-  double-byte run is stored with KI/KO bracketing added
-  by the interpreter, and how the line editor treats a
-  double-byte character (cursor advance, backspace
-  granularity). Settles with: NP2kai, genuine ROM —
-  enter a kanji string at an INPUT prompt through the
-  machine kana-kanji conversion and dump the stored
-  bytes of the target variable. In-tree: INPUT is
-  numeric-only today (string INPUT unimplemented), so
-  the kanji case is blocked twice over.
+  comma handling, ?Redo from start) is measured on the
+  genuine ROM (2026-12-05 and 2026-12-08): unquoted string
+  INPUT strips leading and trailing ASCII spaces, quoted
+  string INPUT preserves commas and interior spaces, and
+  empty input returns `""`. On the bare ROM set, line input
+  has no kana-kanji conversion (`XFER` does nothing and no
+  `XFER` handler exists in the BASIC bank); Japanese input
+  from the keyboard enters as raw 1-byte JIS X 0201
+  halfwidth katakana bytes without `ESC K` / `ESC H`
+  bracketing (for example `ﾆｯﾎﾟﾝ` stores 5 bytes:
+  `C6 AF CE DF DD`, `LEN` = 5). Bracketed JIS X 0208
+  kanji strings (`1Bh 4Bh ... 1Bh 48h`) enter string
+  variables only via program text (string literals) or
+  `DATA` / `READ`. In-tree: single-scalar string `INPUT`
+  with 8-bit raw byte storage is active, and
+  `kanji_input_stores_raw_kana` pins it.
 
 ## UNVERIFIED
 
@@ -178,7 +182,6 @@ four still fall through to the generic ?SN error.
   (functions/knext-string.md).
 - KTYPE of a position that holds a KI/KO byte, and of
   the second byte of a double-byte character.
-- Kanji INPUT storage and editing behaviour (above).
 - String comparison unit (above) and concatenation
   normalisation (above).
 
@@ -190,13 +193,11 @@ one per contract that a manual clause pins today
 kanji_kmid_past_end, kanji_kext_single_byte_class,
 kanji_kinstr_absent, kanji_left_byte_cut,
 kanji_data_read_bytes) and one per blocked path
-(kanji_input_stores_bracketed, kanji_print_text_screen,
-kanji_print_graphics_screen). Two cases are active and
-pass today — kanji_len_counts_bytes and
-kanji_left_byte_cut: the byte-level foundation (bracketed
-storage, byte-count LEN, byte-oriented LEFT$) already
-works in-tree, and they pin it. The other eight are
-deferred: the K-functions are unimplemented in-tree, and
-several expectations additionally await the genuine
-measurements listed above. No case asserts a genuine
-glyph bitmap.
+(kanji_input_stores_raw_kana, kanji_print_text_screen,
+kanji_print_graphics_screen). Six cases are active and
+pass today (`kanji_len_counts_bytes`, `kanji_left_byte_cut`,
+`kanji_data_read_bytes`, `kanji_input_stores_raw_kana`,
+`kanji_print_text_screen`, `kanji_print_graphics_screen`).
+The remaining K-function cases are deferred until the
+K-functions are implemented and measured. No case asserts
+a genuine glyph bitmap.

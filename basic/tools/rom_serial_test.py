@@ -65,8 +65,10 @@ def serialise_source(source):
     return "\n".join(out_lines)
 
 
-def run_program(banks, source, execute=True, timeout_slices=500):
+def run_program(banks, source, execute=True, timeout_slices=500, serial_in=None):
     machine = Machine(banks, frame_cas2(source))
+    if serial_in:
+        machine.serial_rx = bytearray(serial_in)
     machine.start()
     type_line(machine, "0\r")
     type_line(machine, 'LOAD "CAS2:TEST"%s\r' % (",R" if execute else ""))

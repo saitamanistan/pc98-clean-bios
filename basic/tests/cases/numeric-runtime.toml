@@ -242,8 +242,6 @@ run = ''' 0
 
 [[case]]
 name = "runtime_literal_large_operand_ops"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-05; corpus ops_arith_lit): literal expressions evaluate at double precision and print distinct exact results in fixed notation. The current build prints 1.67772E+7 for all four SS forms and single-rounded values for the DD forms. Un-defer when literal evaluation and output conversion reproduce the genuine values."
 source = '''10 PRINT "SS+2:"; 16777216 + 1
 20 PRINT "SS-2:"; 16777216 - 1
 30 PRINT "SS*2:"; 16777216 * 1
@@ -282,8 +280,6 @@ run = """/0
 
 [[case]]
 name = "runtime_double_division_precision"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (Unicorn serial-output diff, 2026-12-07; corpus ops_arith_mix / ops_arith_var): 14 / 3# prints 4.666666666666667 and 2# / 3# prints .6666666666666667. The current build prints 6-digit single-rounded values (4.66667 / .666667). Un-defer when double division and output formatting preserve 16 digits."
 source = '''10 PRINT 14 / 3#
 20 A#=2#: B#=3#
 30 PRINT A# / B#
@@ -302,3 +298,21 @@ run = ''' 16777217
 name = "runtime_single_print_below_decimal_halfway"
 source = "10 A=3.121594905853271#:PRINT A"
 run = " 3.12159 \n"
+
+[[case]]
+name = "runtime_fdiv_early_underflow"
+source = '''10 A=1:FOR I=1 TO 128:A=A*.5:NEXT
+20 B=A/1
+30 C=1:FOR I=1 TO 100:C=C*.5:NEXT
+40 D=1:FOR I=1 TO 28:D=D*2:NEXT
+50 E=1:FOR I=1 TO 28:E=E*.5:NEXT
+60 PRINT (A<>0);B;(C/D);((C*E)<>0)
+70 END'''
+run = "-1  0  0 -1 \n"
+
+[[case]]
+name = "runtime_double_fadd_ties_away"
+source = '''10 A#=1#:FOR I=1 TO 56:A#=A#*.5#:NEXT
+20 PRINT ((1#+A#)>1#)
+30 END'''
+run = "-1 \n"

@@ -154,12 +154,12 @@ int basic_tokenize(const char *s, unsigned char *out, int cap) {
                 j++;
             }
             if (s[j] == '.' && s[j + 1] >= '0' && s[j + 1] <= '9') isfloat = 1;
-            if (s[j] == 'e' || s[j] == 'E') {
+            if (s[j] == 'e' || s[j] == 'E' || s[j] == 'd' || s[j] == 'D') {
                 int k = j + 1;
                 if (s[k] == '+' || s[k] == '-') k++;
                 if (s[k] >= '0' && s[k] <= '9') isfloat = 1;
             }
-            if (s[j] == '#') isfloat = 1;
+            if (s[j] == '#' || s[j] == '!') isfloat = 1;
             if (isfloat || big) return -1;   /* MBF float territory */
             if (lineref) { TOKPUT(0x0E); TOKPUT(v & 0xFF); TOKPUT(v >> 8); }
             else if (v <= 10) TOKPUT(0x10 + v);

@@ -109,7 +109,7 @@ list = '''10 TIME$="00:00:00"
 name = "enc_float_single"
 source = '''10 X=6.4:Y=3.14:Z=0.5
 20 END'''
-list = '''10 X=6.4:Y=3.14:Z=0.5
+list = '''10 X=6.4:Y=3.14:Z=.5
 20 END
 '''
 
@@ -117,7 +117,7 @@ list = '''10 X=6.4:Y=3.14:Z=0.5
 name = "enc_float_double"
 source = '''10 A=123456789.5
 20 END'''
-list = '''10 A=123456789.5
+list = '''10 A=123456789.5#
 20 END
 '''
 
@@ -162,8 +162,6 @@ list = '''10 GOSUB *SUB.1
 
 [[case]]
 name = "enc_list_fraction_leading_zero"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig verifier, 2026-12-05): LIST reprints numeric literals from their stored MBF values and drops the leading zero -- 0.5 lists as .5. The current tokenizer lists 0.5 unchanged (see enc_float_single). Un-defer when LIST canonicalises stored literals."
 source = '''10 X=0.5
 20 END'''
 list = '''10 X=.5
@@ -172,8 +170,6 @@ list = '''10 X=.5
 
 [[case]]
 name = "enc_list_large_int_as_double"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig verifier, 2026-12-05): a multi-digit integer literal is stored as a double constant and LIST reprints it with the # suffix -- 16777216 lists as 16777216#. The current tokenizer lists the literal unchanged. Un-defer when LIST canonicalises stored literals."
 source = '''10 X=16777216
 20 END'''
 list = '''10 X=16777216#
@@ -189,8 +185,6 @@ run = "-1 -32768  32767  63 -1 -32768 \n"
 
 [[case]]
 name = "enc_list_underflow_literal_flush"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig verifier, 2026-12-05): a literal below the single-precision floor is flushed to zero at tokenize time and LIST shows 0!. The current tokenizer lists 3E-39 unchanged. See runtime_underflow_literal_flush for the matching PRINT behaviour. Un-defer when the literal parser flushes below-floor literals."
 source = '''10 X=3E-39
 20 END'''
 list = '''10 X=0!

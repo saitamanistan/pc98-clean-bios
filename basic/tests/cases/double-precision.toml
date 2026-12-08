@@ -22,8 +22,6 @@ source = '''10 D1# = 1.5 : D2# = 2.25
 20 PRINT D1# / D2#
 30 END'''
 run = " .6666666666666667 \n"
-deferred = "the reference ROM keeps a 55-bit MBF double mantissa whose quotient of 1.5/2.25 rounds to a 16-digit string the in-tree 53-bit IEEE store cannot represent; measured on the reference ROM 2026-12-07 (see spec/basic/numeric-model.md)"
-deferred_reason = "MBF 55-bit vs IEEE 53-bit storage precision"
 
 [[case]]
 name = "double_mixed_single_widens_the_single_value"

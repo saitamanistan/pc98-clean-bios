@@ -127,7 +127,7 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
     uc.mem_write(0x10000, image)
     if keys is not None:
         uc.mem_write(KEY_PTR, struct.pack("<H", 0))
-        uc.mem_write(KEY_BUF, keys.encode("ascii") + b"\x00")
+        uc.mem_write(KEY_BUF, keys.encode("latin-1") + b"\x00")
     if serial_input is not None:
         uc.mem_write(SER_RX_PTR, struct.pack("<H", 0))
         uc.mem_write(SER_RX_LEN, struct.pack("<H", len(serial_input)))
@@ -292,7 +292,7 @@ def run_cold(bank, syms, cfg):
     if "source" in cfg:
         uc.mem_write(0x10000, tokenize(cfg["source"]))
     uc.mem_write(KEY_PTR, struct.pack("<H", 0))
-    uc.mem_write(KEY_BUF, cfg.get("keys", "").encode("ascii") + b"\x00")
+    uc.mem_write(KEY_BUF, cfg.get("keys", "").encode("latin-1") + b"\x00")
     if "cmt_files" in cfg or "cmt_raw" in cfg:
         if "cmt_raw" in cfg:
             stream = bytes.fromhex(cfg["cmt_raw"])
@@ -454,12 +454,13 @@ def main():
             total += 1
             entry = syms["harness_list" if mode == "list" else "harness_run"]
             bk = 0xE8000 + syms[break_label] if break_label else None
+            serial_in_text = case.get("serial_input", case.get("serial_in"))
             got, regs, serial = run_case(
                 bank, syms, image, entry, bk, memory=case.get("memory"),
                 keys=case.get("keys"),
-                serial_input=(case["serial_input"].encode("latin-1")
-                              if "serial_input" in case else None))
-            got = got.decode("ascii", "replace")
+                serial_input=(serial_in_text.encode("latin-1")
+                              if serial_in_text is not None else None))
+            got = got.decode("latin-1")
             ok = got == case[mode]
             passed += ok
             print("%s %s/%s" % ("PASS" if ok else "FAIL", case["name"], mode))

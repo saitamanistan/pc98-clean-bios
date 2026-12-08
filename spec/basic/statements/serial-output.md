@@ -90,14 +90,11 @@ Recorded at the serial implementation's review
   caller's AH unchanged. Pinned by the core-layer case
   **CORE-RS232C-SET** (`tests/cases.json`, expected-red
   with this reason).
-- **D2 — line ends are LF only.** `PRINT #` terminates
-  output lines with a single LF, in the implementation and
-  in the `basic/tests/cases/serial.toml` fixture. The
-  genuine `PRINT #` writes **CRLF** (measured on the
-  genuine side during the 2026-12-04 serial review).
-  Pinned by the deferred case `serial_print_crlf_line_ends`
-  in `basic/tests/cases/serial.toml`, which carries the
-  CRLF expectation and this deviation as its reason.
+- **D2 — RESOLVED (CRLF line ends).** `PRINT #` now terminates
+  output lines with **CRLF** (`\r\n`), matching the genuine `PRINT #`
+  behaviour measured during the 2026-12-04 serial review. Both
+  `serial_print_text_and_number` and `serial_print_crlf_line_ends`
+  in `basic/tests/cases/serial.toml` are active with CRLF.
 - **D3 — the AH=01h close assignment** vs the genuine
   shared-init structure (§ Project assignments). A role
   tension, recorded; no behavioural pin until the genuine

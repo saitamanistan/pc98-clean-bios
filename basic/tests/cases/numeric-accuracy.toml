@@ -8,8 +8,6 @@
 
 [[case]]
 name = "accuracy_trig_single_values"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-08; spec/basic/numeric-accuracy.md): SIN/COS/TAN/ATN print the fitted-polynomial values listed here. The current build prints only the header and stops silently at the first SIN evaluation. Un-defer when the in-tree transcendental functions evaluate and print these values."
 source = '''10 PRINT "T1"
 20 PRINT SIN(1!)
 30 PRINT COS(1!)
@@ -39,8 +37,6 @@ run = '''T1
 
 [[case]]
 name = "accuracy_sin_near_pi_fold"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): SIN near pi shows the single-precision fold error (1.87254E-07, not the true 1.50997E-07), and SIN of the single just above pi is 0. The current build prints only the header and stops silently at the first SIN evaluation. Un-defer when the in-tree SIN reproduces the measured fold behaviour."
 source = '''10 PRINT "T2"
 20 PRINT SIN(3.1415927!)
 30 PRINT SIN(-3.1415927!)
@@ -55,8 +51,6 @@ run = '''T2
 
 [[case]]
 name = "accuracy_trig_double_args_use_single_core"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): a double argument is evaluated by the single core and the zero-extended single is stored (the double print form of SIN(1#) is .8414708971977234). The current build prints 1, 1, 2: its double-argument transcendental path does not evaluate. Un-defer when double arguments evaluate through the single core."
 source = '''10 PRINT "T3"
 20 R#=SIN(1#)
 30 PRINT R#
@@ -72,9 +66,45 @@ run = '''T3
 '''
 
 [[case]]
+name = "accuracy_trig_double_arg_prints_single"
+source = '''10 PRINT SIN(1#);COS(1#);TAN(1#);ATN(1#)
+20 END'''
+run = ''' .841471  .540302  1.55741  .785398 
+'''
+
+[[case]]
+name = "accuracy_fft_norm_sqr_and_pow2_ulp"
+source = '''10 X = CVS(CHR$(&HB0)+CHR$(&H41)+CHR$(&HF6)+CHR$(&H81))
+20 M = X * X : P = X ^ 2 : S = SQR(M)
+30 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(P),I%,1)));":"; : NEXT : PRINT
+40 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(S),I%,1)));":"; : NEXT : PRINT
+50 END'''
+run = '''50:E2:6C:82:
+B1:41:76:81:
+'''
+
+[[case]]
+name = "accuracy_exp_anchors_and_overflow_threshold"
+source = '''10 A = EXP(0) : B = EXP(1) : C = EXP(-1) : D = EXP(CVS(CHR$(&H33)+CHR$(&H0F)+CHR$(&H30)+CHR$(&H87)))
+20 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(A),I%,1)));":"; : NEXT : PRINT
+30 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(B),I%,1)));":"; : NEXT : PRINT
+40 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(C),I%,1)));":"; : NEXT : PRINT
+50 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(D),I%,1)));":"; : NEXT : PRINT
+60 ON ERROR GOTO 90
+70 E = EXP(CVS(CHR$(&H34)+CHR$(&H0F)+CHR$(&H30)+CHR$(&H87)))
+80 PRINT "NOERR" : END
+90 PRINT "ERR=";ERR
+100 RESUME NEXT'''
+run = '''0:0:0:81:
+54:F8:2D:82:
+B2:5A:3C:7F:
+A8:FF:7F:FF:
+ERR= 6 
+NOERR
+'''
+
+[[case]]
 name = "accuracy_add_ties_away_and_sticky"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): single addition rounds half-ulp ties away from zero with sticky-exact alignment (2, -2, 2, 0). The current build stops with ?SN before printing any value (the first construct outside its accepted forms is the !-suffixed literal division at line 20). Un-defer when the program's forms parse and single addition rounds ties away from zero with sticky alignment."
 source = '''10 PRINT "R1"
 20 H!=1!/16777216!
 30 R!=1!+H!
@@ -99,8 +129,6 @@ run = '''R1
 
 [[case]]
 name = "accuracy_mul_tie_and_div_nearest"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): the multiply half-ulp tie rounds away from zero (amplified differences 10, -10) and single division rounds to nearest ((1!/3!)*3! is 1, not .9999999). The current build stops with ?SN before printing any value. Un-defer when the program's forms parse and multiply/divide round as measured."
 source = '''10 PRINT "R2"
 20 M!=4096!
 30 M!=M!*M!/2!
@@ -121,8 +149,6 @@ run = '''R2
 
 [[case]]
 name = "accuracy_double_add_tie"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07; spec/basic/numeric-accuracy.md): double addition rounds the half-ulp tie away from zero (amplified difference 2). The current build prints 0: its double addition rounds the tie to even (the rdf ties-to-even behaviour recorded in spec/basic/numeric-runtime.md). Un-defer when double addition rounds ties away from zero."
 source = '''10 PRINT "R3"
 20 H#=1#/72057594037927936#
 30 R#=1#+H#
@@ -134,8 +160,6 @@ run = '''R3
 
 [[case]]
 name = "accuracy_literal_pi_one_ulp_low"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): the tokenized literal 3.1415927! is one ulp below the VAL-parsed single, so the comparisons print 0, -1, 0. The current build matches the first comparison (0) but stops with ?SN at the 3.1415927! literal (line 50). Un-defer when long decimal literals with the ! suffix tokenize, with the measured one-ulp-low conversion."
 source = '''10 PRINT "L1"
 20 A!=VAL("3.1415927")
 30 B!=VAL("3.1415925")
@@ -152,8 +176,6 @@ run = '''L1
 
 [[case]]
 name = "accuracy_division_flushes_before_floor"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): division flushes before the format floor (minimum-normal / 1 is 0) while multiplication produces the minimum normal 2.93874E-39. The current build stops with ?SN before printing any value. Un-defer when the program's forms parse and the divider flushes at the measured point."
 source = '''10 PRINT "U1"
 20 A!=1!/1024!
 30 B!=A!*A!
@@ -179,8 +201,6 @@ run = '''U1
 
 [[case]]
 name = "accuracy_floor_reached_by_add_sub_mul"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): subtract and add produce minimum-normal results at the floor (2.93874E-39, 5.87747E-39) while multiply flushes only at exponent byte 0 (minimum-normal * 0.5 is 0). The current build stops with ?SN before printing any value. Un-defer when the program's forms parse and the per-operation flush points match."
 source = '''10 PRINT "U2"
 20 A!=1!/1024!
 30 B!=A!*A!
@@ -206,8 +226,6 @@ run = '''U2
 
 [[case]]
 name = "mbf_int_to_single_conversion_tie"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-07/08; spec/basic/numeric-accuracy.md): integer-to-single conversion rounds the half-ulp tie 16777217 away from zero, so the differences print 2, -2. The current build prints 0, 0: its conversion rounds the tie to even (16777216), the rsf divergence recorded in spec/basic/numeric-accuracy.md. Un-defer when the conversion rounds ties away from zero."
 source = '''10 PRINT "R4"
 20 A!=16777217
 30 B!=16777216
@@ -222,8 +240,6 @@ run = '''R4
 
 [[case]]
 name = "mbf_double_overflow_is_error"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-08; spec/basic/numeric-accuracy.md): a representable double prints in D notation (1D+38), and double overflow is a trappable Overflow error (ERR 6) with no saturation and no continuation. The current build prints 1E+38 for the value (E notation) and then stops without printing CONT or reaching the trap. Un-defer when double print uses the genuine form and double overflow raises the trappable error."
 source = '''10 PRINT "M1"
 20 PRINT VAL("1D38")
 30 ON ERROR GOTO 100
@@ -239,8 +255,6 @@ TRAP 6  40
 
 [[case]]
 name = "mbf_double_floor_flushes"
-deferred = true
-deferred_reason = "MEASURED on the genuine ROM (genuine-diff rig, 2026-12-08; spec/basic/numeric-accuracy.md): the MBF double shares the single exponent range, so 1D-39 flushes to 0 while 5D-39 and 1D-38 store and print in D notation. The current build prints 1, 5, 1: its literal parser drops the D exponent entirely. Un-defer when D-form literals parse with their exponent and the double floor flushes."
 source = '''10 PRINT "M2"
 20 PRINT 1D-39
 30 PRINT 5D-39

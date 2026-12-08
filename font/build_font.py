@@ -39,6 +39,7 @@ the output size is not exactly 0x46800 bytes.
 import argparse
 import json
 import os
+import re
 import sys
 import unicodedata
 
@@ -697,11 +698,34 @@ class Font:
         self.tally(area, source)
 
 
-def build(bdf_dir):
+def parse_font8x8(path):
+    """Parse dhepper/font8x8 font8x8_basic.h and bit-reverse LSB-left rows
+    to the PC-98 MSB-left 8x8 row convention."""
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    glyphs = []
+    pat = re.compile(r"\{\s*(0x[0-9A-Fa-f]{2}(?:\s*,\s*0x[0-9A-Fa-f]{2}){7})\s*\}")
+    for m in pat.finditer(text):
+        rows = []
+        for hx in m.group(1).split(","):
+            b = int(hx, 16)
+            rev = 0
+            for bit in range(8):
+                if (b >> bit) & 1:
+                    rev |= 1 << (7 - bit)
+            rows.append(rev)
+        glyphs.append(rows)
+    if len(glyphs) < 128:
+        raise SystemExit("font8x8_basic.h parsed only %d glyphs" % len(glyphs))
+    return glyphs
+
+
+def build(bdf_dir, font8x8_path=None):
     kanji = parse_bdf(os.path.join(bdf_dir, "shnmk16.bdf"))
     hankaku = parse_bdf(os.path.join(bdf_dir, "shnm8x16r.bdf"))
     if not kanji or not hankaku:
         raise SystemExit("BDF inputs missing or empty in " + bdf_dir)
+    font8x8 = parse_font8x8(font8x8_path) if font8x8_path else None
     f = Font()
     ank16 = {}                     # code -> 8-bit rows (for 8x8)
 
@@ -742,12 +766,16 @@ def build(bdf_dir):
         else:
             f.tally("ank_e0_ff", "blank")
 
-    # ---- ANK 8x8: derived from the finished 8x16 set (spec 5.3)
+    # ---- ANK 8x8: printable ASCII from native 8x8 (spec 5.3),
+    # all other codes derived from the finished 8x16 set
     for code in range(0x100):
-        rows16 = ank16.get(code)
-        if rows16 is None:
-            continue
-        rows8 = [rows16[2 * i] | rows16[2 * i + 1] for i in range(8)]
+        if font8x8 is not None and 0x20 <= code <= 0x7E:
+            rows8 = font8x8[code]
+        else:
+            rows16 = ank16.get(code)
+            if rows16 is None:
+                continue
+            rows8 = [rows16[2 * i] | rows16[2 * i + 1] for i in range(8)]
         off = ANK8_OFF + code * 8
         f.img[off:off + 8] = bytes(rows8)
     f.tally("ank_8x8", "derived")
@@ -874,9 +902,10 @@ def build(bdf_dir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bdf-dir", required=True)
+    ap.add_argument("--font8x8")
     ap.add_argument("--out-dir", required=True)
     args = ap.parse_args()
-    f = build(args.bdf_dir)
+    f = build(args.bdf_dir, args.font8x8)
     os.makedirs(args.out_dir, exist_ok=True)
     for name in ("pc98font.bin", "font.rom"):
         with open(os.path.join(args.out_dir, name), "wb") as out:

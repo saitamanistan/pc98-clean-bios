@@ -250,13 +250,14 @@ build.)
 
 ### 5.3 The 8x8 ANK set
 
-Derived from the finished 8x16 set by merging each pair
-of pixel rows (logical OR), so the 8x8 set has exactly one
-source of truth and the build needs no rasteriser. (The
-fork rasterised its 8x8 Latin set and merged row pairs
-for the graphics; this project fixes the merging rule for
-all codes as a design decision. The genuine 8x8 shapes
-are NEC's and are not a target.)
+Printable ASCII (`0x20..0x7E`) uses a native 8x8 public-domain
+bitmap font (`dhepper/font8x8`, `font8x8_basic.h`, bit-reversed
+from LSB-left to the PC-98 MSB-left row layout) so that glyphs
+drawn specifically for an 8-row matrix are not degraded by 2:1
+vertical OR-merging. All other 8x8 codes (`0x00..0x1F`, `0x7F..0xFF`)
+are derived from the finished 8x16 set by merging each pair of pixel
+rows (logical OR). (The genuine 8x8 shapes are NEC's and are not a
+target.)
 
 ### 5.4 C0 mnemonic symbols (0x01–0x1F)
 
@@ -303,7 +304,8 @@ is expected to carry none in required cells.
 ## 6. Build outline
 
 1. Inputs: the recorded Shinonome 16-dot BDF files
-   (half-width and full-width sets), per §2.3.
+   (half-width and full-width sets) and `font8x8_basic.h`
+   (public-domain native 8x8 ASCII), per §2.3 and §5.3.
 2. Mapping: glyphs are taken by their JIS X 0201 /
    JIS X 0208 codes directly into the §3 layout (ANK
    areas by code, kanji area by the §3 formula).

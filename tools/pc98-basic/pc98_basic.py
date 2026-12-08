@@ -147,7 +147,7 @@ class Machine:
         uc.mem_write(0xF8000, banks[4])
         self.fdc = FDStub()
         self.kbd_rx = bytearray()
-        self.errors = 0   # the 8251 receive queue
+        self.serial_rx = bytearray()
         self.cmt_rx = bytearray(cmt_stream)
         self.serial_tx = bytearray()
         self.port_log = []
@@ -195,7 +195,9 @@ class Machine:
                 val |= 0x02         # RXRDY
             return val
         if port == 0x32:
-            return 0x01             # COM1 TxRDY
+            return 0x01 | (0x02 if self.serial_rx else 0)
+        if port == 0x30:
+            return self.serial_rx.pop(0) if self.serial_rx else 0
         if port == 0x93:
             return 0x01 | (0x02 if self.cmt_rx else 0)
         if port == 0x91:

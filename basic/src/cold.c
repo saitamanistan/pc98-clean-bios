@@ -22,18 +22,18 @@ static void using_putc(struct UsingRender *out, int c)
 
 /* '%', the sign, the full integer digits with optional comma groups,
    the field's fraction digits and a trailing sign. */
-static void using_render_overflow(const struct UsingNum *n, float v, struct UsingRender *out)
+static void using_render_overflow(const struct UsingNum *n, mbf32_t v, struct UsingRender *out)
 {
-    unsigned char neg = v < 0.0f;
-    float ipf = neg ? -v : v;
+    unsigned char neg = mbf32_is_neg(v);
+    mbf32_t ipf = mbf32_abs(v);
     char rev[16];
     int nr = 0, i;
     long ipart;
     using_putc(out, '%');
     if (neg) using_putc(out, '-');
     else if (n->prefix == USING_PREFIX_PLUS) using_putc(out, '+');
-    if (ipf < 2.1474836e9f) {
-        ipart = (long)ipf;
+    if (mbf32_cmp(ipf, 0xA0000000UL) < 0) {
+        ipart = mbf32_to_i32(ipf);
         if (ipart == 0) rev[nr++] = '0';
         while (ipart > 0 && nr < 15) {
             rev[nr++] = (char)('0' + (int)(ipart % 10));
@@ -42,13 +42,16 @@ static void using_render_overflow(const struct UsingNum *n, float v, struct Usin
     } else {
         /* Beyond the long range the digits come from the float value
            itself (unverified against the reference ROM). */
-        while (ipf >= 10.0f && nr < 15) {
-            float q = ipf * 0.1f;
-            long qi = (long)q;
-            rev[nr++] = (char)('0' + (int)(ipf - (float)qi * 10.0f));
-            ipf = (float)qi;
+        while (mbf32_cmp(ipf, MBF32_TEN) >= 0 && nr < 15) {
+            mbf32_t q = mbf32_mul(ipf, MBF32_TENTH);
+            long qi = mbf32_to_i32(q);
+            mbf32_t rem = mbf32_sub(ipf, mbf32_mul(mbf32_from_i32(qi), MBF32_TEN));
+            rev[nr++] = (char)('0' + (int)mbf32_to_i32(rem));
+            ipf = mbf32_from_i32(qi);
         }
-        if (ipf > 0.0f && nr < 15) rev[nr++] = (char)('0' + (int)ipf);
+        if (mbf32_cmp(ipf, MBF32_ZERO) > 0 && nr < 15) {
+            rev[nr++] = (char)('0' + (int)mbf32_to_i32(ipf));
+        }
     }
     for (i = nr - 1; i >= 0; i--) {
         using_putc(out, rev[i]);
@@ -56,8 +59,9 @@ static void using_render_overflow(const struct UsingNum *n, float v, struct Usin
     }
     if (n->frac_digits) {
         long fpart;
+        mbf32_t p10 = mbf32_from_i32(using_pow10(n->frac_digits > 7 ? 7 : n->frac_digits));
         using_putc(out, '.');
-        fpart = (long)((neg ? -v : v) * (float)using_pow10(n->frac_digits > 7 ? 7 : n->frac_digits));
+        fpart = mbf32_to_i32(mbf32_mul(mbf32_abs(v), p10));
         if (fpart < 0) fpart = -fpart;
         fpart %= using_pow10(n->frac_digits > 7 ? 7 : n->frac_digits);
         for (i = (int)n->frac_digits - 1; i >= 0; i--) {
@@ -70,11 +74,11 @@ static void using_render_overflow(const struct UsingNum *n, float v, struct Usin
     else if (n->suffix == USING_SUFFIX_PLUS) using_putc(out, neg ? '-' : '+');
 }
 
-static void using_render_fixed(const struct UsingNum *n, float v, struct UsingRender *out)
+static void using_render_fixed(const struct UsingNum *n, mbf32_t v, struct UsingRender *out)
 {
     unsigned char fr = n->frac_digits;
     unsigned char sc = fr > 7 ? 7 : fr;
-    float scaled = v * (float)using_pow10(sc);
+    mbf32_t scaled = mbf32_mul(v, mbf32_from_i32(using_pow10(sc)));
     long rounded, scale, ipart, fpart;
     unsigned char neg, star, over = 0;
     char pad, digits[16], region[USING_MAX_REGION + 1];
@@ -83,12 +87,13 @@ static void using_render_fixed(const struct UsingNum *n, float v, struct UsingRe
     int extra = (n->prefix == USING_PREFIX_PLUS ||
                  n->prefix == USING_PREFIX_DOLLAR) ? 1 : 0;
 
-    if (scaled >= 2147483648.0f || scaled <= -2147483648.0f) {
+    if (mbf32_cmp(scaled, 0xA0000000UL) >= 0 || mbf32_cmp(scaled, 0xA0800000UL) <= 0) {
         using_render_overflow(n, v, out);
         return;
     }
-    rounded = (long)(scaled < 0 ? scaled - 0.5f : scaled + 0.5f);
-    neg = rounded < 0 || (rounded == 0 && v < 0.0f);
+    rounded = mbf32_to_i32(mbf32_is_neg(scaled) ? mbf32_sub(scaled, MBF32_HALF)
+                                                : mbf32_add(scaled, MBF32_HALF));
+    neg = rounded < 0 || (rounded == 0 && mbf32_is_neg(v));
     scale = using_pow10(sc);
     ipart = rounded / scale;
     fpart = rounded % scale;
@@ -153,17 +158,17 @@ static void using_render_fixed(const struct UsingNum *n, float v, struct UsingRe
     if (trail) using_putc(out, trail);
 }
 
-static void using_render_exponent(const struct UsingNum *n, float v, struct UsingRender *out)
+static void using_render_exponent(const struct UsingNum *n, mbf32_t v, struct UsingRender *out)
 {
     unsigned char fr = n->frac_digits > 7 ? 7 : n->frac_digits;
-    float m = v;
+    mbf32_t m = v;
     int neg = 0, exp = 0, i;
     long r, base;
-    if (v < 0.0f) { neg = 1; m = -v; }
-    if (m != 0.0f) {
-        while (m >= 10.0f) { m *= 0.1f; exp++; }
-        while (m < 1.0f) { m *= 10.0f; exp--; }
-        r = (long)(m * (float)using_pow10(fr) + 0.5f);
+    if (mbf32_is_neg(v)) { neg = 1; m = mbf32_neg(v); }
+    if (!mbf32_is_zero(m)) {
+        while (mbf32_cmp(m, MBF32_TEN) >= 0) { m = mbf32_mul(m, MBF32_TENTH); exp++; }
+        while (mbf32_cmp(m, MBF32_ONE) < 0) { m = mbf32_mul(m, MBF32_TEN); exp--; }
+        r = mbf32_to_i32(mbf32_add(mbf32_mul(m, mbf32_from_i32(using_pow10(fr))), MBF32_HALF));
         base = using_pow10(fr) * 10;
         if (r >= base) { r /= 10; exp++; }
     } else {
@@ -197,38 +202,23 @@ void __attribute__((used, noinline)) basic_cold_using_render(struct UsingRender 
 void __attribute__((used, noinline)) basic_cold_mbf_decode(struct BasicColdMbf *request)
 {
     const unsigned char *p = request->bytes;
-    union { uint64_t bits; double value; } result;
-    uint64_t fraction = p[6] & 0x7f;
-    unsigned int exponent = (unsigned int)p[7] + 894;
+    uint64_t val = 0;
     int i;
-    if (!p[7]) { request->value = 0.0; return; }
-    for (i = 5; i >= 0; i--) fraction = (fraction << 8) | p[i];
-    fraction = (fraction + 3 + ((fraction >> 3) & 1)) >> 3;
-    result.bits = ((uint64_t)(p[6] & 0x80) << 56) |
-                  (((uint64_t)exponent << 52) + fraction);
-    request->value = result.value;
+    if (!p[7]) { request->value = 0ULL; return; }
+    for (i = 7; i >= 0; i--) val = (val << 8) | p[i];
+    request->value = val;
 }
 
 int __attribute__((used, noinline)) basic_cold_mbf_encode(struct BasicColdMbf *request)
 {
     unsigned char *p = request->bytes;
-    union { double value; uint64_t bits; } source;
-    uint64_t fraction;
-    unsigned int exponent;
+    uint64_t val = request->value;
     int i;
-    source.value = request->value;
-    exponent = (unsigned int)((source.bits >> 52) & 0x7ff);
-    if (exponent <= 894 || exponent > 1149) {
-        for (i = 0; i < 8; i++) p[i] = 0;
-        return exponent > 1149;
+    if (mbf64_is_zero(val)) val = 0ULL;
+    for (i = 0; i < 8; i++) {
+        p[i] = (unsigned char)val;
+        val >>= 8;
     }
-    fraction = (source.bits & (((uint64_t)1 << 52) - 1)) << 3;
-    for (i = 0; i < 7; i++) {
-        p[i] = (unsigned char)fraction;
-        fraction >>= 8;
-    }
-    p[6] |= (unsigned char)((source.bits >> 56) & 0x80);
-    p[7] = (unsigned char)(exponent - 894);
     return 0;
 }
 
@@ -246,19 +236,19 @@ basic_cold_single_print(const struct BasicColdSinglePrint *request)
     unsigned long sig, scale = 100000UL;
     unsigned int length = 0;
     char digs[6];
-    double x = *request->value;
-    int neg = x < 0.0f, exp10 = 0, i, n = 6, point;
-    if (neg) x = -x;
-    if (x == 0.0f) {
+    mbf64_t x = mbf64_from_mbf32(*request->value);
+    int neg = mbf64_is_neg(x), exp10 = 0, i, n = 6, point;
+    if (neg) x = mbf64_neg(x);
+    if (mbf64_is_zero(x)) {
         length = cold_format_put(buffer, length, neg ? '-' : ' ');
         length = cold_format_put(buffer, length, '0');
         length = cold_format_put(buffer, length, ' ');
         return length;
     }
-    while (x >= 10.0) { x /= 10.0; exp10++; }
-    while (x < 1.0) { x *= 10.0; exp10--; }
+    while (mbf64_cmp(x, MBF64_TEN) >= 0) { x = mbf64_div(x, MBF64_TEN); exp10++; }
+    while (mbf64_cmp(x, MBF64_ONE) < 0) { x = mbf64_mul(x, MBF64_TEN); exp10--; }
     /* Keep single-precision rounding out of the decimal scaling step. */
-    sig = (unsigned long)(x * 100000.0 + 0.5);
+    sig = mbf64_to_u32(mbf64_add(mbf64_mul(x, mbf64_from_u32(100000UL)), MBF64_HALF));
     if (sig >= 1000000UL) { sig /= 10UL; exp10++; }
     scale = 100000UL;
     for (i = 0; i < 6; i++) {
@@ -268,11 +258,11 @@ basic_cold_single_print(const struct BasicColdSinglePrint *request)
     }
     length = cold_format_put(buffer, length, neg ? '-' : ' ');
     point = exp10 + 1;
-    if (exp10 >= -7 && exp10 < 6) {
+    while (n > 1 && digs[n - 1] == 0) n--;
+    if (exp10 >= -7 && (exp10 - (n - 1)) >= -7 && exp10 < 6) {
         if (point <= 0) {
             length = cold_format_put(buffer, length, '.');
             for (i = 0; i < -point; i++) length = cold_format_put(buffer, length, '0');
-            while (n > 1 && digs[n - 1] == 0) n--;
             for (i = 0; i < n; i++) length = cold_format_put(buffer, length, '0' + digs[i]);
         } else {
             for (i = 0; i < point && i < 6; i++) length = cold_format_put(buffer, length, '0' + digs[i]);

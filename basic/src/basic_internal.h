@@ -3,6 +3,7 @@
 #ifndef BASIC_INTERNAL_H
 #define BASIC_INTERNAL_H
 #include <stdint.h>
+#include "mbf.h"
 
 #define BASIC_ERR_NUMERIC_OVERFLOW 3
 #define BASIC_ERR_INTEGER_DIVZERO 4
@@ -11,9 +12,9 @@
 
 struct BasicNumericVariable {
     char n0, n1, type;
-    float v;
+    mbf32_t v;
     union {
-        double double_value;
+        mbf64_t double_value;
         struct {
             short int_value;
             unsigned char int_dirty;
@@ -51,7 +52,7 @@ struct BasicDataRequest {
                                        0 = between records */
     int status;         /* out: 1 item, 0 exhausted, -1 error */
     int is_string;      /* out: the datum is a string */
-    float number;       /* out: signed numeric datum */
+    mbf32_t number;       /* out: signed numeric datum */
     const unsigned char __far *text;    /* out: datum text,
                                            in the program image */
     unsigned int len;   /* out: datum text length */
@@ -80,6 +81,6 @@ void out_unum(unsigned int value);
 void out_hex(unsigned int value);
 
 typedef int (*basic_cvd_operand_fn)(const unsigned char __far **cursor,
-                                   double *value);
+                                   mbf64_t *value);
 
 #endif

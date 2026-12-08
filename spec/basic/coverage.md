@@ -58,7 +58,7 @@ grammar/alias audit items, not 8 additional commands to implement.
 
 `AKCNV$`, `CSRLIN`, `DATE$`, `ERL`, `ERR`, `FRE`, `INKEY$`, `INP`, `INPUT$`,
 `INSTR`, `JIS$`, `KACNV$`, `KEXT$`, `KINSTR`, `KLEN`, `KMID$`, `KNJ$`,
-`KTYPE`, `LPOS`, `MAP`, `TIME$` (LIST/tokenization only), and `VARPTR`.
+`KTYPE`, `LPOS`, `TIME$` (LIST/tokenization only), and `VARPTR`.
 
 ### Documented behavior gaps beyond the word-level audit
 

@@ -166,14 +166,17 @@ function and array expressions remain outside the implemented subset.
   both give 0. The smallest positive magnitude that can be stored
   lies in the 3–5E-39 decade (5E-39 stores and prints; 2.9E-39 is
   zero; the literal 3E-39 also reads as zero, a parser-boundary
-  effect next to the format floor 2^-128 ≈ 2.94E-39). Division
-  flushes earlier than storage: 1E-38/2 is 0 although the
-  mathematical result 5E-39 is storable, and repeated halving of a
-  variable reaches 0 without error. No gradual underflow was
-  observed in arithmetic. Still UNVERIFIED: whether add/subtract/
-  multiply flush at the same point as division near the floor (only
-  division was probed at the boundary), and the exact parser flush
-  position inside the 3–5E-39 decade.
+  effect next to the format floor 2^-128 ≈ 2.94E-39). `FADD`/`FSUB`/
+  `FMUL` produce normal results down to the format floor `2^-128`
+  (biased exponent `0x01`) and flush below it. Division flushes
+  earlier than storage: when pre-normalization `exp_a - exp_b + 128 <= 0`
+  (before shifting if `mant_a < mant_b`), `FDIV` flushes to zero
+  (`min-normal / 1` and `2^-100 / 2^28` both yield `0`, whereas
+  `2^-100 * 2^-28` is nonzero). No gradual underflow exists in MBF.
+- **Arithmetic rounding:** single-precision `FADD`, `FSUB`, `FMUL`,
+  and double-precision `FADD` round to nearest, halves away from zero
+  (MEASURED: `1# + 2^-56` rounds up to `1# + 2^-55`). Single-precision
+  `FDIV` rounds to nearest (observed within ~`2^-45` granularity).
 - **Integer-typed overflow at the language level promotes to
   single precision.** MEASURED on the genuine ROM: `32767+1` →
   32768, `-32768-1` → −32769, `32767*2` → 65534, and the promoted
@@ -351,6 +354,41 @@ in-tree build added the following MEASURED findings:
 - **Single-precision rounding/display** (corpus `mt05_pi`): at iteration 49
   of the Leibniz series the genuine ROM prints `PI 49 : 3.12159`, whereas
   the current build prints `PI 49 : 3.1216` (6-digit display rounding).
+
+## Transcendental functions (`SIN`, `COS`, `TAN`, `ATN`)
+
+MEASURED on the VX-generation genuine ROM (2026-12-07):
+
+- **Shared single-precision core:** There is no separate double-precision
+  trig implementation; double-precision arguments are rounded to single
+  precision before evaluation, and the single-precision result is stored
+  into the double with the low 4 bytes zero.
+- **`SIN(x)`:**
+  1. Save the sign of `x` and work on `|x|`.
+  2. Range-reduce in double precision: `turns = |x| * (1/(2π))` using the
+     double constant `0.15915494309189535` (MBF64 `15 44 4E 6E 83 F9 22 7E`),
+     subtract the integer part of `turns` in double precision, and convert
+     the fractional turn count `f ∈ [0, 1)` to single precision.
+  3. Fold the quadrant in single precision: `f >= 0.75 -> g = f - 1`,
+     `0.25 <= f < 0.75 -> g = 0.5 - f`, `f < 0.25 -> g = f`, so
+     `g ∈ [-0.25, 0.25]`.
+  4. Evaluate `g * P(g^2)` in single precision via Horner's method with
+     the 6-term minimax polynomial (highest-degree first):
+     `[-14.32685661315918, 41.99995803833008, -76.70365905761719, 81.605224609375, -41.34170150756836, 6.283185005187988]`.
+  5. Restore the saved sign.
+- **`COS(x)`:** Evaluates `SIN(x + π/2)` using single-precision addition
+  with the single constant `π/2 = 1.5707963705062866` (MBF32 `DB 0F 49 81`).
+- **`TAN(x)`:** Evaluates `SIN(x) / COS(x)` in single precision.
+- **`ATN(x)`:**
+  1. Save the sign of `x` and work on `|x|`.
+  2. If `|x| >= 1`, replace `|x|` with `1.0 / |x|` in single precision and
+     record that the reciprocal was taken.
+  3. Evaluate `x * P(x^2)` in single precision via Horner's method with
+     the 10-term minimax polynomial (highest-degree first):
+     `[-0.0017039359081536531, 0.010485759936273098, -0.030318591743707657, 0.05702246353030205, -0.08343551307916641, 0.10929317772388458, -0.1425921767950058, 0.19997970759868622, -0.33333271741867065, 1.0]`.
+  4. If the reciprocal was taken, replace the result with `π/2 - result`
+     using the single constant `1.5707963705062866`.
+  5. Restore the saved sign.
 
 ## Tests
 
