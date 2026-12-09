@@ -491,6 +491,21 @@ UNVERIFIED for each item unless a measurement is cited.
   never delivered because IRQ2 had been made the cascade
   line. Pinned by CORE-POST-PIC-HANDOVER.
   (`src/bios/post.c`, `pic_init`)
+- **INT 08h is a served vector.** Its handler acknowledges
+  the master PIC (EOI) before returning; it is the only
+  hardware vector besides INT 09h that POST serves with a
+  real handler rather than the IRET stub. The genuine
+  interval-timer handler's one-shot machinery (the fork
+  bundled source's timer_irq) is outside the minimal set;
+  the acknowledgement is the contract the interrupt
+  hand-off depends on. A bare IRET leaves IRQ0 in service
+  forever, inhibiting every lower-priority line: measured
+  on the fork on 2026-12-09, a guest that unmasked IRQ0
+  and hooked INT 0Ah never received it (PIC state: IRR2
+  pending, ISR0 stuck, IF=1, CPU in its wait loop), while
+  the same guest runs under the bundled firmware.
+  Pinned by CORE-POST-INT08-EOI.
+  (`src/bios/post.c`, `int08_entry`)
 - **Memory-probe algorithm.** Each 16 KiB block from segment 1000h is
   probed by writing 55AAh/AA55h at the block start and reading back,
   restoring the original word afterwards; the published [0401h] word
