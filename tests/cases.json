@@ -798,7 +798,7 @@
     }
    },
    "spec": "kaz's direction 2026-12-09 (the POST banner identifies the clean-room BIOS)",
-   "title": "POST banner shows the product name with version (BIOS_VERSION) and the copyright line"
+   "title": "POST banner shows the product name with version (BIOS_VERSION) and the copyright line, and its cells keep clear high bytes through the BASIC cold start (the cold-start VRAM writability probe restores its test byte)"
   },
   {
    "id": "CORE-FD-POS-SEEK",

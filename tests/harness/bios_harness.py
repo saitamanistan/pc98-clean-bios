@@ -2554,9 +2554,34 @@ def case_post_banner(banks):
     row1 = _banner_row(m, 1)
     if row1 != "Copyright (C) 2026 @saitamanistan":
         problems.append("banner row 1 = %r, want the copyright line" % row1)
+    # The banner must also survive the BASIC cold start at
+    # word level.  The renderer reads each text cell as a
+    # whole word; a nonzero high byte decodes as a wide
+    # glyph and eats the character beside it.  The cold
+    # start probes the text-VRAM segment for writability
+    # with a test byte in the high half of cell (0,0) --
+    # the probe must restore what it found there, or the
+    # leading "PC" of the banner breaks.  Run the cold
+    # start to its files prompt and re-check row 0.
+    m.run(0xE800, 0x0000, budget=200000)
+    if "How many files" not in _screen_text(m):
+        problems.append("BASIC cold start did not reach the files prompt")
+    if m.word(0xA0000) != 0x0050:
+        problems.append("banner cell (0,0) = %04x after the BASIC cold "
+                        "start, want 0050" % m.word(0xA0000))
+    for i in range(80):
+        w = m.word(0xA0000 + i * 2)
+        if w >> 8:
+            problems.append("banner row 0 cell %d = %04x after the BASIC "
+                            "cold start, want a clear high byte" % (i, w))
+            break
+    row0 = _banner_row(m, 0)
+    if row0 != "PC-98 Clean-Room BIOS  Ver 0.1":
+        problems.append("banner row 0 after the BASIC cold start = %r"
+                        % row0)
     if problems:
         return "fail", "; ".join(problems)
-    return "pass", "banner rows 0/1 = %r / %r" % (row0, row1)
+    return "pass", "banner rows 0/1 = %r / %r, intact through the BASIC cold start" % (row0, row1)
 
 
 
