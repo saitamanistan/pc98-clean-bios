@@ -165,8 +165,17 @@ void basic_cold_main(void)
         while (n--) *dst++ = *src++;
     }
     WA16(0x1412) = 0xa000;
-    vram[1] = 0x12;
-    if (vram[1] != 0x12) WA8(0x157e) = 1;
+    {
+        /* Writability probe of the text-VRAM segment.  The
+         * byte under test is the high half of the first
+         * banner cell, so save and restore it: the renderer
+         * reads the whole cell word, and a leftover test
+         * pattern there corrupts the displayed character. */
+        const uint8_t saved = vram[1];
+        vram[1] = 0x12;
+        if (vram[1] != 0x12) WA8(0x157e) = 1;
+        vram[1] = saved;
+    }
 
     WA16(0x1406) = 0x0202;
     WA16(0x1408) = 0x1b00;
