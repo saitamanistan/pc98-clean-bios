@@ -115,11 +115,15 @@ II-B is UNVERIFIED):
    [fork-ITF; fork-model]
 4. Work-area seeding and memory sizing (§4, §6).
 5. Display bring-up (§5): the text GDC mode set, the full
-   four-partition PRAM load, the palette, and the DISP
-   master enable. The PRAM load and the DISP enable are
-   this stage's jobs by decision (kaz, 2026-12-09): the
-   fork's display device scans out nothing until both have
-   happened, and the main BIOS performs neither.
+   four-partition PRAM load, the palette, the mode
+   flip-flop set (ATRSEL on, GRAPHIC off, FONTSEL on,
+   200LINE on), and the DISP master enable. The PRAM load, the flip-flop
+   set and the DISP enable are this stage's jobs by
+   decision (kaz, 2026-12-09) and by the genuine
+   measurement of §3A stage 3: the fork's display device
+   scans out nothing until the PRAM load and DISP have
+   happened, renders the wrong glyph bank until FONTSEL
+   is set, and the main BIOS performs none of them.
 6. IDE probe latch published (§6).
 7. Memory-switch / software-DIP seeding (§7; deferred in
    the project's first implementation, see §11).
@@ -132,6 +136,96 @@ II-B is UNVERIFIED):
    runs from low RAM. [fork-ITF; fork-model]
 
 The boot key check (§8) polls during this phase.
+
+## 3A. The genuine ITF's flow, stage by stage
+
+Measured on the fork (genuine set, pc9821, 16 MiB, no
+disks, 2026-12-09) by polling text VRAM, the low work
+area and screendumps from reset to the BASIC prompt.
+Stages are labelled genuine-measured where this run (or
+the earlier same-day measurement it cites) observed them
+directly; stages with no observable of their own are
+listed separately as model-inferred. Wall-clock sample
+times are this run's, not contract values.
+
+0. (Device-model prelude.) At reset the fork's memory
+   controller has already seeded [0401h] = 112 -- the
+   count that excludes the F00000h window span. The
+   genuine phase overwrites it (stages 2 and 4).
+   [fork-model; genuine-measured sample]
+1. Software-DIP stage. The first text in VRAM is
+   `SET THE SOFTWARE DIP-SWITCH` on row 0, written while
+   the frame is still dark (a screendump at that moment
+   is all zero): the ITF reads the software DIP switches
+   before it lights the display. [genuine-measured]
+2. Work-area clearing. [0401h] is observed at 0 before
+   publication: the stage clears the model's seed rather
+   than adopting it. [genuine-measured]
+3. Display bring-up and the memory check screen. The
+   display lights with the check screen: `CPU MODE  High`
+   (row 0), `MEMORY 640KB OK` (row 1), and the extended
+   count-up `+ <n>KB OK` at row 2 column 13 (mid-count
+   + 5888KB OK in the earlier same-day sample). The
+   glyphs on this screen already fill the 16-line cell
+   (lit scan lines 3-15 of the row band), so FONTSEL --
+   the 8x16 ANK glyph bank -- is in effect from this
+   stage of the ITF phase, before any BIOS code runs.
+   [genuine-measured]
+4. Publication and the trampoline. The ITF clears its
+   check screen, and in the same sample window the
+   publication is complete: [0401h] = 120, [0594h] = 0,
+   [0501h] = 24h, [0481h] = 40h, [0484h] = 0Eh,
+   [0480h] = 53h, [0457h] = 3Fh, [0597h] = 84h,
+   DISK_EQUIP = 0001h, and the 04F8h trampoline stands
+   as `out dx, al` + a far jump to FD80:0002.
+   [genuine-measured]
+5. Hand-over and POST. Control passes through the
+   trampoline to the BIOS post-ITF entry. On this path
+   the genuine BIOS writes no text of its own before
+   BASIC starts; [0500h] moves 03h -> 23h and [054Dh]
+   changes during POST / BASIC start, so those cells'
+   at-rest values are POST's, not the ITF's publication.
+   [genuine-measured]
+6. BASIC start. The F-key band is drawn first, then the
+   `How many files(0-15)?` prompt. At rest [05BAh] = 0
+   with no IDE disk attached: the device model has
+   narrowed the ITF's candidate mask to the populated
+   slots (none). The frame is 640x400 throughout.
+   [genuine-measured]
+
+Model-inferred stages (no separate observable in the
+genuine run; from the fork-ITF source / NP21W model):
+the PIC pair initialisation (§3 step 2), the
+interval-timer programming (step 2b), the 43Bh
+hole-disable write ahead of sizing (step 3 -- its effect
+is inside stages 3/4's full count), the memory-switch
+reading (§7), and the F8E90h IDE probe-latch write (§6
+-- its result is consumed inside stage 6's narrowing).
+
+How this project's ITF flow differs, in order and
+content:
+
+- No software-DIP stage: ours performs no DIP reading
+  (§7 deferred), and it lights the display first -- its
+  text initialisation precedes everything screen-visible,
+  where the genuine phase reads the switches in the dark.
+- The genuine phase clears its check screen before the
+  hand-over; ours leaves the verbose screen standing and
+  POST clears it. Deliberate (the verbose screen is
+  kaz's direction).
+- The genuine phase's publication already includes
+  DISK_EQUIP = 0001h; ours publishes only the candidate
+  masks in the ITF and leaves DISK_EQUIP to POST (both
+  read 0001h at rest on a diskless machine).
+- The genuine trampoline targets FD80:0002, the genuine
+  BIOS's post-ITF entry; ours targets F800:0000, this
+  project's only BIOS entry (§2).
+- [0457h]: the genuine phase publishes 3Fh (stage 4).
+  The fork-diff seed list in §6 records 97h for the
+  stock Xa7 firmware; the measured VX value is 3Fh.
+  This project's ITF does not publish [0457h] yet (§11).
+- The genuine check screen is three lines; ours is the
+  verbose form of §5.
 
 ## 4. Memory check and its publication
 
@@ -212,20 +306,18 @@ three lines. The specified project form is:
 PC-98 Clean-Room ITF  Ver 0.1
 Copyright (C) 2026 @saitamanistan
 CPU MODE  High
-DISPLAY: TEXT GDC 80X25, PRAM LOADED, DISP ON
+DISPLAY: TEXT GDC 80X25, PRAM LOADED, FONTSEL ON, DISP ON
 MEMORY 640KB OK
              + 15360KB OK
 PUBLISH: EXPMMSZ 120  EXT-HI 0
-ROM SUM: OK (EVEN/ODD)
 IDE: CANDIDATE MASK 01h, PROBE LATCH SET AT F8E90h
 HANDOFF: -> BIOS POST (BANK 7)
 ```
 
 (the IDE line's tail reads `(NO PCI HOST BRIDGE)` when no
 PCI bridge answers; the count lines count up in place as
-in the genuine form; `ROM SUM ERROR` replaces the ROM-sum
-line on failure and the phase halts). The genuine three
-lines are preserved inside this form (rows 2, 4, 5). The
+in the genuine form). The genuine three lines are
+preserved inside this form (rows 2, 4, 5). The
 main BIOS banner that follows is likewise verbose, so the
 combined boot screen reads as one continuous log. [project]
 
@@ -244,6 +336,43 @@ performs both writes in its phase. The acceptance evidence
 for this implementation is therefore a real screendump
 showing pixels, not VRAM contents alone. [fork-ITF;
 fork-model; measured 2026-12-09]
+
+FONTSEL is the third leg of the same bring-up. With the
+font-select flip-flop (port 68h register 3) clear, the
+fork's display device takes ANK glyphs from the 8x8 bank
+of the font ROM and renders them in the top half of each
+16-line cell: the frame is still 640x400, but every glyph
+is vertically squashed and the font reads as a different,
+8x8 design (kaz's live session, 2026-12-09: the BASIC
+screen's glyphs sat in the upper half of their cells and
+the font did not look like the project's). Measured on
+the fork the same day: the genuine set's BASIC screen
+lights scan lines 3-15 of the prompt's row band; this
+project's set, before the fix, lit only lines 0-7. The
+genuine ITF's own check screen already shows full-cell
+glyphs (§3A stage 3), so the font select belongs to this
+stage's bring-up, ahead of the DISP enable. The NEC
+sequence the fork BIOS replays from the Xa7 ITF writes,
+to port 68h, ATRSEL on (01h), GRAPHIC off (02h),
+FONTSEL on (07h) and 200LINE on (09h) in that order;
+this project's ITF writes the same four ahead of its
+DISP enable. The 200LINE write is part of the same
+inherited default: in the fork's model it line-doubles
+the graphics plane's scanout, and a program that puts
+the graphics GDC into a 200-line mode itself, without
+the BIOS's explicit 400-line transition, relies on the
+default the firmware leaves behind (kaz's live session,
+2026-12-09: a 200-line playfield shown twice, stacked,
+in the 400-line frame with the flip-flop left clear).
+This project's BIOS writes 200LINE off only inside that
+explicit transition (INT 18h AH=42h, the 400-line area),
+so the ITF's on-setting stands as the machine default
+until a program asks otherwise. Reproduced in the
+branch's own fork captures the same day: with the
+flip-flop left clear, title and playfield frames have
+byte-identical top and bottom halves; with it set, no
+frame doubles and the demo plays as on the genuine set.
+[genuine-measured; fork-firmware table]
 
 For comparison, the fork's own firmware shows a different
 screen (its POST lines `MEMORY 640KB + 15360KB OK` and
@@ -290,6 +419,15 @@ behaviour, recorded here so the two are not conflated.
   POST clears the work area and re-derives its own state —
   a recorded architectural divergence from the ITF-seeds /
   BIOS-consumes form, narrowed by §10.
+- The 2026-12-09 stage-by-stage measurement (§3A stage 4)
+  sampled the work area in the hand-over window:
+  [0457h] = 3Fh and [0480h] = 53h (the list above says
+  97h / D3h for the Xa7), [0500h] = 03h and [054Dh] = 50h
+  at that moment (both change again under POST), and
+  [059Ah], [059Bh], [05B0h] not yet written (0 at rest as
+  well). Where the two records disagree, the measured VX
+  values are this sheet's working values and the Xa7 list
+  is retained as provenance. [genuine-measured 2026-12-09]
 - This project's ITF follows the same division: it
   publishes the candidate mask at [05BAh], the provisional
   bit at [055Dh], and the candidate at the F8E90h latch,
@@ -359,18 +497,19 @@ behaviour, recorded here so the two are not conflated.
 - This project's ITF bank is packaged with the same
   even/odd convention (superseding the plain byte-sum gate
   pack.py applies to the other banks; the even/odd form
-  implies the plain sum too). At runtime the project's ITF
-  verifies its own bank only (even/odd sums), and on
-  failure displays `ROM SUM ERROR` and halts. It does not
-  verify the other banks: measured on the built set
-  (2026-12-09), the BASIC banks 5/6 carry no sum guarantee
-  (byte sums 115 and 141 mod 256 — pack.py does not compose
-  the BASIC image), so a wider check would halt a healthy
-  set; extending the packaging gate to those banks is a
-  follow-up. The timer/cache self tests
+  implies the plain sum too). At runtime the project's
+  ITF performs NO ROM-sum verification: kaz directed on
+  2026-12-09 that the odd ROM check is unnecessary, so
+  the form this implementation first shipped -- verify
+  the own bank's even/odd sums at runtime, display
+  `ROM SUM ERROR` and halt on failure -- was removed the
+  same day (branch itf/display-genuine-parity; pinned by
+  CORE-ITF-NOSUM). The packaging convention above is the
+  only sum the set carries. The timer/cache self tests
   whose abort sites the fork's loader NOPs out of the
   genuine bank are emulation-hostile NEC checks; the
-  project ITF does not implement them. [project]
+  project ITF does not implement them either. [project;
+  kaz's direction 2026-12-09]
 
 ## 10. What this project's BIOS must preserve
 
@@ -385,6 +524,24 @@ Everything else POST re-derives as today. [project]
 
 ## 11. Deferred / UNVERIFIED
 
+- The graphics-side display bring-up. The NEC sequence
+  the fork BIOS replays also initialises the graphics
+  side (the mode-register groups at ports 6Ah/6Eh ahead
+  of the text work); this project's firmware performs
+  none of it outside the BIOS's INT 18h graphics calls,
+  and the ITF's bring-up is text-only. Measured
+  consequence (fork, FD boot, 2026-12-09): a commercial
+  action-RPG that drives the graphics hardware directly
+  hangs under this project's set with its first graphics
+  screen torn (a narrow vertical slice of the artwork
+  over a colour strip, CPU spinning at 0000:0000), while
+  the genuine set and the fork's bundled set -- whose
+  BIOS performs the full replay -- play its opening
+  normally. The differing parameter group is thereby
+  bisected to the graphics-side default state, but the
+  per-register contract is not yet specified; bringing
+  that half of the bring-up into this firmware (POST or
+  ITF) is a follow-up of its own.
 - The NEC setup program (HELP) and its screens.
 - The NEC ITF's re-entry service (NP21W's simulated BIOS
   far-calls FFFF:0000 through the 04F8h trampoline with the
