@@ -364,9 +364,14 @@ static int itf_tab_seen;   /* set by the key polls during the check */
 
 static void itf_poll_tab(void)
 {
-    int k = itf_key_poll();
-    if (k >= 0 && (k & 0x7F) == MAKE_TAB && !(k & 0x80))
-        itf_tab_seen = 1;
+    /* STOPGAP (2026-12-09): the TAB poll has a false positive --
+     * a stray byte in the keyboard path during the memory check
+     * is read as a TAB make code, so the boot menu opens
+     * uninvited (observed in kaz's live session and in the HDD1
+     * 9637/8/17 reproduction, 2/2 runs).  Until the real fix
+     * lands, the poll is a no-op: itf_tab_seen is never set and
+     * the boot menu never opens.  The menu code itself stays in
+     * place below for the real fix to build on. */
 }
 
 /* Test one 128 KiB block at addr with two inverse pattern
