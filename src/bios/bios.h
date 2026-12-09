@@ -68,6 +68,18 @@ static inline void wa_wr8(uint16_t off, uint8_t v)
     ((volatile uint8_t __far *)0)[off] = v;
 }
 
+/* The word accessors index a uint16 array by off >> 1, so
+ * they are defined for EVEN offsets only: an odd offset
+ * would silently truncate to the even cell below it.  That
+ * truncation is what kept the old [0401h] EXPMMSZ write from
+ * ever reaching its cell; odd-addressed cells (EXPMMSZ is
+ * one) must go through the byte accessors.  Every call site
+ * has been audited: all pass even offsets.  (A runtime
+ * byte-accurate branch in these inlines was tried and
+ * reverted: it perturbed the image layout enough to flip
+ * three Unicorn cases whose behaviour is layout-sensitive
+ * for reasons outside this change - the undiagnosed FD
+ * cluster.  See the branch log, 2026-12-09.) */
 static inline uint16_t wa_rd16(uint16_t off)
 {
     return ((volatile uint16_t __far *)0)[off >> 1];
@@ -100,6 +112,10 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 #define WA_PRXGLS     0x054E  /* PRXGLS: pattern work (8 bytes) */
 #define WA_DISK_BOOT  0x0584  /* DISK_BOOT: 00h when no disk boot */
 #define WA_DISK_EQUIP 0x055C  /* DISK_EQUIP: fixed-disk presence bit */
+#define WA_EXPMMSZ    0x0401  /* EXPMMSZ byte: memory above 1 MiB in
+                               * 128 KiB units (spec/memory-map.md) */
+#define WA_EXTMEM_HI  0x0594  /* word: MiB above the 16 MiB line
+                               * (spec/memory-map.md) */
 
 /* ---- entry points (inline-asm stubs) ---- */
 extern void bios_entry(void);    /* E800:0000, the POST entry */
