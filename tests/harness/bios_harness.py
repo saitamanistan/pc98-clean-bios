@@ -494,6 +494,17 @@ class Machine:
         # 03h = mask, and reads return the strap pattern
         # with bit 0 set while the gate is masked.
         self.a20_open = False
+        # 8259 pair model (ports 00h/02h master, 08h/0Ah
+        # slave): a command-port write with bit 4 set is
+        # ICW1; the next three data-port writes are ICW2,
+        # ICW3 and ICW4 (every sequence in this project uses
+        # ICW1 = 11h: cascade, ICW4 follows); data writes
+        # after that are OCW1 (the mask).  Each entry holds
+        # the last full programming, so a case can read the
+        # pair's state at a hand-over.
+        self.pic = {dp: {"stage": 0, "base": None, "icw3": None,
+                         "icw4": None, "mask": None}
+                    for dp in (0x02, 0x0A)}
         # Calendar clock model (the fork device, hw/misc/
         # pc98-sys.c): the mode register (port 22h) resets to
         # FFh; its bit 5 (20h) selects the uPD4993A extended
@@ -677,6 +688,22 @@ class Machine:
 
     def port_out(self, port, value, size=1):
         self.port_log.append(("out", port, value))
+        if port in (0x00, 0x08):
+            if value & 0x10:    # ICW1: ICW2/3/4 follow
+                self.pic[port + 2]["stage"] = 1
+        elif port in (0x02, 0x0A):
+            pic = self.pic[port]
+            if pic["stage"] == 1:
+                pic["base"] = value
+                pic["stage"] = 2
+            elif pic["stage"] == 2:
+                pic["icw3"] = value
+                pic["stage"] = 3
+            elif pic["stage"] == 3:
+                pic["icw4"] = value
+                pic["stage"] = 0
+            else:
+                pic["mask"] = value
         if port == 0x22:
             self.cal_mode = value
         elif port == 0x20:
@@ -2688,6 +2715,47 @@ def case_post_a20_handover(banks):
     return "pass", "A20 masked at the POST boot hand-off, EXPMMSZ = 120"
 
 
+def case_post_pic_handover(banks):
+    """spec/bios/minimal-boot.md (POST, PIC contract):
+    the 8259 pair is the ITF's -- master base 08h with the
+    slave cascaded on IR7 (ICW3 = 80h), ICW4 = 1Dh
+    (buffered master, special fully nested); slave base
+    10h, cascade identity 7, ICW4 = 09h.  POST issues no
+    ICW sequence of its own: it writes only the master
+    mask 7Dh (keyboard IRQ1 and the cascade open, IRQ0
+    left masked for the BIOS services to unmask on
+    demand) and never touches the slave, which keeps the
+    ITF's full mask FFh.  An AT-style re-initialisation
+    in POST (slave on IRQ2, slave base 70h) misroutes
+    every slave interrupt -- the bus mouse's IRQ13 lands
+    on INT 75h instead of INT 15h -- and steals IRQ2,
+    the timer line INT 0Ah serves, for a cascade that
+    is not there."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks)
+    run_post(m)
+    problems = []
+
+    def want(name, pic, field, val):
+        if pic[field] != val:
+            problems.append("%s %s = %s, want %02x"
+                            % (name, field, pic[field], val))
+
+    want("master", m.pic[0x02], "base", 0x08)
+    want("master", m.pic[0x02], "icw3", 0x80)
+    want("master", m.pic[0x02], "icw4", 0x1D)
+    want("master", m.pic[0x02], "mask", 0x7D)
+    want("slave", m.pic[0x0A], "base", 0x10)
+    want("slave", m.pic[0x0A], "icw3", 0x07)
+    want("slave", m.pic[0x0A], "icw4", 0x09)
+    want("slave", m.pic[0x0A], "mask", 0xFF)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "PIC pair at the POST hand-off: master 08h/IR7-cascade/1Dh mask 7Dh, slave 10h/id7/09h mask FFh"
+
+
 def case_itf_pack(banks):
     """spec/itf/spec-itf.md sections 1 and 9: bank 4 carries
     the ITF image at offset 4000h behind a reset vector that
@@ -4502,6 +4570,7 @@ CASE_FUNCS = {
     "CORE-POST-EXTMEM-16M": case_post_extmem_16m,
     "CORE-POST-EXTMEM-32M": case_post_extmem_32m,
     "CORE-POST-A20-HANDOVER": case_post_a20_handover,
+    "CORE-POST-PIC-HANDOVER": case_post_pic_handover,
     "CORE-ITF-A20-RESTORE": case_itf_a20_restore,
     "CORE-ITF-PACK": case_itf_pack,
     "CORE-ITF-DISP": case_itf_disp,
