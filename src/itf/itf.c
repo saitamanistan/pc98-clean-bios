@@ -407,6 +407,11 @@ static uint32_t itf_probe_ext(uint16_t *below16)
     uint32_t total = 0;
     uint16_t below = 0;
     uint16_t save0, w;
+    /* The A20 state found at entry (port F6h bit 0 set =
+     * masked), restored before returning: the reference
+     * ITF puts the line back the way it was found, since
+     * the BIOS drives it itself later. */
+    uint8_t a20_masked = (uint8_t)(inb(0xF6) & 0x01);
 
     outb(0xF2, 0);          /* A20 gate, PC-98 form */
     outb(0xF6, 0x02);       /* A20 gate, IA32-class form */
@@ -421,6 +426,8 @@ static uint32_t itf_probe_ext(uint16_t *below16)
     if (wa_rd16(0x0000) != save0) {
         wa_wr16(0x0000, save0);
         *below16 = 0;
+        if (a20_masked)
+            outb(0xF6, 0x03);
         return 0;
     }
     ext_wr16(0x100000, w);
@@ -457,6 +464,8 @@ static uint32_t itf_probe_ext(uint16_t *below16)
             break;
     }
     *below16 = below;
+    if (a20_masked)
+        outb(0xF6, 0x03);   /* restore the entry A20 state */
     return total;
 }
 

@@ -110,7 +110,13 @@ static void extmem_setup(void)
  * while an absent block - open bus, ignored writes above
  * the installed size, or a fully aliased hole - cannot.
  * The scan stops at the first failing block and is capped
- * at 2040 units (255 MiB). */
+ * at 2040 units (255 MiB).  Before returning, the gate is
+ * masked again (port F6h = 03h): the boot hand-off must
+ * find A20 masked - the genuine BIOS undoes the ITF's A20
+ * state before entering the IPL (the reference firmware's
+ * note: the NEC BIOS enters the IPL with A20 masked) -
+ * and HIMEM.SYS refuses to install when it finds the gate
+ * already open. */
 static uint16_t probe_ext_memory(void)
 {
     uint32_t addr;
@@ -126,6 +132,7 @@ static uint16_t probe_ext_memory(void)
     ext_wr16(0x100000, 0xA55A);
     if (wa_rd16(0x0000) != save0) {
         wa_wr16(0x0000, save0);
+        outb(0xF6, 0x03);
         return 0;
     }
     ext_wr16(0x100000, w);
@@ -152,6 +159,7 @@ static uint16_t probe_ext_memory(void)
         if (units >= 2040)
             break;
     }
+    outb(0xF6, 0x03);       /* hand off with A20 masked */
     return units;
 }
 
