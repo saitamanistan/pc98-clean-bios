@@ -207,6 +207,16 @@
    "title": "INT 18h AH=0Ah stores the mode byte at [053Ch]; AH=0Bh returns it"
   },
   {
+   "id": "CORE-DISP-ATRSEL",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 5 (ATRSEL lifecycle); data book ch. 3 AH=0Ah mode byte",
+   "title": "INT 18h AH=0Ah programs mode register 1 from the mode byte (ATRSEL bit 2, COLUMN bit 1, KAC bit 3); POST hands the DOS text mode ATRSEL clear"
+  },
+  {
    "id": "CORE-DISP-CURSOR",
    "layers": {
     "core": {

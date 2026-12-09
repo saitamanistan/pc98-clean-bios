@@ -549,6 +549,11 @@ class Machine:
         self.cg_line = 0
         self.cg_right = 0
         self.kcg_dot = 0
+        # Mode register 1 (port 68h) flip-flops, indexed by
+        # register: 0 ATRSEL, 1 GRAPHIC, 2 COLUMN, 3 FONTSEL,
+        # 4 200LINE, 5 KAC, 6 MEMSW, 7 DISP.  The port is
+        # bit-addressed (value = register * 2 + bit).
+        self.mode1 = [0] * 8
         self.gaiji = bytearray(2 * 0xC00)
         self.kbd_rx = bytearray()
         self.com_rx = bytearray()
@@ -693,6 +698,8 @@ class Machine:
             self.ide.write_register(port, value)
             return
         if port == 0x68:
+            if value <= 0x0F:
+                self.mode1[value >> 1] = value & 1
             if value in (0x0A, 0x0B):
                 self.kcg_dot = value & 1
         elif port == 0xA1:
@@ -1071,6 +1078,43 @@ def case_disp_mode(banks):
         return "fail", "AH=0Bh returned AL=%02x, want the stored 00h" \
             % (m.uc.reg_read(UC_X86_REG_AX) & 0xFF)
     return "pass", "mode byte round-trips through [053Ch]"
+
+
+def case_disp_atrsel(banks):
+    """AH=0Ah programs mode register 1 from the mode byte:
+    ATRSEL from bit 2, COLUMN from bit 1, KAC from bit 3
+    (data book ch. 3; NP21W bios0x18_0a).  The ITF phase
+    leaves ATRSEL set; POST's own mode set (00h) clears it,
+    so the DOS text mode inherits vertical-line attributes,
+    and a later AH=0Ah with bit 2 set asks for the
+    simple-graphic reading explicitly."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    if m.mode1[0] != 0:
+        return "fail", "ATRSEL still set after POST, want clear " \
+            "(the ITF phase sets it; the POST mode set owns it after)"
+    if m.mode1[2] != 0:
+        return "fail", "COLUMN set after POST, want 80 columns"
+    if m.mode1[5] != 0:
+        return "fail", "KAC in dot access after POST, want code access"
+    seg, off = ivt(m, 0x18)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0A04})
+    if m.mode1[0] != 1:
+        return "fail", "AH=0Ah AL=04h did not set ATRSEL"
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0A00})
+    if m.mode1[0] != 0:
+        return "fail", "AH=0Ah AL=00h did not clear ATRSEL"
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0A02})
+    if m.mode1[2] != 1:
+        return "fail", "AH=0Ah AL=02h did not set COLUMN (40 columns)"
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0A08})
+    if m.mode1[5] != 1:
+        return "fail", "AH=0Ah AL=08h did not set KAC dot access"
+    return "pass", "mode register 1 follows the AH=0Ah mode byte; " \
+        "POST hands DOS text mode ATRSEL clear"
 
 
 def _assert_curs(m, addr, who):
@@ -3937,6 +3981,7 @@ CASE_FUNCS = {
     "CORE-POST-IVT-FILL": case_post_ivt_fill,
     "CORE-DISP-CLEAR": case_disp_clear,
     "CORE-DISP-MODE": case_disp_mode,
+    "CORE-DISP-ATRSEL": case_disp_atrsel,
     "CORE-DISP-CURSOR": case_disp_cursor,
     "CORE-DISP-START": case_disp_start,
     "CORE-KBD-READ": case_kbd_read,
