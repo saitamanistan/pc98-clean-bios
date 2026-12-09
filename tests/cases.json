@@ -731,6 +731,16 @@
    "title": "POST publishes EXPMMSZ=248 and [0594h]=16 on a 32 MiB machine"
   },
   {
+   "id": "CORE-POST-BANNER",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "kaz's direction 2026-12-09 (the POST banner identifies the clean-room BIOS)",
+   "title": "POST banner shows the product name with version (BIOS_VERSION) and the copyright line"
+  },
+  {
    "id": "CORE-FD-POS-SEEK",
    "layers": {
     "core": {

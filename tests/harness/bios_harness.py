@@ -2254,6 +2254,31 @@ def case_post_extmem_32m(banks):
                               "MEMORY 640KB + 31744KB OK")
 
 
+def case_post_banner(banks):
+    """kaz's direction (2026-12-09): the POST banner must
+    identify this BIOS as the project's clean-room
+    implementation -- the product name with its version on
+    row 0 and the copyright line on row 1.  The version
+    literal pinned here must match BIOS_VERSION in
+    src/bios/bios.h."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks)
+    run_post(m)
+    problems = []
+    row0 = _banner_row(m, 0)
+    if row0 != "PC-98 Clean-Room BIOS  Ver 0.1":
+        problems.append("banner row 0 = %r, want the name + version line"
+                        % row0)
+    row1 = _banner_row(m, 1)
+    if row1 != "Copyright (C) 2026 @saitamanistan":
+        problems.append("banner row 1 = %r, want the copyright line" % row1)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "banner rows 0/1 = %r / %r" % (row0, row1)
+
+
 
 def case_fd_pos_seek(banks):
     """spec-1b-fdd.md, Transfers (Positional drive): SEEK (AH=10h)
@@ -3482,6 +3507,7 @@ CASE_FUNCS = {
     "CORE-POST-EXTMEM-NONE": case_post_extmem_none,
     "CORE-POST-EXTMEM-16M": case_post_extmem_16m,
     "CORE-POST-EXTMEM-32M": case_post_extmem_32m,
+    "CORE-POST-BANNER": case_post_banner,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,
