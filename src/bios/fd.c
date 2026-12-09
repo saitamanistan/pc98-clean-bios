@@ -169,9 +169,18 @@ static void fd_pos_set(uint8_t unit, uint8_t cyl)
  * by the IPL attempt before its first read. */
 static int fdc_specify(void)
 {
-    /* step rate / head unload (conventional); head load,
-     * DMA mode */
-    static const uint8_t cmd[3] = { 0x03, 0xDF, 0x00 };
+    /* The command block is built on the stack, not in a
+     * static const array: fdc_cmd takes a near (DS-based)
+     * pointer, and this service runs with DS = 0000, so a
+     * ROM-resident block in the F800 segment would be read
+     * back as work-area bytes.  (Measured the hard way: a
+     * const block made every DMA transfer fail on the real
+     * FDC -- the harness stub ignores SPECIFY, the fork's
+     * uPD765 does not.) */
+    uint8_t cmd[3];
+    cmd[0] = 0x03;
+    cmd[1] = 0xDF;   /* step rate / head unload (conventional) */
+    cmd[2] = 0x00;   /* head load, DMA mode */
     return fdc_cmd(cmd, 3);
 }
 
