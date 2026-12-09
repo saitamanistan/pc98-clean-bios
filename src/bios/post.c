@@ -315,13 +315,44 @@ void post_main(uint16_t seg)
 {
     uint16_t i;
 
+    /* The ITF phase (spec/itf/spec-itf.md section 10) ran
+     * before this POST: save what it published before the
+     * clear below wipes the work area -- its memory sizes,
+     * the CRT_BIOS flag, the bank-flip trampoline it planted
+     * at 04F8h, and its boot-menu request.  On a set whose
+     * ITF published nothing these read as zero and the
+     * behaviour is unchanged. */
+    uint8_t itf_exp = wa_rd8(WA_EXPMMSZ);
+    uint16_t itf_exphi = wa_rd16(WA_EXTMEM_HI);
+    uint8_t itf_crtbios = wa_rd8(0x0597);
+    uint8_t itf_bootreq = wa_rd8(0x04D0);
+    uint8_t tramp[6];
+    for (i = 0; i < 6; i++)
+        tramp[i] = wa_rd8((uint16_t)(0x04F8 + i));
+
     /* IVT (0000-03FF) and work area (0400-06FF) start at
      * zero: the registration table at 04B0h is empty, [0500h]
      * is in the boot-service state, [0584h] records no boot. */
     for (i = 0; i < 0x0700; i++)
         wa_wr8(i, 0);
 
+    for (i = 0; i < 6; i++)
+        wa_wr8((uint16_t)(0x04F8 + i), tramp[i]);
+    wa_wr8(0x0597, itf_crtbios);
+
     uint16_t ext_units = size_memory();
+
+    /* Adopt the ITF's memory publication over this POST's
+     * own probe when the ITF published one: on this
+     * generation the memory check is the ITF's job, and its
+     * count covers the 15-16 MiB span this probe cannot
+     * reach (spec/itf/spec-itf.md sections 4 and 10).  The
+     * banner below then shows the adopted total. */
+    if (itf_exp) {
+        wa_wr8(WA_EXPMMSZ, itf_exp);
+        wa_wr16(WA_EXTMEM_HI, itf_exphi);
+        ext_units = (uint16_t)(itf_exp + itf_exphi * 8u);
+    }
 
     /* The vectors the minimal set serves.  The unserved
      * vectors (19h/1Ch/1Dh/1Fh, outside the minimal set)
@@ -448,12 +479,16 @@ void post_main(uint16_t seg)
      * BASIC fallback below runs, as after a no-disk boot
      * ([0584h] then stays 00h, as the work-area clear
      * left it). */
-    {
+    /* The IPL attempts, honouring the ITF boot-menu
+     * request (spec/itf/spec-itf.md section 8): 1 = FD
+     * only, 2 = IDE only, anything else = the auto order. */
+    if (itf_bootreq != 2) {
         int fd_rc = fd_try_ipl();
         uint16_t pos = post_puts_cs(400, "FD_IPL_RC: -");
         post_puthex(pos, (uint16_t)(-fd_rc), 2);
     }
-    ide_try_ipl();
+    if (itf_bootreq != 1)
+        ide_try_ipl();
 
     basic_trampoline(seg);
 }
