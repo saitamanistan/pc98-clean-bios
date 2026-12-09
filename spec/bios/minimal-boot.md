@@ -474,12 +474,23 @@ UNVERIFIED for each item unless a measurement is cited.
 
 ### POST
 
-- **PIC (8259 x2) programming.** POST programs the master PIC at
-  ports 00h/02h (ICW1-4, vector base 08h, slave on IRQ2, OCW1 = FDh:
-  only IRQ1 unmasked) and the slave at ports 08h/0Ah (vector base 70h,
-  OCW1 = FFh: fully masked). Section 2 above requires only IVT
-  installation; this programming is a project implementation choice.
-  (`src/bios/post.c:111-123`)
+- **PIC (8259 x2) programming.** The pair is programmed by the
+  ITF alone (spec/itf/spec-itf.md section 3 step 2: master base
+  08h, slave cascaded on IR7, ICW4 1Dh/09h, masks 7Fh/FFh).
+  POST issues no ICW sequence of its own; it writes only the
+  master mask 7Dh (keyboard IRQ1 and the cascade open, IRQ0
+  left masked for the BIOS services to unmask on demand) and
+  never touches the slave. Genuine contract per the fork
+  bundled-firmware source (roms/pc98bios itf.S, pic_init
+  header comment; bios.S, the POST mask write of 7Dh), which
+  models the NEC Xa7 firmware; corroborated by two live fork
+  diagnoses on 2026-12-09 under the earlier AT-style POST
+  re-initialisation (slave on IRQ2, base 70h, master mask
+  FDh): the bus mouse's IRQ13 misrouted to INT 75h instead
+  of INT 15h, and a PIT channel 1 timer interrupt (INT 0Ah)
+  never delivered because IRQ2 had been made the cascade
+  line. Pinned by CORE-POST-PIC-HANDOVER.
+  (`src/bios/post.c`, `pic_init`)
 - **Memory-probe algorithm.** Each 16 KiB block from segment 1000h is
   probed by writing 55AAh/AA55h at the block start and reading back,
   restoring the original word afterwards; the published [0401h] word

@@ -217,21 +217,23 @@ static uint16_t size_memory(uint16_t *conv_blocks)
     return ext_units;
 }
 
-/* The two 8259s: master vectors at 08h, IRQ1 (keyboard)
- * unmasked, everything else masked; the slave is initialised
- * and fully masked (no minimal-set device hangs off it). */
+/* The two 8259s belong to the ITF: it programmed the pair
+ * with the architectural values (master base 08h, slave
+ * cascaded on IR7 with base 10h, buffered/SFNM ICW4s) and
+ * left every source masked except the cascade line.  POST
+ * never issues an ICW sequence of its own -- an AT-style
+ * re-initialisation (slave on IRQ2, slave base 70h) would
+ * misroute every slave interrupt (the bus mouse's IRQ13
+ * lands on INT 75h instead of INT 15h) and steal IRQ2,
+ * the timer line INT 0Ah serves, for a phantom cascade.
+ * POST only sets the master mask for the hand-off:
+ * keyboard IRQ1 and the cascade open, IRQ0 left masked
+ * for the BIOS services to unmask on demand.  The slave
+ * is not touched at all; devices on it unmask their own
+ * lines and reach the CPU through the open cascade. */
 static void pic_init(void)
 {
-    outb(0x00, 0x11);   /* master ICW1: edge, cascade, ICW4 */
-    outb(0x02, 0x08);   /* ICW2: vector base 08h */
-    outb(0x02, 0x04);   /* ICW3: slave on IRQ2 */
-    outb(0x02, 0x01);   /* ICW4: 8086 mode, manual EOI */
-    outb(0x02, 0xFD);   /* OCW1: unmask IRQ1 only */
-    outb(0x08, 0x11);   /* slave ICW1 */
-    outb(0x0A, 0x70);   /* ICW2: vector base 70h (inert: masked) */
-    outb(0x0A, 0x02);   /* ICW3: slave id 2 */
-    outb(0x0A, 0x01);   /* ICW4 */
-    outb(0x0A, 0xFF);   /* OCW1: mask all slave lines */
+    outb(0x02, 0x7D);   /* master OCW1: IRQ1 + IR7 open */
 }
 
 /* The BASIC bank signature the trampoline verifies before
