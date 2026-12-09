@@ -16,7 +16,7 @@ endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
 BIOS_DIR := bios
-BIOS_OBJS := post.o extmem.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o fd.o ide.o div32.o
+BIOS_OBJS := post.o post_verbose.o extmem.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o fd.o ide.o div32.o
 OBJS     := $(addprefix $(BIOS_DIR)/,$(BIOS_OBJS))
 
 all: banks
@@ -29,6 +29,17 @@ bios/bios.elf: $(OBJS) bios/bios.ld Makefile
 
 $(BIOS_DIR)/%.o: $(BIOS_DIR)/%.c $(BIOS_DIR)/bios.h
 	$(CC) $(CFLAGS) -I$(BIOS_DIR) -c $< -o $@
+
+# post_verbose.o is linked into the bank-7 tail section
+# (bios.ld: F800:7A00..7FEF); objcopy renames its sections
+# so the linker script can place them apart from the main
+# image without file-pattern matching.
+$(BIOS_DIR)/post_verbose.o: $(BIOS_DIR)/post_verbose.c $(BIOS_DIR)/bios.h
+	$(CC) $(CFLAGS) -I$(BIOS_DIR) -c $< -o $@.raw
+	$(OBJCOPY) --rename-section .text=.text.verbose \
+	    --rename-section .rodata.str1.1=.rodata_verbose \
+	    --rename-section .rodata=.rodata_verbose $@.raw $@
+	rm -f $@.raw
 
 # extmem.S carries the probe's 386 instructions (LGDT, CR0,
 # 32-bit FS accesses), which the -march=i8086 assembler

@@ -1,6 +1,6 @@
 /* Copyright (C) 2026 @saitamanistan
    SPDX-License-Identifier: GPL-2.0-or-later */
-/* Cold-path segment for BASIC, mapped at F800:4000..7FEF
+/* Cold-path segment for BASIC, mapped at F800:4000..79FF
    inside bank 7 of the 96 KiB BIOS.ROM (see src/pack.py).
    The fixed entry accepts a near request pointer in AX. */
 SECTIONS {
@@ -19,6 +19,6 @@ SECTIONS {
   ASSERT(basic_cold_gfx_draw_entry == 0x4024, "BASIC cold gfx draw gate moved")
   . = ALIGN(2);
   .rodata : { *(.rodata) *(.rodata.*) }
-  ASSERT(. <= 0x7FF0, "basic_cold.bin exceeds F800:4000..7FEF slot")
+  ASSERT(. <= 0x7A00, "basic_cold.bin exceeds F800:4000..79FF slot (POST verbose owns 7A00h on)")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.bss) *(COMMON) }
 }

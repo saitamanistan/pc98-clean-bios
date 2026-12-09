@@ -11,8 +11,11 @@ Output:  build/banks/ with both loader forms of the fork's
          pc98bios.bin (banks 5-7), pc98itf.bin (bank 4),
          pc98basic.bin (bank 2).
 
-Bank 7 carries a far jump to the BIOS entry at offset
-7FF0h. Bank 4 is the ITF (src/itf/itf.bin, linked at bank
+Bank 7 is shared three ways: the BIOS main image at
+0000..3FFF, basic_cold.bin at 4000h, and the POST verbose
+section (post_verbose.o, linked at 7A00h) in the tail; it
+carries a far jump to the BIOS entry at offset 7FF0h.
+Bank 4 is the ITF (src/itf/itf.bin, linked at bank
 offset 4000h) with its own reset vector at 7FF0h - a far
 jump to F800:4000; the reset vector reads bank 4 offset
 7FF0h. Banks 0, 1 and 3 are empty in the minimal set (no
@@ -111,13 +114,14 @@ def main():
     cold_path = os.path.join(ROOT, "basic", "basic_cold.bin")
     cold = open(cold_path, "rb").read()
     COLD_OFF = 0x4000
-    if len(bios) > COLD_OFF:
-        print("bios.bin (%d bytes) overlaps basic_cold.bin at 0x%x"
-              % (len(bios), COLD_OFF))
+    VERBOSE_OFF = 0x7A00
+    if len(bios) > 0x7FF0:
+        print("bios.bin spans %d bytes; the bank 7 image must end by 0x7FF0"
+              % len(bios))
         return 1
-    if COLD_OFF + len(cold) > 0x7FF0:
-        print("basic_cold.bin (%d bytes) overlaps reset vector at 0x7FF0"
-              % len(cold))
+    if COLD_OFF + len(cold) > VERBOSE_OFF:
+        print("basic_cold.bin (%d bytes) overruns the POST verbose "
+              "section at 0x%x" % (len(cold), VERBOSE_OFF))
         return 1
     b7[COLD_OFF:COLD_OFF + len(cold)] = cold
     b7[0x7FF0:0x7FF0 + len(RESET_JMP)] = RESET_JMP

@@ -92,6 +92,14 @@ int ide_probe_primary_master(void)
     return ide_identify(0, 0, 0);
 }
 
+/* The POST banner variant: the same IDENTIFY probe, with
+ * the geometry handed back for the verbose POST screen. */
+int ide_probe_geometry(uint16_t *cylinders, uint16_t *heads,
+                       uint16_t *sectors)
+{
+    return ide_identify(cylinders, heads, sectors);
+}
+
 static void ide_result(struct saved_regs __far *r, uint8_t status)
 {
     r->ax = (uint16_t)((r->ax & 0x00FFu) | ((uint16_t)status << 8));

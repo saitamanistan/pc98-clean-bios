@@ -3,9 +3,12 @@
  *
  * bios.ld -- flat link of the minimal BIOS at offset 0 of
  * the F800h window (bank 7 of the 96 KiB BIOS.ROM; see pack.py).
- * F800:0000..3FFF holds BIOS code/data; F800:4000..7FEF is reserved
- * for BASIC cold-path routines (basic_cold.bin) reached via far calls,
- * and F800:7FF0..7FFF holds the reset vector.
+ * F800:0000..3FFF holds the BIOS main image; F800:4000..79FF is
+ * reserved for BASIC cold-path routines (basic_cold.bin) reached
+ * via far calls; F800:7A00..7FEF holds the POST verbose section
+ * (post_verbose.o: the screen printers and detail lines, split
+ * out because the main image is nearly full); and
+ * F800:7FF0..7FFF holds the reset vector.
  * The POST entry section comes first so bios_entry lands at
  * offset 0, and the INT 1Bh FD class entry is pinned at
  * offset 18h, where the class router's far call lands.  Read-only data follows the code in the same
@@ -25,5 +28,11 @@ SECTIONS {
   . = ALIGN(2);
   .rodata : { *(.rodata) *(.rodata.*) *(.data) *(.data.*) }
   __rom_end = .;
+  ASSERT(__rom_end <= 0x4000,
+         "BIOS main image exceeds F800:0000..3FFF (the cold path owns 4000h on)")
+  . = 0x7A00;
+  .text.verbose : { *(.text.verbose) *(.rodata_verbose) }
+  ASSERT(. <= 0x7FF0,
+         "POST verbose section exceeds the F800:7A00..7FEF slot")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

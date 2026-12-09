@@ -170,7 +170,19 @@ void fd_entry(void);
 
 /* ---- IDE fixed-disk class (ide.c) ---- */
 int ide_probe_primary_master(void);
+int ide_probe_geometry(uint16_t *cylinders, uint16_t *heads,
+                       uint16_t *sectors);
 void ide_dispatch(struct saved_regs __far *r, uint16_t seg);
 int ide_try_ipl(void);
+
+/* ---- POST screen printing (post_verbose.c) ---- */
+uint16_t post_puts_cs(uint16_t pos, const char *s);
+uint16_t post_puthex(uint16_t pos, uint16_t val, uint8_t digits);
+uint16_t post_putdec(uint16_t pos, uint32_t val);
+void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
+                        uint16_t ide_c, uint16_t ide_h, uint16_t ide_s,
+                        uint16_t memsw01, uint16_t memsw23,
+                        uint16_t memsw45, uint16_t memsw67);
+void post_boot_outcome(int fd_rc, int ide_rc, uint16_t equip);
 
 #endif

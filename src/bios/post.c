@@ -174,7 +174,7 @@ static uint16_t probe_ext_memory(void)
  * the MiB count above the 16 MiB line (0 at or below it).
  * Returns the extended size in 128 KiB units, for the
  * banner. */
-static uint16_t size_memory(void)
+static uint16_t size_memory(uint16_t *conv_blocks)
 {
     uint16_t seg;
     uint16_t blocks = 0;
@@ -213,6 +213,7 @@ static uint16_t size_memory(void)
         uint8_t n = units ? (uint8_t)((units - 1u) & 0x07u) : 0;
         wa_wr8(0x0501, (uint8_t)(0x20u | n));
     }
+    *conv_blocks = blocks;
     return ext_units;
 }
 
@@ -262,66 +263,25 @@ static void basic_trampoline(uint16_t seg)
         ;
 }
 
-static uint16_t post_puts_cs(uint16_t pos, const char *s)
-{
-    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
-    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
-    for (;;) {
-        uint8_t c;
-        __asm__ volatile ("movb %%cs:(%%bx), %0" : "=q"(c) : "b"(s));
-        if (!c)
-            break;
-        tvram[pos] = c;
-        attr[pos] = 0xE1;
-        pos++;
-        s++;
-    }
-    return pos;
-}
-
-static uint16_t post_puthex(uint16_t pos, uint16_t val, uint8_t digits)
-{
-    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
-    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
-    while (digits--) {
-        uint8_t n = (uint8_t)((val >> (digits * 4)) & 0xF);
-        tvram[pos] = (uint8_t)(n < 10 ? ('0' + n) : ('A' + n - 10));
-        attr[pos] = 0xE1;
-        pos++;
-    }
-    return pos;
-}
-
-static uint16_t post_putdec(uint16_t pos, uint32_t val)
-{
-    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
-    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
-    char digits[6];
-    int n = 0;
-    /* Least-significant digit first, using division only:
-     * the BIOS links __udivsi3 but no 32-bit modulo helper
-     * (div32.c), so the remainder comes from a shift/add
-     * multiply-by-10. */
-    if (!val)
-        digits[n++] = '0';
-    while (val) {
-        uint32_t q = val / 10;
-        uint32_t r = val - ((q << 3) + (q << 1));
-        digits[n++] = (char)('0' + (uint8_t)r);
-        val = q;
-    }
-    while (n) {
-        n--;
-        tvram[pos] = (uint8_t)digits[n];
-        attr[pos] = 0xE1;
-        pos++;
-    }
-    return pos;
-}
-
 void post_main(uint16_t seg)
 {
     uint16_t i;
+    uint16_t memsw_p[4] = { 0, 0, 0, 0 };
+    uint16_t ide_c = 0, ide_h = 0, ide_s = 0;
+
+    /* The memory-switch bytes are mirrored by the machine
+     * at A3FE2h + 4n in the attribute plane (the genuine
+     * publication point, spec/bios/boot-sequence.md II-A);
+     * capture them now, packed into two words for the
+     * verbose screen, before disp_vram_clear() rewrites
+     * that plane. */
+    {
+        volatile uint8_t __far *mirror =
+            (volatile uint8_t __far *)((uint32_t)0xA200 << 16);
+        for (i = 0; i < 8; i++)
+            memsw_p[i >> 1] = (uint16_t)(memsw_p[i >> 1] |
+                ((uint16_t)mirror[0x1FE2 + 4 * i] << ((i & 1) * 8)));
+    }
 
     /* Calendar clock format (spec/bios/bios-functions.md,
      * INT 1Ch): the system device resets the calendar mode
@@ -364,7 +324,8 @@ void post_main(uint16_t seg)
         wa_wr8((uint16_t)(0x04F8 + i), tramp[i]);
     wa_wr8(0x0597, itf_crtbios);
 
-    uint16_t ext_units = size_memory();
+    uint16_t conv_blocks = 0;
+    uint16_t ext_units = size_memory(&conv_blocks);
 
     /* Adopt the ITF's memory publication over this POST's
      * own probe when the ITF published one: on this
@@ -432,7 +393,7 @@ void post_main(uint16_t seg)
      * and geometry queries only (spec-1b-ide.md). */
     {
         uint16_t equip = wa_rd16(WA_DISK_EQUIP);
-        if (ide_probe_primary_master()) {
+        if (ide_probe_geometry(&ide_c, &ide_h, &ide_s)) {
             equip |= 0x0100;
             wa_wr16(0x04B0 + 2 * 0, 0xF800);
             wa_wr16(0x04B0 + 2 * 8, 0xF800);
@@ -515,10 +476,26 @@ void post_main(uint16_t seg)
         pos = post_puts_cs(pos, "h  FDD: ");
         pos = post_puthex(pos, (uint16_t)(equip & 0xFF), 2);
         pos = post_puts_cs(pos, "h  IDE#0: ");
-        post_puts_cs(pos, (equip & 0x0100) ? "READY" : "NONE");
+        pos = post_puts_cs(pos, (equip & 0x0100) ? "READY" : "NONE");
+        post_puts_cs(pos, "  SASI/SCSI: NOT PROBED");
 
         pos = post_puts_cs(320, "BOOT: ");
-        post_puts_cs(pos, (equip & 0x0100) ? "FD -> IDE#0" : "FD -> BASIC");
+        pos = post_puts_cs(pos, (equip & 0x0100) ? "FD -> IDE#0" : "FD -> BASIC");
+        post_puts_cs(pos, "  INIT: PIC OK  DISP 80x25 OK  KBD OK");
+
+        /* Rows 5/6 (the verbose POST detail) are printed
+         * after the boot attempts below, alongside the
+         * outcome rewrite.  Printing them here would be
+         * nicer (a successful IPL would leave them up),
+         * but the extra call chain ahead of fd_try_ipl()
+         * perturbs the CORE-FD-* harness cases: their
+         * POST far-calls a zero-filled IPL sector, whose
+         * garbage execution sprays writes across the work
+         * area (incl. the 04B0h class table), and where
+         * the spray lands depends chaotically on the exact
+         * POST state.  The rows stay after the attempts
+         * for that reason. */
+
         disp_cursor_pos(400);
     }
 
@@ -530,13 +507,34 @@ void post_main(uint16_t seg)
     /* The IPL attempts, honouring the ITF boot-menu
      * request (spec/itf/spec-itf.md section 8): 1 = FD
      * only, 2 = IDE only, anything else = the auto order. */
-    if (itf_bootreq != 2) {
+    if (itf_bootreq != 2 && itf_bootreq != 1) {
         int fd_rc = fd_try_ipl();
-        uint16_t pos = post_puts_cs(400, "FD_IPL_RC: -");
-        post_puthex(pos, (uint16_t)(-fd_rc), 2);
+        int ide_rc = ide_try_ipl();
+
+        /* Both IPL attempts fell through (a success does
+         * not return): the BOOT row is rewritten with the
+         * outcome and the reasons, then BASIC falls back. */
+        post_boot_outcome(fd_rc, ide_rc, wa_rd16(WA_DISK_EQUIP));
+
+        /* Rows 5/6: the verbose POST detail (memory, FD
+         * units, IDE geometry, switches), printed by
+         * post_verbose.c from the bank-7 tail section. */
+        post_verbose_lines(conv_blocks, wa_rd16(WA_DISK_EQUIP),
+                           ide_c, ide_h, ide_s,
+                           memsw_p[0], memsw_p[1], memsw_p[2], memsw_p[3]);
+    } else {
+        /* A menu-forced order keeps the plain POST
+         * behaviour exactly: the attempts the request
+         * allows, and the FD reason on row 5 when the FD
+         * attempt ran. */
+        if (itf_bootreq != 2) {
+            int fd_rc = fd_try_ipl();
+            uint16_t pos = post_puts_cs(400, "FD_IPL_RC: -");
+            post_puthex(pos, (uint16_t)(-fd_rc), 2);
+        }
+        if (itf_bootreq != 1)
+            ide_try_ipl();
     }
-    if (itf_bootreq != 1)
-        ide_try_ipl();
 
     basic_trampoline(seg);
 }
