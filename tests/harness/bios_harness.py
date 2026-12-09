@@ -3251,6 +3251,77 @@ def case_int1f_move_limit(banks):
     return "pass", "AH=90h limit violations return CF=1 (prefix-only on crossing)"
 
 
+def case_int1f_shallow_stack(banks):
+    """INT 1Fh AH=90h on the POST hand-off stack
+    (spec/bios/spec-1f-90.md, "Stack contract"): the
+    FreeDOS(98) kernel's SYSINIT calls the block move while
+    still running on the inherited stack SS:SP = 0000:0400,
+    directly above the IVT page.  The handler must run on its
+    own private stack in the work-area slack: the caller's
+    stack may see only the CPU interrupt frame plus four
+    bytes, the IVT -- in particular the DCh/DDh slots, planted
+    here with the handler addresses the FreeDOS kernel itself
+    installs (fork-measured 2026-12-09) -- must be
+    byte-identical afterwards (below the interrupt frame
+    and the trampoline's four transient bytes), and the
+    private stack must stay inside its claimed bounds (no
+    writes in the unclaimed slack 0600h-0657h / 0666h-067Fh)."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    # Plant the DOS-installed vectors in the IVT top region:
+    # a sentinel pattern for C0h-FFh, with the real FreeDOS
+    # kernel handler addresses in the DCh/DDh slots.
+    ivt = bytearray(m.uc.mem_read(0, 0x400))
+    for v in range(0xC0, 0x100):
+        struct.pack_into("<HH", ivt, v * 4, 0xA500 + v, 0x5A00 + v)
+    struct.pack_into("<HH", ivt, 0xDC * 4, 0x1A21, 0x038B)
+    struct.pack_into("<HH", ivt, 0xDD * 4, 0x2702, 0x0060)
+    m.uc.mem_write(0, bytes(ivt))
+    ivt_before = bytes(m.uc.mem_read(0, 0x400))
+    violations = []
+    def hook(uc, access, address, size, value, user):
+        if 0x600 <= address < 0x658 or 0x666 <= address < 0x680:
+            violations.append(address)
+    m.uc.hook_add(UC_HOOK_MEM_WRITE, hook)
+    src = bytes((i * 7 + 3) & 0xFF for i in range(0x100))
+    m.uc.mem_write(0x30000, src)
+    m.uc.mem_write(0x50000, bytes(0x100))
+    regs = _int1f_table(m, 0x30000, 0xFFFF, 0x50000, 0xFFFF)
+    regs.update({UC_X86_REG_AX: 0x9000, UC_X86_REG_SI: 0x10,
+                 UC_X86_REG_DI: 0x20, UC_X86_REG_CX: 0x40,
+                 UC_X86_REG_SS: 0x0000, UC_X86_REG_SP: 0x0400,
+                 UC_X86_REG_DS: 0x4321})
+    cf = _int1f_probe(m, regs)
+    if cf is None:
+        return "fail", "probe did not reach the halt after INT 1Fh"
+    problems = []
+    if cf:
+        problems.append("CF set after a valid move")
+    if bytes(m.uc.mem_read(0x50020, 0x40)) != src[0x10:0x50]:
+        problems.append("destination bytes differ from source[10h..50h]")
+    if m.uc.reg_read(UC_X86_REG_SS) != 0 or             m.uc.reg_read(UC_X86_REG_SP) != 0x0400:
+        problems.append("SS:SP not restored (got %04x:%04x)"
+                        % (m.uc.reg_read(UC_X86_REG_SS),
+                           m.uc.reg_read(UC_X86_REG_SP)))
+    ivt_after = bytes(m.uc.mem_read(0, 0x400))
+    # Exempt the CPU interrupt frame (03FAh-03FFh) and the
+    # trampoline's four transient stage-1 bytes (03F6h-03F9h):
+    # the contract is that nothing below them changes.
+    diffs = [i for i in range(0x3F6) if ivt_before[i] != ivt_after[i]]
+    if diffs:
+        problems.append("IVT bytes changed at %s (DCh/DDh slots at "
+                        "0370h-0377h)" % ", ".join("%03x" % i
+                                                   for i in diffs[:6]))
+    if violations:
+        problems.append("writes outside the INT 1Fh private-stack "
+                        "claim at %s" % ", ".join("%04x" % a
+                                                  for a in violations[:6]))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AH=90h on SS:SP=0000:0400 moved 40h bytes, IVT "         "byte-identical (DCh/DDh intact), private stack in bounds"
+
+
 def case_int1f_dispatch(banks):
     """INT 1Fh dispatch (spec/bios/spec-1f-cd.md): every AH
     other than 90h is a no-op that forces CF=0 -- the hook
@@ -4443,6 +4514,7 @@ CASE_FUNCS = {
     "CORE-INT1F-MOVE-EXT": case_int1f_move_ext,
     "CORE-INT1F-MOVE-WRAP": case_int1f_move_wrap,
     "CORE-INT1F-MOVE-LIMIT": case_int1f_move_limit,
+    "CORE-INT1F-SHALLOW-STACK": case_int1f_shallow_stack,
     "CORE-INT1F-DISPATCH": case_int1f_dispatch,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,
