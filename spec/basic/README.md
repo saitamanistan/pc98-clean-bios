@@ -34,6 +34,7 @@ DRAW rotation reference: *N88-BASIC(86) DRAW命令*,
 - [`numeric-accuracy.md`](numeric-accuracy.md) — the measured accuracy contract of the genuine ROM: SIN/COS/TAN/ATN algorithms and fitted coefficient tables, routine-level rounding of + − * / (ties away from zero), per-operation underflow flush points, the single/double overflow asymmetry, and the MBF-only discriminators against IEEE 754.
 - [`expressions.md`](expressions.md) — arithmetic expression behavior, precedence, division and remainder.
 - [`console.md`](console.md) — cursor model, control codes and keyboard interaction.
+- [`editor.md`](editor.md) — the full-screen editor: cursor motion, Return re-reading the screen, insert/overwrite, word keys, the function-key row, and INPUT's use of the same editor (measured on the genuine ROM).
 - [`kanji-display.md`](kanji-display.md) — kanji display: the text path (codes to text RAM, hardware CG renders) and the graphics path (glyph fetch from the font ROM, dots plotted by software), with the in-tree gap list.
 - [`kanji-strings.md`](kanji-strings.md) — kanji strings: the KI/KO-bracketed representation, the K-functions, and how the ordinary byte operations treat double-byte text.
 - [`repl.md`](repl.md) — command level: direct mode, program lines and commands.

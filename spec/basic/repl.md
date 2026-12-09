@@ -14,8 +14,11 @@
 
 ## Input handling
 
-- One line is read at a time through the screen editor described in
-  `console.md`, so the control keys listed there apply while typing.
+- One line is read at a time through the full-screen editor specified
+  in `editor.md` (the control keys listed in `console.md` apply while
+  typing): the cursor moves over the whole text screen and Return
+  submits the logical line under the cursor, re-reading displayed
+  text.
 - A line of up to 255 bytes is accepted.
 
 ## Direct mode
@@ -83,11 +86,10 @@ does not: `AUTO`, `CONT`, `DELETE`, `EDIT`, `LIST`, `LLIST`, `LOAD`, `MERGE`,
 
 ## Unverified
 
-- Line-editor details such as history, scrolling of long input, and the exact
-  behaviour of `CTRL+S` while reading a line.
+- Line-editor details such as history and the exact behaviour of
+  `CTRL+S` while reading a line (scrolling and the rest of the editor
+  contract are specified in `editor.md`).
 - `LIST .` and the meaning of the period as the current line.
-- Re-reading a displayed line by moving the cursor onto it and pressing
-  return.
 - The default file count accepted by a bare return to the start-up question.
 - Behaviour of a stored line entered with a number above the maximum line
   number.

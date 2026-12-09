@@ -70,26 +70,27 @@ The following are not defined by the reference manual and require measurement
 against a reference ROM (NP21W or equivalent) before they can be tested or
 implemented:
 
-- Cursor shape (block or underline) and which shape corresponds to overwrite
-  and to insert mode; machine-dependent switches.
-- `INS`, `DEL` and HOME key handling, and whether `CTRL+R` and `INS` toggle the
-  same state.
-- Appearance of the function-key row (reverse video): row 24 (the 25th line)
-  displays 10 6-character labels in reverse video (attribute `E5h`) with
-  normal spaces between them: `load "`, `auto  `, `go to `, `list  `,
-  `run` (with CR `0Dh`), `save "`, `key   `, `print `, `edit .`, `cont`
-  (with CR `0Dh`). Pressing F1–F10 (scan codes `62h–6Bh`, enqueued by BIOS
-  IRQ 1 with `AL=00h`) inserts the corresponding key string into the console
-  input stream (F5 and F10 include `0Dh` to execute immediately). The `CR`
-  glyph at ANK font code `0Dh` is not yet drawn in the clean-room font.
+- Cursor-shape differences between overwrite and insert mode: a
+  blinking full block was observed in both modes in stills on the
+  genuine ROM (`editor.md`); a per-mode shape difference is neither
+  confirmed nor excluded. Machine-dependent switches.
+- The physical HOME/CLR key assignment (`INS`, `DEL` and the
+  `CTRL+R`/`INS` shared insert state are specified in `editor.md`;
+  the emulator key map could not be separated from the ROM behaviour
+  for the physical key).
+- The function-key row's appearance and the F-key string insertion
+  are measured and specified in `editor.md` (row 24, ten labels,
+  F1–F10 scan codes `62h–6Bh`); what remains open here is only that
+  the `CR` glyph at ANK font code `0Dh` is not yet drawn in the
+  clean-room font.
 - Startup free-memory banner: genuine N-88 BASIC(86) v2.0 reports
   `641372 Bytes free` (after `How many files(0-15)? 3`); current clean-room
   BASIC reports `65536 Bytes free`.
-- Screen editing by moving the cursor onto an existing line and pressing
-  return to re-read it.
 - ROLL UP / ROLL DOWN scrolling, and pausing/resuming output (keys, units of
-  movement, behaviour at the edges).
-- Wrap at the right edge, the scrolling step, and cursor blink timing.
+  movement, behaviour at the edges). One rig attempt gave inconsistent
+  results; see the UNVERIFIED section of `editor.md`.
+- Cursor blink timing (wrap at the right edge and the scrolling step
+  are specified in `editor.md`).
 - Which control codes are accepted inside string literals unchanged.
 
 ## Evidence
