@@ -126,7 +126,7 @@ run against the baseline; result = red (expected) / green.
 | 17 | INT 1Bh AH=52h diagnostic READ (+02h form) | spec-1b-52.md ✓ | test-1b-verify.c ✓ | **red** (expected) |
 | FDD | INT 1Bh floppy class: SENSE, READ ID, transfers, FORMAT, MODE SET, unit map, error returns | spec-1b-fdd.md ✓ (Ref-observed, UNVERIFIED vs genuine) | tests/harness CORE-FD-* | all pass |
 | IDE | POST IDENTIFY, INITIALIZE, SENSE, extended SENSE, sector READ/WRITE, error exits | spec-1b-ide.md (NP21W compatibility; genuine behavior UNVERIFIED) | eight CORE-IDE-* cases | all pass in Unicorn; NP21W HLE prevents project-ROM runtime attribution |
-| CF | INT 1Fh AH=CDh CF=0 contract | spec-1f-cd.md ✓ | — | — |
+| CF | INT 1Fh: AH=CDh CF=0 contract + AH=90h extended-memory block move | spec-1f-cd.md ✓ / spec-1f-90.md ✓ | CORE-INT1F-NOOP / -DISPATCH / -MOVE-LOW / -MOVE-EXT / -MOVE-WRAP / -MOVE-LIMIT | all pass |
 | CMT | INT 1Ah AH=00h-05h cassette group - cassette load item (original generation) | spec-1a-cmt.md ✓ (+ ../basic/statements/cassette-load.md) | - (item spec; test pair at implementation) | - |
 
 Spec sheets: 23 (22 defects + the CF-contract item; the
@@ -157,7 +157,7 @@ rather than implied by the pair list.
 | spec-19-00.md … spec-19-06.md (vector set) | CORE-RS232C-SET | expected-red on AH=03h–06h only (deviation D1, `../basic/statements/serial-output.md`); AH=07h and the gated AH=02h already match; AH=00h/01h returns recorded (UNVERIFIED) |
 | spec-1b-01.md, spec-1b-21.md, spec-1b-31.md (VERIFY) | CORE-FD-VERIFY | deferred with the FD stage (`spec-fd-ipl.md`): the FD class registration lands there; the case function is written and fails on CF today |
 | spec-1b-52.md (diagnostic READ) | CORE-FD-DIAGREAD | deferred with the FD stage, as CORE-FD-VERIFY |
-| spec-1f-cd.md (CF-contract item) | CORE-INT1F-NOOP | expected-red: INT 1Fh is a bare IRET stub, so CF comes back as entered instead of forced to 0 |
+| spec-1f-cd.md (CF-contract item) + spec-1f-90.md (AH=90h block move) | CORE-INT1F-NOOP / -DISPATCH / -MOVE-* | **pass** (implemented 2026-12-09 on bios/int1f-move: real INT 1Fh handler, CF=0 dispatch + AH=90h move) |
 | spec-18-4a.md | CORE-GFX-MODE | **pass** (settled state contract; also part of the graphics group below) |
 | spec-1a-cmt.md (cassette group) | CORE-CMT-OPEN / -RECV / -XMIT / -LOAD (+ -LOAD-TRUNC, -LOAD-BIG) | **pass** (project assignments, original generation) |
 | spec-1a-17.md, spec-1a-97.md | — | no test: the nibble-7 device semantics are UNVERIFIED (which device, its parameters, outputs and side effects — the sheets' UNVERIFIED sections). A device-absent assertion becomes writable once an implementer confirms which installed-device state the test machine presents |

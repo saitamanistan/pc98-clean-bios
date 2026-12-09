@@ -7,7 +7,10 @@
  * reserved for BASIC cold-path routines (basic_cold.bin) reached
  * via far calls; F800:7A00..7FEF holds the POST verbose section
  * (post_verbose.o: the screen printers and detail lines, split
- * out because the main image is nearly full); and
+ * out because the main image is nearly full); F800:7700..79FF
+ * holds the INT 1Fh section (int1f.o/int1fcopy.o, split out
+ * for the same reason; pack.py guards the BASIC cold path
+ * against overrunning it); and
  * F800:7FF0..7FFF holds the reset vector.
  * The POST entry section comes first so bios_entry lands at
  * offset 0, and the INT 1Bh FD class entry is pinned at
@@ -30,6 +33,10 @@ SECTIONS {
   __rom_end = .;
   ASSERT(__rom_end <= 0x4000,
          "BIOS main image exceeds F800:0000..3FFF (the cold path owns 4000h on)")
+  . = 0x7700;
+  .text.int1f : { *(.text.int1f) }
+  ASSERT(. <= 0x7A00,
+         "INT 1Fh section exceeds the F800:7700..79FF slot")
   . = 0x7A00;
   .text.verbose : { *(.text.verbose) *(.rodata_verbose) }
   ASSERT(. <= 0x7FF0,

@@ -354,7 +354,7 @@ void post_main(uint16_t seg)
     ivt_set(0xA8, 0xF800, (uint16_t)&lio_circle_entry);
     ivt_set(0x1C, 0xF800, (uint16_t)&int1c_entry);
     ivt_set(0x1D, 0xF800, (uint16_t)&iret_stub);
-    ivt_set(0x1F, 0xF800, (uint16_t)&iret_stub);
+    ivt_set(0x1F, 0xF800, (uint16_t)&int1f_entry);
     /* The BASIC handover parameter block lives at F800:000A
      * in the ROM window (the consumer's contract). */
     ivt_set(0x1E, 0xF800, 0x000A);

@@ -11,8 +11,9 @@ Output:  build/banks/ with both loader forms of the fork's
          pc98bios.bin (banks 5-7), pc98itf.bin (bank 4),
          pc98basic.bin (bank 2).
 
-Bank 7 is shared three ways: the BIOS main image at
-0000..3FFF, basic_cold.bin at 4000h, and the POST verbose
+Bank 7 is shared four ways: the BIOS main image at
+0000..3FFF, basic_cold.bin at 4000h, the INT 1Fh section
+(int1f.o/int1fcopy.o, linked at 7700h), and the POST verbose
 section (post_verbose.o, linked at 7A00h) in the tail; it
 carries a far jump to the BIOS entry at offset 7FF0h.
 Bank 4 is the ITF (src/itf/itf.bin, linked at bank
@@ -114,14 +115,15 @@ def main():
     cold_path = os.path.join(ROOT, "basic", "basic_cold.bin")
     cold = open(cold_path, "rb").read()
     COLD_OFF = 0x4000
+    INT1F_OFF = 0x7700
     VERBOSE_OFF = 0x7A00
     if len(bios) > 0x7FF0:
         print("bios.bin spans %d bytes; the bank 7 image must end by 0x7FF0"
               % len(bios))
         return 1
-    if COLD_OFF + len(cold) > VERBOSE_OFF:
-        print("basic_cold.bin (%d bytes) overruns the POST verbose "
-              "section at 0x%x" % (len(cold), VERBOSE_OFF))
+    if COLD_OFF + len(cold) > INT1F_OFF:
+        print("basic_cold.bin (%d bytes) overruns the INT 1Fh "
+              "section at 0x%x" % (len(cold), INT1F_OFF))
         return 1
     b7[COLD_OFF:COLD_OFF + len(cold)] = cold
     b7[0x7FF0:0x7FF0 + len(RESET_JMP)] = RESET_JMP

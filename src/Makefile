@@ -16,7 +16,7 @@ endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
 BIOS_DIR := bios
-BIOS_OBJS := post.o post_verbose.o extmem.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o fd.o ide.o div32.o
+BIOS_OBJS := post.o post_verbose.o extmem.o int1fcopy.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o int1f.o fd.o ide.o div32.o
 OBJS     := $(addprefix $(BIOS_DIR)/,$(BIOS_OBJS))
 
 all: banks
@@ -45,6 +45,11 @@ $(BIOS_DIR)/post_verbose.o: $(BIOS_DIR)/post_verbose.c $(BIOS_DIR)/bios.h
 # 32-bit FS accesses), which the -march=i8086 assembler
 # rejects; assemble it with the 386 instruction set enabled.
 $(BIOS_DIR)/extmem.o: $(BIOS_DIR)/extmem.S
+	$(CC) -march=i8086 -Wa,-march=i386 -c $< -o $@
+
+# int1fcopy.S carries the same 386 instructions for the
+# INT 1Fh block move; assembled the same way.
+$(BIOS_DIR)/int1fcopy.o: $(BIOS_DIR)/int1fcopy.S
 	$(CC) -march=i8086 -Wa,-march=i386 -c $< -o $@
 
 # The ITF (src/itf/, spec/itf/spec-itf.md) links flat at

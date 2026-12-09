@@ -130,6 +130,7 @@ extern void int1b_entry(void);   /* INT 1Bh */
 extern void int1a_entry(void);
 extern void int1c_entry(void);   /* INT 1Ah */
 extern void int19_entry(void);   /* INT 19h RS-232C */
+extern void int1f_entry(void);   /* INT 1Fh hook + AH=90h block move */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
 extern void iret_stub(void);     /* bare IRET for unserved vectors */
 
@@ -157,6 +158,7 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- INT 1Ah cassette group (int1a.c) ---- */
 void int1a_dispatch(struct saved_regs __far *r, uint16_t seg);
+uint16_t int1f_dispatch(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- INT 1Bh router (int1b.c) ---- */
 uint16_t int1b_classseg(struct saved_regs __far *r, uint16_t seg);

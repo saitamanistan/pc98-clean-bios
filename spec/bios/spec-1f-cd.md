@@ -40,12 +40,15 @@ back clear.
   undefined it can take the error path on a call that cannot
   fail.
 
-## Free BIOS status at 1ef291a74a
+## Free BIOS status
 
-Partially divergent: the free INT 1Fh provides the no-op, but
-for AH=CDh the carry flag is left undefined instead of forced
-to 0 (the free handler forces CF=0 only for the AH values it
-lists explicitly).
+Resolved 2026-12-09 (branch bios/int1f-move): POST now
+installs a real INT 1Fh handler (src/bios/int1f.c) that
+forces CF=0 for every AH outside the provided set, and
+AH=90h is implemented as the extended-memory block move
+(spec/bios/spec-1f-90.md). CORE-INT1F-NOOP,
+CORE-INT1F-DISPATCH and the CORE-INT1F-MOVE-* cases pin the
+contracts.
 
 ## UNVERIFIED
 
@@ -57,11 +60,13 @@ lists explicitly).
 
 ## Divergence note (reverse audit, 2026-12-06)
 
-The implementation at main `d54ca4b` diverges from this sheet: POST
-installs a bare IRET stub for INT 1Fh (`src/bios/post.c:181`), so
-every AH returns with the caller's flags untouched — the CF=0
-return this sheet guarantees for AH outside {90h, 91h, 93h, CEh} is
-not forced, and none of the four provided functions is served.
-`spec/bios/INDEX.md` already records this as expected-red
-(CORE-INT1F-NOOP). Recorded as a divergence; neither side has been
-changed.
+The implementation at main `d54ca4b` diverged from this sheet: POST
+installed a bare IRET stub for INT 1Fh (`src/bios/post.c:181`), so
+every AH returned with the caller's flags untouched -- the CF=0
+return this sheet guarantees for AH outside {90h, 91h, 93h, CEh} was
+not forced, and none of the four provided functions was served.
+Closed by the bios/int1f-move implementation above: the CF=0
+dispatch is served for all other AH values; of the provided
+functions, AH=90h is implemented (spec-1f-90.md) and AH=91h/93h/CEh
+remain CF=0 no-ops pending measurement of their semantics (their
+callers, if any, are not in the census).
