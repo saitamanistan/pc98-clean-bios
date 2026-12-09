@@ -13,6 +13,26 @@
  * on immediately afterwards, so a no-op here leaves zeroed
  * tables and the machine triple-faults at the paging switch
  * (measured on the fork, 2026-12-09).
+ *
+ * Stack contract (spec/bios/spec-1f-90.md): the whole
+ * dispatch runs on a private stack in the work-area slack
+ * (SS:SP = 0000:0700, claim 0680h-06FFh), because callers
+ * may arrive on a stack perched directly above the IVT --
+ * the FreeDOS(98) kernel's SYSINIT calls AH=90h on the
+ * inherited POST stack 0000:0400, and a handler that runs
+ * its C frames there overwrites the top IVT slots (the
+ * DCh/DDh vectors, in that instance) with register saves.
+ * The entry trampoline (int1fcopy.S) therefore stashes the
+ * caller's SS:SP/AX/DS in the save block (0658h-065Fh,
+ * segment 0; SP first, then SS, so the exit switch is a
+ * single LSS),
+ * switches stacks before any bulk register saving, and
+ * switches back with a single LSS once every register has
+ * been restored; the caller's stack sees only the CPU
+ * interrupt frame plus four bytes.  The save block's last
+ * cell (0660h, INT1F_SAVEGDTR) holds int1f_xcopy's saved
+ * GDTR.  All of these are project cells in otherwise
+ * unassigned work-area slack (spec/memory-map.md).
  */
 #include <stdint.h>
 #include "bios.h"
@@ -84,16 +104,8 @@ __asm__(
     ".text\n"
     ".globl int1f_entry\n"
     "int1f_entry:\n"
-    "  push %ax\n  push %bx\n  push %cx\n  push %dx\n"
-    "  push %si\n  push %di\n  push %bp\n  push %ds\n  push %es\n"
-    "  mov %sp, %bp\n  push %cs\n  push %ss\n  push %bp\n"
-    "  call int1f_dispatch\n  add $6, %sp\n"
-    /* The dispatch returns the carry in AX; write it into
-     * the stacked FLAGS (frame offset 22) before the pops
-     * restore the caller's registers from the frame. */
-    "  test %ax, %ax\n  jnz 1f\n"
-    "  andw $0xFFFE, 22(%bp)\n  jmp 2f\n"
-    "1: orw $1, 22(%bp)\n"
-    "2: pop %es\n  pop %ds\n  pop %bp\n  pop %di\n  pop %si\n"
-    "  pop %dx\n  pop %cx\n  pop %bx\n  pop %ax\n  iret\n"
+    /* The handler body is int1f_trampoline (int1fcopy.S, in
+     * the bank-7 tail section): the main image has no room
+     * for it. */
+    "  jmp int1f_trampoline\n"
 );

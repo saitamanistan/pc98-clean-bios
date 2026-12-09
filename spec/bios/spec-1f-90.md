@@ -80,6 +80,41 @@ into 120000h from ROM code during EMM386 initialisation).
   page-directory block fires with the CPU executing BIOS ROM
   code performing the copy.
 
+## Stack contract
+
+A caller may invoke this service on a stack perched
+directly above the interrupt vector table.  Measured
+2026-12-09 on the fork: the FreeDOS(98) kernel's SYSINIT
+calls AH=90h while still running on the inherited POST
+stack SS:SP = 0000:0400, and a handler that runs its C
+register-save frames on that stack overwrites the top IVT
+slots -- in that instance the DCh/DDh vectors at
+0370h-0377h, which FreeCom later calls, leaving the CPU
+executing zeroed memory with interrupts off.  The
+reference firmware leaves the IVT intact under the same
+call sequence: the fork's bundled compatible BIOS runs the
+service on the caller's stack with a bounded footprint of
+about 72 bytes below the interrupt frame (its source,
+roms/pc98bios/bios.S), and NP21W's model performs the copy
+host-side with no guest stack use at all.  The genuine NEC
+handler's internal stack use is UNVERIFIED; the pinned
+observable contract is that a call on the POST hand-off
+stack leaves the IVT intact.
+
+This implementation therefore runs the whole dispatch on a
+private stack (SS:SP = 0000:0700, claim 0680h-06FFh in the
+work-area slack; spec/memory-map.md).  The entry
+trampoline (src/bios/int1fcopy.S) stashes the caller's
+SS:SP/AX/DS in the save block at 0658h-0665h, switches
+stacks before any bulk register saving, rebuilds the
+register frame on the private stack, and returns the carry
+by patching the FLAGS word in the caller's own interrupt
+frame (addressed through the saved SS:SP).  The caller's
+stack sees only the CPU interrupt frame plus four bytes.
+The copy helper's GDT is a ROM constant and its saved GDTR
+lives in the save block, keeping the private stack shallow
+(measured floor 069Ah).  Pinned by CORE-INT1F-SHALLOW-STACK.
+
 ## UNVERIFIED
 
 - AH=91h, 93h, CEh are listed as provided functions by the

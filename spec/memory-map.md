@@ -85,6 +85,12 @@ naming via the census). A field whose role is given as
 | 05CAh | 1 | F2DD_MODE | 2DD floppy mode (name only). |
 | 05CCh | 4 | F2DD_POINTER | 2DD parameter table far pointer (name only). |
 | 05F8h | 4 | F2HD_POINTER | 2HD parameter table far pointer (name only). Cf. INT 1Eh, which points at the ROM-resident floppy parameter table. |
+| 0658h | 2 | INT1F_SAVESP (project) | INT 1Fh entry save block (`bios/spec-1f-90.md`, "Stack contract"): the caller's SP at handler entry (the word LSS reloads first on exit). Project-defined cell in the work-area slack; no genuine name. |
+| 065Ah | 2 | INT1F_SAVESS (project) | The caller's SS at INT 1Fh entry; also how the exit path addresses the caller's stacked FLAGS. |
+| 065Ch | 2 | INT1F_SAVEAX (project) | The caller's AX at INT 1Fh entry, held while the trampoline switches stacks. |
+| 065Eh | 2 | INT1F_SAVEDS (project) | The caller's DS at INT 1Fh entry. |
+| 0660h | 6 | INT1F_SAVEGDTR (project) | The caller's GDTR, saved by int1f_xcopy across its unreal-mode copy (its GDT is a ROM constant). |
+| 0680h | 128 | — (project) | The INT 1Fh private stack (grows down from 0700h). Claimed so no other work-area use takes the range; measured handler floor 069Ah (2026-12-09). The slack below 0680h stays unassigned. |
 
 One census-recorded cell sits outside this range: the genuine
 INT 1Ch AH = 02h stores its callback address at offsets 001Ch/001Eh
