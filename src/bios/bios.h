@@ -160,8 +160,7 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg);
 void int1a_dispatch(struct saved_regs __far *r, uint16_t seg);
 uint16_t int1f_dispatch(struct saved_regs __far *r, uint16_t seg);
 
-/* ---- INT 1Bh router (int1b.c) ---- */
-uint16_t int1b_classseg(struct saved_regs __far *r, uint16_t seg);
+/* ---- INT 1Bh router (int1b.c): asm only, no C entry ---- */
 
 /* ---- FD class (fd.c) ---- */
 int  fd_try_ipl(void);

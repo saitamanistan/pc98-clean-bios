@@ -14,46 +14,37 @@
  * Register state at the far call: the pushes that built
  * the frame did not disturb the registers themselves, so
  * BX, CX, DX, SI, DI, DS and ES still carry the caller's
- * values; AX carries the class segment and BP the frame
- * base, and the authoritative copy of every register --
- * AX and BP included -- is the saved-register frame at
- * SS:BP.  Class entries are written against the frame
+ * values; BP addresses the saved-register frame at SS:BP,
+ * and the authoritative copy of every register is that
+ * frame.  Class entries are written against the frame
  * (the FD class is).  The class entry returns with a
  * plain RETF; the stub's pops then read the frame afresh,
  * so the handler's frame writes are what the caller gets
  * back at the IRET.
  *
- * The frame the body works on is a copy on the BIOS-owned
- * stack (the POST stack, 0030:FFFE), not the caller's
- * stack: boot loaders call INT 1Bh on shallow stacks of
- * their own with live data immediately below (the MS-DOS
- * IPL: SS:SP = 0000:028Ah, its parameter table at
- * 0000:0200h; spec/bios/spec-fd-ipl.md, "The IPL's
- * stack").  The entry stub builds the frame on the
- * caller's stack (24 bytes with the CPU's pushes -- the
- * call's whole caller-stack cost), copies it to the BIOS
- * stack, and copies it back before the restoring pops;
- * the handler's working depth never touches the caller's
- * stack.
+ * Stack discipline (spec/bios/bios-functions.md, INT 1Bh,
+ * "Stack contract"): the whole service runs on the
+ * caller's stack, as the reference firmware's hand-written
+ * router does -- there is no BIOS-owned runtime stack.
+ * An earlier form of this router copied the frame to a
+ * BIOS stack at 0030:00FE; that stack top is physical
+ * 0003FEh, inside the IVT page, and every call's working
+ * depth (168 bytes on the FD READ path, harness-measured
+ * 2026-12-09) wrote through vectors D6h-DFh -- among them
+ * the FreeDOS kernel's INT DCh service vector, which left
+ * FreeDOS(98) at a stable prompt with a dead keyboard
+ * (fork-measured 2026-12-09).  The budget the caller's
+ * stack imposes is set by the shallowest measured caller,
+ * the MS-DOS IPL (SS:SP = 0000:028Ah, its live parameter
+ * table at 0000:0200h-0208h): the chain's footprint below
+ * the caller's SP must stay above 0209h on that geometry
+ * and out of the D6h-DFh vector band on the POST hand-off
+ * geometry (SS:SP = 0000:0400h).  CORE-INT1B-CALLER-STACK
+ * pins both.
  */
 
 #include <stdint.h>
 #include "bios.h"
-
-/* Look the class up; on an unregistered class, set CF in
- * the stacked FLAGS word (11 words above the frame base:
- * 9 saved registers, then the CPU-pushed IP, CS, FLAGS)
- * and return 0.  On a registered class, return its
- * segment with the frame untouched. */
-uint16_t int1b_classseg(struct saved_regs __far *r, uint16_t seg)
-{
-    uint8_t class_ = (uint8_t)((r->ax & 0x00FF) >> 4);
-    uint16_t class_seg = wa_rd16((uint16_t)(0x04B0 + 2 * class_));
-    (void)seg;
-    if (class_seg == 0)
-        ((uint16_t __far *)r)[11] |= 0x0001;
-    return class_seg;
-}
 
 __asm__(
     ".text\n"
@@ -69,35 +60,24 @@ __asm__(
     "  push %ds\n"
     "  push %es\n"
     "  mov %sp, %bp\n"
-    /* Switch to the BIOS stack and copy the 12-word frame
-     * (9 registers + the CPU's IP/CS/FLAGS) across.  Every
-     * register is scratch from here: the caller's set is
-     * safe in the frame just built.  The caller's SS and
-     * frame offset are saved above the copy (at frame+26
-     * and frame+24) for the trip back. */
-    "  mov %ss, %ax\n"
-    "  mov %bp, %bx\n"
-    "  mov $0x0030, %cx\n"
-    "  mov %cx, %ss\n"
-    "  mov $0x00FE, %sp\n"
-    "  push %ax\n"
-    "  push %bx\n"
+    /* Look the class up inline.  The class is the high
+     * nibble of the caller's AL (frame offset 16); the
+     * class segment is the word at 0000:04B0h + 2*class.
+     * DS is borrowed for the read and restored at once;
+     * every register's caller value is safe in the frame.
+     * The 8086 shifts by one only, so the table index is
+     * formed as (AL >> 3) & 1Eh, which is (AL >> 4) * 2. */
+    "  mov 16(%bp), %bx\n"
+    "  xor %bh, %bh\n"
+    "  shr $1, %bx\n"
+    "  shr $1, %bx\n"
+    "  shr $1, %bx\n"
+    "  and $0x1E, %bx\n"
+    "  push %ds\n"
+    "  xor %ax, %ax\n"
     "  mov %ax, %ds\n"
-    "  mov %bx, %si\n"
-    "  add $22, %si\n"
-    "  std\n"
-    "  mov $12, %cx\n"
-    "2:\n"
-    "  lodsw\n"
-    "  push %ax\n"
-    "  loop 2b\n"
-    "  cld\n"
-    "  mov %sp, %bp\n"
-    "  push %cs\n"
-    "  push %ss\n"
-    "  push %bp\n"
-    "  call int1b_classseg\n"
-    "  add $6, %sp\n"
+    "  mov 0x04B0(%bx), %ax\n"
+    "  pop %ds\n"
     "  test %ax, %ax\n"
     "  jz 1f\n"
     /* Far-call class_seg:0018h: build the return address
@@ -108,7 +88,7 @@ __asm__(
      * holds (offset 14) and which is restored before the
      * RETF.  BP still addresses the frame and SS:BP is
      * the frame's address, which is the hand-off the
-     * class entries are written against.  The pops at 1:
+     * class entries are written against.  The pops at 2:
      * read the frame afresh, so frame writes the handler
      * made are what the caller gets back. */
     "  push %cs\n"
@@ -120,23 +100,13 @@ __asm__(
     "  mov 14(%bp), %bx\n"
     "  retf\n"
     "int1b_resume:\n"
+    "  jmp 2f\n"
+    /* Unregistered class: set CF in the stacked FLAGS
+     * word (11 words above the frame base: 9 saved
+     * registers, then the CPU-pushed IP, CS, FLAGS). */
     "1:\n"
-    /* Copy the (possibly handler-modified) frame back over
-     * the caller's frame, switch back to the caller's
-     * stack, and let the pops below restore from it. */
-    "  mov 24(%bp), %bx\n"
-    "  mov 26(%bp), %ax\n"
-    "  mov %ax, %es\n"
-    "  mov %bx, %di\n"
-    "  mov $0x0030, %ax\n"
-    "  mov %ax, %ds\n"
-    "  mov %bp, %si\n"
-    "  mov $12, %cx\n"
-    "  cld\n"
-    "  rep movsw\n"
-    "  mov %es, %ax\n"
-    "  mov %ax, %ss\n"
-    "  mov %bx, %sp\n"
+    "  orw $0x0001, 22(%bp)\n"
+    "2:\n"
     "  pop %es\n"
     "  pop %ds\n"
     "  pop %bp\n"

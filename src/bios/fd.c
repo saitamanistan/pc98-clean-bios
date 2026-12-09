@@ -76,8 +76,14 @@ static int fdc_wait(uint8_t mask, uint8_t want)
 static int fdc_cmd(const uint8_t *p, uint8_t n)
 {
     uint8_t i;
+    uint16_t spin;
     for (i = 0; i < n; i++) {
-        if (fdc_wait(MSR_RQM, MSR_RQM))
+        /* fdc_wait, open-coded (see fdc_result). */
+        for (spin = 0; spin < FDC_SPIN; spin++) {
+            if ((inb(FDC_MSR) & MSR_RQM) == MSR_RQM)
+                break;
+        }
+        if (spin >= FDC_SPIN)
             return -1;
         outb(FDC_DATA, p[i]);
     }
@@ -89,9 +95,17 @@ static int fdc_cmd(const uint8_t *p, uint8_t n)
 static int fdc_result(uint8_t res[7])
 {
     uint8_t i;
+    uint16_t spin;
     for (i = 0; i < 7; i++) {
-        if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
-                     (uint8_t)(MSR_RQM | MSR_DIO)))
+        /* fdc_wait, open-coded: this poll is the deepest
+         * point of every INT 1Bh chain, and its call level
+         * is stack the budget cannot spare. */
+        for (spin = 0; spin < FDC_SPIN; spin++) {
+            if ((inb(FDC_MSR) & (uint8_t)(MSR_RQM | MSR_DIO)) ==
+                (uint8_t)(MSR_RQM | MSR_DIO))
+                break;
+        }
+        if (spin >= FDC_SPIN)
             return -1;
         res[i] = inb(FDC_DATA);
     }
@@ -162,49 +176,55 @@ static int fdc_specify(void)
     return fdc_cmd(cmd, 3);
 }
 
-static int fdc_seek(uint8_t unit, uint8_t head, uint8_t cyl)
+/* SEEK (0Fh, 3-byte command) and RECALIBRATE (07h, 2-byte
+ * command, head 0) share one body: both end in the
+ * sense-interrupt poll. */
+static int fdc_seek_op(uint8_t unit, uint8_t head, uint8_t cyl,
+                       uint8_t op)
 {
     uint8_t cmd[3];
-    cmd[0] = 0x0F;
+    cmd[0] = op;
     cmd[1] = (uint8_t)((head << 2) | unit);
     cmd[2] = cyl;
-    if (fdc_cmd(cmd, 3))
+    if (fdc_cmd(cmd, op == 0x07 ? 2 : 3))
         return -1;
     return fdc_sense_int();
 }
 
+static int fdc_seek(uint8_t unit, uint8_t head, uint8_t cyl)
+{
+    return fdc_seek_op(unit, head, cyl, 0x0F);
+}
+
 static int fdc_recal(uint8_t unit)
 {
-    uint8_t cmd[2];
-    cmd[0] = 0x07;
-    cmd[1] = unit;
-    if (fdc_cmd(cmd, 2))
-        return -1;
-    return fdc_sense_int();
+    return fdc_seek_op(unit, 0, 0, 0x07);
 }
 
 /* READ ID: on success id[0..3] carry the ID field's C, H, R
  * and N (spec/bios/spec-1b-fdd.md, READ ID). */
 static int fdc_read_id_mode(uint8_t unit, uint8_t head, uint8_t op, uint8_t id[4])
 {
-    uint8_t cmd[2];
-    uint8_t res[7];
-    cmd[0] = op;
-    cmd[1] = (uint8_t)((head << 2) | unit);
-    if (fdc_cmd(cmd, 2))
+    union {
+        uint8_t cmd[2];
+        uint8_t res[7];
+    } io;
+    io.cmd[0] = op;
+    io.cmd[1] = (uint8_t)((head << 2) | unit);
+    if (fdc_cmd(io.cmd, 2))
         return -1;
-    if (fdc_result(res))
+    if (fdc_result(io.res))
         return -1;
-    if (res[0] & 0xC0)
+    if (io.res[0] & 0xC0)
         return -1;
-    id[0] = res[3];
-    id[1] = res[4];
-    id[2] = res[5];
-    id[3] = res[6];
+    id[0] = io.res[3];
+    id[1] = io.res[4];
+    id[2] = io.res[5];
+    id[3] = io.res[6];
     return 0;
 }
 
-static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t id[4])
+static __attribute__((always_inline)) inline int fdc_read_id(uint8_t unit, uint8_t head, uint8_t id[4])
 {
     if (fdc_read_id_mode(unit, head, 0x4A, id) == 0)
         return 0;
@@ -231,45 +251,59 @@ static void fd_dma_setup(uint32_t phys, uint16_t size, int fdc_write)
     outb(0x15, 0x02);                           /* unmask ch.2 */
 }
 
-static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
-                    uint8_t n, uint8_t __far *buf, uint16_t keep,
-                    int fdc_write)
+/* One sector transfer, parameterised by a block the walk
+ * builds once in its own frame: passing the nine fields as
+ * call arguments cost ~20 bytes of stack at the deepest
+ * point of the INT 1Bh chain; a single block pointer
+ * costs 2 (the INT 1Bh stack budget again). */
+struct fd_xfer_req {
+    uint8_t unit, c, h, r, n;
+    uint8_t __far *buf;
+    uint16_t keep;
+    int fdc_write;
+};
+
+static int fdc_xfer(const struct fd_xfer_req *q)
 {
-    uint8_t cmd[9];
-    uint8_t res[7];
-    uint16_t size = (uint16_t)(128u << n);
+    /* The command block and the result block are never live
+     * at once -- the result phase starts after the command
+     * phase has ended -- so they share one buffer (the
+     * INT 1Bh stack budget again). */
+    union {
+        uint8_t cmd[9];
+        uint8_t res[7];
+    } io;
+    uint16_t size = (uint16_t)(128u << q->n);
     uint16_t i;
-    uint32_t raw = (uint32_t)buf;
-    uint32_t phys = ((raw >> 16) << 4) + (raw & 0xFFFFu);
+    uint32_t phys = (((uint32_t)q->buf >> 16) << 4) +
+                    ((uint32_t)q->buf & 0xFFFFu);
     /* Bounce buffer at 9E00:0000 (phys 9E000h, top of 640 KiB) avoids
      * 64 KiB DMA wrap and stays clear of low OS/IO.SYS memory. */
-    int use_bounce = (keep < size) ||
+    int use_bounce = (q->keep < size) ||
                      (((phys & 0xFFFFu) + size) > 0x10000u);
     uint8_t __far *dma_buf = use_bounce
         ? (uint8_t __far *)((uint32_t)0x9E00 << 16)
-        : buf;
-    uint32_t dma_phys = use_bounce ? 0x9E000UL : phys;
+        : q->buf;
+    phys = use_bounce ? 0x9E000UL : phys;
 
-    if (fdc_write && use_bounce) {
+    if (q->fdc_write && use_bounce) {
         for (i = 0; i < size; i++)
-            dma_buf[i] = (i < keep) ? buf[i] : 0;
+            dma_buf[i] = (i < q->keep) ? q->buf[i] : 0;
     }
 
-    fd_dma_setup(dma_phys, size, fdc_write);
+    fd_dma_setup(phys, size, q->fdc_write);
 
-    cmd[0] = fdc_write ? 0x45 : 0x46;
-    cmd[1] = (uint8_t)((h << 2) | unit);
-    cmd[2] = c;
-    cmd[3] = h;
-    cmd[4] = r;
-    cmd[5] = n;
-    cmd[6] = r;        /* EOT: single-sector transfers */
-    cmd[7] = 0x1B;     /* GPL (conventional for the class) */
-    cmd[8] = 0xFF;     /* DTL: unused with an explicit N */
-    if (fdc_cmd(cmd, 9)) {
-        outb(0x15, 0x06);
-        return -1;
-    }
+    io.cmd[0] = q->fdc_write ? 0x45 : 0x46;
+    io.cmd[1] = (uint8_t)((q->h << 2) | q->unit);
+    io.cmd[2] = q->c;
+    io.cmd[3] = q->h;
+    io.cmd[4] = q->r;
+    io.cmd[5] = q->n;
+    io.cmd[6] = q->r;       /* EOT: single-sector transfers */
+    io.cmd[7] = 0x1B;     /* GPL (conventional for the class) */
+    io.cmd[8] = 0xFF;     /* DTL: unused with an explicit N */
+    if (fdc_cmd(io.cmd, 9))
+        goto xfer_fail;
 
     /* Wait for either DMAC ch.2 Terminal Count (port 11h bit 2) or PIO data phase (NDM=1). */
     {
@@ -284,16 +318,14 @@ static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
                 /* Non-DMA (PIO) execution phase (e.g. CPU-only harness). */
                 for (i = 0; i < size; i++) {
                     if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
-                                 fdc_write ? MSR_RQM : (uint8_t)(MSR_RQM | MSR_DIO))) {
-                        outb(0x15, 0x06);
-                        return -1;
-                    }
-                    if (fdc_write) {
-                        outb(FDC_DATA, i < keep ? buf[i] : 0);
+                                 q->fdc_write ? MSR_RQM : (uint8_t)(MSR_RQM | MSR_DIO)))
+                        goto xfer_fail;
+                    if (q->fdc_write) {
+                        outb(FDC_DATA, i < q->keep ? q->buf[i] : 0);
                     } else {
                         uint8_t b = inb(FDC_DATA);
-                        if (i < keep)
-                            buf[i] = b;
+                        if (i < q->keep)
+                            q->buf[i] = b;
                     }
                 }
                 use_bounce = 0;
@@ -301,23 +333,25 @@ static int fdc_xfer(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
             }
             outb(0x5F, 0);
         }
-        if (wait >= 0x40000UL) {
-            outb(0x15, 0x06);
-            return -1;
-        }
+        if (wait >= 0x40000UL)
+            goto xfer_fail;
     }
 
     outb(0x15, 0x06);   /* mask ch.2 */
 
-    if (fdc_result(res))
+    if (fdc_result(io.res))
         return -1;
-    if (res[0] & 0xC0)
+    if (io.res[0] & 0xC0)
         return -1;
-    if (!fdc_write && use_bounce) {
-        for (i = 0; i < keep; i++)
-            buf[i] = dma_buf[i];
+    if (!q->fdc_write && use_bounce) {
+        for (i = 0; i < q->keep; i++)
+            q->buf[i] = dma_buf[i];
     }
     return 0;
+
+xfer_fail:
+    outb(0x15, 0x06);   /* mask ch.2 */
+    return -1;
 }
 
 /* The READ-shaped walk shared by READ, diagnostic READ,
@@ -343,21 +377,34 @@ static uint8_t fd_spt(uint8_t n, uint8_t al)
     }
 }
 
-static int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
+/* Inlined into fd_dispatch (its only caller): as an
+ * out-of-line call, its argument block cost more stack
+ * than its locals cost inside the dispatch frame. */
+static __attribute__((always_inline)) inline int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
                    uint8_t n, uint8_t spt, uint16_t count,
-                   uint8_t __far *buf, uint16_t keep, int fdc_write,
-                   uint8_t *end_c)
+                   uint8_t __far *buf, uint16_t keep, int fdc_write)
 {
     uint16_t size = (uint16_t)(128u << n);
+    uint8_t start_c = c;
+    struct fd_xfer_req q;
+    q.unit = unit;
+    q.n = n;
+    q.buf = buf;
+    q.fdc_write = fdc_write;
     while (count) {
         uint16_t chunk = count < size ? count : size;
-        uint16_t this_keep = chunk < keep ? chunk : keep;
-        if (fdc_xfer(unit, c, h, r, n, buf, this_keep, fdc_write))
+        q.c = c;
+        q.h = h;
+        q.r = r;
+        q.keep = chunk < keep ? chunk : keep;
+        if (fdc_xfer(&q)) {
+            fd_pos_set(unit, start_c);
             return -1;
+        }
         count = (uint16_t)(count - chunk);
-        keep = (uint16_t)(keep - this_keep);
-        if (buf)
-            buf += chunk;
+        keep = (uint16_t)(keep - q.keep);
+        if (q.buf)
+            q.buf += chunk;
         if (count) {
             r++;
             if (r > spt) {
@@ -367,16 +414,14 @@ static int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
                     h = 0;
                     c++;
                     if (fdc_seek(unit, h, c)) {
-                        if (end_c)
-                            *end_c = c;
+                        fd_pos_set(unit, c);
                         return -1;
                     }
                 }
             }
         }
     }
-    if (end_c)
-        *end_c = c;
+    fd_pos_set(unit, c);
     return 0;
 }
 
@@ -403,6 +448,12 @@ static int fd_ready(uint8_t unit)
  * only when no drive is attached, whether or not a medium
  * is inserted.  Bit u of DISK_EQUIP (055Ch) is set for each
  * attached unit. */
+/* POST-only, and linked into the bank-7 tail sections
+ * (.text.int1f): the main image is full, and this probe
+ * has no stack or reachability ties to the resident
+ * image -- POST calls it once, through the same flat
+ * F800 window. */
+__attribute__((section(".text.int1f")))
 void fd_probe_units(void)
 {
     uint8_t map = 0;
@@ -441,8 +492,6 @@ int fd_try_ipl(void)
     uint8_t n;
     uint8_t __far *dst =
         (uint8_t __far *)((uint32_t)0x1FE0 << 16);
-    uint16_t got = 0;
-    uint8_t r = 1;
 
     fd_if_init(0x90);
     if (!fd_ready(0))
@@ -456,15 +505,24 @@ int fd_try_ipl(void)
     n = id[3];
     if (n > 3)
         return -5;
-    while (got < 512) {
-        uint16_t size = (uint16_t)(128u << n);
-        uint16_t keep = (uint16_t)(512 - got);
-        if (keep > size)
-            keep = size;
-        if (fdc_xfer(0, 0, 0, r, n, dst + got, keep, 0))
-            return -6;
-        got = (uint16_t)(got + keep);
-        r++;
+    /* The IPL read stays a hand-rolled single-purpose
+     * loop, not fd_walk: it is one clipped transfer at a
+     * fixed address, and POST code is kept as close to
+     * its measured form as the tree allows. */
+    {
+        uint16_t got = 0;
+        uint8_t r = 1;
+        while (got < 512) {
+            uint16_t size = (uint16_t)(128u << n);
+            uint16_t keep = (uint16_t)(512 - got);
+            if (keep > size)
+                keep = size;
+            if (fdc_xfer(&(struct fd_xfer_req){0, 0, 0, r, n,
+                                               dst + got, keep, 0}))
+                return -6;
+            got = (uint16_t)(got + keep);
+            r++;
+        }
     }
     wa_wr8(WA_DISK_BOOT, 0x90);
     __asm__ volatile (
@@ -510,6 +568,121 @@ static void fd_ok_ah(struct saved_regs __far *r, uint8_t ah)
     fd_book(0);
 }
 
+/* FORMAT one track: the caller's table supplies the ID
+ * stream, DL the fill byte.  A separate function so its
+ * command/result buffers do not sit in fd_dispatch's frame
+ * on every path (the INT 1Bh stack budget). */
+__attribute__((noinline)) static void fd_format(struct saved_regs __far *r)
+{
+    uint8_t al = (uint8_t)r->ax;
+    uint8_t unit = (uint8_t)(al & 0x03);
+    uint8_t head = (uint8_t)(r->dx >> 8);
+    uint8_t n = (uint8_t)(r->cx >> 8);
+    uint8_t fill = (uint8_t)r->dx;
+    uint16_t count = r->bx;
+    uint8_t __far *buf = (uint8_t __far *)
+        (((uint32_t)r->es << 16) | r->bp);
+    /* Command and result blocks share one buffer, as in
+     * fdc_xfer: never live at once. */
+    union {
+        uint8_t fcmd[6];
+        uint8_t res[7];
+    } io;
+    uint8_t spt;
+    uint8_t i, rr;
+    /* N=3: 8 sectors; N=2: 15 (18 on the 1.44 MB class
+     * 30h); other N and a table shorter than 4 bytes per
+     * sector are bad parameters (spec-1b-fdd.md). */
+    if (n == 3)
+        spt = 8;
+    else if (n == 1)
+        spt = fd_spt(1, al);
+    else if (n == 2)
+        spt = ((al & 0xF0) == 0x30) ? 18 : 15;
+    else {
+        fd_fail(r, 0x20);
+        return;
+    }
+    if (count < (uint16_t)(4u * spt)) {
+        fd_fail(r, 0x20);
+        return;
+    }
+    io.fcmd[0] = 0x4D;
+    io.fcmd[1] = (uint8_t)((head << 2) | unit);
+    io.fcmd[2] = n;
+    io.fcmd[3] = spt;
+    io.fcmd[4] = 0x1B;
+    io.fcmd[5] = fill;         /* DL = data fill byte */
+    if (fdc_cmd(io.fcmd, 6)) {
+        fd_fail(r, 0xD0);
+        return;
+    }
+    {
+        uint8_t __far *p = buf;
+        for (i = 0; i < spt; i++) {
+            for (rr = 0; rr < 4; rr++) {
+                if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO), MSR_RQM)) {
+                    fd_fail(r, 0xD0);
+                    return;
+                }
+                outb(FDC_DATA, *p++);
+            }
+        }
+    }
+    if (fdc_result(io.res) || (io.res[0] & 0xC0)) {
+        fd_fail(r, 0xD0);
+        return;
+    }
+    fd_ok(r);
+}
+
+/* SENSE (spec-1b-fdd.md): plain form ready (01h);
+ * media-check form (AH bit 7): 0Dh for the 2HD medium.
+ * BX is untouched.  A separate function so its ID buffer
+ * does not sit in fd_dispatch's frame on every path (the
+ * INT 1Bh stack budget; noinline is load-bearing -- an
+ * inlined copy would put the buffers back). */
+__attribute__((noinline)) static void fd_sense(struct saved_regs __far *r)
+{
+    uint8_t ah = (uint8_t)(r->ax >> 8);
+    uint8_t unit = (uint8_t)(r->ax & 0x03);
+    uint8_t id[4];
+    if (fdc_read_id(unit, 0, id)) {
+        fd_fail(r, 0x60);
+        return;
+    }
+    if (id[3] > 3) {
+        fd_fail(r, 0xD0);
+        return;
+    }
+    fd_ok_ah(r, (ah & 0x80) ? 0x0D : 0x01);
+}
+
+/* READ ID: with the seek-first modifier, seek first; the
+ * ID field's N, C, H, R come back in CX/DX. */
+__attribute__((noinline)) static void fd_read_id_cmd(struct saved_regs __far *r)
+{
+    uint8_t ah = (uint8_t)(r->ax >> 8);
+    uint8_t unit = (uint8_t)(r->ax & 0x03);
+    uint8_t head = (uint8_t)(r->dx >> 8);
+    uint8_t cyl = (uint8_t)r->cx;
+    uint8_t id[4];
+    if (ah & 0x10) {
+        if (fdc_seek(unit, head, cyl)) {
+            fd_fail(r, 0xD0);
+            return;
+        }
+        fd_pos_set(unit, cyl);
+    }
+    if (fdc_read_id(unit, head, id)) {
+        fd_fail(r, 0xD0);
+        return;
+    }
+    r->cx = (uint16_t)(((uint16_t)id[3] << 8) | id[0]);
+    r->dx = (uint16_t)(((uint16_t)id[1] << 8) | id[2]);
+    fd_ok(r);
+}
+
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
 {
     uint8_t ah = (uint8_t)(r->ax >> 8);
@@ -519,10 +692,6 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     uint8_t n = (uint8_t)(r->cx >> 8);
     uint8_t cyl = (uint8_t)r->cx;
     uint8_t head = (uint8_t)(r->dx >> 8);
-    uint8_t sect = (uint8_t)r->dx;
-    uint16_t count = r->bx;
-    uint8_t __far *buf = (uint8_t __far *)
-        (((uint32_t)r->es << 16) | r->bp);
     (void)seg;
 
     fd_if_init(al);
@@ -583,108 +752,41 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         }
         fd_pos_set(unit, 0);
         break;
-    case 0x04: {                /* SENSE */
-        uint8_t id[4];
-        if (fdc_read_id(unit, 0, id)) {
-            fd_fail(r, 0x60);
-            return;
-        }
-        if (id[3] > 3) {
-            fd_fail(r, 0xD0);
-            return;
-        }
-        /* plain form: ready (01h); media-check form (AH bit
-         * 7): 0Dh for the 2HD medium.  BX is untouched. */
-        fd_ok_ah(r, (ah & 0x80) ? 0x0D : 0x01);
+    case 0x04:                  /* SENSE */
+        fd_sense(r);
         return;
-    }
-    case 0x0A: {                /* READ ID */
-        uint8_t id[4];
-        if (ah & 0x10) {
-            if (fdc_seek(unit, head, cyl)) {
-                fd_fail(r, 0xD0);
-                return;
-            }
-            fd_pos_set(unit, cyl);
-        }
-        if (fdc_read_id(unit, head, id)) {
-            fd_fail(r, 0xD0);
-            return;
-        }
-        r->cx = (uint16_t)(((uint16_t)id[3] << 8) | id[0]);
-        r->dx = (uint16_t)(((uint16_t)id[1] << 8) | id[2]);
-        break;
-    }
+    case 0x0A:                  /* READ ID */
+        fd_read_id_cmd(r);
+        return;
     case 0x01:                  /* VERIFY */
     case 0x02:                  /* diagnostic READ */
     case 0x06:                  /* READ */
     case 0x05: {                /* WRITE */
+        uint8_t sect = (uint8_t)r->dx;
+        uint16_t count = r->bx;
+        uint8_t __far *buf = (uint8_t __far *)
+            (((uint32_t)r->es << 16) | r->bp);
         uint8_t tcyl = (ah & 0x10) ? cyl : fd_pos_get(unit);
         uint8_t thead = (uint8_t)(head ^ ((al & 0x04) >> 2));
-        uint8_t end_c = tcyl;
-        uint8_t __far *tbuf = (cmd == 0x01) ? (uint8_t __far *)0 : buf;
-        uint16_t tkeep = (cmd == 0x01) ? 0 : 0xFFFF;
-        int twrite = (cmd == 0x05) ? 1 : 0;
         if ((ah & 0x10) && fdc_seek(unit, thead, tcyl)) {
             fd_fail(r, 0xD0);
             return;
         }
+        /* VERIFY (cmd 01h) runs the walk with no buffer and
+         * nothing kept; the walk records the head position
+         * at its own exits. */
         if (fd_walk(unit, tcyl, thead, sect, n, fd_spt(n, al), count,
-                    tbuf, tkeep, twrite, &end_c)) {
-            fd_pos_set(unit, end_c);
-            fd_fail(r, 0xD0);
-            return;
-        }
-        fd_pos_set(unit, end_c);
-        break;
-    }
-    case 0x0D: {                /* FORMAT one track */
-        uint8_t fcmd[6];
-        uint8_t res[7];
-        uint8_t spt;
-        uint8_t i, rr;
-        /* N=3: 8 sectors; N=2: 15 (18 on the 1.44 MB class
-         * 30h); other N and a table shorter than 4 bytes per
-         * sector are bad parameters (spec-1b-fdd.md). */
-        if (n == 3)
-            spt = 8;
-        else if (n == 1)
-            spt = fd_spt(1, al);
-        else if (n == 2)
-            spt = ((al & 0xF0) == 0x30) ? 18 : 15;
-        else {
-            fd_fail(r, 0x20);
-            return;
-        }
-        if (count < (uint16_t)(4u * spt)) {
-            fd_fail(r, 0x20);
-            return;
-        }
-        fcmd[0] = 0x4D;
-        fcmd[1] = (uint8_t)((head << 2) | unit);
-        fcmd[2] = n;
-        fcmd[3] = spt;
-        fcmd[4] = 0x1B;
-        fcmd[5] = sect;         /* DL = data fill byte */
-        if (fdc_cmd(fcmd, 6)) {
-            fd_fail(r, 0xD0);
-            return;
-        }
-        for (i = 0; i < spt; i++) {
-            for (rr = 0; rr < 4; rr++) {
-                if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO), MSR_RQM)) {
-                    fd_fail(r, 0xD0);
-                    return;
-                }
-                outb(FDC_DATA, buf[(uint16_t)(i * 4u + rr)]);
-            }
-        }
-        if (fdc_result(res) || (res[0] & 0xC0)) {
+                    (cmd == 0x01) ? (uint8_t __far *)0 : buf,
+                    (cmd == 0x01) ? 0 : 0xFFFF,
+                    (cmd == 0x05) ? 1 : 0)) {
             fd_fail(r, 0xD0);
             return;
         }
         break;
     }
+    case 0x0D:                  /* FORMAT one track */
+        fd_format(r);
+        return;
     default:                    /* 8, 9, B, C, F */
         fd_fail(r, 0x40);
         return;

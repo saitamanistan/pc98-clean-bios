@@ -8,9 +8,10 @@
  * via far calls; F800:7A00..7FEF holds the POST verbose section
  * (post_verbose.o: the screen printers and detail lines, split
  * out because the main image is nearly full); F800:7700..79FF
- * holds the INT 1Fh section (int1f.o/int1fcopy.o, split out
- * for the same reason; pack.py guards the BASIC cold path
- * against overrunning it); and
+ * holds the INT 1Fh section (int1f.o/int1fcopy.o, plus
+ * fd_probe_units, POST's one-shot FD probe -- POST-only code
+ * kept with the tail sections; pack.py guards the BASIC cold
+ * path against overrunning it); and
  * F800:7FF0..7FFF holds the reset vector.
  * The POST entry section comes first so bios_entry lands at
  * offset 0, and the INT 1Bh FD class entry is pinned at
