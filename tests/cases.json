@@ -791,6 +791,16 @@
    "title": "TAB opens the ITF boot menu; choosing 3 (IDE BOOT ONLY) publishes [04D0h]=2 and POST skips the FD IPL attempt"
   },
   {
+   "id": "CORE-ITF-MENU-AMBIENT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 8",
+   "title": "No keyboard input and garbage in the free-RAM span do not open the ITF boot menu: the phase hands over with [04D1h] clear and [04D0h] untouched"
+  },
+ {
    "id": "CORE-POST-BANNER",
    "layers": {
     "core": {

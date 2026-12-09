@@ -2534,6 +2534,42 @@ def case_itf_menu(banks):
     return "pass", "TAB menu: IDE BOOT ONLY published and honoured"
 
 
+def case_itf_menu_ambient(banks):
+    """spec/itf/spec-itf.md section 8 (regression, fork-
+    measured 2026-12-09): the boot menu opens only on a TAB
+    make code the key polls actually read.  The TAB-seen
+    flag once lived in a C static inside the ROM image;
+    this image runs with DS = 0, so the static was
+    addressed at segment 0 plus its link offset -- free RAM
+    whose power-on contents belong to the host.  With an
+    IDE disk described by 9637/8/17 geometry globals the
+    aliased cell read 1E75h at phase entry with zero
+    keyboard bytes delivered, and the menu opened
+    uninvited (and kept opening in kaz's launcher session).
+    Here the free-RAM span such an alias lands in is filled
+    with garbage and no keyboard byte is offered: the phase
+    must still reach the hand-over, with the trigger cell
+    [04D1h] clear and the boot request [04D0h] untouched."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ext_mib=15)
+    m.uc.mem_write(0x2000, bytes([0x5A]) * 0x6000)
+    _run_to_handover(m)
+    problems = []
+    if m.stopped != "handover":
+        problems.append("phase never handed over (stopped=%r); "
+                        "the menu opened without a TAB" % (m.stopped,))
+    if m.byte(0x04D1) != 0:
+        problems.append("[04D1h] TABSEEN = %02x, want 00" % m.byte(0x04D1))
+    if m.byte(0x04D0) != 0:
+        problems.append("[04D0h] BOOTREQ = %d, want 0 (menu never ran)"
+                        % m.byte(0x04D0))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "garbage-filled free RAM, no keys: no menu, hand-over reached"
+
+
 def case_post_banner(banks):
     """kaz's direction (2026-12-09): the POST banner must
     identify this BIOS as the project's clean-room
@@ -3818,6 +3854,7 @@ CASE_FUNCS = {
     "CORE-ITF-DISP": case_itf_disp,
     "CORE-ITF-NOSUM": case_itf_nosum,
     "CORE-ITF-MENU": case_itf_menu,
+    "CORE-ITF-MENU-AMBIENT": case_itf_menu_ambient,
     "CORE-POST-BANNER": case_post_banner,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
