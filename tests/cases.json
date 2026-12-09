@@ -840,6 +840,16 @@
    "title": "POST issues no PIC ICW sequence: at the hand-off the pair keeps the ITF programming (master base 08h, slave on IR7, ICW4 1Dh; slave base 10h, identity 7, ICW4 09h), the master mask is 7Dh (IRQ1 + cascade open) and the slave mask stays FFh"
   },
   {
+   "id": "CORE-POST-INT08-EOI",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md section 2 (POST, PIC contract)",
+   "title": "INT 08h is a served vector: its handler acknowledges the master PIC (EOI, out 00h 20h) and preserves registers, instead of leaving IRQ0 in service forever via the bare IRET stub"
+  },
+  {
    "id": "CORE-ITF-A20-RESTORE",
    "layers": {
     "core": {

@@ -1021,7 +1021,7 @@ def case_post_ivt_fill(banks):
         return "fail", err
     m = Machine(banks, media=None)
     run_post(m)
-    served = {0x09, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F}
+    served = {0x08, 0x09, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F}
     stub = ivt(m, 0x1D)
     problems = []
     for vec in range(0x20):
@@ -1037,6 +1037,41 @@ def case_post_ivt_fill(banks):
         return "fail", "; ".join(problems)
     return "pass", "all 32 BIOS-range vectors populated; " \
         "unserved ones point at the IRET stub"
+
+
+def case_post_int08_eoi(banks):
+    """minimal-boot.md section 2 (POST, PIC contract):
+    INT 08h (IRQ0, the interval timer) is a served vector
+    whose handler acknowledges the master PIC.  On the
+    genuine firmware this vector carries the real
+    interval-timer handler (the fork bundled source's
+    timer_irq); every other unserved vector is a bare
+    IRET, and that is fine -- but a bare IRET on IRQ0
+    leaves the master's in-service bit set forever, and
+    in fully nested mode that inhibits every
+    lower-priority line for the rest of the session.  A
+    guest that unmasks IRQ0 (a legitimate thing to do)
+    and then waits for its INT 0Ah (IRQ2) interrupt waits
+    forever: measured on the fork, 2026-12-09, with the
+    PIC showing IRR2 pending, ISR0 stuck, IF=1."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x08)
+    if (seg, off) == ivt(m, 0x1D):
+        return "fail", "IVT[08h] is the bare IRET stub"
+    if seg != 0xF800:
+        return "fail", "IVT[08h] segment %04x, want f800" % seg
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1234})
+    if ("out", 0x00, 0x20) not in m.port_log:
+        return "fail", "the INT 08h handler sent no EOI (out 00h, 20h)"
+    ax = m.uc.reg_read(UC_X86_REG_AX)
+    if ax != 0x1234:
+        return "fail", "AX = %04x after the handler, want 1234" % ax
+    return "pass", "INT 08h handler sends the master EOI and preserves AX"
 
 
 def case_disp_clear(banks):
@@ -4571,6 +4606,7 @@ CASE_FUNCS = {
     "CORE-POST-EXTMEM-32M": case_post_extmem_32m,
     "CORE-POST-A20-HANDOVER": case_post_a20_handover,
     "CORE-POST-PIC-HANDOVER": case_post_pic_handover,
+    "CORE-POST-INT08-EOI": case_post_int08_eoi,
     "CORE-ITF-A20-RESTORE": case_itf_a20_restore,
     "CORE-ITF-PACK": case_itf_pack,
     "CORE-ITF-DISP": case_itf_disp,
