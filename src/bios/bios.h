@@ -18,6 +18,12 @@
 
 #include <stdint.h>
 
+/* BIOS version, displayed in the POST banner (post.c).
+ * This macro is the single place to bump when the
+ * version changes; the harness case CORE-POST-BANNER
+ * pins the banner text built from it. */
+#define BIOS_VERSION "0.1"
+
 /* Saved-register frame built by the interrupt entry stubs:
  * ES lowest, AX highest (push order AX..ES).  Handlers return
  * documented outputs by writing through the frame. */
