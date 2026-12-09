@@ -2247,11 +2247,149 @@ def case_post_extmem_16m(banks):
 
 
 def case_post_extmem_32m(banks):
-    """boot-sequence.md II-A; memory-map.md (0594h): on a
-    32 MiB machine EXPMMSZ publishes 248 and the word at
-    0594h publishes the 16 MiB above the 16 MiB line."""
-    return _post_extmem_check(banks, 31, 248, 16,
+    """boot-sequence.md II-A; memory-map.md (0594h);
+    spec/itf/spec-itf.md section 4 (genuine-measured
+    2026-12-09): on a 32 MiB machine EXPMMSZ caps at 120 --
+    the ITF's memory check counts the full RAM and publishes
+    120 with the 16 MiB above the 16 MiB line at 0594h, and
+    POST adopts the pair (its own probe alone would publish
+    248).  The banner total is unchanged: 120 + 16*8 units
+    is the same 31744 KiB."""
+    return _post_extmem_check(banks, 31, 120, 16,
                               "MEMORY 640KB + 31744KB OK")
+
+
+def case_itf_pack(banks):
+    """spec/itf/spec-itf.md sections 1 and 9: bank 4 carries
+    the ITF image at offset 4000h behind a reset vector that
+    far-jumps to F800:4000, and the bank closes under the
+    even/odd checksum convention."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    b4 = banks[4]
+    problems = []
+    if len(b4) != 32768:
+        problems.append("bank 4 is %d bytes, want 32768" % len(b4))
+    if b4[0x7FF0:0x7FF5] != bytes([0xEA, 0x00, 0x40, 0x00, 0xF8]):
+        problems.append("reset vector = %s, want far jmp F800:4000"
+                        % b4[0x7FF0:0x7FF5].hex())
+    if sum(b4[0::2]) % 256 != 0 or sum(b4[1::2]) % 256 != 0:
+        problems.append("even/odd bank sums are not 0 mod 256")
+    if not any(b4[0x4000:0x7FF0]):
+        problems.append("no ITF code at bank offset 4000h")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "ITF bank: reset vector, even/odd sums, code at 4000h"
+
+
+def _run_to_handover(m):
+    """Run from the reset vector until the F8000h window
+    flips to bank 7 (the ITF hand-over), with the ITF's
+    screen still in text VRAM."""
+    def hook(uc, address, size, ud):
+        if m.window == 7:
+            m.stopped = "handover"
+            uc.emu_stop()
+    m.uc.hook_add(UC_HOOK_CODE, hook)
+    m.run(0xF800, 0x7FF0)
+    return m.stopped
+
+
+def case_itf_disp(banks):
+    """spec/itf/spec-itf.md sections 4 and 5: at the
+    hand-over on a 16 MiB machine the ITF's verbose check
+    screen shows the identity lines, the CPU MODE line, the
+    display line, MEMORY 640KB OK, the extended count in
+    the '+ nKB OK' form at column 13, the publication line,
+    the ROM-sum and IDE lines, and the ITF has published
+    EXPMMSZ=120 and [0597h]=84h."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ext_mib=15)
+    _run_to_handover(m)
+    problems = []
+    if m.window != 7:
+        problems.append("window never flipped to the BIOS bank")
+    want_rows = {
+        0: "PC-98 Clean-Room ITF  Ver 0.1",
+        1: "Copyright (C) 2026 @saitamanistan",
+        2: "CPU MODE  High",
+        3: "DISPLAY: TEXT GDC 80X25, PRAM LOADED, DISP ON",
+        4: "MEMORY 640KB OK",
+        7: "ROM SUM: OK (EVEN/ODD)",
+    }
+    for row, want in sorted(want_rows.items()):
+        got = _banner_row(m, row)
+        if got != want:
+            problems.append("row %d = %r, want %r" % (row, got, want))
+    row5 = _banner_row(m, 5)
+    if not row5.startswith(" " * 13) or row5.lstrip() != "+ 15360KB OK":
+        problems.append("row 5 = %r, want 13 spaces + '+ 15360KB OK'"
+                        % row5)
+    row6 = _banner_row(m, 6)
+    if row6 != "PUBLISH: EXPMMSZ 120  EXT-HI 0":
+        problems.append("row 6 = %r, want the publication line" % row6)
+    row8 = _banner_row(m, 8)
+    if not row8.startswith("IDE: CANDIDATE MASK 01h"):
+        problems.append("row 8 = %r, want the IDE candidate line" % row8)
+    if m.byte(0x0401) != 120:
+        problems.append("[0401h] EXPMMSZ = %d, want 120" % m.byte(0x0401))
+    if m.byte(0x0597) != 0x84:
+        problems.append("[0597h] = %02x, want 84h" % m.byte(0x0597))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "ITF verbose screen + publication at the hand-over match the specified form"
+
+
+def case_itf_menu(banks):
+    """spec/itf/spec-itf.md section 8: TAB during the ITF
+    phase opens the boot menu; choosing 3 (IDE BOOT ONLY)
+    publishes 2 at [04D0h] by the hand-over, and POST then
+    skips the FD IPL attempt entirely -- the probe IPL on
+    the FD never runs, no FD boot is recorded, and the boot
+    falls through to BASIC.  ([04D0h] itself is consumed by
+    POST and cleared with the work area, so it is asserted
+    at the hand-over, on a separate machine run.)"""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    keys = bytes([0x0F, 0x8F]) + bytes([0x03, 0x83]) * 200
+    problems = []
+
+    m = Machine(banks)
+    m.kbd_rx += keys
+    _run_to_handover(m)
+    if m.byte(0x04D0) != 2:
+        problems.append("at the hand-over [04D0h] = %d, want 2"
+                        % m.byte(0x04D0))
+
+    probe = build_probe_ipl()
+    if probe is None:
+        return "skip", "gcc-ia16 toolchain not available for the probe"
+    sector = probe + bytes(1024 - len(probe))
+    sector = sector[:510] + b"\x5a" + sector[511:]
+    sector = sector[:1022] + b"\xa5" + sector[1023:]
+    media = {"n": 3, "sectors": {(0, 0, 1): sector}}
+    m = Machine(banks, media=media)
+    m.stop_on_magic = True
+    # TAB make/break, then a stream of '3' make/break pairs:
+    # the phase's key polls drain some before the menu opens.
+    m.kbd_rx += keys
+    run_post(m)
+    blk = m.uc.mem_read(RESULT_PHYS, 2)
+    if struct.unpack_from("<H", blk, 0)[0] == 0xD00D:
+        problems.append("probe IPL ran despite IDE BOOT ONLY")
+    if m.stopped != "basic":
+        problems.append("boot did not fall through to BASIC (stopped=%r)"
+                        % (m.stopped,))
+    if m.byte(0x0584) != 0:
+        problems.append("[0584h] = %02x, want 00 (no FD boot recorded)"
+                        % m.byte(0x0584))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "TAB menu: IDE BOOT ONLY published and honoured"
 
 
 def case_post_banner(banks):
@@ -3507,6 +3645,9 @@ CASE_FUNCS = {
     "CORE-POST-EXTMEM-NONE": case_post_extmem_none,
     "CORE-POST-EXTMEM-16M": case_post_extmem_16m,
     "CORE-POST-EXTMEM-32M": case_post_extmem_32m,
+    "CORE-ITF-PACK": case_itf_pack,
+    "CORE-ITF-DISP": case_itf_disp,
+    "CORE-ITF-MENU": case_itf_menu,
     "CORE-POST-BANNER": case_post_banner,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,

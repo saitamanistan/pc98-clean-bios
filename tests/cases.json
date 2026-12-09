@@ -727,8 +727,38 @@
      "expect": "pass"
     }
    },
-   "spec": "spec/bios/boot-sequence.md II-A; spec/memory-map.md (0401h EXPMMSZ, 0594h); TASKS.md P0",
-   "title": "POST publishes EXPMMSZ=248 and [0594h]=16 on a 32 MiB machine"
+   "spec": "spec/bios/boot-sequence.md II-A; spec/memory-map.md (0401h EXPMMSZ, 0594h); spec/itf/spec-itf.md section 4; TASKS.md P0",
+   "title": "On a 32 MiB machine EXPMMSZ caps at 120 (ITF publishes, POST adopts) and [0594h]=16"
+  },
+  {
+   "id": "CORE-ITF-PACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md sections 1 and 9",
+   "title": "Bank 4 carries the ITF at offset 4000h, its reset vector far-jumps to F800:4000, even/odd sums are 0 mod 256"
+  },
+  {
+   "id": "CORE-ITF-DISP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md sections 4 and 5",
+   "title": "At the hand-over the ITF verbose screen shows identity / CPU MODE / display / MEMORY 640KB OK / + 15360KB OK / publication / ROM-sum / IDE lines and EXPMMSZ=120 is published"
+  },
+  {
+   "id": "CORE-ITF-MENU",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 8",
+   "title": "TAB opens the ITF boot menu; choosing 3 (IDE BOOT ONLY) publishes [04D0h]=2 and POST skips the FD IPL attempt"
   },
   {
    "id": "CORE-POST-BANNER",
