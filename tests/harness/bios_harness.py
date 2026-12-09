@@ -900,6 +900,40 @@ def case_post_wa(banks):
     return "pass", "POST work-area contract published; " + detail
 
 
+def case_post_ivt_fill(banks):
+    """minimal-boot.md section 2 (IVT completion): POST leaves
+    no vector in the BIOS range 00h-1Fh at 0000:0000 -- every
+    vector the minimal set does not serve points at the same
+    IRET stub as INT 1Dh.  A genuine POST publishes a complete
+    table, and consumers read it as published state: HIMEM.SYS
+    3.10's A20 detect compares IVT[00h..80h] against the memory
+    at 1 MiB (the aliasing wrap test), so a zeroed window over
+    the zeroed start of extended memory reads as "A20 off"
+    even with the gate open and its install aborts with the
+    A20 error (measured on the fork, 2026-12-09)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    served = {0x09, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F}
+    stub = ivt(m, 0x1D)
+    problems = []
+    for vec in range(0x20):
+        entry = ivt(m, vec)
+        if entry == (0, 0):
+            problems.append("IVT[%02xh] left at 0000:0000" % vec)
+        elif vec not in served and entry != stub:
+            problems.append(
+                "IVT[%02xh] = %04x:%04x, want the IRET stub "
+                "%04x:%04x" % (vec, entry[0], entry[1],
+                               stub[0], stub[1]))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "all 32 BIOS-range vectors populated; " \
+        "unserved ones point at the IRET stub"
+
+
 def case_disp_clear(banks):
     err = need_banks(banks)
     if err:
@@ -3797,6 +3831,7 @@ def _case_selftest_entry(banks):
 CASE_FUNCS = {
     "CORE-SELFTEST": _case_selftest_entry,
     "CORE-POST-WA": case_post_wa,
+    "CORE-POST-IVT-FILL": case_post_ivt_fill,
     "CORE-DISP-CLEAR": case_disp_clear,
     "CORE-DISP-MODE": case_disp_mode,
     "CORE-DISP-CURSOR": case_disp_cursor,

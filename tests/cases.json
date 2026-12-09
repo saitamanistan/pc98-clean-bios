@@ -31,6 +31,16 @@
    "title": "POST publishes the work-area contract (IVT entries, key buffer state, boot byte)"
   },
   {
+   "id": "CORE-POST-IVT-FILL",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (POST minimum)",
+   "title": "POST completes the BIOS-range IVT (00h-1Fh): no vector left at 0000:0000, unserved vectors point at the IRET stub"
+  },
+  {
    "id": "CORE-DISP-CLEAR",
    "layers": {
     "core": {
