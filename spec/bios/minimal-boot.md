@@ -494,18 +494,23 @@ UNVERIFIED for each item unless a measurement is cited.
 - **INT 08h is a served vector.** Its handler acknowledges
   the master PIC (EOI) before returning; it is the only
   hardware vector besides INT 09h that POST serves with a
-  real handler rather than the IRET stub. The genuine
-  interval-timer handler's one-shot machinery (the fork
-  bundled source's timer_irq) is outside the minimal set;
-  the acknowledgement is the contract the interrupt
-  hand-off depends on. A bare IRET leaves IRQ0 in service
-  forever, inhibiting every lower-priority line: measured
-  on the fork on 2026-12-09, a guest that unmasked IRQ0
-  and hooked INT 0Ah never received it (PIC state: IRR2
+  real handler rather than the IRET stub. The
+  acknowledgement is the contract the interrupt hand-off
+  depends on: a bare IRET leaves IRQ0 in service forever,
+  inhibiting every lower-priority line -- measured on the
+  fork on 2026-12-09, a guest that unmasked IRQ0 and
+  hooked INT 0Ah never received it (PIC state: IRR2
   pending, ISR0 stuck, IF=1, CPU in its wait loop), while
-  the same guest runs under the bundled firmware.
-  Pinned by CORE-POST-INT08-EOI.
-  (`src/bios/post.c`, `int08_entry`)
+  the same guest runs under the bundled firmware. The
+  handler also runs the 10 ms interval-timer service of
+  spec-1c-02.md and spec-1c-03.md: it counts [058Ah] down
+  per tick, re-arms the channel through the INT 1Ch
+  AH=03h sequence on every non-final tick, and at expiry
+  masks IRQ0, acknowledges, and dispatches the callback
+  through the INT 07h vector; the INT 1Ch AH=02h/03h
+  services that arm it are implemented alongside.
+  Pinned by CORE-POST-INT08-EOI and CORE-TIMER-IRQ.
+  (`src/bios/int08.S`, `int08_entry`; `src/bios/timer.c`)
 - **Memory-probe algorithm.** Each 16 KiB block from segment 1000h is
   probed by writing 55AAh/AA55h at the block start and reading back,
   restoring the original word afterwards; the published [0401h] word

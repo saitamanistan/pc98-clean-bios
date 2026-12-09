@@ -153,7 +153,10 @@ __asm__(
     "  iret\n"
 );
 
-/* ---- INT 1Ch: calendar clock (uPD4990A RTC) ---- */
+/* ---- INT 1Ch: calendar clock (uPD4990A RTC) read,
+ * and the dispatch for the interval-timer services
+ * (AH=02h/03h live in timer.c and int08.S;
+ * spec/bios/spec-1c-02.md and spec-1c-03.md) ---- */
 
 static void rtc_cmd(uint8_t cmd)
 {
@@ -165,29 +168,40 @@ static void rtc_cmd(uint8_t cmd)
     outb(0x5F, 0);
 }
 
+static void cal_read(struct saved_regs __far *r)
+{
+    uint8_t __far *dst = (uint8_t __far *)(((uint32_t)r->es << 16) | r->bx);
+    int i, b;
+    rtc_cmd(0x03);  /* TIME READ */
+    rtc_cmd(0x01);  /* REGISTER SHIFT */
+    for (i = 0; i < 6; i++) {
+        uint8_t v = 0;
+        for (b = 0; b < 8; b++) {
+            if (inb(0x33) & 0x01)
+                v |= (uint8_t)(1u << b);
+            outb(0x20, 0x11);   /* CLK high */
+            outb(0x5F, 0);
+            outb(0x20, 0x01);   /* CLK low */
+            outb(0x5F, 0);
+        }
+        dst[5 - i] = v;
+    }
+    rtc_cmd(0x00);  /* REGISTER HOLD */
+}
+
 void int1c_dispatch(struct saved_regs __far *r, uint16_t seg)
 {
-    uint8_t ah = (uint8_t)(r->ax >> 8);
     (void)seg;
-
-    if (ah == 0x00) {
-        uint8_t __far *dst = (uint8_t __far *)(((uint32_t)r->es << 16) | r->bx);
-        int i, b;
-        rtc_cmd(0x03);  /* TIME READ */
-        rtc_cmd(0x01);  /* REGISTER SHIFT */
-        for (i = 0; i < 6; i++) {
-            uint8_t v = 0;
-            for (b = 0; b < 8; b++) {
-                if (inb(0x33) & 0x01)
-                    v |= (uint8_t)(1u << b);
-                outb(0x20, 0x11);   /* CLK high */
-                outb(0x5F, 0);
-                outb(0x20, 0x01);   /* CLK low */
-                outb(0x5F, 0);
-            }
-            dst[5 - i] = v;
-        }
-        rtc_cmd(0x00);  /* REGISTER HOLD */
+    switch ((uint8_t)(r->ax >> 8)) {
+    case 0x00: cal_read(r);         break;
+    case 0x02: timer_set(r);        break;
+    case 0x03: timer_continue_hw(); break;
+    default:
+        /* AH=01h and AH>=04h: the immediate, register-
+         * preserving return the dispatch has always given
+         * them.  The AH=01h calendar write is a separate
+         * item, outside this one. */
+        break;
     }
 }
 

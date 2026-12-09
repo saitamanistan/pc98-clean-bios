@@ -1,4 +1,4 @@
-> **Carried over from branch `bios/int1a-1c`** by the 2026-12-06 reverse audit (branch `docs/spec-from-code-audit`), so that the audit additions below sit on the sheet they describe. The implementation this sheet specifies lives on that branch, not on main.
+> **Carried over from branch `bios/int1a-1c`** by the 2026-12-06 reverse audit (branch `docs/spec-from-code-audit`), so that the audit additions below sit on the sheet they describe. The implementation this sheet specifies lived on that branch at the time; it has since been implemented on main (2026-12-09, `src/bios/int08.S` and `src/bios/timer.c`), following the measured handler shape below rather than the branch form.
 
 # Spec: INT 1Ch AH=02h — set interval timer (single-shot)
 
@@ -106,3 +106,9 @@ callback and the IF state during the handler are not the measured
 ones. Whether the difference is caller-visible in practice is not
 determined statically. Recorded as a divergence; neither side has
 been changed.
+
+As built on main (2026-12-09): the IRQ0 handler is hand-written
+assembly (`src/bios/int08.S`) in the measured shape -- it pushes
+AX and DS only, does not execute `sti`, and shares its continue
+sequence with INT 1Ch AH=03h -- so the divergence above stands
+recorded against the branch implementation only.

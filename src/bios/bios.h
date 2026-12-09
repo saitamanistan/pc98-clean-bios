@@ -117,6 +117,8 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 #define WA_PRXDUPD    0x054D  /* PRXDUPD: drawing/mode state */
 #define WA_PRXGLS     0x054E  /* PRXGLS: pattern work (8 bytes) */
 #define WA_DISK_BOOT  0x0584  /* DISK_BOOT: 00h when no disk boot */
+#define WA_CA_TIM_CNT 0x058A  /* CA_TIM_CNT: the INT 1Ch interval
+                               * timer count (spec-1c-02.md) */
 #define WA_DISK_EQUIP 0x055C  /* DISK_EQUIP: fixed-disk presence bit */
 #define WA_EXPMMSZ    0x0401  /* EXPMMSZ byte: memory above 1 MiB in
                                * 128 KiB units (spec/memory-map.md) */
@@ -134,6 +136,12 @@ extern void int1f_entry(void);   /* INT 1Fh hook + AH=90h block move */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
 extern void iret_stub(void);     /* bare IRET for unserved vectors */
 extern void int08_entry(void);   /* INT 08h, the interval-timer IRQ */
+
+/* The INT 1Ch interval-timer services (timer.c and
+ * int08.S, in the bank-7 tail section .text.timer):
+ * AH=02h arms the timer, AH=03h continues it. */
+void timer_set(struct saved_regs __far *r);
+void timer_continue_hw(void);
 
 /* ---- POST (post.c) ---- */
 void post_main(uint16_t seg);

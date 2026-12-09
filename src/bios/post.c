@@ -60,29 +60,6 @@ __asm__(
     "  iret\n"
 );
 
-/* The interval-timer IRQ (INT 08h).  Every other unserved
- * vector keeps the bare IRET above -- a caller there meets
- * a defined return, and no hardware state is pending.  IRQ0
- * is different: the request is latched by the master PIC,
- * and a handler that returns without the EOI leaves the
- * line in service forever; in fully nested mode that
- * inhibits every lower-priority line (IRQ1-IRQ7) for the
- * rest of the session, so a guest that unmasks IRQ0 and
- * then waits for its INT 0Ah (IRQ2) interrupt waits
- * forever.  The genuine firmware serves this vector with
- * its interval-timer handler, whose one-shot machinery is
- * outside the minimal set; the acknowledgement is the
- * part of that contract the hand-off depends on. */
-__asm__(
-    ".text\n"
-    ".globl int08_entry\n"
-    "int08_entry:\n"
-    "  push %ax\n"
-    "  mov $0x20, %al\n"
-    "  outb %al, $0x00\n"
-    "  pop %ax\n"
-    "  iret\n"
-);
 
 static void ivt_set(uint8_t vec, uint16_t seg, uint16_t off)
 {

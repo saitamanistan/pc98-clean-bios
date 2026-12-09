@@ -1073,8 +1073,7 @@
    "id": "CORE-TIMER-SET",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch AH=02h is not implemented in this BIOS yet: the dispatch falls through, so [058Ah] is never stored, the PIT is never programmed and IRQ0 stays masked. Case ported from branch bios/int1a-1c (test-first); flip to pass in the commit that implements the timer service."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1c-02.md",
@@ -1084,8 +1083,7 @@
    "id": "CORE-TIMER-CONT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Ch AH=03h is not implemented in this BIOS yet: the dispatch falls through, so the divisor is never reloaded and the IRQ0 unmask is never refreshed. Case ported from branch bios/int1a-1c (test-first); flip to pass in the commit that implements the timer service."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1c-03.md",
@@ -1095,8 +1093,7 @@
    "id": "CORE-TIMER-IRQ",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "The INT 08h handler is EOI-only: it never counts [058Ah] down, never reloads the divisor on a non-final tick and never delivers the callback through INT 07h. Case ported from branch bios/int1a-1c (test-first); flip to pass in the commit that implements the timer service."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1c-02.md",

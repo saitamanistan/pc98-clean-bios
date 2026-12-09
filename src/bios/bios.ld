@@ -7,7 +7,10 @@
  * reserved for BASIC cold-path routines (basic_cold.bin) reached
  * via far calls; F800:7A00..7FEF holds the POST verbose section
  * (post_verbose.o: the screen printers and detail lines, split
- * out because the main image is nearly full); F800:7700..79FF
+ * out because the main image is nearly full) followed by the
+ * INT 1Ch timer section (timer.o/int08.o: the AH=02h/03h
+ * services and the IRQ0 handler), which comes last so the
+ * sections before it keep their addresses; F800:7700..79FF
  * holds the INT 1Fh section (int1f.o/int1fcopy.o, plus
  * fd_probe_units, POST's one-shot FD probe -- POST-only code
  * kept with the tail sections; pack.py guards the BASIC cold
@@ -40,6 +43,7 @@ SECTIONS {
          "INT 1Fh section exceeds the F800:7700..79FF slot")
   . = 0x7A00;
   .text.verbose : { *(.text.verbose) *(.rodata_verbose) }
+  .text.timer : { *(.text.timer) *(.rodata_timer) }
   ASSERT(. <= 0x7FF0,
          "POST verbose section exceeds the F800:7A00..7FEF slot")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }

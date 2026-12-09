@@ -16,7 +16,7 @@ endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
 BIOS_DIR := bios
-BIOS_OBJS := post.o post_verbose.o extmem.o int1fcopy.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o int1f.o fd.o ide.o div32.o
+BIOS_OBJS := post.o post_verbose.o extmem.o int1fcopy.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o int1f.o fd.o ide.o div32.o timer.o int08.o
 OBJS     := $(addprefix $(BIOS_DIR)/,$(BIOS_OBJS))
 
 all: banks
@@ -55,6 +55,13 @@ $(BIOS_DIR)/post_verbose.o: $(BIOS_DIR)/post_verbose.c $(BIOS_DIR)/bios.h
 # rejects; assemble it with the 386 instruction set enabled.
 $(BIOS_DIR)/extmem.o: $(BIOS_DIR)/extmem.S
 	$(CC) -march=i8086 -Wa,-march=i386 -c $< -o $@
+
+# int08.S is the interval-timer IRQ handler and its
+# continue sequence, in the bank-7 tail section
+# (.text.timer, named in the source); plain 8086 code,
+# assembled with the standard flags.
+$(BIOS_DIR)/int08.o: $(BIOS_DIR)/int08.S
+	$(CC) -march=i8086 -c $< -o $@
 
 # int1fcopy.S carries the same 386 instructions for the
 # INT 1Fh block move; assembled the same way.
