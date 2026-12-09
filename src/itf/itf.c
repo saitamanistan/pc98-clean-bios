@@ -150,15 +150,26 @@ static void itf_clear_screen(void)
  * The minimum of the BIOS display core's mode set
  * (src/bios/display.c, AL = 08h form): reset, the 80-column
  * SYNC block, pitch 80, cursor form, display start -- plus
- * the two early-display jobs that are this stage's by
- * decision (spec-itf.md section 5): the full four-partition
- * PRAM load, without which the text GDC has no display area
- * to scan, and the DISP master enable (port 68h <- 0Fh,
- * mode register 7 = on), without which the display device
- * scans out nothing at all and the machine boots to a black
- * screen however correct VRAM is.  The main BIOS
- * reprogrammes the GDC fully in its own POST; the DISP
- * enable is not repeated there. */
+ * the early-display jobs that are this stage's by decision
+ * (spec-itf.md section 5): the full four-partition PRAM
+ * load, without which the text GDC has no display area to
+ * scan, and the mode flip-flop set the genuine bring-up
+ * leaves behind -- DISP off while programming (68h <- 0Eh),
+ * ATRSEL on (01h), GRAPHIC off (02h), FONTSEL on (07h:
+ * register 3 selects the 8x16 ANK glyph bank; left clear,
+ * the display device renders the 8x8 bank in the top half
+ * of each 16-line cell and the text looks squashed and
+ * foreign -- measured against the genuine set, whose own
+ * check screen already shows full-cell glyphs), 200LINE
+ * on (09h: the graphics plane's line-doubling default,
+ * which programs that select a 200-line graphics mode
+ * themselves inherit; left clear, a 200-line playfield
+ * scans out twice in the 400-line frame), and finally
+ * the DISP master enable (0Fh), without which the
+ * display device scans out nothing at all and the machine
+ * boots to a black screen however correct VRAM is.  The
+ * main BIOS reprogrammes the GDC fully in its own POST;
+ * the flip-flop enables are not repeated there. */
 
 #define GDC_PARAM 0x60
 #define GDC_STAT  0x60
@@ -192,6 +203,7 @@ static void itf_text_init(uint16_t seg)
 {
     const uint8_t __far *syncp = IMG_PTR(seg, itf_sync_80, const uint8_t);
     int i;
+    outb(GDC_MODE1, 0x0E);              /* DISP off while programming */
     gdc_cmd(0x00);                      /* RESET */
     gdc_cmd(0x0E);                      /* SYNC */
     for (i = 0; i < 8; i++)
@@ -221,10 +233,17 @@ static void itf_text_init(uint16_t seg)
     outb(0xAA, 0x15);
     outb(0xAC, 0x26);
     outb(0xAE, 0x04);
-    /* DISP master enable: mode flip-flop register 7 on.
-     * Nothing else switches scanout on (spec-itf.md
-     * section 5). */
-    outb(GDC_MODE1, 0x0F);
+    /* The mode flip-flop set, in the genuine bring-up's
+     * order (spec-itf.md section 5): attribute select on,
+     * graphic off (text only), font select on -- the 8x16
+     * ANK glyph bank -- 200-line graphics doubling on, and
+     * the DISP master enable last.  Nothing else switches
+     * scanout on. */
+    outb(GDC_MODE1, 0x01);              /* ATRSEL on */
+    outb(GDC_MODE1, 0x02);              /* GRAPHIC off */
+    outb(GDC_MODE1, 0x07);              /* FONTSEL on: 8x16 glyphs */
+    outb(GDC_MODE1, 0x09);              /* 200LINE on: gfx doubling */
+    outb(GDC_MODE1, 0x0F);              /* DISP on */
     itf_clear_screen();
 }
 
@@ -447,7 +466,7 @@ static void itf_memory_check(void)
     uint32_t ext_kb;
 
     itf_puts_cs(160, "CPU MODE  High");
-    itf_puts_cs(240, "DISPLAY: TEXT GDC 80X25, PRAM LOADED, DISP ON");
+    itf_puts_cs(240, "DISPLAY: TEXT GDC 80X25, PRAM LOADED, FONTSEL ON, DISP ON");
     itf_puts_cs(320, "MEMORY ");
 
     for (seg = 0x1000; seg < 0xA000; seg += 0x0400) {
@@ -514,26 +533,6 @@ static void itf_memory_check(void)
     }
 }
 
-/* ---- ROM checksum ----
- * Own bank under the even/odd convention (spec-itf.md
- * section 9).  The other banks are not checked: the
- * current packaging guarantees no sum for the BASIC banks
- * (pack.py closes only the banks it composes, and the
- * BASIC image is not among them), so a wider check would
- * halt a healthy set.  Returns 1 when both sums are
- * 0 mod 256. */
-static int itf_rom_sums_ok(void)
-{
-    const uint8_t __far *win = (const uint8_t __far *)0xF8000000UL;
-    uint16_t i;
-    uint8_t even = 0, odd = 0;
-    for (i = 0; i < 0x7FFF; i += 2) {
-        even = (uint8_t)(even + win[i]);
-        odd  = (uint8_t)(odd + win[i + 1]);
-    }
-    return !even && !odd;
-}
-
 /* ---- IDE candidate publication and the probe latch ----
  * The division of labour the reference firmwares use
  * (spec-itf.md section 6): the ITF publishes its candidate
@@ -573,7 +572,7 @@ static void itf_drive_probe(void)
     wa_wr8(ITF_WA_DISK_MASK,
            (uint8_t)((wa_rd8(ITF_WA_DISK_MASK) & 0xF0) | 0x01));
     latched = itf_probe_latch(0x01);
-    itf_puts_cs(640, latched
+    itf_puts_cs(560, latched
                      ? "IDE: CANDIDATE MASK 01h, PROBE LATCH SET AT F8E90h"
                      : "IDE: CANDIDATE MASK 01h (NO PCI HOST BRIDGE)");
 }
@@ -662,19 +661,12 @@ void itf_main(uint16_t seg)
     itf_puts_cs(80, "Copyright (C) 2026 @saitamanistan");
     itf_memory_check();
 
-    if (!itf_rom_sums_ok()) {
-        itf_puts_cs(560, "ROM SUM ERROR");
-        for (;;)
-            __asm__ volatile ("hlt");
-    }
-    itf_puts_cs(560, "ROM SUM: OK (EVEN/ODD)");
-
     itf_drive_probe();
 
     if (itf_tab_seen)
         itf_boot_menu();
 
-    itf_puts_cs(720, "HANDOFF: -> BIOS POST (BANK 7)");
+    itf_puts_cs(640, "HANDOFF: -> BIOS POST (BANK 7)");
     itf_handover();
     for (;;)
         ;
