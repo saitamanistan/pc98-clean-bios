@@ -494,6 +494,25 @@ class Machine:
         # 03h = mask, and reads return the strap pattern
         # with bit 0 set while the gate is masked.
         self.a20_open = False
+        # Calendar clock model (the fork device, hw/misc/
+        # pc98-sys.c): the mode register (port 22h) resets to
+        # FFh; its bit 5 (20h) selects the uPD4993A extended
+        # format, in which the latched time stream is shifted
+        # left four bits ahead of the 48-bit block.  Port 20h
+        # is the bit-serial command interface (commands are
+        # captured on the STB falling edge, bits shift on the
+        # CLK falling edge); port 33h bit 0 is the serial
+        # output bit.  cal_time holds the device's current
+        # time as the latch fields (year BCD, month, weekday,
+        # day BCD, hour BCD, minute BCD, second BCD).
+        self.cal_mode = 0xFF
+        self.cal_port = 0
+        self.cal_cmd = 0
+        self.cal_out = 0
+        self.cal_shift = 0
+        self.cal_shift_count = 0
+        self.cal_cmd_shift = 0
+        self.cal_time = (0x26, 1, 4, 0x01, 0x00, 0x00, 0x00)
         self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
         uc = self.uc
         uc.mem_map(0, 0x100000)
@@ -599,6 +618,13 @@ class Machine:
             return 0xFC  # 1 MB interface selected
         if port == 0xA9:
             return self._cg_read()
+        if port == 0x22:
+            return self.cal_mode
+        if port == 0x33:
+            # System port B readback: only bit 0 (the calendar
+            # serial output bit) is modelled; the upper bits
+            # mirror the fork device's readback pattern.
+            return 0xF0 | (self.cal_out & 1)
         if port == 0xF6:
             return 0x5E | (0 if self.a20_open else 1)
         if port == 0xF2:
@@ -646,6 +672,10 @@ class Machine:
 
     def port_out(self, port, value, size=1):
         self.port_log.append(("out", port, value))
+        if port == 0x22:
+            self.cal_mode = value
+        elif port == 0x20:
+            self._cal_serial_write(value)
         if port == 0xF2:
             self.a20_open = True
         elif port == 0xF6:
@@ -697,6 +727,47 @@ class Machine:
         elif port == 0xBE:
             self.fdc.mode = value
         self.gfx.handle_port_out(port, value)
+
+    def _cal_latch(self):
+        """Latch cal_time into the serial output register,
+        packed as the fork device packs it (BCD fields, month
+        and weekday raw); the 4993 format shifts the block
+        left four bits."""
+        year, mon, wday, day, hour, minute, sec = self.cal_time
+        v = sec | (minute << 8) | (hour << 16) | (day << 24) \
+            | (wday << 32) | (mon << 36) | (year << 40)
+        if self.cal_mode & 0x20:
+            v <<= 4
+        self.cal_out = v
+
+    def _cal_serial_write(self, value):
+        """Port 20h write, mirroring the fork device: a
+        command is captured on the STB falling edge from the
+        low three bits of the previous port value; each CLK
+        falling edge shifts one bit out of the output
+        register (and one bit in, into the shift register
+        while the REGISTER SHIFT command is active)."""
+        if (self.cal_port & 0x08) and not (value & 0x08):
+            self.cal_cmd = self.cal_port & 0x07
+            if self.cal_cmd == 0x03:        # TIME READ
+                self._cal_latch()
+            elif self.cal_cmd == 0x01:      # REGISTER SHIFT
+                self.cal_shift = 0
+                self.cal_shift_count = 0
+            elif self.cal_cmd == 0x07:      # EXTEND
+                self.cal_cmd = self.cal_cmd_shift & 0x0F
+                if self.cal_cmd == 0x03:
+                    self._cal_latch()
+        if (self.cal_port & 0x10) and not (value & 0x10):
+            data_in = 1 if (self.cal_port & 0x20) else 0
+            if self.cal_cmd == 0x01 and self.cal_shift_count < 64:
+                self.cal_shift |= data_in << self.cal_shift_count
+                self.cal_shift_count += 1
+            else:
+                self.cal_cmd_shift = \
+                    ((self.cal_cmd_shift | (data_in << 4)) >> 1) & 0xFF
+            self.cal_out >>= 1
+        self.cal_port = value
 
     def _in_hook(self, uc, port, size, _ud):
         val = self.port_in(port, size)
@@ -3824,6 +3895,38 @@ def case_int1c_read(banks):
     return "pass", "INT 1Ch AH=00h wrote 6 RTC bytes to ES:BX"
 
 
+def case_int1c_read_4990(banks):
+    """POST switches the calendar out of the 4993 reset
+    format, so INT 1Ch AH=00h returns the device's true
+    time, unprefixed (spec/bios/bios-functions.md, INT 1Ch).
+    The stub device starts in the fork's reset state (mode
+    FFh); with the mode left alone the read comes back
+    nibble-shifted and this case fails."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    # 2026-12-09 (Wednesday) 16:45:30, as latch fields:
+    # (year BCD, month, weekday, day, hour, minute, second).
+    m.cal_time = (0x26, 12, 3, 0x09, 0x16, 0x45, 0x30)
+    run_post(m)
+    if m.cal_mode & 0x20:
+        return "fail", "POST left the calendar in the 4993 " \
+            "extended format (mode=%02x)" % m.cal_mode
+    m.uc.mem_write(0x30000, b"\xAA" * 6)
+    seg1c, off1c = ivt(m, 0x1C)
+    m.invoke(seg1c, off1c, regs={UC_X86_REG_AX: 0x0000,
+                                 UC_X86_REG_ES: 0x3000,
+                                 UC_X86_REG_BX: 0x0000})
+    got = bytes(m.uc.mem_read(0x30000, 6))
+    want = bytes([0x26, (12 << 4) | 3, 0x09, 0x16, 0x45, 0x30])
+    if got != want:
+        return "fail", "INT 1Ch AH=00h returned %s, want %s" % (
+            got.hex(), want.hex())
+    return "pass", "POST selected the 4990 format and INT 1Ch " \
+        "returned 2026-12-09 16:45:30"
+
+
 def _case_selftest_entry(banks):
     return case_selftest()
 
@@ -3879,6 +3982,7 @@ CASE_FUNCS = {
     "CORE-IDE-IPL": case_ide_ipl,
     "CORE-KBD-SPECIAL": case_kbd_special,
     "CORE-INT1C-READ": case_int1c_read,
+    "CORE-INT1C-READ-4990": case_int1c_read_4990,
     "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-POST-EXTMEM-NONE": case_post_extmem_none,
     "CORE-POST-EXTMEM-16M": case_post_extmem_16m,

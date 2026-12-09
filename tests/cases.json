@@ -931,6 +931,12 @@
    "layers": {"core": {"expect": "pass"}},
    "spec": "spec/bios/bios-functions.md (Real-ROM runtime additions)",
    "title": "INT 1Ch AH=00h writes 6 bytes to ES:BX via uPD4990A RTC read"
+  },
+  {
+   "id": "CORE-INT1C-READ-4990",
+   "layers": {"core": {"expect": "pass"}},
+   "spec": "spec/bios/bios-functions.md (INT 1Ch -- calendar mode contract)",
+   "title": "POST switches the calendar out of the 4993 reset format (port 22h bit 5 clear), so INT 1Ch AH=00h returns the stub device's true time unprefixed"
   }
  ],
  "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), record (values recorded, never asserted), or deferred (out of the current milestone's scope; never executed, never a failure). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."
