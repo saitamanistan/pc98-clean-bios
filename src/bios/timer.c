@@ -27,10 +27,33 @@
 #include "bios.h"
 
 #define PORT_PIT_CTRL   0x77    /* 8253 control */
+#define PORT_PIT_CNT0   0x71    /* 8253 channel 0 data */
 
 /* INT 1Ch AH=02h: arm the single-shot interval timer.
  * The count lives in CA_TIM_CNT and the callback in
  * the INT 07h vector slot (spec-1c-02.md). */
+/* POST's timer arm: program channel 0 to mode 3 with
+ * the 10 ms divisor (24576 at the 2.4576 MHz PIT clock)
+ * and leave it free-running.  This is the state the
+ * genuine POST hands over: its own AH=02h arm for the
+ * boot hold expires into exactly this -- mode 3 running
+ * at 24576, CA_TIM_CNT wrapped to FFFFh on the first
+ * tick at count 0 (int08.S), IRQ0 still masked for the
+ * guest to unmask on demand, no timer source active.
+ * POST writes the three bytes directly rather than
+ * through the AH=02h service, which would also unmask
+ * IRQ0 and plant a callback in the INT 07h vector --
+ * neither belongs to the hand-off state.  Measured on
+ * the fork (2026-12-09): the bundle shows INT 08h at
+ * ~99.6/s at the DOS prompt, the unarmed set 0/s. */
+__attribute__((section(".text.timer")))
+void timer_arm_freerun(void)
+{
+    outb(PORT_PIT_CTRL, 0x36);  /* ch 0, LSB+MSB, mode 3 */
+    outb(PORT_PIT_CNT0, 0x00);  /* divisor 24576, LSB */
+    outb(PORT_PIT_CNT0, 0x60);  /* divisor 24576, MSB */
+}
+
 __attribute__((section(".text.timer")))
 void timer_set(struct saved_regs __far *r)
 {

@@ -235,6 +235,12 @@ static uint16_t size_memory(uint16_t *conv_blocks)
 static void pic_init(void)
 {
     outb(0x02, 0x7D);   /* master OCW1: IRQ1 + IR7 open */
+    /* POST leaves PIT channel 0 free-running at the
+     * 10 ms divisor (timer.c): the genuine hand-off
+     * state, with IRQ0 still masked by the OCW1 above
+     * for the BIOS services and the guest to unmask
+     * on demand. */
+    timer_arm_freerun();
 }
 
 /* The BASIC bank signature the trampoline verifies before

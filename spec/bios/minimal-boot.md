@@ -511,6 +511,24 @@ UNVERIFIED for each item unless a measurement is cited.
   services that arm it are implemented alongside.
   Pinned by CORE-POST-INT08-EOI and CORE-TIMER-IRQ.
   (`src/bios/int08.S`, `int08_entry`; `src/bios/timer.c`)
+- **POST arms the interval timer.** Before the hand-off,
+  POST programs PIT channel 0 to mode 3 with the 10 ms
+  divisor (24576 at the 2.4576 MHz clock: control 77h =
+  36h, divisor 71h = 00h, 60h) and leaves it
+  free-running. The genuine POST reaches the same state
+  through its INT 1Ch AH=02h arm for the boot hold: the
+  single-shot expiry leaves mode 3 running at 24576 with
+  [058Ah] counting down from FFFFh, IRQ0 masked, no
+  timer source active. POST here writes the three bytes
+  directly, because the AH=02h service would also
+  unmask IRQ0 and plant a callback in the INT 07h
+  vector, neither of which belongs to the hand-off
+  state. Measured on the fork, 2026-12-09: the bundled
+  firmware shows INT 08h at ~99.6/s at the DOS prompt,
+  the set without the arm at 0/s. Pinned by
+  CORE-POST-TIMER-ARM.
+  (`src/bios/timer.c`, `timer_arm_freerun`; called from
+  `pic_init` in `src/bios/post.c`)
 - **Memory-probe algorithm.** Each 16 KiB block from segment 1000h is
   probed by writing 55AAh/AA55h at the block start and reading back,
   restoring the original word afterwards; the published [0401h] word
