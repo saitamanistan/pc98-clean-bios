@@ -523,12 +523,61 @@
    "id": "CORE-INT1F-NOOP",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 1Fh is a bare IRET stub in this BIOS, so the carry the caller entered with comes back unchanged; the genuine contract forces CF=0 for AH outside {90h, 91h, 93h, CEh}. Case written from spec/bios/spec-1f-cd.md (test-first); flip to pass in the commit that implements the CF=0 no-op contract."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1f-cd.md",
    "title": "INT 1Fh AH=CDh no-op contract: CF forced to 0 (probe enters with CF set)"
+  },
+  {
+   "id": "CORE-INT1F-MOVE-LOW",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h copies CX bytes between conventional-memory descriptors, CF=0, registers preserved"
+  },
+  {
+   "id": "CORE-INT1F-MOVE-EXT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h copies into extended memory (A20 released for the copy, masked on exit)"
+  },
+  {
+   "id": "CORE-INT1F-MOVE-WRAP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h with CX=0 moves 65536 bytes with 16-bit offset wrap"
+  },
+  {
+   "id": "CORE-INT1F-MOVE-LIMIT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h limit violations return CF=1 (no copy on bad offset, in-limit prefix on crossing)"
+  },
+  {
+   "id": "CORE-INT1F-DISPATCH",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-cd.md",
+   "title": "INT 1Fh AH values other than 90h return as no-ops with CF forced to 0"
   },
   {
    "id": "CORE-FD-VERIFY",
@@ -800,7 +849,7 @@
    "spec": "spec/itf/spec-itf.md section 9; kaz's direction 2026-12-09",
    "title": "A bank 4 whose even/odd sums do not close still boots to the hand-over: the ITF has no runtime ROM-sum verification and never halts with ROM SUM ERROR"
   },
- {
+  {
    "id": "CORE-ITF-MENU",
    "layers": {
     "core": {
@@ -820,7 +869,7 @@
    "spec": "spec/itf/spec-itf.md section 8",
    "title": "No keyboard input and garbage in the free-RAM span do not open the ITF boot menu: the phase hands over with [04D1h] clear and [04D0h] untouched"
   },
- {
+  {
    "id": "CORE-POST-BANNER",
    "layers": {
     "core": {
@@ -902,49 +951,81 @@
   },
   {
    "id": "CORE-IDE-LBA-READ",
-   "layers": {"core": {"expect": "pass"}},
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
    "spec": "spec/bios/spec-1b-ide.md (sector READ)",
    "title": "IDE READ copies consecutive LBA sectors to ES:BP"
   },
   {
    "id": "CORE-IDE-CHS-READ",
-   "layers": {"core": {"expect": "pass"}},
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
    "spec": "spec/bios/spec-1b-ide.md (sector READ)",
    "title": "IDE CHS READ crosses from the final head into the next cylinder"
   },
   {
    "id": "CORE-IDE-WRITE-ERRORS",
-   "layers": {"core": {"expect": "pass"}},
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
    "spec": "spec/bios/spec-1b-ide.md (sector WRITE and validation)",
    "title": "IDE multi-sector WRITE is bounded and invalid transfers are rejected"
   },
   {
    "id": "CORE-IDE-ATA-ERRORS",
-   "layers": {"core": {"expect": "pass"}},
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
    "spec": "spec/bios/spec-1b-ide.md (ATA status errors and bounded waits)",
    "title": "IDE ATA ERR and stuck BSY return bounded I/O failures"
   },
   {
    "id": "CORE-IDE-IPL",
-   "layers": {"core": {"expect": "pass"}},
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
    "spec": "spec/bios/spec-1b-ide.md (Fixed-disk IPL boot)",
    "title": "POST loads 1024-byte IPL1 from primary-master IDE to 1FC0:0000 and publishes 0584h=80h"
   },
   {
    "id": "CORE-KBD-SPECIAL",
-   "layers": {"core": {"expect": "pass"}},
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
    "spec": "spec/bios/bios-functions.md (Real-ROM runtime additions)",
    "title": "Non-ASCII make code 3Ah (Up arrow) enqueues as AL=00h, AH=3Ah"
   },
   {
    "id": "CORE-INT1C-READ",
-   "layers": {"core": {"expect": "pass"}},
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
    "spec": "spec/bios/bios-functions.md (Real-ROM runtime additions)",
    "title": "INT 1Ch AH=00h writes 6 bytes to ES:BX via uPD4990A RTC read"
   },
   {
    "id": "CORE-INT1C-READ-4990",
-   "layers": {"core": {"expect": "pass"}},
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
    "spec": "spec/bios/bios-functions.md (INT 1Ch -- calendar mode contract)",
    "title": "POST switches the calendar out of the 4993 reset format (port 22h bit 5 clear), so INT 1Ch AH=00h returns the stub device's true time unprefixed"
   }

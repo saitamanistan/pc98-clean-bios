@@ -2874,6 +2874,207 @@ def case_int1f_noop(banks):
     return "pass", "INT 1Fh AH=CDh returned with CF=0 (entered with CF set)"
 
 
+def _int1f_probe(m, regs):
+    """Run a probe that enters INT 1Fh with CF set (STC), so a
+    forced-carry contract is what gets measured; return the
+    exit CF, or None when the probe never reached its halt."""
+    seg, off = 0x0800, 0x0100
+    code = bytes([0xF9,              # stc
+                  0xCD, 0x1F,        # int 1fh
+                  0xF4])             # hlt
+    m.uc.mem_write(seg * 16 + off, code)
+    for reg, val in regs.items():
+        m.uc.reg_write(reg, val)
+    m.stop_addrs = {seg * 16 + off + len(code) - 1}
+    m.run(seg, off)
+    m.stop_addrs = set()
+    if m.stopped is None:
+        return None
+    return m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
+
+
+def _int1f_table(m, sbase, slim, dbase, dlim):
+    """Write the INT 1Fh AH=90h descriptor table at 0800:0200
+    (source descriptor at +10h, destination at +18h) and
+    return the ES/BX register values addressing it."""
+    tbl = bytearray(0x20)
+    struct.pack_into("<H", tbl, 0x10, slim)
+    struct.pack_into("<H", tbl, 0x12, sbase & 0xFFFF)
+    tbl[0x14] = (sbase >> 16) & 0xFF
+    tbl[0x15] = 0x93
+    struct.pack_into("<H", tbl, 0x18, dlim)
+    struct.pack_into("<H", tbl, 0x1A, dbase & 0xFFFF)
+    tbl[0x1C] = (dbase >> 16) & 0xFF
+    tbl[0x1D] = 0x93
+    m.uc.mem_write(0x8200, bytes(tbl))
+    return {UC_X86_REG_ES: 0x0800, UC_X86_REG_BX: 0x0200}
+
+
+def case_int1f_move_low(banks):
+    """INT 1Fh AH=90h (spec/bios/spec-1f-90.md): a move inside
+    conventional memory copies CX bytes from source base + SI
+    to destination base + DI, returns CF=0 and preserves the
+    caller's registers."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    src = bytes((i * 7 + 3) & 0xFF for i in range(0x100))
+    m.uc.mem_write(0x30000, src)
+    m.uc.mem_write(0x50000, bytes(0x100))
+    regs = _int1f_table(m, 0x30000, 0xFFFF, 0x50000, 0xFFFF)
+    regs.update({UC_X86_REG_AX: 0x9000, UC_X86_REG_SI: 0x10,
+                 UC_X86_REG_DI: 0x20, UC_X86_REG_CX: 0x40,
+                 UC_X86_REG_DX: 0x1234})
+    cf = _int1f_probe(m, regs)
+    if cf is None:
+        return "fail", "probe did not reach the halt after INT 1Fh"
+    problems = []
+    if cf:
+        problems.append("CF set after a valid move")
+    if bytes(m.uc.mem_read(0x50020, 0x40)) != src[0x10:0x50]:
+        problems.append("destination bytes differ from source[10h..50h]")
+    if m.uc.mem_read(0x50000, 1)[0] != 0:
+        problems.append("destination before DI was written")
+    for reg, want, name in ((UC_X86_REG_AX, 0x9000, "AX"),
+                            (UC_X86_REG_BX, 0x0200, "BX"),
+                            (UC_X86_REG_CX, 0x0040, "CX"),
+                            (UC_X86_REG_DX, 0x1234, "DX"),
+                            (UC_X86_REG_SI, 0x0010, "SI"),
+                            (UC_X86_REG_DI, 0x0020, "DI"),
+                            (UC_X86_REG_ES, 0x0800, "ES")):
+        if m.uc.reg_read(reg) != want:
+            problems.append("%s not preserved (got %04x)" %
+                            (name, m.uc.reg_read(reg)))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AH=90h copied 40h bytes low->low, CF=0, registers preserved"
+
+
+def case_int1f_move_ext(banks):
+    """INT 1Fh AH=90h (spec/bios/spec-1f-90.md): a move into
+    extended memory releases A20 for the copy -- the bytes
+    land above 1 MiB rather than wrapping into conventional
+    memory -- and leaves A20 masked on exit."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ext_mib=15)
+    run_post(m)
+    del m.port_log[:]
+    src = bytes((i * 5 + 1) & 0xFF for i in range(0x100))
+    m.uc.mem_write(0x30000, src)
+    m.uc.mem_write(0x20000, b"\xEE" * 0x100)
+    m.uc.mem_write(0x120000, bytes(0x100))
+    regs = _int1f_table(m, 0x30000, 0xFFFF, 0x120000, 0xFFFF)
+    regs.update({UC_X86_REG_AX: 0x9000, UC_X86_REG_SI: 0,
+                 UC_X86_REG_DI: 0, UC_X86_REG_CX: 0x100})
+    cf = _int1f_probe(m, regs)
+    if cf is None:
+        return "fail", "probe did not reach the halt after INT 1Fh"
+    problems = []
+    if cf:
+        problems.append("CF set after a valid extended move")
+    if bytes(m.uc.mem_read(0x120000, 0x100)) != src:
+        problems.append("bytes at 120000h differ from the source")
+    if bytes(m.uc.mem_read(0x20000, 0x100)) != b"\xEE" * 0x100:
+        problems.append("the copy wrapped into 020000h (A20 never released)")
+    if m.a20_open:
+        problems.append("A20 left open after the move")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AH=90h copied 100h bytes to 120000h, A20 masked on exit"
+
+
+def case_int1f_move_wrap(banks):
+    """INT 1Fh AH=90h (spec/bios/spec-1f-90.md): CX=0 moves
+    65536 bytes and the 16-bit offsets wrap at the descriptor
+    boundary -- with SI=8000h the second half of the copy
+    comes from offset 0."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    src = bytes(i & 0xFF for i in range(0x10000))
+    m.uc.mem_write(0x30000, src)
+    m.uc.mem_write(0x50000, bytes(0x10000))
+    regs = _int1f_table(m, 0x30000, 0xFFFF, 0x50000, 0xFFFF)
+    regs.update({UC_X86_REG_AX: 0x9000, UC_X86_REG_SI: 0x8000,
+                 UC_X86_REG_DI: 0, UC_X86_REG_CX: 0})
+    cf = _int1f_probe(m, regs)
+    if cf is None:
+        return "fail", "probe did not reach the halt after INT 1Fh"
+    problems = []
+    if cf:
+        problems.append("CF set after the 64 KiB wrap move")
+    want = src[0x8000:] + src[:0x8000]
+    if bytes(m.uc.mem_read(0x50000, 0x10000)) != want:
+        problems.append("destination is not the source rotated by 8000h")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AH=90h CX=0 moved 65536 bytes with offset wrap, CF=0"
+
+
+def case_int1f_move_limit(banks):
+    """INT 1Fh AH=90h (spec/bios/spec-1f-90.md): an offset
+    beyond its descriptor limit fails before any byte moves
+    (CF=1); a count that crosses a limit copies only the
+    in-limit prefix and then fails (CF=1)."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    src = bytes((i * 3 + 2) & 0xFF for i in range(0x100))
+    m.uc.mem_write(0x30000, src)
+    problems = []
+    # (a) SI beyond the source limit: nothing moves.
+    m.uc.mem_write(0x50000, b"\xDD" * 0x100)
+    regs = _int1f_table(m, 0x30000, 0x00FF, 0x50000, 0xFFFF)
+    regs.update({UC_X86_REG_AX: 0x9000, UC_X86_REG_SI: 0x0200,
+                 UC_X86_REG_DI: 0, UC_X86_REG_CX: 0x10})
+    cf = _int1f_probe(m, regs)
+    if cf is None:
+        return "fail", "probe (a) did not reach the halt"
+    if not cf:
+        problems.append("(a) SI beyond limit returned CF=0")
+    if bytes(m.uc.mem_read(0x50000, 0x100)) != b"\xDD" * 0x100:
+        problems.append("(a) destination written despite the bad offset")
+    # (b) count crossing the source limit: 10h bytes fit.
+    m.uc.mem_write(0x50000, b"\xDD" * 0x100)
+    regs = _int1f_table(m, 0x30000, 0x00FF, 0x50000, 0x00FF)
+    regs.update({UC_X86_REG_AX: 0x9000, UC_X86_REG_SI: 0x00F0,
+                 UC_X86_REG_DI: 0, UC_X86_REG_CX: 0x40})
+    cf = _int1f_probe(m, regs)
+    if cf is None:
+        return "fail", "probe (b) did not reach the halt"
+    if not cf:
+        problems.append("(b) limit-crossing move returned CF=0")
+    if bytes(m.uc.mem_read(0x50000, 0x10)) != src[0xF0:0x100]:
+        problems.append("(b) in-limit prefix was not copied")
+    if m.uc.mem_read(0x50010, 1)[0] != 0xDD:
+        problems.append("(b) copy ran past the source limit")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AH=90h limit violations return CF=1 (prefix-only on crossing)"
+
+
+def case_int1f_dispatch(banks):
+    """INT 1Fh dispatch (spec/bios/spec-1f-cd.md): every AH
+    other than 90h is a no-op that forces CF=0 -- the hook
+    acknowledgements (80h-8Fh), the provided-but-unmeasured
+    functions (91h, 93h, CEh) and values below 80h alike."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah in (0x10, 0x85, 0x91, 0x93, 0x9A, 0xCE):
+        cf = _int1f_probe(m, {UC_X86_REG_AX: ah << 8})
+        if cf is None:
+            return "fail", "probe for AH=%02x did not reach the halt" % ah
+        if cf:
+            problems.append("AH=%02xh returned with CF set" % ah)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "INT 1Fh AH in {10,85,91,93,9A,CE} all return CF=0"
+
+
 def case_fd_ipl_snapshot(banks):
     """Record-only companion to CORE-IPL-HANDOFF
     (spec/bios/spec-fd-ipl.md): the same probe IPL, reporting
@@ -4041,6 +4242,11 @@ CASE_FUNCS = {
     "CORE-ITF-MENU-AMBIENT": case_itf_menu_ambient,
     "CORE-POST-BANNER": case_post_banner,
     "CORE-INT1F-NOOP": case_int1f_noop,
+    "CORE-INT1F-MOVE-LOW": case_int1f_move_low,
+    "CORE-INT1F-MOVE-EXT": case_int1f_move_ext,
+    "CORE-INT1F-MOVE-WRAP": case_int1f_move_wrap,
+    "CORE-INT1F-MOVE-LIMIT": case_int1f_move_limit,
+    "CORE-INT1F-DISPATCH": case_int1f_dispatch,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,
     "CORE-GFX-STOP": case_gfx_stop,
