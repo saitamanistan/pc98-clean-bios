@@ -67,7 +67,7 @@ ordering and the full sequence belong to `boot-sequence.md`):
 | IVT installation for the vectors the minimal set serves | INT 18h (display+keyboard), INT 1Bh (the class router of §4), the keyboard interrupt handler (§4), and IVT[1Eh] = F800:000A for the BASIC handover |
 | IVT completion for the rest of the BIOS range (00h–1Fh) | Every vector in the range that the minimal set does not serve still points at the IRET stub: a genuine POST leaves no entry in its range at 0000:0000, and consumers read the table as published state (HIMEM.SYS 3.10's A20 detect compares IVT[00h..80h] against the memory at 1 MiB in an aliasing test; a zeroed window over the zeroed start of extended memory reads as A20-off even with the gate open — measured on the fork, 2026-12-09) |
 | Work-area initialisation of the fields in §3 | The display/keyboard state and the boot flags below |
-| Text display initialisation | The §3 display MUST calls, executed by POST directly: mode set, text VRAM clear, display start, cursor on |
+| Text display initialisation | The §3 display MUST calls, executed by POST directly: mode set, text VRAM clear, display start, cursor hidden at hand-over (§3 note) |
 | Keyboard initialisation | The AH=03h sequence, executed by POST: controller initialised, key buffer head/count cells cleared |
 | BASIC fallback | §6 (the M0 boot outcome; the boot-device attempt is deferred to the FDD generation) |
 
@@ -117,8 +117,27 @@ MUST — required for a usable text screen and by §1:
 | 0Ah | CRT mode set | POST applies it to leave the 80×25 text mode the BASIC's layout assumes |
 | 0Ch | Text display start | Display must be started before the BASIC handover |
 | 16h | Text VRAM initialize | The clear the BASIC's first screen relies on |
-| 11h | Cursor display start | A visible cursor at the BASIC prompt |
+| 11h | Cursor display start | The consumer-side switch: POST hands over with the cursor hidden (§3 note), and the BASIC prompt — like DOS's console — turns it on through this call |
 | 13h | Cursor position set | POST leaves the hardware cursor at the home position; the in-tree BASIC tracks its own cursor cells and does not call this, but the minimal BIOS surface includes it — it is part of what a usable screen means for any other consumer (an IPL, a future DOS) |
+
+Cursor hand-off note (measured 2026-12-09): POST leaves the
+text cursor HIDDEN. The stock firmware's POST clears its
+cursor-visibility state before applying the cursor form
+("initially hidden until AH=11h" — the fork's bundled-BIOS
+source, POST display init and its `gdc_cursor_form`: AH=11h
+sets the visibility bit, AH=12h clears it, and the AH=0Ah
+mode set re-applies the form through the same flag, so the
+hidden state survives mode sets). A consumer that wants a
+cursor asks with AH=11h itself; a program that never asks
+inherits no cursor. Fork measurement: with POST handing
+over cursor-on, a game that makes no cursor call at all
+showed a blinking text cursor over its own screen; with
+the hidden hand-off it does not. Our POST therefore
+publishes the cursor-on flag ([053Eh]) clear and applies
+CSRFORM with DC=0, and the in-tree BASIC requests the
+cursor in its console initialisation (INT 18h AH=11h in
+`basic/src/mdl_qemu.c:mdl_init`, ahead of the files prompt
+and the Ok prompt).
 
 SHOULD — in the minimal surface, not load-bearing for M0:
 

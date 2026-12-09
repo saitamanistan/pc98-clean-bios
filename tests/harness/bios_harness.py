@@ -1050,6 +1050,64 @@ def case_post_ivt_fill(banks):
     return "pass", "all 32 BIOS-range vectors populated; " \
         "unserved ones point at the IRET stub"
 
+def _last_csrform_dc(m):
+    """DC bit (bit 7 of parameter byte 0) of the most recent
+    GDC CSRFORM (4Bh) in the port log, or None if there is
+    none."""
+    cmds = [i for i, e in enumerate(m.port_log)
+            if e[0] == "out" and e[1] == 0x62 and e[2] == 0x4B]
+    if not cmds:
+        return None
+    i = cmds[-1]
+    params = [e[2] for e in m.port_log[i:]
+              if e[0] == "out" and e[1] == 0x60]
+    if not params:
+        return None
+    return 1 if params[0] & 0x80 else 0
+
+
+def case_post_cursor(banks):
+    """minimal-boot.md section 3 (cursor hand-off note): POST
+    hands over with the text cursor HIDDEN -- the cursor-on
+    flag [053Eh] clear and the last CSRFORM applied with
+    DC=0 -- because the stock firmware's POST leaves its
+    visibility state clear ("initially hidden until
+    AH=11h") and the consumer that wants a cursor asks for
+    it itself.  AH=11h then shows it (flag set, CSRFORM
+    with DC=1) and AH=12h hides it again.  Measured on the
+    fork, 2026-12-09: with a cursor-on hand-over, a program
+    that never issues a cursor call showed a blinking text
+    cursor over its own screen."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    if m.byte(0x053E) != 0:
+        return "fail", "cursor-on flag [053e] = %02x at hand-over, " \
+            "want 00 (hidden)" % m.byte(0x053E)
+    dc = _last_csrform_dc(m)
+    if dc is None:
+        return "fail", "no CSRFORM issued during POST"
+    if dc != 0:
+        return "fail", "last CSRFORM before hand-over has DC set " \
+            "(cursor visible)"
+    seg, off = ivt(m, 0x18)
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1100})
+    if m.byte(0x053E) != 1:
+        return "fail", "AH=11h did not set the cursor-on flag"
+    if _last_csrform_dc(m) != 1:
+        return "fail", "AH=11h did not apply CSRFORM with DC set"
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1200})
+    if m.byte(0x053E) != 0:
+        return "fail", "AH=12h did not clear the cursor-on flag"
+    if _last_csrform_dc(m) != 0:
+        return "fail", "AH=12h did not apply CSRFORM with DC clear"
+    return "pass", "POST hands over cursor-hidden; AH=11h shows " \
+        "it, AH=12h hides it"
+
 
 def case_post_int08_eoi(banks):
     """minimal-boot.md section 2 (POST, PIC contract):
@@ -5190,6 +5248,7 @@ CASE_FUNCS = {
     "CORE-SELFTEST": _case_selftest_entry,
     "CORE-POST-WA": case_post_wa,
     "CORE-POST-IVT-FILL": case_post_ivt_fill,
+    "CORE-POST-CURSOR": case_post_cursor,
     "CORE-DISP-CLEAR": case_disp_clear,
     "CORE-DISP-MODE": case_disp_mode,
     "CORE-DISP-ATRSEL": case_disp_atrsel,
