@@ -391,6 +391,27 @@ def cmd_build(args: argparse.Namespace, env: dict[str, str]) -> int:
         if rc != 0:
             return rc
 
+    # Keep a single directory with every loader-ready ROM image. This also
+    # runs after partial builds when both font and bank outputs are present.
+    bank_dir = ROOT / "build" / "banks"
+    font_dir = ROOT / "build" / "font"
+    rom_dir = ROOT / "build" / "roms"
+    required_images = [
+        *(f"pc98bank{i}.bin" for i in range(8)),
+        "pc98bios.bin", "pc98itf.bin", "pc98basic.bin", "BIOS.ROM", "ITF.ROM",
+    ]
+    if (all((bank_dir / name).is_file() for name in required_images)
+            and (font_dir / "pc98font.bin").is_file()
+            and (font_dir / "font.rom").is_file()):
+        images = [(bank_dir / name) for name in required_images]
+        images += [font_dir / "pc98font.bin", font_dir / "font.rom"]
+        rom_dir.mkdir(parents=True, exist_ok=True)
+        for old in list(rom_dir.glob("*.bin")) + list(rom_dir.glob("*.ROM")) + list(rom_dir.glob("*.rom")):
+            old.unlink()
+        for image in images:
+            shutil.copy2(image, rom_dir / image.name)
+        print(f"ROM images collected in {rom_dir.relative_to(ROOT)}/")
+
     elapsed = time.monotonic() - t0
     print(f"Build complete in {elapsed:.1f}s.", flush=True)
     return 0

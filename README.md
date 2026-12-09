@@ -89,6 +89,67 @@ targets can be invoked directly via WSL (e.g. `wsl make` / `wsl make test`).
   Windows 11 supports the SDL and GTK4 tools in [`tools/README.md`](tools/README.md)
   directly.
 
+### Building from Windows PowerShell
+
+Run the build in Ubuntu on WSL. PowerShell launches the Linux versions of
+`make`, `ia16-elf-gcc`, and Python. Run `wsl --list --verbose` to see your
+installed distributions. If you need to install Ubuntu, run
+`wsl --install -d Ubuntu` in an administrator PowerShell window, then launch
+Ubuntu and create your Linux user when prompted.
+
+In PowerShell, change to the repository root (the folder containing the
+top-level `Makefile`). Replace `Ubuntu` below if your distribution is listed
+under a different name. Check that the Linux working directory points to
+your checkout and that WSL can see the Makefile.
+
+```powershell
+wsl -d Ubuntu -e pwd
+wsl -d Ubuntu -e ls Makefile
+```
+
+For a first-time setup, install GNU make and Python 3 in Ubuntu, then run
+the project's setup target. Setup installs missing tools and prepares the
+Linux Python environment. Package downloads require an internet connection,
+and `sudo` may prompt for your Linux user's password.
+
+```powershell
+wsl -d Ubuntu -e sudo apt-get update
+wsl -d Ubuntu -e sudo apt-get install -y make python3
+wsl -d Ubuntu -e make setup
+```
+
+After setup, run the command that matches what you want to do.
+
+```powershell
+wsl -d Ubuntu -e make                # Build all ROM images
+wsl -d Ubuntu -e make doctor         # Check tools, Python, and build outputs
+wsl -d Ubuntu -e make test           # Run the repository test matrix
+wsl -d Ubuntu -e make -C basic test  # Run the BASIC CPU and packaged-ROM tests
+```
+
+Build outputs are under `build/`. After the font and BIOS banks have
+been built, the loader-ready ROM images are collected in `build/roms/`;
+the source outputs remain in `build/font/` and `build/banks/`. The
+collected directory includes both emulator naming conventions and the
+individual bank images. In PowerShell, check `$LASTEXITCODE` immediately after a
+command to see its exit status. Set `PC98_QEMU` as described above to
+enable the QEMU test layers.
+
+For test arguments containing spaces, pass the command through Bash to
+preserve the quotes around the `ARGS` value.
+
+```powershell
+wsl -d Ubuntu -e bash -c 'make test JOBS=8 ARGS="--layers core"'
+```
+
+If `make` or `ia16-elf-gcc` is missing, check that you ran setup in the
+same WSL distribution. For Python or Unicorn errors, run `make doctor` in
+that distribution. The checkout's `.venv` is a Linux virtual environment.
+Run dependency syncs from WSL as well.
+
+To remove build outputs, run `wsl -d Ubuntu -e make clean`.
+The `distclean` target also removes `.venv` and downloaded font archives.
+
 ## Goal and output
 
 The goal is a complete, licence-clean PC-98 firmware set that
