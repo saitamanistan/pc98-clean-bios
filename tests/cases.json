@@ -748,9 +748,19 @@
     }
    },
    "spec": "spec/itf/spec-itf.md sections 4 and 5",
-   "title": "At the hand-over the ITF verbose screen shows identity / CPU MODE / display / MEMORY 640KB OK / + 15360KB OK / publication / ROM-sum / IDE lines and EXPMMSZ=120 is published"
+   "title": "At the hand-over the ITF verbose screen shows identity / CPU MODE / display (FONTSEL named) / MEMORY 640KB OK / + 15360KB OK / publication / IDE / hand-over lines, the port 68h flip-flop set (ATRSEL, FONTSEL before DISP) is written, no ROM-sum line appears, and EXPMMSZ=120 is published"
   },
   {
+   "id": "CORE-ITF-NOSUM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 9; kaz's direction 2026-12-09",
+   "title": "A bank 4 whose even/odd sums do not close still boots to the hand-over: the ITF has no runtime ROM-sum verification and never halts with ROM SUM ERROR"
+  },
+ {
    "id": "CORE-ITF-MENU",
    "layers": {
     "core": {

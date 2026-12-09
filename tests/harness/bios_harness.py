@@ -2301,9 +2301,12 @@ def case_itf_disp(banks):
     hand-over on a 16 MiB machine the ITF's verbose check
     screen shows the identity lines, the CPU MODE line, the
     display line, MEMORY 640KB OK, the extended count in
-    the '+ nKB OK' form at column 13, the publication line,
-    the ROM-sum and IDE lines, and the ITF has published
-    EXPMMSZ=120 and [0597h]=84h."""
+    the '+ nKB OK' form at column 13, the publication line
+    and the IDE and hand-over lines (no ROM-sum line: the
+    runtime sum check was removed, kaz 2026-12-09); the
+    display bring-up has written the genuine mode flip-flop
+    set to port 68h (ATRSEL on, FONTSEL on before DISP on);
+    and the ITF has published EXPMMSZ=120 and [0597h]=84h."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -2316,9 +2319,8 @@ def case_itf_disp(banks):
         0: "PC-98 Clean-Room ITF  Ver 0.1",
         1: "Copyright (C) 2026 @saitamanistan",
         2: "CPU MODE  High",
-        3: "DISPLAY: TEXT GDC 80X25, PRAM LOADED, DISP ON",
+        3: "DISPLAY: TEXT GDC 80X25, PRAM LOADED, FONTSEL ON, DISP ON",
         4: "MEMORY 640KB OK",
-        7: "ROM SUM: OK (EVEN/ODD)",
     }
     for row, want in sorted(want_rows.items()):
         got = _banner_row(m, row)
@@ -2331,9 +2333,29 @@ def case_itf_disp(banks):
     row6 = _banner_row(m, 6)
     if row6 != "PUBLISH: EXPMMSZ 120  EXT-HI 0":
         problems.append("row 6 = %r, want the publication line" % row6)
+    row7 = _banner_row(m, 7)
+    if not row7.startswith("IDE: CANDIDATE MASK 01h"):
+        problems.append("row 7 = %r, want the IDE candidate line" % row7)
     row8 = _banner_row(m, 8)
-    if not row8.startswith("IDE: CANDIDATE MASK 01h"):
-        problems.append("row 8 = %r, want the IDE candidate line" % row8)
+    if row8 != "HANDOFF: -> BIOS POST (BANK 7)":
+        problems.append("row 8 = %r, want the hand-over line" % row8)
+    for r in range(25):
+        if "ROM SUM" in _banner_row(m, r):
+            problems.append("row %d carries a ROM-sum line" % r)
+            break
+    ff = [e[2] for e in m.port_log
+          if len(e) == 3 and e[0] == "out" and e[1] == 0x68]
+    if 0x01 not in ff:
+        problems.append("port 68h writes %s lack ATRSEL on (01h)"
+                        % [hex(v) for v in ff])
+    if 0x09 not in ff:
+        problems.append("port 68h writes %s lack 200LINE on (09h)"
+                        % [hex(v) for v in ff])
+    if 0x07 not in ff:
+        problems.append("port 68h writes %s lack FONTSEL on (07h)"
+                        % [hex(v) for v in ff])
+    elif 0x0F in ff and ff.index(0x07) > len(ff) - 1 - ff[::-1].index(0x0F):
+        problems.append("FONTSEL on is written after the final DISP on")
     if m.byte(0x0401) != 120:
         problems.append("[0401h] EXPMMSZ = %d, want 120" % m.byte(0x0401))
     if m.byte(0x0597) != 0x84:
@@ -2341,6 +2363,42 @@ def case_itf_disp(banks):
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "ITF verbose screen + publication at the hand-over match the specified form"
+
+
+def case_itf_nosum(banks):
+    """spec/itf/spec-itf.md section 9 (kaz's direction,
+    2026-12-09): the ITF performs no runtime ROM-sum
+    verification.  A bank 4 whose even/odd sums deliberately
+    do not close (one inert padding byte flipped) still
+    runs the phase to the hand-over: the window flips to
+    the BIOS bank, EXPMMSZ is published, and no ROM SUM
+    text appears on the check screen.  (The packaging
+    convention itself is unchanged -- CORE-ITF-PACK still
+    pins the shipped bank's sums.)"""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    mutated = list(banks)
+    b4 = bytearray(banks[4])
+    b4[0x0100] ^= 0x5A
+    if sum(b4[0::2]) % 256 == 0 and sum(b4[1::2]) % 256 == 0:
+        return "fail", "the mutation did not break the bank sums"
+    mutated[4] = bytes(b4)
+    m = Machine(mutated, ext_mib=15)
+    _run_to_handover(m)
+    problems = []
+    if m.window != 7:
+        problems.append("window never flipped to the BIOS bank "
+                        "(stopped=%r)" % (m.stopped,))
+    if m.byte(0x0401) != 120:
+        problems.append("[0401h] EXPMMSZ = %d, want 120" % m.byte(0x0401))
+    for r in range(25):
+        if "ROM SUM" in _banner_row(m, r):
+            problems.append("row %d carries a ROM-sum line" % r)
+            break
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "broken-sum bank 4 boots to the hand-over, no sum gate"
 
 
 def case_itf_menu(banks):
@@ -3647,6 +3705,7 @@ CASE_FUNCS = {
     "CORE-POST-EXTMEM-32M": case_post_extmem_32m,
     "CORE-ITF-PACK": case_itf_pack,
     "CORE-ITF-DISP": case_itf_disp,
+    "CORE-ITF-NOSUM": case_itf_nosum,
     "CORE-ITF-MENU": case_itf_menu,
     "CORE-POST-BANNER": case_post_banner,
     "CORE-INT1F-NOOP": case_int1f_noop,
