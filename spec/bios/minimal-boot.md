@@ -65,6 +65,7 @@ ordering and the full sequence belong to `boot-sequence.md`):
 | Reset entry reaches the BIOS with a usable stack and segments | Everything below runs as C (plan §2); the entry itself is inline-asm territory |
 | Conventional-memory sizing, published into the system common area | The BASIC and any IPL size themselves from it. The publishing cell is the one named in the TDB ch. 10 table (see `../memory-map.md`); this sheet does not assert its address |
 | IVT installation for the vectors the minimal set serves | INT 18h (display+keyboard), INT 1Bh (the class router of §4), the keyboard interrupt handler (§4), and IVT[1Eh] = F800:000A for the BASIC handover |
+| IVT completion for the rest of the BIOS range (00h–1Fh) | Every vector in the range that the minimal set does not serve still points at the IRET stub: a genuine POST leaves no entry in its range at 0000:0000, and consumers read the table as published state (HIMEM.SYS 3.10's A20 detect compares IVT[00h..80h] against the memory at 1 MiB in an aliasing test; a zeroed window over the zeroed start of extended memory reads as A20-off even with the gate open — measured on the fork, 2026-12-09) |
 | Work-area initialisation of the fields in §3 | The display/keyboard state and the boot flags below |
 | Text display initialisation | The §3 display MUST calls, executed by POST directly: mode set, text VRAM clear, display start, cursor on |
 | Keyboard initialisation | The AH=03h sequence, executed by POST: controller initialised, key buffer head/count cells cleared |

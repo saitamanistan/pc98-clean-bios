@@ -382,6 +382,26 @@ void post_main(uint16_t seg)
      * in the ROM window (the consumer's contract). */
     ivt_set(0x1E, 0xF800, 0x000A);
 
+    /* Complete the BIOS range (00h-1Fh): every vector the
+     * minimal set does not serve points at the IRET stub too.
+     * A genuine POST leaves no entry in its range at
+     * 0000:0000, and consumers read the table as published
+     * state -- HIMEM.SYS 3.10's A20 detect runs an aliasing
+     * test that compares IVT[00h..80h] against the memory at
+     * 1 MiB, so a zeroed window over the (probe-restored,
+     * still zero) start of extended memory reads as "A20
+     * off" even with the gate open, and its install aborts
+     * with the A20 error (measured on the fork, 2026-12-09;
+     * spec/bios/minimal-boot.md section 2). */
+    {
+        uint8_t vec;
+        for (vec = 0x00; vec < 0x20; vec++) {
+            if (wa_rd16((uint16_t)(vec * 4)) == 0 &&
+                wa_rd16((uint16_t)(vec * 4 + 2)) == 0)
+                ivt_set(vec, 0xF800, (uint16_t)&iret_stub);
+        }
+    }
+
     /* The FD class registration (FDD generation delta,
      * spec/bios/spec-fd-ipl.md): class 9 in the table at
      * 0000:04B0h, the segment of this image; the INT 1Bh
