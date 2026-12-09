@@ -634,6 +634,14 @@ class Machine:
             return 0xFC  # 1 MB interface selected
         if port == 0xA9:
             return self._cg_read()
+        if port in (0x02, 0x0A):
+            # 8259 data port: a read returns the interrupt
+            # mask register the model tracks (a real 8259
+            # returns the IMR once the ICW sequence has run);
+            # before any OCW1 the tracked value is None and
+            # the bus floats high, as with unmodelled ports.
+            mask = self.pic[port]["mask"]
+            return 0xFF if mask is None else mask
         if port == 0x22:
             return self.cal_mode
         if port == 0x33:
@@ -1500,6 +1508,10 @@ def _call_int(m, vector, regs):
     seg, off = ivt(m, vector)
     m.invoke(seg, off, regs=regs)
     return {name: m.uc.reg_read(reg) for reg, name in _GFX_REGS}
+
+
+def _port_outs(m):
+    return [(e[1], e[2]) for e in m.port_log if e[0] == "out"]
 
 
 def case_kcg_mode(banks):
@@ -4546,6 +4558,154 @@ def _case_selftest_entry(banks):
     return case_selftest()
 
 
+def case_timer_set(banks):
+    """spec-1c-02.md: AH=02h stores CX at [058Ah] and the
+    callback at the INT 07h vector, programs the PIT for a
+    10 ms tick (77h=36h, 71h=00h,60h) and unmasks IRQ0;
+    registers are preserved."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    out = _call_int(m, 0x1C, {UC_X86_REG_AX: 0x0255,
+                              UC_X86_REG_BX: 0x0400,
+                              UC_X86_REG_CX: 0x1234,
+                              UC_X86_REG_DX: 0x5678,
+                              UC_X86_REG_ES: 0x3000})
+    problems = []
+    if m.word(0x058A) != 0x1234:
+        problems.append("[058Ah]=%04x, want 1234" % m.word(0x058A))
+    if ivt(m, 0x07) != (0x3000, 0x0400):
+        problems.append("INT 07h vector %s, want (3000, 0400)"
+                        % (ivt(m, 0x07),))
+    outs = _port_outs(m)
+    if (0x77, 0x36) not in outs:
+        problems.append("no PIT control write 77h=36h")
+    if [v for (p, v) in outs if p == 0x71] != [0x00, 0x60]:
+        problems.append("PIT divisor writes %s, want [00, 60]"
+                        % [v for (p, v) in outs if p == 0x71])
+    if (0x02, 0x7C) not in outs:
+        problems.append("no IRQ0 unmask write (02h=7C from the "
+                        "POST mask 7Dh)")
+    if (out["AX"], out["CX"], out["DX"]) != (0x0255, 0x1234, 0x5678):
+        problems.append("registers not preserved: %s" % out)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "count/vector stored, PIT programmed, IRQ0 unmasked"
+
+
+def case_timer_cont(banks):
+    """spec-1c-03.md: AH=03h reloads the divisor (71h only,
+    no 77h write) and refreshes the IRQ0 unmask, in the
+    fresh state and while armed; [058Ah] is untouched and
+    registers are preserved."""
+    problems = []
+    for armed in (False, True):
+        m, err = _census_machine(banks)
+        if err:
+            return "fail", err
+        if armed:
+            _call_int(m, 0x1C, {UC_X86_REG_AX: 0x0200,
+                                UC_X86_REG_BX: 0,
+                                UC_X86_REG_CX: 5,
+                                UC_X86_REG_ES: 0x3000})
+            del m.port_log[:]
+        before = m.word(0x058A)
+        out = _call_int(m, 0x1C, {UC_X86_REG_AX: 0x0355,
+                                  UC_X86_REG_CX: 0x1234,
+                                  UC_X86_REG_DX: 0x5678})
+        outs = _port_outs(m)
+        tag = "armed" if armed else "fresh"
+        if [v for (p, v) in outs if p == 0x71] != [0x00, 0x60]:
+            problems.append("%s: divisor writes %s"
+                            % (tag, [v for (p, v) in outs if p == 0x71]))
+        if any(p == 0x77 for (p, v) in outs):
+            problems.append("%s: unexpected 77h control write" % tag)
+        if (0x02, 0x7C) not in outs:
+            problems.append("%s: no IRQ0 unmask refresh" % tag)
+        if m.word(0x058A) != before:
+            problems.append("%s: [058Ah] changed" % tag)
+        if (out["AX"], out["CX"], out["DX"]) != (0x0355, 0x1234, 0x5678):
+            problems.append("%s: registers not preserved" % tag)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "continue sequence identical fresh and armed"
+
+
+def case_timer_irq(banks):
+    """spec-1c-02.md delivery: the vector-08h handler counts
+    [058Ah] down; a non-final tick EOIs and runs the
+    continue sequence; the final tick masks IRQ0, EOIs,
+    reloads nothing and invokes the callback through
+    INT 07h."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    # Callback stub at 3000:0000: mov byte [0600h], AAh; iret
+    m.uc.mem_write(0x30000, bytes([0xC6, 0x06, 0x00, 0x06, 0xAA, 0xCF]))
+    m.uc.mem_write(0x0600, b"\x00")
+    _call_int(m, 0x1C, {UC_X86_REG_AX: 0x0200,
+                        UC_X86_REG_BX: 0,
+                        UC_X86_REG_CX: 2,
+                        UC_X86_REG_ES: 0x3000})
+    seg, off = ivt(m, 0x08)
+    problems = []
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0xAAAA})
+    if m.word(0x058A) != 1:
+        problems.append("after tick 1 [058Ah]=%04x, want 1"
+                        % m.word(0x058A))
+    if m.byte(0x0600) != 0:
+        problems.append("callback fired on a non-final tick")
+    outs = _port_outs(m)
+    if (0x00, 0x20) not in outs:
+        problems.append("tick 1: no EOI (00h=20h)")
+    if [v for (p, v) in outs if p == 0x71] != [0x00, 0x60]:
+        problems.append("tick 1: no continue divisor reload")
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0xAAAA})
+    if m.word(0x058A) != 0:
+        problems.append("after tick 2 [058Ah]=%04x, want 0"
+                        % m.word(0x058A))
+    if m.byte(0x0600) != 0xAA:
+        problems.append("callback not invoked at expiry")
+    mask = m.pic[0x02]["mask"]
+    if not (mask is not None and mask & 1):
+        problems.append("IRQ0 not masked at expiry (mask %s)"
+                        % ("??" if mask is None else "%02x" % mask))
+    outs = _port_outs(m)
+    if (0x00, 0x20) not in outs:
+        problems.append("tick 2: no EOI")
+    if any(p == 0x71 for (p, v) in outs):
+        problems.append("tick 2: divisor reloaded on the final tick")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "countdown, continue, mask+EOI+callback at expiry"
+
+
+def case_timer_noop(banks):
+    """spec-1c (census): AH>=04h returns at once -- no port
+    traffic, no work-area change, registers preserved."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah in (0x04, 0x05, 0x80, 0xFF):
+        n0 = len(m.port_log)
+        out = _call_int(m, 0x1C, {UC_X86_REG_AX: (ah << 8) | 0x55,
+                                  UC_X86_REG_BX: 0x1111,
+                                  UC_X86_REG_CX: 0x2222,
+                                  UC_X86_REG_DX: 0x3333})
+        if (out["AX"], out["BX"], out["CX"], out["DX"]) !=                 ((ah << 8) | 0x55, 0x1111, 0x2222, 0x3333):
+            problems.append("AH=%02xh: registers changed: %s"
+                            % (ah, out))
+        if len(m.port_log) != n0:
+            problems.append("AH=%02xh: port traffic" % ah)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "AH>=04h immediate return"
+
+
+
 CASE_FUNCS = {
     "CORE-SELFTEST": _case_selftest_entry,
     "CORE-POST-WA": case_post_wa,
@@ -4600,6 +4760,10 @@ CASE_FUNCS = {
     "CORE-KBD-SPECIAL": case_kbd_special,
     "CORE-INT1C-READ": case_int1c_read,
     "CORE-INT1C-READ-4990": case_int1c_read_4990,
+    "CORE-TIMER-SET": case_timer_set,
+    "CORE-TIMER-CONT": case_timer_cont,
+    "CORE-TIMER-IRQ": case_timer_irq,
+    "CORE-TIMER-NOOP": case_timer_noop,
     "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-POST-EXTMEM-NONE": case_post_extmem_none,
     "CORE-POST-EXTMEM-16M": case_post_extmem_16m,
