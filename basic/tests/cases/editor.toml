@@ -1,0 +1,71 @@
+# Screen-editor behaviour, specified in spec/basic/editor.md.
+# The full-screen editor is not implemented yet: the REPL reader is
+# append-only (BS and DEL both delete the last character, all other
+# control keys are ignored) and the INPUT reader stores every byte
+# raw. Cases that pin behaviour the current readers lack are expected
+# to fail until the editor lands; the CTRL+E/K/X cases already pass
+# because ignoring those keys is indistinguishable from their
+# specified effect in the byte-stream model (see the spec sheet's
+# Tests section). Cursor-key behaviours (re-reading a displayed line,
+# insert mode, word motion) cannot be staged in the queued-bytes key
+# model and are deliberately not pinned here.
+
+[[case]]
+name = "editor_ctrl_u_deletes_typed_line"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT 9\u0015PRINT 5\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008PRINT 5\n 5 \nOk\n"
+
+[[case]]
+name = "editor_del_at_end_is_noop"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT 12\u007f3\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 123\n 123 \nOk\n"
+
+[[case]]
+name = "editor_ctrl_e_at_end_is_noop"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT 7\u0005\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 7\n 7 \nOk\n"
+
+[[case]]
+name = "editor_ctrl_k_return_gathers_whole_line"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT 9\u000b\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\n 9 \nOk\n"
+
+[[case]]
+name = "editor_ctrl_x_return_gathers_whole_line"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT 9\u0018\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\n 9 \nOk\n"
+
+[[case]]
+name = "editor_input_bs_edits_value"
+source = '''
+10 INPUT A
+20 PRINT A
+30 END'''
+keys = "12\u00083\r"
+run = "? 12\u0008 \u00083\n 13 \n"
+memory_only = true
+
+[[case]]
+name = "editor_input_ctrl_u_clears_value"
+source = '''
+10 INPUT A
+20 PRINT A
+30 END'''
+keys = "99\u00155\r"
+run = "? 99\u0008 \u0008\u0008 \u00085\n 5 \n"
+memory_only = true
