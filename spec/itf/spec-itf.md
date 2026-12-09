@@ -382,6 +382,24 @@ byte-identical top and bottom halves; with it set, no
 frame doubles and the demo plays as on the genuine set.
 [genuine-measured; fork-firmware table]
 
+ATRSEL, alone of the set, is a phase-local state. The
+attribute it selects (vertical-line versus simple graphic,
+for the text attribute's line bit) belongs to whoever owns
+the text mode, and ownership passes to the main BIOS: its
+INT 18h AH=0Ah mode set rewrites ATRSEL from the mode
+byte's bit 2 on every call, together with COLUMN (bit 1)
+and the KCG access mode (bit 3), so the DOS text mode runs
+with ATRSEL in the state the mode byte carries -- clear
+for the standard mode, which POST itself applies (mode
+byte 00h). Left set past the hand-over, the fork's display
+device renders vertical-line frame cells (a window frame
+drawn with the line attribute is the canonical case) from
+its synthesised
+simple-graphic patterns instead of as solid rules; the
+genuine lifecycle never leaves it set into a DOS session
+that did not ask for it. [data book ch. 3 mode-byte
+layout; NP21W bios0x18_0a; fork-model]
+
 For comparison, the fork's own firmware shows a different
 screen (its POST lines `MEMORY 640KB + 15360KB OK` and
 `BIOS DIAGNOSTICS OK   TAB: SETUP` are its main BIOS's, and

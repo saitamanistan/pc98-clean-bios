@@ -16,8 +16,23 @@
  * ch. 3; census phase 3 section 2.1; spec/memory-map.md):
  *
  *   AH=0Ah  CRT mode set:    AL stored at CRT_MODE [053Ch];
- *                            the text GDC and the mode
- *                            register are programmed from AL.
+ *                            the text GDC and mode register 1
+ *                            are programmed from AL.  Mode byte
+ *                            (normal mode): bit 0 = 20 lines
+ *                            (clear = 25), bit 1 = 40 columns
+ *                            (clear = 80), bit 2 = ATRSEL
+ *                            (set = simple graphic, clear =
+ *                            vertical-line attribute), bit 3 =
+ *                            KCG dot access (clear = code
+ *                            access); bit 7 is the CRT type.
+ *                            The mode-1 update is part of the
+ *                            call, not a POST-only act: the
+ *                            ITF phase leaves ATRSEL set, and
+ *                            every AH=0Ah rewrites it from
+ *                            bit 2, so the DOS text mode runs
+ *                            with the value the mode byte
+ *                            carries (data book ch. 3; NP21W
+ *                            bios0x18_0a does the same).
  *   AH=0Bh  CRT mode sense:  AL returns the stored byte.
  *   AH=0Ch  Display start / AH=0Dh display stop: the text
  *           GDC START / STOP requests.
@@ -89,9 +104,10 @@
 
 #define TVRAM_WORDS      4096   /* per plane: A0000-A1FFF / A2000-A3FFF */
 
-#define MODE_40COL       0x01
-#define MODE_KCG_DOT     0x04
-#define MODE_HIRES_CRT   0x08
+#define MODE_20LINES     0x01
+#define MODE_40COL       0x02
+#define MODE_ATRSEL      0x04
+#define MODE_KCG_DOT     0x08
 
 /* SYNC parameter blocks (uPD7220 format, 8 bytes) for the
  * two column modes of the standard text screen. */
@@ -161,7 +177,7 @@ static void curs_apply(void)
 void disp_mode_set(uint8_t al, uint16_t seg)
 {
     const uint8_t __far *syncp;
-    uint8_t lines20 = (al & 0x02) ? 1 : 0;
+    uint8_t lines20 = (al & MODE_20LINES) ? 1 : 0;
     int i;
 
     wa_wr8(WA_CRT_MODE, al);
@@ -181,6 +197,16 @@ void disp_mode_set(uint8_t al, uint16_t seg)
     gdc_cmd(0x47);  /* GDC_PITCH */
     gdc_param((al & MODE_40COL) ? 40 : 80);
 
+    /* Mode register 1 follows the mode byte (the port is
+     * bit-addressed: value = register * 2 + bit).  ATRSEL
+     * (register 0) selects what the text attribute's
+     * vertical-line bit means; left set from the ITF phase
+     * it turns frame rules into simple-graphic mosaics, so
+     * it is rewritten on every mode set, together with
+     * COLUMN (register 2) and the KCG access mode
+     * (register 5). */
+    outb(PORT_GDC_MODE1, (al & MODE_ATRSEL) ? 0x01 : 0x00);
+    outb(PORT_GDC_MODE1, (al & MODE_40COL) ? 0x05 : 0x04);
     outb(PORT_GDC_MODE1, (al & MODE_KCG_DOT) ? 0x0B : 0x0A);
 
     pram_load_area(0, (uint16_t)(wa_rd16(WA_CRT_AREA) >> 1),

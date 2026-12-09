@@ -456,7 +456,11 @@ void post_main(uint16_t seg)
     wa_wr8(WA_CRT_BLINK, 1);
     wa_wr8(WA_CRT_DISPON, 0);
     wa_wr8(WA_CRT_LINES, 8);
-    disp_mode_set(0x08, seg);
+    /* Mode byte 00h: 80 columns, 25 lines, vertical-line
+     * attribute, KCG code access -- and, through the mode
+     * set's mode-register-1 update, ATRSEL cleared after
+     * the ITF phase left it set (display.c, AH=0Ah). */
+    disp_mode_set(0x00, seg);
     disp_vram_clear(0x20, 0xE1);
     disp_start();
     disp_cursor_start();
