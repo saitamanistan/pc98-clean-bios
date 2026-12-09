@@ -701,6 +701,36 @@
    "title": "POST publishes 640 KiB conventional memory size in BIOS_FLAG1 (0501h)"
   },
   {
+   "id": "CORE-POST-EXTMEM-NONE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md II-A; spec/memory-map.md (0401h EXPMMSZ, 0594h); TASKS.md P0",
+   "title": "POST publishes EXPMMSZ=0 and [0594h]=0 with no memory above 1 MiB; banner stays MEMORY 640KB OK"
+  },
+  {
+   "id": "CORE-POST-EXTMEM-16M",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md II-A; spec/memory-map.md (0401h EXPMMSZ, 0594h); TASKS.md P0",
+   "title": "POST publishes EXPMMSZ=120 on a 16 MiB machine and the banner shows MEMORY 640KB + 15360KB OK"
+  },
+  {
+   "id": "CORE-POST-EXTMEM-32M",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md II-A; spec/memory-map.md (0401h EXPMMSZ, 0594h); TASKS.md P0",
+   "title": "POST publishes EXPMMSZ=248 and [0594h]=16 on a 32 MiB machine"
+  },
+  {
    "id": "CORE-FD-POS-SEEK",
    "layers": {
     "core": {

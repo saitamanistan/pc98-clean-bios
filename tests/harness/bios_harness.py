@@ -44,6 +44,7 @@ Debug: --verbose prints the port-access log of each case.
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
+import ctypes
 import json
 import math
 import os
@@ -53,7 +54,7 @@ import sys
 import tempfile
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN, \
-    UC_HOOK_INTR
+    UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_PROT_ALL
 from unicorn.x86_const import (
     UC_X86_INS_IN, UC_X86_INS_OUT,
     UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX, UC_X86_REG_DX,
@@ -482,13 +483,28 @@ class IDEStub:
 
 class Machine:
     def __init__(self, banks, media=None, verbose=False,
-                 cmt=None, fd_drives=(0,), ide_present=False):
+                 cmt=None, fd_drives=(0,), ide_present=False,
+                 ext_mib=0):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
         self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
         uc = self.uc
         uc.mem_map(0, 0x100000)
+        if ext_mib:
+            uc.mem_map(0x100000, ext_mib * 0x100000)
+        # Extended-memory hole model: an access above the
+        # mapped RAM faults, and the invalid-access hook maps
+        # the faulting page as an alias of one shared scratch
+        # page.  A pattern written anywhere in the hole thus
+        # reads back at every hole address, so a sizing probe
+        # that tests two points per block (as POST does) sees
+        # a hole block as absent and emulation continues,
+        # instead of dying on the fault.  The ext_mib map is
+        # real, unaliased RAM and tests as present.
+        self.hole_pages = set()
+        self._hole_buf = ctypes.create_string_buffer(0x1000)
+        uc.hook_add(UC_HOOK_MEM_INVALID, self._mem_invalid)
         uc.mem_write(0xE8000, banks[5] + banks[6] + banks[7])
         self.window = 4
         uc.mem_write(0xF8000, banks[4])
@@ -520,6 +536,16 @@ class Machine:
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0, UC_X86_INS_IN)
         uc.hook_add(UC_HOOK_INSN, self._out_hook, None, 1, 0, UC_X86_INS_OUT)
+
+    def _mem_invalid(self, uc, access, address, size, value, _ud):
+        if not (0x100000 <= address < 0x10000000):
+            return False
+        page = address & ~0xFFF
+        if page not in self.hole_pages:
+            uc.mem_map_ptr(page, 0x1000, UC_PROT_ALL,
+                           ctypes.addressof(self._hole_buf))
+            self.hole_pages.add(page)
+        return True
 
     # -- ports ------------------------------------------------------
     def _set_window(self, bank):
@@ -2167,6 +2193,67 @@ def case_post_biosflag1(banks):
     return "pass", "0501h=%02x advertises 640 KiB conventional memory" % val
 
 
+def _banner_row(m, row):
+    """One POST banner row as text: the low byte of each
+    text-VRAM cell (the plane POST writes its banner into)."""
+    chars = []
+    for i in range(80):
+        v = m.byte(0xA0000 + (row * 80 + i) * 2)
+        chars.append(chr(v) if 32 <= v < 127 else " ")
+    return "".join(chars).rstrip()
+
+
+def _post_extmem_check(banks, ext_mib, want_units, want_594, want_banner):
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ext_mib=ext_mib)
+    run_post(m)
+    problems = []
+    if m.byte(0x0401) != want_units:
+        problems.append("[0401h] EXPMMSZ = %d, want %d"
+                        % (m.byte(0x0401), want_units))
+    if m.word(0x0594) != want_594:
+        problems.append("[0594h] = %d, want %d"
+                        % (m.word(0x0594), want_594))
+    if m.byte(0x0501) != 0x24:
+        problems.append("[0501h] BIOS_FLAG1 = %02x, want 24h "
+                        "(conventional publication intact)"
+                        % m.byte(0x0501))
+    banner = _banner_row(m, 2)
+    if banner != want_banner:
+        problems.append("banner row 2 = %r, want %r" % (banner, want_banner))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", ("EXPMMSZ = %d, [0594h] = %d, banner %r"
+                    % (want_units, want_594, want_banner))
+
+
+def case_post_extmem_none(banks):
+    """boot-sequence.md II-A; memory-map.md (0401h EXPMMSZ,
+    0594h): with no memory above 1 MiB the extended size
+    publishes as 0 in both cells and the POST banner keeps
+    the plain MEMORY 640KB OK form."""
+    return _post_extmem_check(banks, 0, 0, 0, "MEMORY 640KB OK")
+
+
+def case_post_extmem_16m(banks):
+    """boot-sequence.md II-A (measured): on a 16 MiB machine
+    EXPMMSZ publishes 120 (15,360 KiB in 128-KiB units above
+    1 MiB), the above-16MiB word at 0594h stays 0, and the
+    banner shows MEMORY 640KB + 15360KB OK."""
+    return _post_extmem_check(banks, 15, 120, 0,
+                              "MEMORY 640KB + 15360KB OK")
+
+
+def case_post_extmem_32m(banks):
+    """boot-sequence.md II-A; memory-map.md (0594h): on a
+    32 MiB machine EXPMMSZ publishes 248 and the word at
+    0594h publishes the 16 MiB above the 16 MiB line."""
+    return _post_extmem_check(banks, 31, 248, 16,
+                              "MEMORY 640KB + 31744KB OK")
+
+
 
 def case_fd_pos_seek(banks):
     """spec-1b-fdd.md, Transfers (Positional drive): SEEK (AH=10h)
@@ -3392,6 +3479,9 @@ CASE_FUNCS = {
     "CORE-KBD-SPECIAL": case_kbd_special,
     "CORE-INT1C-READ": case_int1c_read,
     "CORE-POST-BIOSFLAG1": case_post_biosflag1,
+    "CORE-POST-EXTMEM-NONE": case_post_extmem_none,
+    "CORE-POST-EXTMEM-16M": case_post_extmem_16m,
+    "CORE-POST-EXTMEM-32M": case_post_extmem_32m,
     "CORE-INT1F-NOOP": case_int1f_noop,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,
