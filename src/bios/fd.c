@@ -169,10 +169,9 @@ static void fd_pos_set(uint8_t unit, uint8_t cyl)
  * by the IPL attempt before its first read. */
 static int fdc_specify(void)
 {
-    uint8_t cmd[3];
-    cmd[0] = 0x03;
-    cmd[1] = 0xDF;   /* step rate / head unload (conventional) */
-    cmd[2] = 0x00;   /* head load, DMA mode */
+    /* step rate / head unload (conventional); head load,
+     * DMA mode */
+    static const uint8_t cmd[3] = { 0x03, 0xDF, 0x00 };
     return fdc_cmd(cmd, 3);
 }
 
@@ -224,7 +223,7 @@ static int fdc_read_id_mode(uint8_t unit, uint8_t head, uint8_t op, uint8_t id[4
     return 0;
 }
 
-static __attribute__((always_inline)) inline int fdc_read_id(uint8_t unit, uint8_t head, uint8_t id[4])
+static int fdc_read_id(uint8_t unit, uint8_t head, uint8_t id[4])
 {
     if (fdc_read_id_mode(unit, head, 0x4A, id) == 0)
         return 0;
@@ -370,9 +369,9 @@ xfer_fail:
 static uint8_t fd_spt(uint8_t n, uint8_t al)
 {
     switch (n & 3) {
-    case 0: return 18;   /* N=0 is rounded up to 512 B */
-    case 1: return ((al & 0xF0) == 0x70) ? 16 : 26;
+    case 0:                 /* N=0 is rounded up to 512 B */
     case 2: return 18;
+    case 1: return ((al & 0xF0) == 0x70) ? 16 : 26;
     default: return 8;
     }
 }
@@ -572,16 +571,11 @@ static void fd_ok_ah(struct saved_regs __far *r, uint8_t ah)
  * stream, DL the fill byte.  A separate function so its
  * command/result buffers do not sit in fd_dispatch's frame
  * on every path (the INT 1Bh stack budget). */
-__attribute__((noinline)) static void fd_format(struct saved_regs __far *r)
+__attribute__((noinline)) static void fd_format(struct saved_regs __far *r, uint8_t al,
+                      uint8_t unit, uint8_t head, uint8_t n,
+                      uint8_t fill, uint16_t count,
+                      uint8_t __far *buf)
 {
-    uint8_t al = (uint8_t)r->ax;
-    uint8_t unit = (uint8_t)(al & 0x03);
-    uint8_t head = (uint8_t)(r->dx >> 8);
-    uint8_t n = (uint8_t)(r->cx >> 8);
-    uint8_t fill = (uint8_t)r->dx;
-    uint16_t count = r->bx;
-    uint8_t __far *buf = (uint8_t __far *)
-        (((uint32_t)r->es << 16) | r->bp);
     /* Command and result blocks share one buffer, as in
      * fdc_xfer: never live at once. */
     union {
@@ -642,10 +636,9 @@ __attribute__((noinline)) static void fd_format(struct saved_regs __far *r)
  * does not sit in fd_dispatch's frame on every path (the
  * INT 1Bh stack budget; noinline is load-bearing -- an
  * inlined copy would put the buffers back). */
-__attribute__((noinline)) static void fd_sense(struct saved_regs __far *r)
+__attribute__((noinline)) static void fd_sense(struct saved_regs __far *r, uint8_t ah,
+                     uint8_t unit)
 {
-    uint8_t ah = (uint8_t)(r->ax >> 8);
-    uint8_t unit = (uint8_t)(r->ax & 0x03);
     uint8_t id[4];
     if (fdc_read_id(unit, 0, id)) {
         fd_fail(r, 0x60);
@@ -660,10 +653,9 @@ __attribute__((noinline)) static void fd_sense(struct saved_regs __far *r)
 
 /* READ ID: with the seek-first modifier, seek first; the
  * ID field's N, C, H, R come back in CX/DX. */
-__attribute__((noinline)) static void fd_read_id_cmd(struct saved_regs __far *r)
+__attribute__((noinline)) static void fd_read_id_cmd(struct saved_regs __far *r, uint8_t ah,
+                           uint8_t unit)
 {
-    uint8_t ah = (uint8_t)(r->ax >> 8);
-    uint8_t unit = (uint8_t)(r->ax & 0x03);
     uint8_t head = (uint8_t)(r->dx >> 8);
     uint8_t cyl = (uint8_t)r->cx;
     uint8_t id[4];
@@ -753,10 +745,10 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         fd_pos_set(unit, 0);
         break;
     case 0x04:                  /* SENSE */
-        fd_sense(r);
+        fd_sense(r, ah, unit);
         return;
     case 0x0A:                  /* READ ID */
-        fd_read_id_cmd(r);
+        fd_read_id_cmd(r, ah, unit);
         return;
     case 0x01:                  /* VERIFY */
     case 0x02:                  /* diagnostic READ */
@@ -784,9 +776,12 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         }
         break;
     }
-    case 0x0D:                  /* FORMAT one track */
-        fd_format(r);
+    case 0x0D: {                /* FORMAT one track */
+        uint8_t __far *fbuf = (uint8_t __far *)
+            (((uint32_t)r->es << 16) | r->bp);
+        fd_format(r, al, unit, head, n, (uint8_t)r->dx, r->bx, fbuf);
         return;
+    }
     default:                    /* 8, 9, B, C, F */
         fd_fail(r, 0x40);
         return;

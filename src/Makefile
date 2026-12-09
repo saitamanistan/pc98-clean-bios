@@ -30,6 +30,15 @@ bios/bios.elf: $(OBJS) bios/bios.ld Makefile
 $(BIOS_DIR)/%.o: $(BIOS_DIR)/%.c $(BIOS_DIR)/bios.h
 	$(CC) $(CFLAGS) -I$(BIOS_DIR) -c $< -o $@
 
+# fd.o is compiled with -fno-inline-small-functions: the
+# INT 1Bh chain lives in the nearly-full main image, and
+# gcc's discretionary inlining of fd.c's small helpers
+# duplicates enough code across their call sites to
+# overflow it.  The helpers on the stack-critical path
+# carry always_inline explicitly and are unaffected.
+$(BIOS_DIR)/fd.o: $(BIOS_DIR)/fd.c $(BIOS_DIR)/bios.h
+	$(CC) $(CFLAGS) -fno-inline-small-functions -I$(BIOS_DIR) -c $< -o $@
+
 # post_verbose.o is linked into the bank-7 tail section
 # (bios.ld: F800:7A00..7FEF); objcopy renames its sections
 # so the linker script can place them apart from the main
