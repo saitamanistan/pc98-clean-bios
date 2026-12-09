@@ -2803,6 +2803,46 @@ def case_post_pic_handover(banks):
     return "pass", "PIC pair at the POST hand-off: master 08h/IR7-cascade/1Dh mask 7Dh, slave 10h/id7/09h mask FFh"
 
 
+def case_post_timer_arm(banks):
+    """minimal-boot.md (POST arms the interval timer):
+    before the hand-off POST programs PIT channel 0 to
+    mode 3 with the 10 ms divisor (control 77h = 36h,
+    divisor 71h = 00h, 60h) and leaves it free-running --
+    the state the genuine POST's INT 1Ch AH=02h boot hold
+    expires into.  IRQ0 stays masked (POST's master-mask
+    write is 7Dh; the 7Ch unmask belongs to the runtime
+    timer services), [058Ah] is 0 and no timer source is
+    active.  Without the arm the channel sits in the
+    ITF's one-shot mode 0 and INT 08h never fires again
+    (fork-measured: bundle ~99.6/s at the DOS prompt,
+    unarmed set 0/s)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks)
+    run_post(m)
+    problems = []
+    outs = _port_outs(m)
+    if (0x77, 0x36) not in outs:
+        problems.append("no PIT control write 77h=36h during POST")
+    else:
+        i = outs.index((0x77, 0x36))
+        after = [v for (pp, v) in outs[i:] if pp == 0x71]
+        if after[:2] != [0x00, 0x60]:
+            problems.append("divisor writes after the mode-3 control"
+                            " %s, want [00, 60] first" % after[:4])
+    if (0x02, 0x7C) in outs:
+        problems.append("POST unmasked IRQ0 (02h=7Ch); the hand-off"
+                        " keeps it masked")
+    if m.word(0x058A) != 0:
+        problems.append("[058Ah]=%04x, want 0000 (no timer source"
+                        " active)" % m.word(0x058A))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "POST arm: 77h=36h, 71h=00h,60h; IRQ0 masked;" \
+        " [058Ah]=0"
+
+
 def case_itf_pack(banks):
     """spec/itf/spec-itf.md sections 1 and 9: bank 4 carries
     the ITF image at offset 4000h behind a reset vector that
@@ -4770,6 +4810,7 @@ CASE_FUNCS = {
     "CORE-POST-EXTMEM-32M": case_post_extmem_32m,
     "CORE-POST-A20-HANDOVER": case_post_a20_handover,
     "CORE-POST-PIC-HANDOVER": case_post_pic_handover,
+    "CORE-POST-TIMER-ARM": case_post_timer_arm,
     "CORE-POST-INT08-EOI": case_post_int08_eoi,
     "CORE-ITF-A20-RESTORE": case_itf_a20_restore,
     "CORE-ITF-PACK": case_itf_pack,
