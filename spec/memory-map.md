@@ -41,7 +41,7 @@ naming via the census). A field whose role is given as
 
 | Offset | Size | Name | Role |
 |---|---|---|---|
-| 0401h | 1 | EXPMMSZ | Expanded-memory size indicator (name only). |
+| 0401h | 1 | EXPMMSZ | Memory above 1 MiB in 128 KiB units (genuine-measured: 120 on a 16 MiB machine; spec/bios/boot-sequence.md II-A). |
 | 0458h | 1 | — | Device-present flag: bit 1 gates the INT 1Ah low-nibble bank's device functions (census-measured; no NP21W name). |
 | 0480h | 1 | SYS_TYPE | System type (name only). |
 | 0481h | 1 | BIOS_FLAG3 | BIOS flag (name only). |
@@ -75,6 +75,7 @@ naming via the census). A field whose role is given as
 | 0584h | 1 | DISK_BOOT | Boot device code (read by IPL code as BOOT_DEVICE; project-measured). |
 | 058Ah | 2 | CA_TIM_CNT | Timer-count cell: INT 1Ch AH = 02h stores the count CX here. |
 | 0597h | 1 | CRT_BIOS | Bit 7 selects the INT 18h banked extension regime (measured 84h under DOS on the 9821 class). |
+| 0594h | 2 | — | Extended-memory size above the 16 MiB line, in MiB: (MiB above 1 MiB) − 15 when the extended size reaches 15 MiB, else 0. Model-sourced (the NP21W simulated-BIOS POST publishes it this way); not genuine-measured — the genuine capture is a 16 MiB machine, where the value is 0 under either reading. |
 | 05AEh | 1 | F144_SUP | 1.44 MB floppy support flag (name only). |
 | 05B3h | 1 | — | Device-present flag: bit 7 gates the INT 1Ah low-nibble bank's device functions (census-measured; no NP21W name). |
 | 05C1h | 1 | RS_D_FLAG | RS-232C flag (name only). |
