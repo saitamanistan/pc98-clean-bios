@@ -11,13 +11,17 @@ Output:  build/banks/ with both loader forms of the fork's
          pc98bios.bin (banks 5-7), pc98itf.bin (bank 4),
          pc98basic.bin (bank 2).
 
-Bank 4 (the reset window) and bank 7 carry a far jump to
-E800:0000 at offset 7FF0h - the reset vector reads bank 4
-offset 7FF0h. Banks 0, 1 and 3 are empty in the minimal
-set (no option-ROM banks). Every bank this script composes
-gets its last byte adjusted so the bank's byte sum is
+Bank 7 carries a far jump to the BIOS entry at offset
+7FF0h. Bank 4 is the ITF (src/itf/itf.bin, linked at bank
+offset 4000h) with its own reset vector at 7FF0h - a far
+jump to F800:4000; the reset vector reads bank 4 offset
+7FF0h. Banks 0, 1 and 3 are empty in the minimal set (no
+option-ROM banks). Every bank this script composes gets
+its last byte adjusted so the bank's byte sum is
 0 mod 256 - this project's own packaging gate (the same
-convention basic/'s fixbank.py applies to bank 2).
+convention basic/'s fixbank.py applies to bank 2) -
+except bank 4, which closes under the even/odd checksum
+convention of spec/itf/spec-itf.md section 9 instead.
 """
 import os
 import sys
@@ -37,12 +41,37 @@ RESET_JMP = bytes([
     0xEA, 0x00, 0x00, 0x00, 0xF8,   # ljmp F800:0000
 ])
 
+# The ITF bank's reset vector: a far jump to the ITF entry
+# at F800:4000 (spec/itf/spec-itf.md section 1).
+ITF_RESET_JMP = bytes([0xEA, 0x00, 0x40, 0x00, 0xF8])  # ljmp F800:4000
+ITF_DIR = os.path.join(SRC, "itf")
+
 
 def finish(b):
     b[BANK - 1] = 0
     b[BANK - 1] = (-sum(b)) & 0xFF
     assert sum(b) % 256 == 0
     return bytes(b)
+
+
+def finish_itf(b):
+    """Close the ITF bank under the even/odd checksum
+    convention (spec/itf/spec-itf.md section 9): the byte
+    sum over even offsets and the sum over odd offsets are
+    each 0 mod 256.  The last two bytes are the adjusters
+    (7FFEh even, 7FFFh odd); they sit past the ITF image
+    and past the reset vector, so both stay intact.  The
+    convention implies the plain byte-sum gate too."""
+    b[0x7FFE] = 0
+    b[0x7FFF] = 0
+    even = sum(b[i] for i in range(0, BANK, 2)) % 256
+    odd = sum(b[i] for i in range(1, BANK, 2)) % 256
+    b[0x7FFE] = (-even) % 256
+    b[0x7FFF] = (-odd) % 256
+    data = bytes(b)
+    assert sum(data[0::2]) % 256 == 0 and sum(data[1::2]) % 256 == 0
+    assert sum(data) % 256 == 0
+    return data
 
 
 def blank(with_reset=False):
@@ -63,6 +92,11 @@ def main():
     bios = open(os.path.join(BIOS, "bios.bin"), "rb").read()
     if len(bios) > BANK:
         print("bios.bin is %d bytes; bank 5 holds %d" % (len(bios), BANK))
+        return 1
+    itf = open(os.path.join(ITF_DIR, "itf.bin"), "rb").read()
+    if len(itf) > 0x3FF0:
+        print("itf.bin is %d bytes; it must end before the reset vector"
+              " at bank offset 0x7FF0" % len(itf))
         return 1
     basic = open(os.path.join(ROOT, "basic", "basic.bin"), "rb").read()
     if len(basic) != 2 * BANK:
@@ -87,12 +121,15 @@ def main():
         return 1
     b7[COLD_OFF:COLD_OFF + len(cold)] = cold
     b7[0x7FF0:0x7FF0 + len(RESET_JMP)] = RESET_JMP
+    b4 = bytearray(BANK)
+    b4[0x4000:0x4000 + len(itf)] = itf
+    b4[0x7FF0:0x7FF0 + len(ITF_RESET_JMP)] = ITF_RESET_JMP
     banks = [
         blank(),                    # 0: PCI window (absent)
         blank(),                    # 1: APIC window (absent)
         blank(),                    # 2: unused (BASIC in banks 5-6)
         blank(),                    # 3: IDE option ROM (absent)
-        blank(with_reset=True),     # 4: ITF window / reset
+        finish_itf(b4),             # 4: ITF (F8000h window / reset)
         bytes(b5),                  # 5: BASIC lower 32 KiB (E8000h-EFFFFh)
         bytes(b6),                  # 6: BASIC upper 32 KiB (F0000h-F7FFFh)
         finish(b7),                 # 7: BIOS + reset vector (F8000h-FFFFFh)
@@ -109,8 +146,8 @@ def main():
                  banks[5] + banks[6] + banks[7])
     write_atomic(os.path.join(OUT, "ITF.ROM"), banks[4])
     print("banks written to %s (BASIC 64 KiB, BIOS %d bytes, BASIC cold code %d bytes,"
-          " %d bytes free in bank 7 before reset vector)"
-          % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold)))
+          " %d bytes free in bank 7 before reset vector, ITF %d bytes)"
+          % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold), len(itf)))
     return 0
 
 

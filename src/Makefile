@@ -36,10 +36,33 @@ $(BIOS_DIR)/%.o: $(BIOS_DIR)/%.c $(BIOS_DIR)/bios.h
 $(BIOS_DIR)/extmem.o: $(BIOS_DIR)/extmem.S
 	$(CC) -march=i8086 -Wa,-march=i386 -c $< -o $@
 
-banks: bios/bios.bin
+# The ITF (src/itf/, spec/itf/spec-itf.md) links flat at
+# bank offset 4000h and reuses the BIOS header and the
+# extended-memory helpers; its 386-level files are assembled
+# like extmem.S, with the 386 instruction set enabled.
+ITF_DIR  := itf
+ITF_OBJS := $(addprefix $(ITF_DIR)/,itf.o itf-pci.o itf-extmem.o)
+
+itf/itf.bin: itf/itf.elf
+	$(OBJCOPY) -O binary $< $@
+
+itf/itf.elf: $(ITF_OBJS) itf/itf.ld Makefile
+	$(CC) $(CFLAGS) -T itf/itf.ld -Wl,-Map=itf/itf.map $(ITF_OBJS) -o $@
+
+$(ITF_DIR)/%.o: $(ITF_DIR)/%.c $(BIOS_DIR)/bios.h
+	$(CC) $(CFLAGS) -I$(BIOS_DIR) -c $< -o $@
+
+$(ITF_DIR)/itf-pci.o: $(ITF_DIR)/itf-pci.S
+	$(CC) -march=i8086 -Wa,-march=i386 -c $< -o $@
+
+$(ITF_DIR)/itf-extmem.o: $(BIOS_DIR)/extmem.S
+	$(CC) -march=i8086 -Wa,-march=i386 -c $< -o $@
+
+banks: bios/bios.bin itf/itf.bin
 	$(MAKE) -C ../basic
 	python3 pack.py
 
 clean:
 	rm -f bios/*.o bios/*.elf bios/*.bin bios/*.map
+	rm -f itf/*.o itf/*.elf itf/*.bin itf/*.map
 .PHONY: all banks clean
