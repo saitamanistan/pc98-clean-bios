@@ -278,14 +278,18 @@ def _mirror8(v):
 
 
 # ------------------------------------------------------------ ANK graphics
-# Identities (published ANK table, all sources in agreement):
+# Identities (published ANK table, with three placements
+# corrected by the measured genuine layout, 2026-12-09 --
+# bar positions and counts only, no bitmap data):
 # 80h..87h lower blocks of growing height, 88h..8Eh left bars
-# of DESCENDING width (88h = seven eighths, 8Eh = one eighth),
+# of ASCENDING width (88h = one eighth, 8Eh = seven eighths),
 # 8Fh..9Bh line junctions on a spine (vertical column 4,
-# horizontal row 8), 94h the horizontal rule at the spine,
-# 95h the upper one-eighth block, 96h the vertical spine alone,
-# 97h the right edge, 9Ch..9Fh rounded corners.  Pure segment
-# geometry (spec 5.1).
+# horizontal row 8), 94h a horizontal rule on the top row
+# alone, 95h the horizontal rule at the spine, 96h the
+# vertical spine alone, 97h the right edge, 9Ch..9Fh rounded
+# corners.  Pure segment geometry (spec 5.1).  The table as
+# first recorded had 94h/95h exchanged and the 88h..8Eh
+# ramp running the other way.
 
 _VBAR = 0x08
 _STUB_RIGHT = 0xF8        # spine row, left edge to spine column
@@ -318,10 +322,10 @@ def ank_graphic(code):
         for r in range(16 - filled, 16):
             rows[r] = 0xFF
     elif 0x88 <= code <= 0x8E:
-        # left bars of DESCENDING width: 88h is the seven-eighths
-        # block, 8Eh the one-eighth (published ANK table; all
-        # sources agree).  Width in pixels = 0x8F - code.
-        w = 0x8F - code
+        # left bars of ASCENDING width: 88h is the one-eighth
+        # block, 8Eh the seven-eighths (measured genuine
+        # layout, 2026-12-09).  Width in pixels = code - 0x87.
+        w = code - 0x87
         rows = [(0xFF << (8 - w)) & 0xFF] * 16
     elif code in _JUNCTIONS:
         up, down, left, right = _JUNCTIONS[code]
@@ -337,9 +341,9 @@ def ank_graphic(code):
         elif left:
             rows[8] = _STUB_LEFT
     elif code == 0x94:
-        rows[8] = 0xFF            # horizontal rule at the spine
+        rows[0] = 0xFF            # horizontal rule, top row
     elif code == 0x95:
-        rows[0] = rows[1] = 0xFF  # upper one-eighth block
+        rows[8] = 0xFF            # horizontal rule at the spine
     elif code == 0x96:
         rows = [_VBAR] * 16
     elif code == 0x97:
