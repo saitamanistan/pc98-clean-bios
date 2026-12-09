@@ -323,6 +323,22 @@ void post_main(uint16_t seg)
 {
     uint16_t i;
 
+    /* Calendar clock format (spec/bios/bios-functions.md,
+     * INT 1Ch): the system device resets the calendar mode
+     * register (port 22h) to FFh, whose bit 5 selects the
+     * uPD4993A extended format -- the latched time stream
+     * then carries a leading four-bit prefix ahead of the
+     * 48-bit block INT 1Ch AH=00h reads.  This BIOS reads
+     * the plain 48-bit form, so POST selects it here:
+     * clear bit 5 of the mode register, preserving the
+     * rest of the reset value, before anything can read
+     * the clock (the ITF phase never reads it).  The
+     * fork's bundled BIOS takes the opposite direction --
+     * it keeps the 4993 format and discards the prefix in
+     * INT 1Ch; the direction here is kaz's choice
+     * (2026-12-09). */
+    outb(0x22, (uint8_t)(inb(0x22) & ~0x20));
+
     /* The ITF phase (spec/itf/spec-itf.md section 10) ran
      * before this POST: save what it published before the
      * clear below wipes the work area -- its memory sizes,

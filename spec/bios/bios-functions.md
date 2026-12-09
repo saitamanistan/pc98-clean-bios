@@ -256,6 +256,40 @@ with no contradictory ROM evidence).
 | 03h | Continue interval timer | P |
 | 04h and above | — (immediate return) | S |
 
+### Calendar mode contract (port 22h)
+
+The calendar device has a mode register at port `22h`.
+On the fork's system device it resets to `FFh`; bit 5
+(`20h`) selects the uPD4993A extended format, in which
+the latched serial stream is the 48-bit time block
+shifted left four bits — a leading prefix nibble ahead
+of the fields AH=00h documents. AH=00h reads the plain
+48-bit (4990A) form, so POST clears bit 5 of the mode
+register (preserving the rest of the reset value) as
+its first act, before anything can read the clock; the
+ITF phase never reads the clock.
+
+The fork's bundled BIOS takes the opposite direction:
+it writes `EFh` (bit 5 set), keeps the 4993 format —
+which its source notes is the state the NEC PC-9821
+POST leaves — and its INT 1Ch discards the four-bit
+prefix. Both directions give callers the same six
+bytes; which one this BIOS takes is kaz's choice
+(2026-12-09): switch the device to the 4990A format
+and keep the AH=00h read unprefixed.
+
+Provenance: fork device source (`hw/misc/pc98-sys.c`:
+`cal_mode` reset to `FFh`, `CAL_MODE_4993` = `20h`, the
+latch-time shift) and the fork's bundled BIOS source
+(`roms/pc98bios/bios.S`: the `EFh` write and its NEC
+PC-9821 note); measured on the fork 2026-12-09 — with
+the mode left at its reset value this BIOS's read
+returned nibble-shifted fields (DOS `DATE` 2072-05-29,
+`TIME` 73:23:20), correct under the bundled set. The
+genuine NEC POST's own mode handling is recorded here
+from the fork firmware's notes, not from a genuine-ROM
+measurement of our own.
+
 ## INT 1Dh — no service
 
 The vector is the bare-IRET stub. The genuine BIOS provides

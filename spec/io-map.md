@@ -47,7 +47,7 @@ what the sources used here establish.
 | 21h–2Fh (odd) | W | DMA page registers |
 | E05h, E07h, E09h, E0Bh | W | DMA extended page registers (later models, NP21W model) |
 | 20h | W | Calendar clock (µPD4990-class) command |
-| 22h | R/W | Calendar clock data/command |
+| 22h | R/W | Calendar clock mode register (bit 5 = uPD4993A extended-format select; fork device resets it to FFh — bios-functions.md, INT 1Ch mode contract) |
 | 128h | R/W | Calendar clock, second decode |
 | 30h | R/W | RS-232C (8251-class) data |
 | 32h | R/W | RS-232C command / status |
