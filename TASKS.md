@@ -50,7 +50,7 @@ scalar SWAP) now match. See `docs/agent/HANDOFF.md` for current evidence.
 
 ## P4 ? Specify remaining firmware
 
-- [ ] Specify ITF behavior from measured boot and hand-off contracts.
+- [x] Specify ITF behavior from measured boot and hand-off contracts. (`spec/itf/spec-itf.md`, 2026-12-09; first implementation `src/itf/` on branch `itf/initial`: memory check + verbose screen, publication, probe latch, TAB boot menu, even/odd checksum, hand-over via the 04F8h trampoline.)
 - [ ] Define SASI, SCSI, PCI, and other option-ROM scopes before implementation.
 - [ ] Specify Sound BIOS interfaces and verification.
 - [ ] Complete font generation and glyph-coverage validation.
