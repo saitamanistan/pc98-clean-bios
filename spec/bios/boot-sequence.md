@@ -205,6 +205,16 @@ no disk attached).
 - **Memory size publication**: word at **0000:0401**
   (MEMB_EXPMMSZ) — measured 120 (= 15,360 KiB in 128-KiB
   units) on a 16 MiB machine in the no-disk capture.
+- **A20 gate at the IPL handover**: POST's extended
+  sizing opens the A20 gate and masks it again (port
+  F6h = 03h) when the probe is done, so the IPL — and
+  DOS beyond it — is always entered with the gate
+  masked. The reference firmware's BIOS likewise undoes
+  the ITF's A20 state before the IPL, its comment
+  recording that the NEC BIOS enters the IPL with A20
+  masked. The point is observable from DOS: HIMEM.SYS
+  refuses to install when it finds the gate already
+  open. [fork-BIOS; DOS-measured 2026-12-09]
 - **Boot-device registration table** at **0000:04B0**: empty
   in the POST/BASIC state; entries are registered during the
   boot-device phase (its role is a boot-window one). Under

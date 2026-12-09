@@ -271,6 +271,14 @@ content:
   496 MiB ceiling. The two-pattern / two-point block test
   this project's BIOS probe uses is an equivalent project
   form. [fork-ITF; project]
+- **A20 gate**: the extended check runs with the A20 gate
+  open (ports F2h / F6h = 02h) and restores the state it
+  found when the check ends. The fork ITF's sizing routine
+  reads the gate first (port F6h bit 0 set = masked) and
+  puts the line back the way it was found, its comment
+  recording that the BIOS drives the line itself later.
+  The gate state is the next stage's to choose, not the
+  check's to leave behind. [fork-ITF]
 
 ## 5. The check screen
 
