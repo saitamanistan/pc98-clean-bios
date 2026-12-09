@@ -16,7 +16,7 @@ endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
 BIOS_DIR := bios
-BIOS_OBJS := post.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o fd.o ide.o div32.o
+BIOS_OBJS := post.o extmem.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o fd.o ide.o div32.o
 OBJS     := $(addprefix $(BIOS_DIR)/,$(BIOS_OBJS))
 
 all: banks
@@ -29,6 +29,12 @@ bios/bios.elf: $(OBJS) bios/bios.ld Makefile
 
 $(BIOS_DIR)/%.o: $(BIOS_DIR)/%.c $(BIOS_DIR)/bios.h
 	$(CC) $(CFLAGS) -I$(BIOS_DIR) -c $< -o $@
+
+# extmem.S carries the probe's 386 instructions (LGDT, CR0,
+# 32-bit FS accesses), which the -march=i8086 assembler
+# rejects; assemble it with the 386 instruction set enabled.
+$(BIOS_DIR)/extmem.o: $(BIOS_DIR)/extmem.S
+	$(CC) -march=i8086 -Wa,-march=i386 -c $< -o $@
 
 banks: bios/bios.bin
 	$(MAKE) -C ../basic

@@ -66,17 +66,111 @@ static void ivt_set(uint8_t vec, uint16_t seg, uint16_t off)
     wa_wr16((uint16_t)(vec * 4 + 2), seg);
 }
 
-/* Conventional-memory sizing: probe 16 KiB blocks below
- * A0000h with a two-pattern write/read-back at each block
- * start (the original word is restored).  The size is
- * published as a word at [0401h] in 128 KiB units - the
- * publishing cell the minimal spec adopts without asserting
- * the original generation's own cell (minimal-boot.md
- * section 2). */
-static void size_memory(void)
+/* ---- extended memory (above 1 MiB) ----
+ * Reached through an unreal-mode flat segment: FS is loaded
+ * once, in a brief protected-mode excursion, with a base-0 /
+ * 4 GiB data descriptor and keeps that cache in real mode.
+ * The mode switch and the wide accesses are assembly
+ * (extmem.S): the -march=i8086 assembler used for the rest
+ * of the BIOS rejects the 386 instructions.  The GDT lives
+ * in work-area slack at 0600h (no named cell reaches it;
+ * POST-time transient). */
+extern uint16_t ext_rd16(uint32_t addr);
+extern void ext_wr16(uint32_t addr, uint16_t v);
+extern void extmem_enter(void);
+
+static void extmem_setup(void)
+{
+    uint16_t i;
+    /* GDTR image at 0600h (limit 17h, base 00000608h), the
+     * null descriptor at 0608h, and a flat data descriptor
+     * (base 0, limit 4 GiB, present / ring 0 / data RW) at
+     * 0610h. */
+    wa_wr16(0x0600, 0x0017);
+    wa_wr16(0x0602, 0x0608);
+    wa_wr16(0x0604, 0x0000);
+    for (i = 0; i < 16; i++)
+        wa_wr8((uint16_t)(0x0608 + i), 0);
+    wa_wr16(0x0610, 0xFFFF);
+    wa_wr8(0x0615, 0x93);
+    wa_wr8(0x0616, 0xCF);
+    extmem_enter();
+}
+
+/* Extended-memory sizing, in 128 KiB units above 1 MiB
+ * (TASKS.md P0).  The A20 gate is opened first (port F2h is
+ * the PC-98 system-port form; the F6h write of 02h is the
+ * IA32-class form - each is inert where the other is the
+ * implemented one), then a wrap check confirms the gate
+ * really opened: with A20 still masked, the word at 100000h
+ * aliases physical 0, and no extended memory is claimed.
+ * Each 128 KiB block is then tested at two points 64 KiB
+ * apart with two inverse pattern pairs (originals
+ * restored): real RAM holds both patterns at both points,
+ * while an absent block - open bus, ignored writes above
+ * the installed size, or a fully aliased hole - cannot.
+ * The scan stops at the first failing block and is capped
+ * at 2040 units (255 MiB). */
+static uint16_t probe_ext_memory(void)
+{
+    uint32_t addr;
+    uint16_t units = 0;
+    uint16_t save0, w;
+
+    outb(0xF2, 0);
+    outb(0xF6, 0x02);
+    extmem_setup();
+
+    save0 = wa_rd16(0x0000);
+    w = ext_rd16(0x100000);
+    ext_wr16(0x100000, 0xA55A);
+    if (wa_rd16(0x0000) != save0) {
+        wa_wr16(0x0000, save0);
+        return 0;
+    }
+    ext_wr16(0x100000, w);
+
+    for (addr = 0x100000; ; addr += 0x20000) {
+        uint16_t s1 = ext_rd16(addr);
+        uint16_t s2 = ext_rd16(addr + 0x10000);
+        int ok;
+        ext_wr16(addr, 0x55AA);
+        ext_wr16(addr + 0x10000, 0xAA55);
+        ok = ext_rd16(addr) == 0x55AA &&
+             ext_rd16(addr + 0x10000) == 0xAA55;
+        if (ok) {
+            ext_wr16(addr, 0xAA55);
+            ext_wr16(addr + 0x10000, 0x55AA);
+            ok = ext_rd16(addr) == 0xAA55 &&
+                 ext_rd16(addr + 0x10000) == 0x55AA;
+        }
+        ext_wr16(addr, s1);
+        ext_wr16(addr + 0x10000, s2);
+        if (!ok)
+            break;
+        units++;
+        if (units >= 2040)
+            break;
+    }
+    return units;
+}
+
+/* Memory sizing and publication.  Conventional memory:
+ * probe 16 KiB blocks below A0000h with a two-pattern
+ * write/read-back at each block start (the original word is
+ * restored).  Extended memory: probe_ext_memory() above.
+ * Publication follows the genuine contract
+ * (spec/bios/boot-sequence.md II-A, spec/memory-map.md):
+ * [0401h] EXPMMSZ is a BYTE of 128 KiB units above 1 MiB
+ * (120 on a 16 MiB machine), and the word at [0594h] carries
+ * the MiB count above the 16 MiB line (0 at or below it).
+ * Returns the extended size in 128 KiB units, for the
+ * banner. */
+static uint16_t size_memory(void)
 {
     uint16_t seg;
     uint16_t blocks = 0;
+    uint16_t ext_units;
     for (seg = 0x1000; seg < 0xA000; seg += 0x0400) {
         volatile uint16_t __far *p =
             (volatile uint16_t __far *)((uint32_t)seg << 16);
@@ -94,7 +188,15 @@ static void size_memory(void)
         *p = save;
         blocks++;
     }
-    wa_wr16(0x0401, (uint16_t)(blocks / 8));
+    ext_units = probe_ext_memory();
+    wa_wr8(WA_EXPMMSZ,
+           (uint8_t)(ext_units > 0xFF ? 0xFF : ext_units));
+    {
+        uint32_t ext_kb = (uint32_t)ext_units * 128u;
+        uint16_t mib = (uint16_t)(ext_kb / 1024u);
+        wa_wr16(WA_EXTMEM_HI,
+                (uint16_t)(mib >= 15 ? mib - 15 : 0));
+    }
     /* Publish conventional memory size in BIOS_FLAG1 (0501h
      * bits 2:0 = 128 KiB units minus 1, 4 = 640 KiB) plus
      * bit 5 (5 MHz-series clock) per spec/memory-map.md. */
@@ -103,6 +205,7 @@ static void size_memory(void)
         uint8_t n = units ? (uint8_t)((units - 1u) & 0x07u) : 0;
         wa_wr8(0x0501, (uint8_t)(0x20u | n));
     }
+    return ext_units;
 }
 
 /* The two 8259s: master vectors at 08h, IRQ1 (keyboard)
@@ -181,6 +284,33 @@ static uint16_t post_puthex(uint16_t pos, uint16_t val, uint8_t digits)
     return pos;
 }
 
+static uint16_t post_putdec(uint16_t pos, uint32_t val)
+{
+    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
+    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+    char digits[6];
+    int n = 0;
+    /* Least-significant digit first, using division only:
+     * the BIOS links __udivsi3 but no 32-bit modulo helper
+     * (div32.c), so the remainder comes from a shift/add
+     * multiply-by-10. */
+    if (!val)
+        digits[n++] = '0';
+    while (val) {
+        uint32_t q = val / 10;
+        uint32_t r = val - ((q << 3) + (q << 1));
+        digits[n++] = (char)('0' + (uint8_t)r);
+        val = q;
+    }
+    while (n) {
+        n--;
+        tvram[pos] = (uint8_t)digits[n];
+        attr[pos] = 0xE1;
+        pos++;
+    }
+    return pos;
+}
+
 void post_main(uint16_t seg)
 {
     uint16_t i;
@@ -191,7 +321,7 @@ void post_main(uint16_t seg)
     for (i = 0; i < 0x0700; i++)
         wa_wr8(i, 0);
 
-    size_memory();
+    uint16_t ext_units = size_memory();
 
     /* The vectors the minimal set serves.  The unserved
      * vectors (19h/1Ch/1Dh/1Fh, outside the minimal set)
@@ -291,7 +421,14 @@ void post_main(uint16_t seg)
             tvram[171] = 'B';
             attr[167] = attr[168] = attr[169] = attr[170] = attr[171] = 0xE1;
         }
-        post_puts_cs(172, " OK");
+        if (ext_units) {
+            uint16_t pos2 = post_puts_cs(172, " + ");
+            pos2 = post_putdec(pos2, (uint32_t)ext_units * 128u);
+            pos2 = post_puts_cs(pos2, "KB");
+            post_puts_cs(pos2, " OK");
+        } else {
+            post_puts_cs(172, " OK");
+        }
 
         equip = wa_rd16(WA_DISK_EQUIP);
         pos = post_puts_cs(240, "DISK_EQUIP: ");
