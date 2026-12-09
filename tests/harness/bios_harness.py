@@ -488,6 +488,12 @@ class Machine:
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
+        # A20 gate model (the fork device model's ports
+        # F2h/F6h): the gate starts masked at reset; a
+        # write to F2h opens it, F6h takes 02h = open and
+        # 03h = mask, and reads return the strap pattern
+        # with bit 0 set while the gate is masked.
+        self.a20_open = False
         self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
         uc = self.uc
         uc.mem_map(0, 0x100000)
@@ -593,6 +599,10 @@ class Machine:
             return 0xFC  # 1 MB interface selected
         if port == 0xA9:
             return self._cg_read()
+        if port == 0xF6:
+            return 0x5E | (0 if self.a20_open else 1)
+        if port == 0xF2:
+            return 0x2E | (0 if self.a20_open else 1)
         return 0xFF
 
     # -- CG window ----------------------------------------------------
@@ -636,6 +646,13 @@ class Machine:
 
     def port_out(self, port, value, size=1):
         self.port_log.append(("out", port, value))
+        if port == 0xF2:
+            self.a20_open = True
+        elif port == 0xF6:
+            if value == 0x02:
+                self.a20_open = True
+            elif value == 0x03:
+                self.a20_open = False
         if port == 0x640:
             if size == 2:
                 self.ide.write_data_word(value)
@@ -2259,6 +2276,73 @@ def case_post_extmem_32m(banks):
                               "MEMORY 640KB + 31744KB OK")
 
 
+def _a20_opens(m):
+    return [i for i, e in enumerate(m.port_log)
+            if e == ("out", 0xF6, 0x02)]
+
+
+def _a20_masked_after(m, idx):
+    return any(e == ("out", 0xF6, 0x03)
+               for e in m.port_log[idx + 1:])
+
+
+def case_itf_a20_restore(banks):
+    """spec/itf/spec-itf.md section 4 (A20): the ITF opens
+    the A20 gate for its extended-memory check and restores
+    the state it found -- the harness machine starts with
+    the gate masked, the fork device model's reset state --
+    before the hand-over.  EXPMMSZ = 120 shows the check
+    itself ran in full."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ext_mib=15)
+    _run_to_handover(m)
+    problems = []
+    if m.byte(0x0401) != 120:
+        problems.append("EXPMMSZ = %d, want 120 (check ran)"
+                        % m.byte(0x0401))
+    opens = _a20_opens(m)
+    if not opens:
+        problems.append("the ITF never opened A20 (no F6h=02h write)")
+    elif not _a20_masked_after(m, opens[-1]):
+        problems.append("no F6h=03h write after the check opened A20")
+    if m.a20_open:
+        problems.append("A20 still open at the ITF hand-over")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "ITF opened A20 for the check and restored the mask"
+
+
+def case_post_a20_handover(banks):
+    """boot-sequence.md II-A (A20): POST's own extended
+    probe opens A20 again after the ITF restored it, and
+    POST masks it (F6h = 03h) when the probe is done, so
+    the boot hand-off -- and DOS beyond it -- always finds
+    the gate masked; HIMEM.SYS refuses to install when the
+    gate is left open.  EXPMMSZ = 120 shows the probe
+    itself still ran with the gate open."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ext_mib=15)
+    run_post(m)
+    problems = []
+    if m.byte(0x0401) != 120:
+        problems.append("EXPMMSZ = %d, want 120 (probe ran)"
+                        % m.byte(0x0401))
+    opens = _a20_opens(m)
+    if not opens:
+        problems.append("A20 was never opened (no F6h=02h write)")
+    elif not _a20_masked_after(m, opens[-1]):
+        problems.append("the last A20 open (POST's probe) is never masked")
+    if m.a20_open:
+        problems.append("A20 still open at the POST boot hand-off")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "A20 masked at the POST boot hand-off, EXPMMSZ = 120"
+
+
 def case_itf_pack(banks):
     """spec/itf/spec-itf.md sections 1 and 9: bank 4 carries
     the ITF image at offset 4000h behind a reset vector that
@@ -3703,6 +3787,8 @@ CASE_FUNCS = {
     "CORE-POST-EXTMEM-NONE": case_post_extmem_none,
     "CORE-POST-EXTMEM-16M": case_post_extmem_16m,
     "CORE-POST-EXTMEM-32M": case_post_extmem_32m,
+    "CORE-POST-A20-HANDOVER": case_post_a20_handover,
+    "CORE-ITF-A20-RESTORE": case_itf_a20_restore,
     "CORE-ITF-PACK": case_itf_pack,
     "CORE-ITF-DISP": case_itf_disp,
     "CORE-ITF-NOSUM": case_itf_nosum,

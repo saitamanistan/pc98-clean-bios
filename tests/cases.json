@@ -731,6 +731,26 @@
    "title": "On a 32 MiB machine EXPMMSZ caps at 120 (ITF publishes, POST adopts) and [0594h]=16"
   },
   {
+   "id": "CORE-POST-A20-HANDOVER",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md II-A (A20 at the IPL handover); spec/itf/spec-itf.md section 4",
+   "title": "POST masks A20 (F6h=03h) after its extended-memory probe so the boot hand-off finds the gate masked; the probe still publishes EXPMMSZ=120"
+  },
+  {
+   "id": "CORE-ITF-A20-RESTORE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 4 (A20)",
+   "title": "ITF opens A20 for its memory check and restores the entry gate state before the hand-over to POST"
+  },
+  {
    "id": "CORE-ITF-PACK",
    "layers": {
     "core": {
