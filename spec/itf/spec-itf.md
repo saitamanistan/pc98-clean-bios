@@ -490,6 +490,17 @@ behaviour, recorded here so the two are not conflated.
   its IPL order (auto = FD then IDE, as today). ESC selects
   auto. The menu waits for a digit; there is no timeout.
   [project-defined; fork-firmware behaviour as the model]
+  The "TAB seen" state itself is the project cell
+  **[04D1h]**: cleared by the ITF before its first key
+  poll, set by the polls on a TAB make code. It is
+  deliberately not a variable inside the ROM image: this
+  image runs with DS = 0, so an image variable is
+  addressed at segment 0 plus its link offset -- free RAM
+  whose power-on contents the host controls. Fork-measured
+  2026-12-09: in one disk configuration the aliased cell
+  read 1E75h at phase entry with no keyboard byte
+  delivered, and the menu opened uninvited (the defect
+  CORE-ITF-MENU-AMBIENT pins). [project; fork-measured]
 
 ## 9. Checksum
 

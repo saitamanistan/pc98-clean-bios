@@ -27,6 +27,11 @@
 #define ITF_WA_KEYBOARD  0x0481  /* bit 6 set */
 #define ITF_WA_BOOTREQ   0x04D0  /* project cell: boot menu choice
                                     (0 auto, 1 FD only, 2 IDE only) */
+#define ITF_WA_TABSEEN   0x04D1  /* project cell: TAB make seen
+                                    during the check (the boot
+                                    menu trigger); cleared by
+                                    itf_main before the first
+                                    poll, set by itf_poll_tab */
 #define ITF_WA_CLOCK     0x0501  /* BIOS_FLAG1 */
 #define ITF_WA_DISK_EQUIP 0x055C /* word: bits 8/9 primary m/s */
 #define ITF_WA_DISK_MASK 0x055D  /* dense fixed-disk mask, low nibble */
@@ -360,18 +365,23 @@ static void itf_extmem_setup(void)
     extmem_enter();
 }
 
-static int itf_tab_seen;   /* set by the key polls during the check */
-
+/* The TAB-seen flag lives in the work area ([04D1h]), not
+ * in a C static.  This image's entry leaves DS = 0, so a
+ * static is addressed at segment 0 plus its link offset --
+ * free RAM whose power-on contents belong to the host, not
+ * to this image.  Fork-measured 2026-12-09: with an IDE
+ * disk described by 9637/8/17 geometry globals the aliased
+ * cell read 1E75h at itf_main entry with zero keyboard
+ * bytes delivered, and the menu opened uninvited; the same
+ * aliasing fired the menu in kaz's launcher session.  The
+ * work-area cell goes through the explicit far-pointer
+ * helpers like every other cell this phase owns, and
+ * itf_main clears it before the first poll. */
 static void itf_poll_tab(void)
 {
-    /* STOPGAP (2026-12-09): the TAB poll has a false positive --
-     * a stray byte in the keyboard path during the memory check
-     * is read as a TAB make code, so the boot menu opens
-     * uninvited (observed in kaz's live session and in the HDD1
-     * 9637/8/17 reproduction, 2/2 runs).  Until the real fix
-     * lands, the poll is a no-op: itf_tab_seen is never set and
-     * the boot menu never opens.  The menu code itself stays in
-     * place below for the real fix to build on. */
+    int k = itf_key_poll();
+    if (k >= 0 && (k & 0x7F) == MAKE_TAB && !(k & 0x80))
+        wa_wr8(ITF_WA_TABSEEN, 1);
 }
 
 /* Test one 128 KiB block at addr with two inverse pattern
@@ -661,6 +671,10 @@ void itf_main(uint16_t seg)
     itf_pit_init();
     itf_kbd_init();
 
+    /* The menu trigger starts clear: [04D1h] is ordinary
+     * RAM and its power-on contents are not ours to trust. */
+    wa_wr8(ITF_WA_TABSEEN, 0);
+
     /* An opening key poll before anything is on screen:
      * TAB held from power-on is caught here or during the
      * memory check below. */
@@ -677,7 +691,7 @@ void itf_main(uint16_t seg)
 
     itf_drive_probe();
 
-    if (itf_tab_seen)
+    if (wa_rd8(ITF_WA_TABSEEN))
         itf_boot_menu();
 
     itf_puts_cs(640, "HANDOFF: -> BIOS POST (BANK 7)");
