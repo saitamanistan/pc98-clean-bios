@@ -1953,6 +1953,202 @@ def case_fd_shallow_stack(banks):
     return "pass", "READ at SS:SP=0000:028ah succeeds and the table at 0200h-0208h survives"
 
 
+def _int1b_sentinels(m):
+    """Plant the D6h-DFh IVT slots with sentinels, the DCh/DDh
+    slots carrying the handler addresses the FreeDOS kernel
+    itself installs (fork-measured 2026-12-09, the same values
+    CORE-INT1F-SHALLOW-STACK plants).  Returns the full IVT
+    image for a byte-identical comparison."""
+    ivt = bytearray(m.uc.mem_read(0, 0x400))
+    for v in range(0xD6, 0xE0):
+        struct.pack_into("<HH", ivt, v * 4, 0xA500 + v, 0x5A00 + v)
+    struct.pack_into("<HH", ivt, 0xDC * 4, 0x1A21, 0x038B)
+    struct.pack_into("<HH", ivt, 0xDD * 4, 0x2702, 0x0060)
+    m.uc.mem_write(0, bytes(ivt))
+    return bytes(ivt)
+
+
+def _ivt_survives(m, before, band_lo, band_hi):
+    """Byte-compare the IVT outside the caller's own stack
+    footprint band [band_lo, band_hi): on the SS=0 caller
+    geometries the stack itself lives in the IVT page, and
+    the frames any correct service leaves there are the
+    caller's own scratch.  The contract is that nothing
+    outside the band changes; the band's floor is asserted
+    separately in each leg."""
+    after = bytes(m.uc.mem_read(0, 0x400))
+    return (after[:band_lo] == before[:band_lo] and
+            after[band_hi:] == before[band_hi:])
+
+
+def _int1b_shallow_probe(m, ss, sp, regs):
+    """Run one INT 1Bh from a probe stub on the caller's stack
+    SS:SP, watching every write into 0300h-03FFh (the band the
+    old router's BIOS-owned stack occupied, inside the IVT
+    page) and tracking the lowest write on the caller's own
+    stack.  Returns (out, cf, foreign, lowest) or None when the
+    probe never reached its halt."""
+    foreign = []
+    lowest = [None]
+    top = ss * 16 + sp
+
+    def hook(uc, access, address, size, value, user):
+        if 0x300 <= address < 0x400:
+            foreign.append(address)
+        if top - 0x100 <= address < top:
+            if lowest[0] is None or address < lowest[0]:
+                lowest[0] = address
+
+    h = m.uc.hook_add(UC_HOOK_MEM_WRITE, hook)
+    seg, off = 0x0800, 0x0100
+    m.uc.mem_write(seg * 16 + off, bytes([0xCD, 0x1B, 0xF4]))
+    for reg, val in regs.items():
+        m.uc.reg_write(reg, val)
+    m.uc.reg_write(UC_X86_REG_SS, ss)
+    m.uc.reg_write(UC_X86_REG_SP, sp)
+    m.stop_addrs = {seg * 16 + off + 2}
+    m.stopped = None
+    m.run(seg, off)
+    m.stop_addrs = set()
+    m.uc.hook_del(h)
+    if m.stopped != seg * 16 + off + 2:
+        return None
+    out = {name: m.uc.reg_read(reg) for reg, name in _GFX_REGS}
+    cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
+    return out, cf, foreign, lowest[0]
+
+
+def case_int1b_caller_stack(banks):
+    """INT 1Bh stack contract (spec/bios/bios-functions.md,
+    INT 1Bh "Stack contract"; spec/bios/spec-fd-ipl.md, "The
+    IPL's stack"): the service runs on the caller's stack, like
+    the reference firmware -- there is no BIOS-owned stack in
+    the IVT page.  Three legs on the two measured shallow-stack
+    geometries:
+
+    1. FD READ (DOS form AH=D6h) on the DOS IPL's stack
+       (SS:SP = 0000:028Ah, live parameter table at
+       0200h-0208h): succeeds, the table and the IVT outside
+       the stack footprint band survive byte-identical, no
+       write lands in 0300h-03FFh, and the caller's-stack
+       footprint stays above 0209h.
+    2. IDE READ (class 0, LBA) on the same stack: the sector
+       is delivered, the IVT survives, no foreign writes.
+    3. FD READ on the POST hand-off stack (SS:SP = 0000:0400,
+       the FreeDOS kernel's geometry): the D6h-DFh vectors --
+       DCh is FreeDOS's own service vector -- survive.
+
+    The FD legs reset the harness FDC stub after POST: POST's
+    own IPL transfer leaves PIO data bytes pending in the
+    stub, which the next command would consume as its result
+    phase (a stub artifact; a completed hardware transfer
+    leaves none).  FD data delivery is not asserted (the
+    harness DMAC reports TC at once; CORE-FD-SHALLOW-STACK
+    records the same limitation)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    problems = []
+    pattern = bytes(range(256)) * 4
+    media = {"n": 3, "sectors": {(0, 0, 1): pattern}}
+    table = struct.pack("<HHHHB", 0x0060, 0x0104, 0x1400, 0x2000, 0x0A)
+
+    # Leg 1: FD READ on the DOS IPL's stack.
+    m = Machine(banks, media=media)
+    run_post(m)
+    m.fdc.reset()
+    m.uc.mem_write(0x200, table)
+    ivt_before = _int1b_sentinels(m)
+    got = _int1b_shallow_probe(m, 0x0000, 0x028A, {
+        UC_X86_REG_AX: 0xD690, UC_X86_REG_BX: 1024,
+        UC_X86_REG_CX: 0x0300, UC_X86_REG_DX: 0x0001,
+        UC_X86_REG_BP: 0x0000, UC_X86_REG_DS: 0x0000,
+        UC_X86_REG_ES: 0x3000})
+    if got is None:
+        problems.append("leg 1: probe did not reach the halt after INT 1Bh")
+        got = ({"AX": 0xFF00}, 1, [], None)
+    out, cf, foreign, lowest = got
+    if out["AX"] >> 8 != 0x00 or cf != 0:
+        problems.append("leg 1: FD READ AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.uc.reg_read(UC_X86_REG_SP) != 0x028A:
+        problems.append("leg 1: SP=%04x, want 028ah restored"
+                        % m.uc.reg_read(UC_X86_REG_SP))
+    if bytes(m.uc.mem_read(0x200, len(table))) != table:
+        problems.append("leg 1: IPL parameter table at 0200h-0208h changed")
+    if not _ivt_survives(m, ivt_before, 0x209, 0x28A):
+        problems.append("leg 1: IVT changed across the call "
+                        "outside the stack footprint band "
+                        "(D6h-DFh slots at 0358h-037fh)")
+    if foreign:
+        problems.append("leg 1: %d writes into 0300h-03ffh "
+                        "(BIOS stack in the IVT page), lowest %03xh"
+                        % (len(foreign), min(foreign)))
+    if lowest is not None and lowest < 0x209:
+        problems.append("leg 1: caller-stack footprint reached %03xh, "
+                        "below the 0209h floor" % lowest)
+
+    # Leg 2: IDE READ (LBA) on the same stack.
+    m = Machine(banks, ide_present=True)
+    sector = bytes((i * 7) & 0xFF for i in range(512))
+    m.ide.sectors[0x1234] = sector
+    run_post(m)
+    ivt_before = _int1b_sentinels(m)
+    got = _int1b_shallow_probe(m, 0x0000, 0x028A, {
+        UC_X86_REG_AX: 0x0600, UC_X86_REG_BX: 512,
+        UC_X86_REG_CX: 0x1234, UC_X86_REG_DX: 0x0000,
+        UC_X86_REG_BP: 0x0100, UC_X86_REG_DS: 0x0000,
+        UC_X86_REG_ES: 0x3000})
+    if got is None:
+        problems.append("leg 2: probe did not reach the halt after INT 1Bh")
+        got = ({"AX": 0xFF00}, 1, [], None)
+    out, cf, foreign, lowest = got
+    if out["AX"] >> 8 != 0x00 or cf != 0:
+        problems.append("leg 2: IDE READ AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.uc.reg_read(UC_X86_REG_SP) != 0x028A:
+        problems.append("leg 2: SP=%04x, want 028ah restored"
+                        % m.uc.reg_read(UC_X86_REG_SP))
+    if bytes(m.uc.mem_read(0x30000 + 0x0100, 512)) != sector:
+        problems.append("leg 2: IDE READ delivered the wrong bytes")
+    if not _ivt_survives(m, ivt_before, 0x209, 0x28A):
+        problems.append("leg 2: IVT changed across the call "
+                        "outside the stack footprint band")
+    if foreign:
+        problems.append("leg 2: %d writes into 0300h-03ffh, lowest %03xh"
+                        % (len(foreign), min(foreign)))
+
+    # Leg 3: FD READ on the POST hand-off stack (FreeDOS geometry).
+    m = Machine(banks, media=media)
+    run_post(m)
+    m.fdc.reset()
+    ivt_before = _int1b_sentinels(m)
+    got = _int1b_shallow_probe(m, 0x0000, 0x0400, {
+        UC_X86_REG_AX: 0xD690, UC_X86_REG_BX: 1024,
+        UC_X86_REG_CX: 0x0300, UC_X86_REG_DX: 0x0001,
+        UC_X86_REG_BP: 0x0000, UC_X86_REG_DS: 0x0000,
+        UC_X86_REG_ES: 0x3000})
+    if got is None:
+        problems.append("leg 3: probe did not reach the halt after INT 1Bh")
+        got = ({"AX": 0xFF00}, 1, [], None)
+    out, cf, foreign, lowest = got
+    if out["AX"] >> 8 != 0x00 or cf != 0:
+        problems.append("leg 3: FD READ AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if bytes(m.uc.mem_read(0x358, 0x28)) != ivt_before[0x358:0x380]:
+        problems.append("leg 3: D6h-DFh vectors changed "
+                        "(DCh/DDh slots at 0370h-0377h)")
+    if lowest is not None and lowest < 0x380:
+        problems.append("leg 3: caller-stack footprint reached %03xh, "
+                        "inside the D6h-DFh vector band" % lowest)
+
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "FD/IDE READ run on the caller's stack: IVT and the " \
+        "IPL table byte-identical, no BIOS stack in the IVT page"
+
+
+
 def _fdx(m, ah, al=0x90, bx=1024, cx=0x0300, dx=0x0001, es=0x3000):
     """One INT 1Bh call with explicit registers; returns
     (AH, CF, exit register dict)."""
@@ -4200,6 +4396,7 @@ CASE_FUNCS = {
     "CORE-FD-VERIFY": case_fd_verify,
     "CORE-FD-DIAGREAD": case_fd_diagread,
     "CORE-FD-SHALLOW-STACK": case_fd_shallow_stack,
+    "CORE-INT1B-CALLER-STACK": case_int1b_caller_stack,
     "CORE-FD-SENSE": case_fd_sense,
     "CORE-FD-READID": case_fd_readid,
     "CORE-FD-BADCMD": case_fd_badcmd,

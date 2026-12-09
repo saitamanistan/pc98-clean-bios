@@ -610,6 +610,16 @@
    "title": "INT 1Bh READ on the DOS IPL's shallow stack leaves the parameter table at 0000:0200h intact"
   },
   {
+   "id": "CORE-INT1B-CALLER-STACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/bios-functions.md (INT 1Bh, Stack contract); spec/bios/spec-fd-ipl.md (The IPL's stack)",
+   "title": "INT 1Bh runs on the caller's stack: FD/IDE READ on the DOS IPL stack (SS:SP=0000:028Ah) and the POST hand-off stack (0000:0400) leave the IVT (incl. FreeDOS DCh/DDh) and the IPL parameter table byte-identical, with no BIOS stack in the IVT page"
+  },
+  {
    "id": "CORE-FD-IPL-SNAPSHOT",
    "layers": {
     "core": {
