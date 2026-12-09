@@ -246,6 +246,67 @@ Command provision is per registered class driver; the table above
 is the floppy class (NP21W map, whose two dispatch switches agree,
 with no contradictory ROM evidence).
 
+### Stack contract
+
+The service runs entirely on the **caller's stack**, like the
+reference firmware (whose handler works in a shallow
+hand-written frame on the caller's stack; its internal stack
+use beyond that is **UNVERIFIED**). There is no BIOS-owned
+runtime stack for INT 1Bh.
+
+Two measured caller geometries bind the design:
+
+- the DOS IPL caller at SS:SP = 0000:028Ah, with its live
+  parameter table at 0000:0200h-0208h
+  ([spec-fd-ipl.md](spec-fd-ipl.md), "The IPL's stack"):
+  the total footprint below the entry SP, CPU interrupt
+  frame included, must stay above 0209h -- at most
+  **129 bytes**;
+- the POST hand-off geometry SS:SP = 0000:0400: the
+  footprint must stay out of the D6h-DFh vector band
+  (0358h-037Fh) -- at most **128 bytes**. FreeDOS's own
+  service vector INT DCh lives in that band.
+
+History (measured 2026-12-09): the first implementation of
+this router switched its working frame to a BIOS-owned
+stack at SS:SP = 0030:00FE -- physical 0300h-03FFh, inside
+the IVT page -- and its FD chain descended to 0358h,
+overwriting vectors D6h-DFh on every call. DOS 6 never
+noticed; FreeDOS98 booted to a stable prompt on this ROM
+with a dead keyboard, because the overwritten DCh is the
+vector its keyboard path hooks. The router now keeps the
+frame where the CPU left it and reaches the class entry
+with it, and the class chain was trimmed to the budget.
+
+This implementation's measured footprints (harness,
+SS:SP = 0000:0400, bytes below the entry SP including the
+6-byte CPU frame):
+
+| Path | Footprint |
+|---|---|
+| FD READ / WRITE / VERIFY | 120 |
+| FD SEEK (seek-first form) | 110 |
+| FD RECALIBRATE | 106 |
+| FD FORMAT | 116 |
+| FD INITIALIZE | 94 |
+| IDE READ / WRITE (LBA) | 94 |
+| IDE READ (CHS) | 100 |
+| IDE INITIALIZE | 96 |
+| FD SENSE | 130 |
+| FD READ ID | 132 |
+
+SENSE and READ ID exceed the 128-byte band figure; that is
+recorded, not waived. Neither command is issued by the IPL
+or by POST -- the two shallow-stack callers above -- they
+are DOS-level calls whose callers keep ordinary stacks
+away from the IVT page. Any future class path (banked
+providers included) must hold the 129-byte IPL budget on
+every path the IPL or POST can issue, and should hold it
+everywhere. Case CORE-INT1B-CALLER-STACK pins the transfer
+and IDE READ paths on both geometries: the IPL table and
+the IVT outside the footprint band survive byte-identical,
+and no write lands in 0300h-03FFh from a BIOS-owned stack.
+
 ## INT 1Ch — calendar and interval timer
 
 | AH | Function | Class |

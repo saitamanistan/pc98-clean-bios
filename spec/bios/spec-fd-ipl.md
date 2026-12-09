@@ -172,15 +172,24 @@ with stack debris — the IPL's second READ then went out
 with DX = 0400h, BX = 0400h and the boot looped on the
 correctly-reported no-such-sector error).
 
-The rule this stage therefore carries: **the INT 1Bh
-path runs on the BIOS-owned stack** (the POST stack,
-0030:FFFE), copying the saved-register frame across; the
-caller-stack cost of an INT 1Bh call is the CPU's
-interrupt frame plus the register pushes (24 bytes),
-never the handler's working depth. Case
-CORE-FD-SHALLOW-STACK pins the behaviour: a READ issued
+The rule this stage originally carried -- run the handler
+on a BIOS-owned stack and copy the frame across -- was
+itself the defect's second act (measured 2026-12-09): as
+implemented, the switch landed at SS:SP = 0030:00FE,
+inside the IVT page, and the FD chain's working depth
+(reaching 0358h) overwrote vectors D6h-DFh on every call,
+which is what killed FreeDOS98's keyboard (its INT DCh
+lives there; see bios-functions.md, INT 1Bh "Stack
+contract"). The genuine handler runs on the caller's
+stack, and so does this one now. The rule is a
+**footprint budget**: the whole service, CPU interrupt
+frame included, stays above 0209h on this geometry --
+129 bytes at most -- so the table and the retry counter
+survive untouched. The transfer chain's measured
+footprint is 120 bytes. Cases CORE-FD-SHALLOW-STACK and
+CORE-INT1B-CALLER-STACK pin the behaviour: a READ issued
 at SS:SP = 0000:028Ah must leave the words at
-0200h–0208h untouched.
+0200h-0208h untouched.
 
 ## Test side
 
