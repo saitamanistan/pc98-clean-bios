@@ -52,6 +52,58 @@ static void out_text(const char *s)
     while (*s) mdl_putc((unsigned char)*s++);
 }
 
+static void out_dec16(uint16_t v)
+{
+    char digits[5];
+    int n = 0;
+    if (!v) {
+        mdl_putc('0');
+        return;
+    }
+    while (v) {
+        digits[n++] = (char)('0' + (v % 10));
+        v = (uint16_t)(v / 10);
+    }
+    while (n)
+        mdl_putc((unsigned char)digits[--n]);
+}
+
+static void out_hex16(uint16_t v)
+{
+    int i;
+    for (i = 12; i >= 0; i -= 4) {
+        uint8_t d = (uint8_t)((v >> i) & 0xF);
+        mdl_putc((unsigned char)(d < 10 ? ('0' + d) : ('A' + d - 10)));
+    }
+}
+
+/* Verbose cold-start block (kaz's direction 2026-12-09: as
+ * much information on screen as possible, for looks and for
+ * debugging).  Printed on the plain cold-start path, ahead
+ * of the files prompt; every value is read live from the
+ * work areas the cold start itself just published - the
+ * program segment and area sizes from this bank's cells
+ * ([1410]/[1582]/[1580] in segment 0060h), the memory sizes
+ * from the BIOS cells (EXPMMSZ at 0401h, BIOS_FLAG1 at
+ * 0501h, both in segment 0000h).  This deliberately differs
+ * from the genuine BASIC's startup screen. */
+static void out_startup_block(uint16_t prog_seg)
+{
+    out_text("PC-98 Clean-Room BASIC  Ver 1.0\n");
+    out_text("START: PROG ");
+    out_hex16(prog_seg);
+    out_text("h  AREA ");
+    out_dec16(WA16(0x1582));
+    out_text("B  FREE ");
+    out_dec16(WA16(0x1580));
+    out_text("B\n");
+    out_text("MEM: CONV ");
+    out_dec16((uint16_t)(((SYS8(0x0501) & 7) + 1) * 128));
+    out_text("KB  EXT ");
+    out_dec16((uint16_t)(SYS8(0x0401) * 128));
+    out_text("KB  FILES MAX 15\n");
+}
+
 static void zero_area(uint16_t start, uint16_t count)
 {
     volatile uint8_t __far *p = FAR_PTR(0x0060, start, volatile uint8_t);
@@ -243,6 +295,7 @@ void basic_cold_continue(void)
     g_prog_seg = prog_seg;
     if (FAR_PTR(prog_seg, 0, const volatile uint16_t)[0] == 0) {
         if (prog_seg == 0x1000 || FAR_PTR(0x1000, 0, const volatile uint16_t)[0] == 0) {
+            out_startup_block(prog_seg);
             out_text(prompt);
             WA8(0x0504) = read_file_count();
             out_text(banner);
