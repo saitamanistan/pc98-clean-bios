@@ -44,6 +44,7 @@
 #define IDE_CMD_IDENTIFY    0xEC
 #define IDE_CMD_READ        0x20
 #define IDE_CMD_WRITE       0x30
+#define IDE_CMD_VERIFY      0x40
 #define IDE_STATUS_BSY      0x80
 #define IDE_STATUS_DRQ      0x08
 #define IDE_STATUS_ERR      0x01
@@ -319,6 +320,46 @@ static uint8_t ide_format(struct saved_regs __far *r, uint8_t ah)
     return 0x00;
 }
 
+/* VERIFY one track (companion sheet, section VERIFY).
+ * AH=01h is the fixed-disk allocation walk's check: the
+ * DOS 3.3D installer formats, then walks the partition
+ * track by track with CX = the track LBA's low 16 bits
+ * and DX its high word, advancing only on success.  The
+ * address form is this class's READ/WRITE LBA form,
+ * (DL << 16) | CX; the track containing that LBA is
+ * verified with one ATA VERIFY SECTORS covering the
+ * whole track; no caller buffer is consumed.  A unit
+ * that fails IDENTIFY returns AH=60h; an out-of-range
+ * LBA and an ATA error return AH=D0h, the failure forms
+ * of this service. */
+static uint8_t ide_verify(struct saved_regs __far *r)
+{
+    uint16_t cylinders = 0, heads = 0, sectors = 0;
+    uint32_t capacity, first, lba;
+
+    if (!ide_identify(&cylinders, &heads, &sectors) ||
+        !cylinders || !heads || heads > 0xFF ||
+        !sectors || sectors > 0xFF)
+        return 0x60;
+
+    capacity = (uint32_t)cylinders * heads * sectors;
+    lba = ((uint32_t)(uint8_t)r->dx << 16) | r->cx;
+    if (lba >= capacity)
+        return 0xD0;
+    first = (lba / sectors) * sectors;
+
+    outb(IDE_CHANNEL_SELECT, 0x00);
+    outb(IDE_DEVICE, (uint8_t)(0xE0 | ((first >> 24) & 0x0F)));
+    outb(0x0644, (uint8_t)sectors);
+    outb(0x0646, (uint8_t)first);
+    outb(0x0648, (uint8_t)(first >> 8));
+    outb(0x064A, (uint8_t)(first >> 16));
+    outb(IDE_COMMAND, IDE_CMD_VERIFY);
+    if (!ide_wait_complete())
+        return 0xD0;
+    return 0x00;
+}
+
 void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
 {
     uint8_t ah = (uint8_t)(r->ax >> 8);
@@ -369,6 +410,11 @@ void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
     if (ah == 0x05 || ah == 0x06) {
         ide_result(r, ide_transfer(r, al,
                     ah == 0x05 ? IDE_CMD_WRITE : IDE_CMD_READ));
+        return;
+    }
+
+    if (ah == 0x01) {
+        ide_result(r, ide_verify(r));
         return;
     }
 
