@@ -285,10 +285,11 @@ static uint8_t ide_format(struct saved_regs __far *r, uint8_t ah)
     uint16_t cylinders = 0, heads = 0, sectors = 0;
     uint32_t capacity, first, lba;
     uint16_t i, j;
+    uint8_t al = (uint8_t)r->ax;
 
     if (ah & 0x80)
         return 0xD0;
-    if ((uint8_t)r->dx)
+    if (!(al & 0x80) && (uint8_t)r->dx)
         return 0x30;
     if (!ide_identify(&cylinders, &heads, &sectors) ||
         !cylinders || !heads || heads > 0xFF ||
@@ -296,10 +297,23 @@ static uint8_t ide_format(struct saved_regs __far *r, uint8_t ah)
         return 0x60;
 
     capacity = (uint32_t)cylinders * heads * sectors;
-    lba = r->cx;
-    if (lba >= capacity)
-        return 0xD0;
-    first = (lba / sectors) * sectors;
+    if (al & 0x80) {
+        /* Class 8 arrival: CHS parameters, the same
+         * decoding as READ/WRITE (CX = cylinder,
+         * DH = head, DL = zero-based sector). */
+        uint16_t cylinder = r->cx;
+        uint8_t head = (uint8_t)(r->dx >> 8);
+        uint8_t sector = (uint8_t)r->dx;
+        if (cylinder >= cylinders || head >= heads ||
+            sector >= sectors)
+            return 0xD0;
+        first = ((uint32_t)cylinder * heads + head) * sectors;
+    } else {
+        lba = r->cx;
+        if (lba >= capacity)
+            return 0xD0;
+        first = (lba / sectors) * sectors;
+    }
 
     for (i = 0; i < sectors; i++) {
         uint32_t at = first + i;
@@ -343,10 +357,23 @@ static uint8_t ide_verify(struct saved_regs __far *r)
         return 0x60;
 
     capacity = (uint32_t)cylinders * heads * sectors;
-    lba = ((uint32_t)(uint8_t)r->dx << 16) | r->cx;
-    if (lba >= capacity)
-        return 0xD0;
-    first = (lba / sectors) * sectors;
+    if ((uint8_t)r->ax & 0x80) {
+        /* Class 8 arrival: CHS parameters, as for
+         * READ/WRITE (CX = cylinder, DH = head,
+         * DL = zero-based sector). */
+        uint16_t cylinder = r->cx;
+        uint8_t head = (uint8_t)(r->dx >> 8);
+        uint8_t sector = (uint8_t)r->dx;
+        if (cylinder >= cylinders || head >= heads ||
+            sector >= sectors)
+            return 0xD0;
+        first = ((uint32_t)cylinder * heads + head) * sectors;
+    } else {
+        lba = ((uint32_t)(uint8_t)r->dx << 16) | r->cx;
+        if (lba >= capacity)
+            return 0xD0;
+        first = (lba / sectors) * sectors;
+    }
 
     outb(IDE_CHANNEL_SELECT, 0x00);
     outb(IDE_DEVICE, (uint8_t)(0xE0 | ((first >> 24) & 0x0F)));
@@ -413,7 +440,7 @@ void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
         return;
     }
 
-    if (ah == 0x01) {
+    if (ah == 0x01 || ah == 0x21) {
         ide_result(r, ide_verify(r));
         return;
     }
