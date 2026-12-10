@@ -173,14 +173,235 @@ def load_d88(path):
     return {"n": 3 if first_n is None else first_n, "sectors": sectors}
 
 
+
+class _DMAChannel:
+    """One uPD71071 channel's register state: the base
+    address/count pair as programmed (the count holds
+    N-1 for an N-byte transfer), the transferred count,
+    the mode byte, the page byte and the bank-boundary
+    wrap mask (port 29h, reset value 0)."""
+
+    def __init__(self):
+        self.base_addr = 0
+        self.base_count = 0
+        self.now_count = 0
+        self.mode = 0
+        self.page = 0
+        self.bank_wrap = 0
+
+    @property
+    def dir(self):
+        return -1 if (self.mode & 0x20) else 1
+
+    def cur_addr(self):
+        return (self.base_addr + self.now_count * self.dir) & 0xFFFF
+
+    def phys(self):
+        return (self.page << 16) | self.cur_addr()
+
+
+class DMAC:
+    """uPD71071 DMA controller, at the register contract
+    of the fork device model (hw/dma/pc98-dma.c): four
+    channels, address/count pairs at the odd ports
+    01h-0Fh behind one shared byte flip-flop (writing the
+    high byte of a pair re-arms the channel), controller
+    registers at 11h-1Fh, page registers at 21h/23h/
+    25h/27h naming channels 1, 2, 3, 0, and the
+    bank-boundary register at 29h.
+
+    Register rules, as the device model defines them:
+    the current address reads back as base + transferred
+    (times the mode's direction) and the current count as
+    base - transferred; reading the status register (11h)
+    returns the TC bits (0-3) and request bits (4-7) and
+    clears the TC bits; a master clear (1Bh) masks every
+    channel.  A data phase runs when a device raises its
+    channel's request (dev_write / dev_read): bytes move
+    between the device and memory until the device side
+    is satisfied or the programmed count expires; expiry
+    raises the channel's TC bit and drops the request.
+    Verify mode advances the count without moving data,
+    autoinit reloads the channel at expiry and continues,
+    and a masked channel's phase cannot run at all.  With
+    the bank-boundary register at its reset value the
+    16-bit address wraps inside the page, as on the
+    device -- the behaviour the FD handler's bounce
+    buffer exists to avoid.  The high page registers
+    (E05h-E0Bh) and the access-control register (439h)
+    are outside the contract this project's BIOS uses
+    and are not modelled."""
+
+    def __init__(self, uc):
+        self.uc = uc
+        self.chan = [_DMAChannel() for _ in range(4)]
+        self.reset()
+
+    def reset(self):
+        self.status = 0
+        self.command = 0
+        self.mask = 0xFF
+        self.flip_flop = 0
+        for ch in self.chan:
+            ch.now_count = 0
+
+    # -- register file ------------------------------------
+    def _ff(self):
+        ff = self.flip_flop
+        self.flip_flop ^= 1
+        return ff
+
+    def write_chan(self, iport, data):
+        ch = self.chan[iport >> 1]
+        data &= 0xFF
+        if iport & 1:                       # count pair
+            if self._ff():
+                ch.base_count = (ch.base_count & 0x00FF) | (data << 8)
+                ch.now_count = 0
+            else:
+                ch.base_count = (ch.base_count & 0xFF00) | data
+        else:                               # address pair
+            if self._ff():
+                ch.base_addr = (ch.base_addr & 0x00FF) | (data << 8)
+                ch.now_count = 0
+            else:
+                ch.base_addr = (ch.base_addr & 0xFF00) | data
+
+    def read_chan(self, iport):
+        ch = self.chan[iport >> 1]
+        if iport & 1:
+            val = (ch.base_count - ch.now_count) & 0xFFFF
+        else:
+            val = ch.cur_addr()
+        return (val >> (self._ff() << 3)) & 0xFF
+
+    def write_cont(self, iport, data):
+        data &= 0xFF
+        if iport == 0:                      # command
+            self.command = data
+        elif iport == 1:                    # request
+            if data & 4:
+                self.status |= 1 << ((data & 3) + 4)
+            else:
+                self.status &= ~(1 << ((data & 3) + 4))
+            self.status &= ~(1 << (data & 3))
+        elif iport == 2:                    # single mask
+            if data & 4:
+                self.mask |= 1 << (data & 3)
+            else:
+                self.mask &= ~(1 << (data & 3))
+        elif iport == 3:                    # mode
+            self.chan[data & 3].mode = data
+        elif iport == 4:                    # clear flip-flop
+            self.flip_flop = 0
+        elif iport == 5:                    # master clear
+            self.reset()
+        elif iport == 6:                    # clear all masks
+            self.mask = 0
+        elif iport == 7:                    # write all masks
+            self.mask = data
+
+    def read_cont(self, iport):
+        if iport == 0:                      # status
+            val = self.status
+            self.status &= 0xF0             # TC bits clear on read
+            return val
+        if iport == 7:                      # mask readback
+            return self.mask
+        return 0
+
+    def write_page(self, port, data):
+        self.chan[((port >> 1) + 1) & 3].page = data & 0xFF
+
+    def read_page(self, port):
+        return self.chan[((port >> 1) + 1) & 3].page
+
+    def write_bank(self, data):
+        wraps = (0, 0x0F, 0, 0xFF)
+        self.chan[data & 3].bank_wrap = wraps[(data >> 2) & 3]
+
+    # -- data phase -----------------------------------------
+    def _step(self, ch):
+        before = ch.cur_addr()
+        ch.now_count += 1
+        if ch.bank_wrap:
+            after = ch.cur_addr()
+            if ch.dir > 0 and after < before:
+                ch.page = ((ch.page + 1) & ch.bank_wrap) | \
+                    (ch.page & (~ch.bank_wrap & 0xFF))
+            elif ch.dir < 0 and after > before:
+                ch.page = ((ch.page - 1) & ch.bank_wrap) | \
+                    (ch.page & (~ch.bank_wrap & 0xFF))
+
+    def _phase(self, chan, nbytes, fetch, store):
+        """Run one data phase of up to nbytes device bytes
+        on a channel.  fetch(i) yields the device byte for
+        a device -> memory phase; store(i, byte) consumes
+        a byte pulled from memory for the reverse.  The
+        channel mode's transfer type decides which of them
+        the phase serves (verify, and a direction the mode
+        does not serve, advance the count only).  Returns
+        the bytes moved, or None when the channel is
+        masked and the phase cannot run at all."""
+        ch = self.chan[chan]
+        if self.mask & (1 << chan):
+            return None
+        self.status |= 1 << (chan + 4)      # request raised
+        total = ch.base_count + 1
+        ttype = ch.mode & 0x0C
+        moved = 0
+        expired = False
+        while moved < nbytes:
+            if ch.now_count >= total:
+                expired = True
+                if ch.mode & 0x10:          # autoinit reload
+                    ch.now_count = 0
+                else:
+                    break
+            if ttype == 0x04 and fetch is not None:
+                self.uc.mem_write(ch.phys(), fetch(moved))
+            elif ttype == 0x08 and store is not None:
+                store(moved, self.uc.mem_read(ch.phys(), 1))
+            self._step(ch)
+            moved += 1
+            if ch.now_count >= total:
+                expired = True
+        if expired:
+            self.status |= 1 << chan        # TC reached
+        self.status &= ~(1 << (chan + 4))   # request drops
+        return moved
+
+    def dev_write(self, chan, data):
+        """Device -> memory phase: the device delivers
+        `data` (the FDC's read data, on channel 2).
+        Returns the bytes that landed in memory, or None
+        when the channel is masked."""
+        return self._phase(chan, len(data),
+                           fetch=lambda i: data[i:i + 1],
+                           store=None)
+
+    def dev_read(self, chan, nbytes):
+        """Memory -> device phase: pull up to nbytes from
+        the channel's programmed range (the FDC's write
+        data, on channel 2).  Returns the bytes pulled, or
+        None when the channel is masked."""
+        pulled = bytearray()
+        moved = self._phase(chan, nbytes, fetch=None,
+                            store=lambda i, b: pulled.extend(b))
+        if moved is None:
+            return None
+        return bytes(pulled)
+
+
 class FDStub:
     """The 1 MB floppy interface, command level (ports 90h
     MSR, 92h data, 94h status/control).  Media is a sector
     store: {(c, h, r): bytes} plus default size code N."""
 
-    def __init__(self, media, drives=(0,)):
+    def __init__(self, media, drives=(0,), dma=None):
         self.media = media  # None = no disk
         self.drives = tuple(drives)  # units with a drive attached
+        self.dma = dma      # the DMAC model (channel 2 is the FDC's)
         # NP21W-faithful interface model (spec/bios/spec-1b-fdd.md,
         # "The 1-MiB FDC interface"): the 90h/92h/94h window answers
         # only after BEh bit 0 selects it; 94h reads carry no READY
@@ -190,6 +411,11 @@ class FDStub:
         self.reset()
 
     def reset(self):
+        # The SPECIFY state returns to its power-on form
+        # with the stub: DMA mode (NDMA clear), the mode
+        # every BIOS path in this project specifies anyway.
+        self.ndma = False
+        self.dma_stalled = False
         self.cmd = None
         self.params = []
         self.need = 0
@@ -205,6 +431,9 @@ class FDStub:
     def msr(self):
         if not (self.mode & 1):
             return 0xFF      # window not selected
+        if self.dma_stalled:
+            return 0x10  # BUSY only: execution phase awaiting
+            # a DMA phase that cannot run (masked channel)
         if self.data_out:
             return 0xF0  # RQM | DIO | NDM | BUSY (FDC -> CPU, PIO data phase)
         if self.result:
@@ -219,6 +448,8 @@ class FDStub:
     def write_data(self, byte):
         if not (self.mode & 1):
             return           # window not selected
+        if self.dma_stalled:
+            return           # wedged mid-command until reset
         if self.data_in_need:
             self.data_in.append(byte)
             if len(self.data_in) >= self.data_in_need:
@@ -269,8 +500,34 @@ class FDStub:
                 last = (c, h, r, n)
             self.result = bytearray([0, 0, 0, last[0], last[1], last[2], last[3]])
 
+    def _dma_phase_in(self, data):
+        """READ data phase through DMAC channel 2: the
+        sector bytes land in memory at the programmed
+        address.  False when the phase cannot run at all
+        (masked channel): the controller then stays in
+        its execution phase and no result phase follows,
+        so the handler's bounded waits fail the call, as
+        on the device."""
+        if self.dma is None:
+            self.dma_stalled = True
+            return False
+        if self.dma.dev_write(2, bytes(data)) is None:
+            self.dma_stalled = True
+            return False
+        return True
+
+    def _dma_phase_out(self, nbytes):
+        """WRITE data phase through DMAC channel 2: pull
+        nbytes from the programmed address.  None when the
+        phase cannot run at all (see _dma_phase_in)."""
+        if self.dma is None:
+            self.dma_stalled = True
+            return None
+        return self.dma.dev_read(2, nbytes)
+
     def execute(self, cmd, p):
-        if cmd == 0x03:      # SPECIFY: accept
+        if cmd == 0x03:      # SPECIFY: record the NDMA bit
+            self.ndma = bool(p[1] & 0x01)
             return
         if cmd == 0x04:      # SENSE DRIVE STATUS: ST3
             unit = p[0] & 3
@@ -316,16 +573,42 @@ class FDStub:
             if data is None or _sector_n(len(data)) != n:
                 self.result = bytearray([0x40, 0x04, 0, c, h, r, n])
                 return
-            self.data_out = bytearray(data)
+            if self.ndma:
+                self.data_out = bytearray(data)
+            elif not self._dma_phase_in(data):
+                return       # phase cannot run: no result phase
             self.result = bytearray([0, 0, 0, c, h, r, n])
             return
         if cmd in (0x05, 0x45):  # WRITE
             c, h, r, n = p[1], p[2], p[3], p[4]
-            self.data_in = bytearray()
-            self.data_in_need = 128 << n
-            self.data_in_ctx = ("write", (c, h, r, n))
+            if self.ndma:
+                self.data_in = bytearray()
+                self.data_in_need = 128 << n
+                self.data_in_ctx = ("write", (c, h, r, n))
+                return
+            # DMA form: the sector is pulled through the
+            # channel before the result phase.
+            if self.media is None:
+                self.result = bytearray([0x40, 0x01, 0, c, h, r, n])
+                return
+            got = self._dma_phase_out(128 << n)
+            if got is None:
+                return       # phase cannot run: no result phase
+            if len(got) != (128 << n):
+                # The programmed count expired mid-phase
+                # (EOP): the command terminates abnormally.
+                # Unreachable from this BIOS, whose count is
+                # always the sector size - 1.
+                self.result = bytearray([0x40, 0x20, 0, c, h, r, n])
+                return
+            self.media["sectors"][(c, h, r)] = got
+            self.result = bytearray([0, 0, 0, c, h, r, n])
             return
         if cmd in (0x0D, 0x4D):  # FORMAT TRACK
+            # The handler feeds the ID stream through the
+            # data port itself and never arms the DMAC for
+            # it, so this phase is served in PIO form
+            # whatever the SPECIFY mode says.
             n, spt, fill = p[1], p[2], p[4]
             self.data_in = bytearray()
             self.data_in_need = 4 * spt
@@ -548,7 +831,8 @@ class Machine:
         uc.mem_write(0xE8000, banks[5] + banks[6] + banks[7])
         self.window = 4
         uc.mem_write(0xF8000, banks[4])
-        self.fdc = FDStub(media, fd_drives)
+        self.dmac = DMAC(uc)
+        self.fdc = FDStub(media, fd_drives, dma=self.dmac)
         self.cmt = CMTStub(cmt)
         self.ide = IDEStub(ide_present)
         # CG window model (spec/bios/spec-18-14.md): the code
@@ -646,6 +930,12 @@ class Machine:
             # the bus floats high, as with unmodelled ports.
             mask = self.pic[port]["mask"]
             return 0xFF if mask is None else mask
+        if port in (0x01, 0x03, 0x05, 0x07, 0x09, 0x0B, 0x0D, 0x0F):
+            return self.dmac.read_chan((port >> 1) & 7)
+        if port in (0x11, 0x13, 0x15, 0x17, 0x19, 0x1B, 0x1D, 0x1F):
+            return self.dmac.read_cont((port >> 1) & 7)
+        if port in (0x21, 0x23, 0x25, 0x27):
+            return self.dmac.read_page(port)
         if port == 0x22:
             return self.cal_mode
         if port == 0x33:
@@ -716,6 +1006,14 @@ class Machine:
                 pic["stage"] = 0
             else:
                 pic["mask"] = value
+        if port in (0x01, 0x03, 0x05, 0x07, 0x09, 0x0B, 0x0D, 0x0F):
+            self.dmac.write_chan((port >> 1) & 7, value)
+        elif port in (0x11, 0x13, 0x15, 0x17, 0x19, 0x1B, 0x1D, 0x1F):
+            self.dmac.write_cont((port >> 1) & 7, value)
+        elif port in (0x21, 0x23, 0x25, 0x27):
+            self.dmac.write_page(port, value)
+        elif port == 0x29:
+            self.dmac.write_bank(value)
         if port == 0x22:
             self.cal_mode = value
         elif port == 0x20:
@@ -2414,13 +2712,21 @@ def case_fd_resultpub(banks):
     leaves PIO bytes pending in the stub).  The stub reports
     READY on unit 0 only, so publication into a nonzero
     unit's slot cannot be exercised; those slots are asserted
-    untouched instead.  For the READ leg the harness DMAC
-    reports TC at once, so the handler's result phase is fed
-    the sector's leading bytes; the sector content is swapped
-    in after POST with a distinctive seven-byte head so the
-    bytes the handler read as its result phase are
-    recognisable.  The READ ID and missing-sector legs
-    consume the stub's own result bytes directly."""
+    untouched instead.  The READ leg runs its data phase
+    through the DMAC model, so the sector is delivered to
+    the caller's buffer and the published bytes are the
+    controller's own result phase; the sector content is
+    swapped in after POST with a distinctive seven-byte
+    head so the delivered bytes are recognisable in the
+    buffer.  The READ ID leg consumes the stub's own result
+    bytes directly.  The missing-sector leg pins the error
+    path as the model exposes it: with no data phase the
+    channel never reaches TC, the handler's bounded wait
+    fails the call (AH=D0h) before any result phase is
+    read, and nothing is published -- under the bench's
+    former instant-TC DMAC the same leg read and published
+    the faulting result bytes, an artefact of that fiction,
+    not of the handler."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -2468,24 +2774,30 @@ def case_fd_resultpub(banks):
         problems.append("leg B: AH=%02x CF=%d, want 00/0" % (got, cf))
     check("leg B (READ ID)", bytes([0, 0, 0, 0, 0, 1, 3]))
 
-    # Leg C: READ -- in this bench the handler's result phase
-    # is fed the sector's leading bytes (see the docstring);
-    # the crafted head makes them recognisable.
+    # Leg C: READ -- the data phase runs through the DMAC
+    # model: the sector lands in the caller's buffer (the
+    # crafted head makes it recognisable there) and the
+    # published bytes are the stub's own result phase.
     head = bytes([0x00, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56])
     m.fdc.media["sectors"][(0, 0, 1)] = head + bytes(1024 - 7)
     legs_reset()
     got, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
     if got != 0 or cf != 0:
         problems.append("leg C: AH=%02x CF=%d, want 00/0" % (got, cf))
-    check("leg C (READ)", head)
+    if bytes(m.uc.mem_read(0x30000, 1024)) != head + bytes(1024 - 7):
+        problems.append("leg C: the caller's buffer does not hold "
+                        "the sector the DMA phase delivered")
+    check("leg C (READ)", bytes([0, 0, 0, 0, 0, 1, 3]))
 
-    # Leg D: READ of a missing sector -- the faulting result
-    # phase is published on the error path too.
+    # Leg D: READ of a missing sector -- no data phase runs,
+    # the channel never reaches TC, and the handler fails
+    # the call before reading a result phase: nothing is
+    # published (see the docstring's bench note).
     legs_reset()
     got, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0002)
     if got != 0xD0 or cf != 1:
         problems.append("leg D: AH=%02x CF=%d, want d0/1" % (got, cf))
-    check("leg D (READ missing sector)", bytes([0x40, 0x04, 0, 0, 0, 2, 3]))
+    check("leg D (READ missing sector)", None)
 
     if problems:
         return "fail", "; ".join(problems)
@@ -2772,18 +3084,18 @@ def case_fd_write(banks):
 
 
 
-def _fd_dma_call(m, ah, bp=0):
+def _fd_dma_call(m, ah, bp=0, es=0x3000):
     """One INT 1Bh transfer call (unit 0, N=3, C0/H0/S1,
-    BX=1024) with ES=3000h and an explicit BP, for the DMA
-    cases: _fdx fixes BP at 0, and the bounce leg needs a
-    buffer that crosses a 64 KiB boundary."""
+    BX=1024) with an explicit ES:BP, for the DMA cases:
+    _fdx fixes BP at 0, and the bounce leg needs a buffer
+    whose physical range crosses a 64 KiB boundary."""
     out = _call_int(m, 0x1B, {UC_X86_REG_AX: (ah << 8) | 0x90,
                               UC_X86_REG_BX: 1024,
                               UC_X86_REG_CX: 0x0300,
                               UC_X86_REG_DX: 0x0001,
                               UC_X86_REG_BP: bp,
                               UC_X86_REG_DS: 0x0000,
-                              UC_X86_REG_ES: 0x3000})
+                              UC_X86_REG_ES: es})
     cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
     return out["AX"] >> 8, cf
 
@@ -2810,11 +3122,12 @@ def case_fd_dma_read(banks):
     readbacks follow the device rules (current count =
     base - transferred, current address = base +
     transferred).  Leg 1 is a direct buffer at 3000:0000.
-    Leg 2's buffer crosses a 64 KiB boundary (3000:FF00),
-    where the handler stages through its bounce buffer at
-    9E000h: the DMAC must be found programmed at the
-    bounce address, the sector must land there, and the
-    handler's copy-back must deliver it to the caller.
+    Leg 2's buffer (3F00:0C01, physical 3FC01h) ends one
+    byte past a 64 KiB boundary, where the handler stages
+    through its bounce buffer at 9E000h: the DMAC must be
+    found programmed at the bounce address, the sector
+    must land there, and the handler's copy-back must
+    deliver it to the caller.
     The medium is zero-filled while POST runs and the
     pattern is swapped in afterwards, the convention of
     CORE-FD-RESULTPUB (POST far-calls whatever IPL the
@@ -2871,9 +3184,9 @@ def case_fd_dma_read(banks):
                                "sectors": {(0, 0, 1): bytes(1024)}})
     run_post(m2)
     m2.fdc.media["sectors"][(0, 0, 1)] = pattern
-    m2.uc.mem_write(0x3000 * 16 + 0xFF00, bytes(1024))
+    m2.uc.mem_write(0x3FC01, bytes(1024))
     m2.uc.mem_write(0x9E000, bytes(1024))
-    got_ah, cf = _fd_dma_call(m2, 0x06, bp=0xFF00)
+    got_ah, cf = _fd_dma_call(m2, 0x06, bp=0x0C01, es=0x3F00)
     if got_ah != 0 or cf != 0:
         problems.append("leg 2: READ AH=%02x CF=%d, want 00/0"
                         % (got_ah, cf))
@@ -2889,7 +3202,7 @@ def case_fd_dma_read(banks):
     if bytes(m2.uc.mem_read(0x9E000, 1024)) != pattern:
         problems.append("leg 2: the bounce buffer does not hold "
                         "the sector (the DMA landing is wrong)")
-    if bytes(m2.uc.mem_read(0x3000 * 16 + 0xFF00, 1024)) != pattern:
+    if bytes(m2.uc.mem_read(0x3FC01, 1024)) != pattern:
         problems.append("leg 2: the caller's buffer does not hold "
                         "the sector after the copy-back")
     if problems:
