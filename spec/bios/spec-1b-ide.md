@@ -2,10 +2,14 @@
 
 Updated: 2026-12-06
 
-Status: **implementation contract for POST recognition and initial fixed-disk
-class services**. The project targets NP21W's primary-master ATA path.
-Genuine-BIOS compatibility, FORMAT behavior, and runtime execution through
-the project BIOS remain UNVERIFIED.
+Status: **implementation contract for the IDE fixed-disk class
+service**. The project targets NP21W's primary-master ATA path.
+Genuine-BIOS compatibility, FORMAT behavior, and runtime execution
+through the project BIOS remain UNVERIFIED. Since 2026-12-10 the
+service lives in the separate IDE option ROM at D8000h
+(`../option-rom/spec-ide-rom.md`), not in the main BIOS image; this
+sheet remains the service's behaviour contract, and the ROM sheet
+governs placement, the entry contracts and the POST interaction.
 
 ## Scope and target
 
@@ -33,10 +37,17 @@ the project BIOS remain UNVERIFIED.
   the router calls the registered class entry at offset 18h. See
   `bios-functions.md` and `memory-map.md`.
 - `DISK_EQUIP` is the word at 0000:055Ch. The FDD sheet establishes attached
-  floppy units in its low byte. The meaning of the upper byte is not yet
-  confirmed against genuine firmware. For this project's NP21W slice, bit 8
-  represents a detected primary-master fixed disk; this project-defined bit
-  is not asserted as a genuine BIOS convention.
+  floppy units in its low byte. The upper byte (055Dh) is the dense
+  fixed-disk unit bitmap: bit n of the byte is set exactly when BIOS
+  fixed-disk unit n (drive 80h + n) is present, assigned densely from
+  unit 0 by the provider that owns INT 1Bh classes 0/8 (the reading the
+  reference models share; `spec-1b-sasi.md`, class claiming). For this
+  project's IDE slice as owner, bit 8 (055Dh bit 0) is IDE unit 0, the
+  primary master, published by the IDE ROM's initialise / INITIALIZE.
+  A provider that does not own the classes - this service, when a SASI
+  board's ROM has claimed them - publishes nothing in 055Dh. Genuine
+  upper-byte semantics remain UNVERIFIED; the dense rule is the
+  project's contract, not a genuine-BIOS claim.
 
 ### NP21W reference observations
 
@@ -154,11 +165,12 @@ AH=D0h by the NP21W service; genuine return behavior remains UNVERIFIED.
 
 This is a project implementation target for NP21W compatibility, not a claim
 about genuine PC-98 BIOS behavior. The NP21W service routes class bytes 00h
-and 80h to its IDE/SASI handler. The project registers both class-table
-entries to the shared BIOS entry only when POST detects the primary master.
-AL's low nibble selects a unit; this slice supports unit 0 only. The shared
-entry dispatches classes 1/3/7/9 to the existing floppy handler and classes
-0/8 to the IDE handler.
+and 80h to its IDE/SASI handler. The IDE ROM's install entry registers both class-table
+entries to the ROM's own service entry (segment D800h) by claiming
+them while unclaimed (`../option-rom/spec-ide-rom.md`); POST itself
+registers nothing for IDE. AL's low nibble selects a unit; this slice
+supports unit 0 only. Classes 1/3/7/9 remain the floppy class's, served
+by the main BIOS's own entry.
 
 | Request | Input | Successful output | Failure |
 |---|---|---|---|
@@ -194,9 +206,14 @@ UNVERIFIED; do not claim enumeration until tested.
 
 ## Fixed-disk IPL boot (primary-master unit 0)
 
-After the floppy IPL attempt (`spec-fd-ipl.md`) returns without booting, POST
-attempts fixed-disk IPL boot from primary-master unit 0 when bit 8 of
-`DISK_EQUIP` (`0000:055Ch`) is set:
+After the floppy IPL attempt (`spec-fd-ipl.md`) returns without booting,
+POST far-calls the IDE ROM's boot entry
+(`../option-rom/spec-ide-rom.md`), which attempts fixed-disk IPL boot
+from primary-master unit 0 when the ROM's own initialise probe found
+the disk. The attempt is gated on that probe result, not on the shared
+`DISK_EQUIP` bit: under the dense publication rule bit 8 of the word
+may belong to a co-resident SASI ROM that owns the fixed-disk classes,
+and the IDE attempt follows the IDE device, not the bitmap:
 
 - **Load address and size**: reads 1024 bytes (LBA 0 and LBA 1, two 512-byte
   sectors) via ATA PIO into physical `1FC00h` (`1FC0:0000`), matching the
@@ -222,11 +239,18 @@ attempts fixed-disk IPL boot from primary-master unit 0 when bit 8 of
    has DRQ set before transfer, supplies 256 words through 0640h, then clears
    BSY and DRQ. Absent or failed responses do not advertise a disk. Other
    reset/unready status details remain UNVERIFIED.
-2. On a valid response, POST sets bit 8 of `DISK_EQUIP` at 055Ch, preserving
-   all other bits. Without a valid response, it clears only bit 8. The bit is
-   this project's NP21W slice contract, not a genuine-ROM claim. The initial
-   fixed-disk query contract below governs when classes 0 and 8 are
-   registered.
+2. On a valid response, the IDE ROM's initialise sets bit 8 of
+   `DISK_EQUIP` at 055Ch - this service's unit-0 bit under the dense
+   publication rule - clearing exactly that bit first and preserving
+   all other bits; without a valid response it clears only bit 8, and
+   it also publishes the probed geometry in the cache at
+   `0000:05F0..05F5h` (zeros when no disk answers). Publication happens
+   only while this service owns classes 0/8; when a SASI ROM has
+   claimed the classes first (POST runs its install before the IDE
+   ROM's), this service publishes nothing in 055Dh. The bit is this
+   project's contract, not a genuine-ROM claim. The initial fixed-disk
+   query contract above governs the service; the ROM sheet governs
+   when classes 0 and 8 are claimed.
 3. The BIOS reads IDENTIFY data during POST, INITIALIZE, or extended SENSE.
    READ and WRITE transfer only the requested sectors. No other disk data is
    modified by these commands.
