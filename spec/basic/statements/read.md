@@ -25,7 +25,10 @@
   variable yields the item's text as written; a string datum
   into a numeric variable is an error). The item scanner is
   the extension-bank service behind the F000:7700 gate
-  (basic/src/gfx_ext.c). Exact runtime error output
+  (basic/src/gfx_ext.c); since 2026-12-11 the scanner
+  itself lives in the bank-2 extension module
+  (basic/src/kanji_ext.c) and the gate forwards through
+  the bank pager. Exact runtime error output
   remains UNVERIFIED.
 
 ## Tests

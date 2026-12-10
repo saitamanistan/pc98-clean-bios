@@ -26,6 +26,12 @@
   a quote byte inside an ESC K .. ESC H span is content, as
   in string literals. Exponent notation and precision boundaries
   in DATA remain unverified.
+  Relocated 2026-12-11: the scanner now lives in the
+  bank-2 extension module (basic/src/kanji_ext.c, service
+  1) behind the same gate. A fractional datum's value is
+  still parsed by the resident VAL evaluator: the module
+  flags it (BasicDataRequest.val_pending) and the gate
+  completes the number on the way back.
 - The source-order, READ sequencing, and RESTORE positioning rules above apply
   to this subset. Error output for exhausted DATA and invalid target types
   remains UNVERIFIED for the in-tree runtime.

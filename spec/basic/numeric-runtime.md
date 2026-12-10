@@ -576,7 +576,11 @@ For the record, the shipped runtime is reached through fixed far
 gates: numeric op F000:3500, store-double F000:3800, format
 F000:3A00, MBF codec F000:3DA0, math F000:02C2, double eval
 F000:6452, kanji/DATA F000:7700 (`core.c:43-63` and call sites;
-`basic/src/basic_internal.h:21-27`; `list.c:9-10, 37-45`). These
+`basic/src/basic_internal.h:21-27`; `list.c:9-10, 37-45`). Since
+2026-12-11 the kanji/DATA gate forwards through the bank
+pager to the bank-2 extension module
+(basic/src/kanji_ext.c, gate at F800:0000); the gate's
+address and service contract are unchanged. These
 addresses are implementation facts of the current build, recorded
 so they are not mistaken for a specified interface.
 

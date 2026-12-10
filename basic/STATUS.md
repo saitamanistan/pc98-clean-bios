@@ -644,3 +644,43 @@ libgcc differential-test foundation (branch `basic/libgcc-diff-test`): the linke
   evaluator there computes in C double throughout, so replacing
   the apparatus means rewriting the evaluator to MBF-double
   arithmetic -- a semantics project, not a helper swap.
+
+## Kanji / DATA bank-2 relocation (2026-12-11, branch basic/kanji-data-bank2)
+
+- The kanji character scanner and the DATA item scanner
+  moved out of the resident BASIC image into a bank-2
+  extension module (basic/src/kanji_ext.c, gate at
+  F800:0000), under the relocation rule: both are cold
+  services reached only through the one resident gate.
+  The gate at F000:7700 (basic/src/gfx_ext.c) keeps its
+  address and service contract and forwards through the
+  bank pager (port 043Fh, interrupts masked); pack.py
+  composes the module into bank 2. A fractional DATA
+  datum still gets its value from the resident VAL
+  evaluator: the module flags it
+  (BasicDataRequest.val_pending) and the gate completes
+  the number on the way back, so the double-precision
+  evaluator is not duplicated in the module.
+- Sizes: the resident image end (__rom_end) moves
+  0xFE57 -> 0xF5B3, so the space under the 64 KiB gate
+  grows 425 -> 2,637 bytes (2,212 freed; the gate itself
+  grows 23 -> 100 bytes for the pager and the VAL
+  completion). The module image is 3,441 bytes (gate at
+  offset 0, services 2,336 bytes, the rest the MBF /
+  runtime helpers for mbf32_from_i32). With the AUTO
+  implementation applied on top in a scratch build, the
+  link fits at __rom_end 0xF7B5 (2,139 bytes free) and
+  its cases pass; AUTO itself is not merged here.
+- Verification: BASIC CPU harness 0/377 failed (all
+  kanji and DATA/READ cases, fractional DATA included,
+  run through the pager; a kanji + DATA/READ program
+  under n86basic is byte-identical to the unrelocated
+  build); libgcc_diff 11,072 cases, 0 mismatches; root
+  make test 1 unexpected (CORE-GFX-AREA, the recorded
+  baseline); the fork boots the composed bank set to
+  the BASIC Ok prompt. The core harness window switch
+  gained the Unicorn TB flush (a raw mem_write does not
+  invalidate translations cached from the outgoing
+  bank). tools/rom_test_suite.py fails 314/314 on this
+  branch and identically on unmodified main
+  (pre-existing; unrelated to this move).

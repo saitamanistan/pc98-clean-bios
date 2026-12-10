@@ -80,7 +80,11 @@ In-tree status: KLEN, KMID$, KTYPE, KEXT$ and KINSTR are
 implemented (2026-12-05: thin wrappers in
 basic/src/core.c, the character scanner in the extension
 bank at F000:7700, basic/src/gfx_ext.c) under the
-character model the K-function block there documents;
+character model the K-function block there documents.
+Relocated 2026-12-11: the scanner now lives in the
+bank-2 extension module (basic/src/kanji_ext.c), paged
+in through the bank pager by the same F000:7700 gate,
+which stays resident in basic/src/gfx_ext.c;
 their cases are active. KNJ$, JIS$ and KACNV$ are not
 implemented — the manual marks them DISK mode, and the
 decision is recorded in their sheets rather than guessed.
