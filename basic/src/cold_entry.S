@@ -41,3 +41,7 @@ basic_cold_error_text_entry:
 basic_cold_gfx_draw_entry:
     call basic_cold_gfx_draw
     lret
+.globl basic_cold_editor_edit_entry
+basic_cold_editor_edit_entry:
+    call basic_cold_editor_edit
+    lret

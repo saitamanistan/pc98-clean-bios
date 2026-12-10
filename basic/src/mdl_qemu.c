@@ -345,6 +345,12 @@ void mdl_set_text_color(int colour)
     text_attr = (uint8_t)(((colour & 7) << 5) | 0x01);
 }
 
+void mdl_get_cursor(int *x, int *y)
+{
+    *y = (int)*cursor_row();
+    *x = (int)*cursor_col();
+}
+
 void mdl_set_cursor(int x, int y)
 {
     if (x >= 0 && x < 80) *cursor_col() = (uint16_t)x;
@@ -366,6 +372,12 @@ int mdl_getkey(void)
         fkey_pos = (uint8_t)((ah - 0x62) * 6);
         fkey_rem = 5;
         return console_ext(2 + fkey_pos++);
+    }
+    if (!(ax & 0xff) && (uint8_t)(ah - 0x3a) < 4) {
+        /* Cursor keys: the console codes 1Eh, 1Dh, 1Ch, 1Fh for
+         * the make codes 3Ah-3Dh (up, left, right, down). */
+        static const uint8_t arrow_codes[4] = { 0x1e, 0x1d, 0x1c, 0x1f };
+        return arrow_codes[ah - 0x3a];
     }
     return ax & 0xff;
 }

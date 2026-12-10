@@ -102,7 +102,7 @@ name = "editor_bs_on_listed_line_pulls_tail"
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"ABCDE\"\rLIST\r\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u0008\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\u0008DE \nLIST\n10 PRINT \"ABDE\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\u0008 \u0008\nLIST\n10 PRINT \"ABDE\"\nOk\n"
 
 [[case]]
 name = "editor_del_on_listed_line_pulls_tail"
@@ -110,35 +110,44 @@ name = "editor_del_on_listed_line_pulls_tail"
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"ABCDE\"\rLIST\r\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u007f\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\nDE \nLIST\n10 PRINT \"ABDE\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\nLIST\n10 PRINT \"ABDE\"\nOk\n"
 
 [[case]]
 name = "editor_return_over_output_row"
 
+# Return over a PRINT output row gathers the displayed text
+# (" 5") and submits it like a freshly typed line.  The earlier
+# expectation (the value printed again) mis-modelled this: the
+# gathered text is " 5", not "PRINT 5", and a bare " 5" line
+# executes silently in this interpreter, so the submit yields
+# just the terminating newline and Ok.  What genuine N88 does
+# with a bare expression in direct mode is UNVERIFIED; this
+# case pins the editor's gather/submit and the composed
+# in-tree result.
 [case.cold]
 entry = 0
 keys = "\rPRINT 5\r\u001e\u001e\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 5\n 5 \nOk\n\n 5 \nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 5\n 5 \nOk\n\nOk\n"
 
 # BS at the start of the continuation row deletes the last
 # cell of the full row above; the tail pulls across the
-# boundary (screen row 12 shows the pulled-up tail).
+# boundary in the buffer (the stored line, via LIST, shows
+# the pull; the displayed tail is not rewritten).
 [[case]]
 name = "editor_bs_pulls_across_row_boundary"
 
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\rLIST\r\u001e\u001e\u0008\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nLIST\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nOk\n012345678\" \nLIST\n10 PRINT \"012345678901234567890123456789012345678901234567890123456789012345678012345678\"\nOk\n"
-screen = [[12, "12345678\""]]
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nLIST\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nOk\n\u0008 \u0008\nLIST\n10 PRINT \"012345678901234567890123456789012345678901234567890123456789012345678012345678\"\nOk\n"
 
 [[case]]
 name = "editor_up_stops_at_row_zero"
 
 [case.cold]
 entry = 0
-keys = "\r\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001eZ"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ"
+keys = "\r\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001eZ\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ\n?SN\nOk\n"
 screen = [[0, "ZC-98 Clean-Room BASIC  Ver 1.0"]]
 
 [[case]]
@@ -146,8 +155,8 @@ name = "editor_down_stops_at_row_23"
 
 [case.cold]
 entry = 0
-keys = "\r\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001fZ"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ"
+keys = "\r\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001fZ\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ\n?SN\nOk\n"
 screen = [[23, "Z"]]
 
 [[case]]

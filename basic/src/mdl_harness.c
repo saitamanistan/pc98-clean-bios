@@ -287,6 +287,12 @@ int mdl_getkey(void)
     return c;
 }
 
+void mdl_get_cursor(int *x, int *y)
+{
+    *x = con_col;
+    *y = con_row;
+}
+
 int mdl_cmt_open(int rate)
 {
     (void)rate;

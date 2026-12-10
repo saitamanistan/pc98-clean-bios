@@ -528,3 +528,192 @@ void __attribute__((used)) basic_cold_gfx_draw(struct BasicDrawRequest *req)
     cold_rect_edge(x2, y2, x1, y2, colour, cx1, cy1, cx2, cy2);
     cold_rect_edge(x1, y2, x1, y1, colour, cx1, cy1, cx2, cy2);
 }
+
+
+
+/* The screen editor's cold half (spec/basic/editor.md): the text
+ * plane is the edit buffer.  A logical line is a row plus the
+ * following rows as long as each preceding row is completely full
+ * (its last cell non-blank).  Kanji cells hold the JIS pair as
+ * (first byte - 0x20) in the low byte and the second byte in the
+ * high byte, with the twin cell repeating the same word. */
+static uint16_t editor_text_cell(int x, int y)
+{
+    volatile uint16_t __far *p =
+        (volatile uint16_t __far *)(((uint32_t)0xa000U << 16) |
+                                    (uint16_t)((y * 80 + x) * 2));
+    return *p;
+}
+
+static int editor_cell_blank(uint16_t w)
+{
+    if (w >> 8) return 0;                       /* a kanji cell */
+    return (w & 0xff) == 0x20 || (w & 0xff) == 0x00;
+}
+
+static int editor_line_home(int row)
+{
+    while (row > 0 && !editor_cell_blank(editor_text_cell(79, row - 1)))
+        row--;
+    return row;
+}
+
+/* Gather the logical line containing the cursor into the buffer
+ * when the cursor has roamed onto a line other than the read's
+ * own, and it is not the line the buffer already holds; place
+ * the cursor's offset within it.  The read's own line is never
+ * gathered: its buffer starts empty and holds what was typed
+ * into it during this read, whatever the screen shows there. */
+static void editor_adopt(struct BasicColdEditorEdit *req)
+{
+    int field_row = req->field / 80;
+    int home = editor_line_home(req->cy);
+    int sx, sy, x, y, skip_first = 0;
+    unsigned int n = 0, trimmed = 0;
+    if (home == editor_line_home(field_row)) return;  /* the read's own line */
+    sx = 0; sy = home;                          /* a roamed line */
+    if (req->home_row == home) return;
+    y = sy;
+    x = sx;
+    for (;;) {
+        while (x < 80) {
+            uint16_t w = editor_text_cell(x, y);
+            if (skip_first) { skip_first = 0; x++; continue; }
+            if (w >> 8) {                       /* kanji: emit the pair */
+                if (n + 2 <= req->max) {
+                    req->buf[n++] = (unsigned char)((w & 0xff) + 0x20);
+                    req->buf[n++] = (unsigned char)(w >> 8);
+                }
+                trimmed = n;
+                x++;
+                if (x < 80 && editor_text_cell(x, y) == w) x++;
+                else if (x == 80 && y < 23 &&
+                         editor_text_cell(0, y + 1) == w) skip_first = 1;
+            } else {
+                unsigned char ch = (unsigned char)(w & 0xff);
+                if (ch == 0) ch = 0x20;
+                if (n < req->max) req->buf[n++] = ch;
+                if (ch != 0x20) trimmed = n;
+                x++;
+            }
+            if (n >= req->max) break;
+        }
+        if (n >= req->max || y == 23 ||
+            editor_cell_blank(editor_text_cell(79, y))) break;
+        y++;
+        x = 0;
+    }
+    req->buf[trimmed] = 0;
+    req->len = trimmed;
+    req->home_row = home;
+    req->ox = sx;
+    req->oy = sy;
+    {
+        int off = (req->cy - sy) * 80 + (req->cx - sx);
+        if (off < 0) off = 0;
+        if (off > (int)trimmed) off = (int)trimmed;
+        req->cur = (unsigned int)off;
+    }
+}
+
+static void editor_shift(unsigned char *buf, unsigned int i, unsigned int len)
+{
+    for (; i < len; i++) buf[i - 1] = buf[i];
+}
+
+void __attribute__((used, noinline))
+basic_cold_editor_edit(struct BasicColdEditorEdit *req)
+{
+    int c = req->key;
+    req->echo_char = 0;
+    req->echo_triples = 0;
+    req->cursor_set = 0;
+    req->done = 0;
+    if (c == '\r' || (req->lf_submits && c == '\n')) {
+        editor_adopt(req);
+        req->done = 1;
+        return;
+    }
+    if (c >= 0x1C && c <= 0x1F) {               /* arrow keys */
+        int delta = 0;
+        if (c == 0x1C) {                        /* right */
+            if (req->cx < 79) { req->cx++; delta = 1; }
+            else if (req->cy < 23) { req->cx = 0; req->cy++; delta = 1; }
+        } else if (c == 0x1D) {                 /* left */
+            if (req->cx > 0) { req->cx--; delta = -1; }
+            else if (req->cy > 0) { req->cx = 79; req->cy--; delta = -1; }
+        } else if (c == 0x1E) {                 /* up */
+            if (req->cy > 0) { req->cy--; delta = -80; }
+        } else {                                /* down */
+            if (req->cy < 23) { req->cy++; delta = 80; }
+        }
+        req->cur = (unsigned int)((int)req->cur + delta);
+        req->cursor_set = 1;
+        return;
+    }
+    if (c == 0x0B) {                            /* CTRL+K: screen home */
+        req->cx = 0;
+        req->cy = 0;
+        req->cursor_set = 1;
+        return;
+    }
+    if (!(c == 0x18 || c == 0x08 || c == 0x7F || c == 0x05 ||
+          c == 0x15 || (c >= 0x20 && c != 0x7F) || c == 0x09))
+        return;                                 /* ESC etc.: ignored */
+    req->edited = 1;
+    editor_adopt(req);
+    if (c == 0x18) {                            /* CTRL+X: end of text */
+        int t = req->oy * 80 + req->ox + (int)req->len;
+        req->cur = req->len;
+        req->cx = t % 80;
+        req->cy = t / 80;
+        req->cursor_set = 1;
+        return;
+    }
+    if (c == 0x08) {                            /* BS */
+        if (req->cur) {
+            editor_shift(req->buf, req->cur, req->len);
+            req->cur--;
+            req->len--;
+            req->echo_triples = 1;
+            if (req->cx > 0) req->cx--;
+            else if (req->cy > 0) { req->cx = 79; req->cy--; }
+            req->cursor_set = 1;
+        }
+        return;
+    }
+    if (c == 0x7F) {                            /* DEL */
+        if (req->cur < req->len) {
+            editor_shift(req->buf, req->cur + 1, req->len);
+            req->len--;
+        }
+        return;
+    }
+    if (c == 0x15) {                            /* CTRL+U: delete the line */
+        req->echo_triples = (unsigned char)req->cur;
+        req->cur = 0;
+        req->len = 0;
+        req->cx = req->ox;
+        req->cy = req->oy;
+        req->cursor_set = 1;
+        return;
+    }
+    if (c == 0x05) {                            /* CTRL+E */
+        req->len = req->cur;
+        return;
+    }
+    /* A typed character (or TAB). */
+    if (req->cy < req->oy || (req->cy == req->oy && req->cx < req->ox)) {
+        /* In the prompt area left of the field start: the
+         * character shows but is not part of the value. */
+        req->echo_char = (unsigned char)c;
+    } else {
+        if (req->cur < req->len) req->buf[req->cur] = (unsigned char)c;
+        else if (req->len < req->max) req->buf[req->len++] = (unsigned char)c;
+        else return;
+        req->cur++;
+        req->echo_char = (unsigned char)c;
+    }
+    if (req->cx < 79) req->cx++;
+    else if (req->cy < 23) { req->cx = 0; req->cy++; }
+}

@@ -754,68 +754,89 @@ static int st_option(void)
 }
 
 /* The console line editor (spec/basic/editor.md), shared by the Ok
-   prompt and console INPUT.  In the byte-stream key model the editor
-   is a buffer with a cursor: printable bytes and TAB are written at
-   the cursor (overwrite, the genuine default mode), BS deletes the
-   character left of the cursor, DEL the character at it, CTRL+E
-   deletes from the cursor to the end of the line and CTRL+U the
-   whole line; CTRL+K / CTRL+X move the cursor to the start / end of
-   the line.  A deletion left of the cursor echoes one BS-space-BS
-   erase sequence per character; cursor moves and deletions at or
-   right of the cursor echo nothing.  Return submits the whole
-   buffer wherever the cursor sits.  Cursor keys, insert mode and
-   the screen re-read cannot be expressed in this key model and are
-   not implemented (see the sheet's Tests section); BREAK inside the
-   editor is break.md's contract, so CTRL+C is ignored here like the
-   other unassigned control keys.  lf_submits keeps console INPUT's
-   long-standing LF-ends-the-line behaviour; the prompt submits on
-   CR only.  Returns the line length; buf is NUL-terminated. */
+   prompt and console INPUT.  The screen is the buffer: the cursor
+   keys (console codes 1Ch-1Fh) move the cursor over the displayed
+   text, and an editing key or Return first adopts the logical line
+   under the cursor -- gathered from the text plane by the cold
+   bank (gate 0x4028) -- into the line buffer, so editing a listed
+   line and submitting it behaves like editing fresh input.  In the
+   buffer, printable bytes and TAB are written at the cursor
+   (overwrite, the genuine default mode), BS deletes the character
+   left of the cursor, DEL the character at it, CTRL+E deletes from
+   the cursor to the end of the line and CTRL+U the whole line;
+   CTRL+K homes the cursor to the screen origin and CTRL+X moves it
+   to the end of the line's text.  A deletion left of the cursor
+   echoes one BS-space-BS erase sequence per character; the adopted
+   line's displayed tail is not rewritten.  Return gathers and
+   submits the line containing the cursor.  Insert mode is not
+   implemented; BREAK inside the editor is break.md's contract, so
+   CTRL+C is ignored here like the other unassigned control keys.
+   lf_submits keeps console INPUT's long-standing LF-ends-the-line
+   behaviour; the prompt submits on CR only.  Returns the line
+   length; buf is NUL-terminated. */
+#define EDIT_COLS 80
+#define EDIT_ROWS 24
+
+/* The shape of the last edit_read_line submit: whether the
+ * line was gathered from a roamed-to screen line, and whether
+ * any editing key was applied during the read.  core_repl uses
+ * them for its newline (see spec/basic/editor.md). */
+static int edit_roamed, edit_edited, edit_next_row;
+
+/* The editor's cold gate: the cold bank owns the editor state
+ * and applies each key (see cold_using.h); the resident side
+ * only emits the reported echo and places the cursor. */
+static void __attribute__((noinline)) ed_gate(struct BasicColdEditorEdit *req)
+{
+    struct BasicColdEditorEdit *address = req;
+    __asm__ volatile ("lcall $0xf800, $0x4028"
+                      : "+a" (address)
+                      : : "bx", "cx", "dx", "cc", "memory");
+}
+
+static void ed_erase1(void)
+{
+    mdl_putc(0x08);
+    mdl_putc(' ');
+    mdl_putc(0x08);
+}
+
 static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
                                    int lf_submits)
 {
-    unsigned int len = 0, cur = 0;
+    struct BasicColdEditorEdit req;
+    req.buf = buf;
+    req.max = max;
+    req.lf_submits = (unsigned char)lf_submits;
+    mdl_get_cursor(&req.cx, &req.cy);
+    if (req.cy >= EDIT_ROWS) req.cy = EDIT_ROWS - 1;
+    req.ox = req.cx;
+    req.oy = req.cy;
+    req.field = req.cy * EDIT_COLS + req.cx;
+    req.home_row = -1;
+    req.len = 0;
+    req.cur = 0;
+    req.edited = 0;
     for (;;) {
-        int c = mdl_getkey();
-        unsigned int k;
-        if (c == '\r' || (lf_submits && c == '\n')) break;
-        if (c == 0x08) {                    /* BS */
-            if (cur) {
-                for (k = cur; k < len; k++) buf[k - 1] = buf[k];
-                cur--; len--;
-                mdl_putc(0x08); mdl_putc(' '); mdl_putc(0x08);
-            }
-            continue;
+        req.key = mdl_getkey();
+        ed_gate(&req);
+        if (req.echo_char) mdl_putc(req.echo_char);
+        while (req.echo_triples) {
+            req.echo_triples--;
+            ed_erase1();
         }
-        if (c == 0x7F) {                    /* DEL */
-            if (cur < len) {
-                for (k = cur + 1; k < len; k++) buf[k - 1] = buf[k];
-                len--;
-            }
-            continue;
+        if (req.cursor_set) mdl_set_cursor(req.cx, req.cy);
+        if (req.done) {
+            buf[req.len] = 0;
+            edit_roamed = req.home_row != -1;
+            edit_edited = req.edited;
+            edit_next_row = req.len
+                ? (req.oy * EDIT_COLS + req.ox + (int)req.len - 1)
+                      / EDIT_COLS + 1
+                : req.oy;
+            return req.len;
         }
-        if (c == 0x15) {                    /* CTRL+U: delete the line */
-            while (cur) {
-                cur--;
-                mdl_putc(0x08); mdl_putc(' '); mdl_putc(0x08);
-            }
-            len = 0;
-            continue;
-        }
-        if (c == 0x05) { len = cur; continue; }  /* CTRL+E */
-        if (c == 0x0B) { cur = 0; continue; }    /* CTRL+K */
-        if (c == 0x18) { cur = len; continue; }  /* CTRL+X */
-        if ((c >= 0x20 && c != 0x7F) || c == 0x09) {
-            if (cur < len) buf[cur] = (unsigned char)c;
-            else if (len < max) buf[len++] = (unsigned char)c;
-            else continue;
-            cur++;
-            mdl_putc(c);
-            continue;
-        }
-        /* ESC and the other control keys are ignored */
     }
-    buf[len] = 0;
-    return len;
 }
 
 static int st_input(void)
@@ -4449,7 +4470,18 @@ void core_repl(void) {
     for (;;) {
         int n = (int)edit_read_line((unsigned char *)linebuf, LINE_MAX, 0);
         int a;
-        mdl_putc('\n');
+        /* A program line gathered from a roamed-to screen line
+         * and submitted unedited is stored silently: no
+         * terminating newline is printed for it, and the cursor
+         * moves to the row below the gathered line instead. */
+        if (edit_roamed && !edit_edited &&
+            linebuf[0] >= '0' && linebuf[0] <= '9') {
+            if (edit_next_row > EDIT_ROWS - 1)
+                edit_next_row = EDIT_ROWS - 1;
+            mdl_set_cursor(0, edit_next_row);
+        } else {
+            mdl_putc('\n');
+        }
         if (n == 0) continue;   /* empty line: no Ok */
         a = repl_auto_command();
         if (a == 2) continue;                   /* an AUTO session ran */

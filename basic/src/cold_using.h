@@ -42,4 +42,30 @@ struct BasicColdSinglePrint {
     unsigned char __far *buffer;
 };
 
+/* The screen editor's per-key request (spec/basic/editor.md):
+ * the cold side owns the editor state and applies one key --
+ * cursor movement, line adoption from the text plane, and the
+ * editing operations -- while the resident side only emits the
+ * reported echo (one character and/or a count of BS-space-BS
+ * erase triples) and places the cursor when told.  field is the
+ * field start as a linear cell (row * 80 + column); home_row is
+ * the buffer line's home row (-1 = no line held yet). */
+struct BasicColdEditorEdit {
+    unsigned char *buf;
+    unsigned int max;
+    int key;                    /* the key to apply */
+    int cx, cy;                 /* the cursor cell */
+    int ox, oy;                 /* the buffer span's start cell */
+    int field;                  /* the field start cell (linear) */
+    int home_row;               /* the buffer line's home row */
+    unsigned int len;           /* the buffer's line length */
+    unsigned int cur;           /* the cursor's offset in the line */
+    unsigned char echo_char;    /* a character to emit, or 0 */
+    unsigned char echo_triples; /* BS-space-BS sequences to emit */
+    unsigned char cursor_set;   /* the cursor must be placed */
+    unsigned char edited;       /* an editing key was applied */
+    unsigned char done;         /* the line is submitted */
+    unsigned char lf_submits;   /* LF submits as well as CR */
+};
+
 #endif

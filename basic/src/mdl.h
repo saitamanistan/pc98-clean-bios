@@ -61,6 +61,7 @@ void mdl_com_putc(int c);
 int  mdl_com_getc(void); /* received byte 0..255, or -1 on error/end */
 void mdl_com_close(void);
 int  mdl_getkey(void); /* blocking key read: ASCII code of the key */
+void mdl_get_cursor(int *x, int *y); /* the current text cursor cell */
 void mdl_halt(void);   /* never returns */
 /* Cassette byte stream (spec/bios/spec-1a-cmt.md): on the
    QEMU path these are the INT 1Ah group; on the harness
