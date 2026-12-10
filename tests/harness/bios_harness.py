@@ -425,6 +425,7 @@ class IDEStub:
         self.sector_size = 512
         self.fail_data_command = False
         self.busy_data_command = False
+        self.verifies = []
 
     def write_register(self, port, value):
         if port in self.regs:
@@ -437,6 +438,24 @@ class IDEStub:
             if self.command == 0xEC and self.present and self.device == 0xA0:
                 self.pos = 0
                 self.status = 0x48  # DRDY | DRQ
+            elif self.command == 0x40 and self.present:
+                # VERIFY SECTORS: no data phase; completes
+                # at once, ERR when the range leaves the
+                # disk.  Recorded for the service tests.
+                if self.device & 0x40:
+                    vlba = (((self.device & 0x0F) << 24) |
+                            (self.regs[0x64A] << 16) |
+                            (self.regs[0x648] << 8) |
+                            self.regs[0x646])
+                else:
+                    vcyl = self.regs[0x648] | (self.regs[0x64A] << 8)
+                    vhead = self.device & 0x0F
+                    vsec = self.regs[0x646] - 1
+                    vlba = (vcyl * self.words[3] + vhead) * self.words[6] + vsec
+                vcount = self.regs[0x644] or 256
+                self.verifies.append((vlba, vcount))
+                vcap = self.words[1] * self.words[3] * self.words[6]
+                self.status = 0x40 if vlba + vcount <= vcap else 0x41
             elif self.command in (0x20, 0x30) and self.present:
                 self.transfer_write = self.command == 0x30
                 if self.device & 0x40:
@@ -2051,6 +2070,236 @@ def case_ide_ata_errors(banks):
     if m.ide.sectors[12] != original:
         return "fail", "failed WRITE changed mock media"
     return "pass", "ATA ERR and stuck BSY fail with AH=D0h without media writes"
+
+
+def case_ide_format(banks):
+    """Fixed-disk FORMAT, LBA form (spec/bios/spec-1b-ide.md,
+    FORMAT): one track per call; the track containing the LBA
+    in CX is filled with the controller pattern E5h; DL must
+    be 00h (DH is not inspected); no caller buffer is consumed
+    and caller registers are preserved.  The class 8 arrival
+    takes CHS parameters (CX = cylinder, DH = head,
+    DL = sector), the form the DOS 3.3D installer's traced
+    allocation walk issues."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
+    run_post(m)
+    problems = []
+    pattern = bytes([0xE5]) * 512
+    # Stub geometry: 1505 cylinders, 8 heads, 17 sectors/track.
+    guards = {}
+    for lba in range(17, 34):
+        guards[lba] = bytes([0x11]) * 512
+    for lba in range(34, 51):
+        guards[lba] = bytes([0x55]) * 512
+    for lba in range(51, 68):
+        guards[lba] = bytes([0x99]) * 512
+    for lba in range(85, 102):
+        guards[lba] = bytes([0x77]) * 512
+    m.ide.sectors.update(guards)
+    sentinel = bytes((i ^ 0x5A) & 0xFF for i in range(512))
+    m.uc.mem_write(0x30000 + 0x0800, sentinel)
+    writes_before = m.ide.commands.count(0x30)
+
+    # CX inside track 2 (LBA 34..50) formats the whole track.
+    out, cf = _ide_service_call(m, 0x0D, al=0x00, bx=0x1357,
+                                cx=40, dx=0x3600, bp=0x0800)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("FORMAT track 2: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    for lba in range(34, 51):
+        if m.ide.sectors.get(lba) != pattern:
+            problems.append("LBA %d not filled with the format pattern" % lba)
+    for lba in list(range(17, 34)) + list(range(51, 68)):
+        if m.ide.sectors.get(lba) != guards[lba]:
+            problems.append("neighbour LBA %d changed" % lba)
+    if bytes(m.uc.mem_read(0x30000 + 0x0800, 512)) != sentinel:
+        problems.append("FORMAT consumed the caller buffer at ES:BP")
+    for reg, want in (("BX", 0x1357), ("CX", 40), ("DX", 0x3600),
+                      ("BP", 0x0800), ("DS", 0x1234), ("ES", 0x3000)):
+        if out[reg] != want:
+            problems.append("FORMAT changed %s=%04x, want %04x"
+                            % (reg, out[reg], want))
+    if m.ide.commands.count(0x30) - writes_before != 17:
+        problems.append("FORMAT issued %d ATA writes, want 17 (one track)"
+                        % (m.ide.commands.count(0x30) - writes_before))
+
+    # Class 8 arrival: CHS parameters, as the DOS 3.3D
+    # installer's traced walk issues them (CX = cylinder,
+    # DH = head, DL = sector).  Cylinder 5, head 2 is the
+    # track at LBA (5*8 + 2) * 17 = 714.
+    m.ide.sectors[713] = guards[17]
+    m.ide.sectors[731] = guards[17]
+    out, cf = _ide_service_call(m, 0x0D, al=0x80, bx=0x1357,
+                                cx=5, dx=0x0200, bp=0x0800)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("FORMAT class 8 CHS: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    for lba in range(714, 731):
+        if m.ide.sectors.get(lba) != pattern:
+            problems.append("class-8 FORMAT left LBA %d unfilled" % lba)
+    for lba in (713, 731):
+        if m.ide.sectors.get(lba) != guards[17]:
+            problems.append("class-8 FORMAT changed neighbour LBA %d" % lba)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "one track per call filled with E5h; neighbours, caller buffer and registers untouched"
+
+
+def case_ide_verify(banks):
+    """Fixed-disk VERIFY (spec/bios/spec-1b-ide.md, VERIFY):
+    AH=01h verifies the track containing the LBA addressed
+    as (DL << 16) | CX, with one ATA VERIFY SECTORS command
+    covering the whole track; success AH=00h/CF=0; an
+    out-of-range LBA -> AH=D0h and no command; no answering
+    unit -> AH=60h.  The call surface is the DOS 3.3D
+    installer's measured allocation track walk."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
+    run_post(m)
+    problems = []
+
+    out, cf = _ide_service_call(m, 0x01, al=0x00, cx=0, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("VERIFY track 0: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17)]:
+        problems.append("verifies %r, want [(0, 17)]"
+                        % (m.ide.verifies,))
+
+    # CX inside track 2 (LBA 34..50) verifies the whole track.
+    out, cf = _ide_service_call(m, 0x01, al=0x00, cx=40, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("VERIFY track 2: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17), (34, 17)]:
+        problems.append("verifies %r, want [(0, 17), (34, 17)]"
+                        % (m.ide.verifies,))
+
+    # Class 8 arrival, CHS parameters (the installer's
+    # traced form): cylinder 5, head 2 -> track LBA 714.
+    out, cf = _ide_service_call(m, 0x01, al=0x80, cx=5, dx=0x0200)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("VERIFY class 8 CHS: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17), (34, 17), (714, 17)]:
+        problems.append("verifies %r, want [(0, 17), (34, 17), (714, 17)]"
+                        % (m.ide.verifies,))
+
+    # The AH=21h form the installer issues before each
+    # FORMAT: cylinder 5, head 3 -> track LBA 731.
+    out, cf = _ide_service_call(m, 0x21, al=0x80, cx=5, dx=0x0300)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("VERIFY AH=21h class 8: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17), (34, 17), (714, 17), (731, 17)]:
+        problems.append("verifies %r, want [..., (731, 17)]"
+                        % (m.ide.verifies,))
+
+    # Out of range (stub capacity 1505*8*17 = 204680):
+    # LBA = (DL << 16) | CX = 204680 -> AH=D0h, no command.
+    out, cf = _ide_service_call(m, 0x01, al=0x00, cx=8072, dx=0x0003)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        problems.append("out-of-range: AH=%02x CF=%d, want d0/1"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17), (34, 17), (714, 17), (731, 17)]:
+        problems.append("rejected VERIFY issued a command: %r"
+                        % (m.ide.verifies,))
+
+    # No answering unit: AH=60h.
+    m2 = Machine(banks, ide_present=False, ide_rom=load_ide_rom())
+    run_post(m2)
+    out, cf = _ide_service_call(m2, 0x01, al=0x00, cx=0, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0x60, 1):
+        problems.append("absent disk: AH=%02x CF=%d, want 60/1"
+                        % (out["AX"] >> 8, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "one ATA VERIFY per call over the addressed track; range/absent forms return D0h/60h"
+
+
+def case_ide_format_errors(banks):
+    """Fixed-disk FORMAT error forms (spec/bios/spec-1b-ide.md,
+    FORMAT): DL != 00h -> AH=30h; the CHS form AH=8Dh ->
+    AH=D0h; an LBA beyond the disk -> AH=D0h; an ATA error
+    during the fill -> AH=D0h; no answering unit -> AH=60h.
+    A rejected call formats nothing."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
+    run_post(m)
+    problems = []
+    guard = bytes([0xC7]) * 512
+    for lba in range(0, 34):
+        m.ide.sectors[lba] = guard
+    before = dict(m.ide.sectors)
+
+    out, cf = _ide_service_call(m, 0x0D, al=0x00, cx=0, dx=0x0001)
+    if (out["AX"] >> 8, cf) != (0x30, 1):
+        problems.append("DL!=0: AH=%02x CF=%d, want 30/1"
+                        % (out["AX"] >> 8, cf))
+    out, cf = _ide_service_call(m, 0x8D, al=0x00, cx=0, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        problems.append("CHS form: AH=%02x CF=%d, want d0/1"
+                        % (out["AX"] >> 8, cf))
+    # Class 8 CHS form with the cylinder off the disk
+    # (stub geometry has 1505 cylinders): AH=D0h.
+    out, cf = _ide_service_call(m, 0x0D, al=0x80, cx=1505, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        problems.append("CHS cylinder out of range: AH=%02x CF=%d, want d0/1"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.sectors != before:
+        problems.append("a rejected FORMAT modified the medium")
+
+    # Shrink the reported geometry so CX can fall off the
+    # disk: 100 cylinders x 4 heads x 17 sectors = 6800.
+    m.ide.words[1] = 100
+    m.ide.words[3] = 4
+    m.ide.words[6] = 17
+    out, cf = _ide_service_call(m, 0x0D, al=0x00, cx=6800, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        problems.append("out-of-range LBA: AH=%02x CF=%d, want d0/1"
+                        % (out["AX"] >> 8, cf))
+    # The last in-range track (LBA 6783..6799) still formats.
+    out, cf = _ide_service_call(m, 0x0D, al=0x00, cx=6799, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("last track: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    pattern = bytes([0xE5]) * 512
+    for lba in range(6783, 6800):
+        if m.ide.sectors.get(lba) != pattern:
+            problems.append("last-track LBA %d not filled" % lba)
+
+    # An ATA error during the fill fails the call; the stub
+    # raises ERR on the first data command, so nothing lands.
+    m.ide.words[1] = 1505
+    m.ide.words[3] = 8
+    m.ide.words[6] = 17
+    before = dict(m.ide.sectors)
+    m.ide.fail_data_command = True
+    out, cf = _ide_service_call(m, 0x0D, al=0x00, cx=0, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        problems.append("ATA ERR: AH=%02x CF=%d, want d0/1"
+                        % (out["AX"] >> 8, cf))
+    m.ide.fail_data_command = False
+    if m.ide.sectors != before:
+        problems.append("failed FORMAT modified the medium")
+
+    # No answering unit: AH=60h.
+    m2 = Machine(banks, ide_present=False, ide_rom=load_ide_rom())
+    run_post(m2)
+    out, cf = _ide_service_call(m2, 0x0D, al=0x00, cx=0, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0x60, 1):
+        problems.append("absent disk: AH=%02x CF=%d, want 60/1"
+                        % (out["AX"] >> 8, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "DL/CHS-form/range/ATA-error/absent forms return 30h/D0h/D0h/D0h/60h; failures format nothing"
 
 
 def _fd_call(m, ah):
@@ -5554,6 +5803,9 @@ CASE_FUNCS = {
     "CORE-IDE-CHS-READ": case_ide_chs_read,
     "CORE-IDE-WRITE-ERRORS": case_ide_write_and_errors,
     "CORE-IDE-ATA-ERRORS": case_ide_ata_errors,
+    "CORE-IDE-VERIFY": case_ide_verify,
+    "CORE-IDE-FORMAT": case_ide_format,
+    "CORE-IDE-FORMAT-ERRORS": case_ide_format_errors,
     "CORE-IDE-IPL": case_ide_ipl,
     "CORE-IDE-ROM-PACK": case_ide_rom_pack,
     "CORE-IDE-ROM-CLAIM": case_ide_rom_claim,

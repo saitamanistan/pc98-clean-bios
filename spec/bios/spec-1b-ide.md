@@ -4,8 +4,11 @@ Updated: 2026-12-06
 
 Status: **implementation contract for the IDE fixed-disk class
 service**. The project targets NP21W's primary-master ATA path.
-Genuine-BIOS compatibility, FORMAT behavior, and runtime execution
-through the project BIOS remain UNVERIFIED. Since 2026-12-10 the
+Genuine-BIOS compatibility and runtime execution through the
+project BIOS remain UNVERIFIED; FORMAT behavior is specified
+from corroborating secondary sources in section FORMAT (the
+genuine fixed-disk ROM is not part of the measured `bios.rom`
+set). Since 2026-12-10 the
 service lives in the separate IDE option ROM at D8000h
 (`../option-rom/spec-ide-rom.md`), not in the main BIOS image; this
 sheet remains the service's behaviour contract, and the ROM sheet
@@ -23,8 +26,8 @@ governs placement, the entry contracts and the POST interaction.
   verification must stop before executing the destructive format operation.
 - Target: primary-master 100 MB HDI through a clean-room ATA PIO service.
   The callable slice covers geometry queries (cached in `0000:05F0..05F5h`
-  after POST/INITIALIZE), sector transfers, and primary-master fixed-disk IPL
-  boot; it does not implement FORMAT.
+  after POST/INITIALIZE), sector transfers, primary-master fixed-disk IPL
+  boot, and FORMAT (section FORMAT).
 - The system INT 1Bh router is specified in `bios-functions.md`; the FD class
   contract is in `spec-1b-fdd.md`.
 
@@ -153,13 +156,166 @@ service. This is a starting inventory, not a genuine-BIOS contract.
 | 84h | Extended SENSE form | NP21W places sector size in BX, cylinder count in CX, head/surface count in DH, and sectors per track in DL. Genuine behavior and exact unit mapping UNVERIFIED. |
 | 5h / 6h | WRITE / READ | Entries exist in the reference service. The project contract below is an emulator-target implementation choice; genuine behavior UNVERIFIED. |
 | 7h / Fh | RETRACT | Successful entries in NP21W; exact hardware meaning UNVERIFIED. |
-| Dh | FORMAT | Entry exists. Parameters and IDE behavior are UNVERIFIED. This slice must not invoke it. |
+| Dh | FORMAT | See section FORMAT. The fixed-disk contract is established from the bundle SASI ROM and NP21W's SXSI BIOS, which agree; DOS FORMAT / installer call traces remain UNVERIFIED. |
 | Other values | Unsupported | NP21W returns AH=40h for unsupported commands. |
 
 NP21W reports AH=60h when its IDE interface or requested unit is unavailable;
 its disk router sets CF when the returned status is 20h or greater. These are
 reference observations only. An out-of-range data address is reported as
 AH=D0h by the NP21W service; genuine return behavior remains UNVERIFIED.
+
+## FORMAT (nibble Dh)
+
+Added 2026-12-10. The motivating caller is the NEC DOS 3.3D
+installer's fixed-disk preparation (領域確保）, which issues
+FORMAT through the fixed-disk classes and stalls when the
+service does not answer.
+
+**Where the genuine contract lives.** On the genuine
+PC-9801VX the fixed-disk classes 0 (LBA form) and 8 (CHS
+form) are served by an option ROM at D8000h, not by the
+main BIOS: POST reaches it through the far-call cell, and
+NP21W's IDE BIOS stub registers the same segment byte for
+both classes. That ROM is not part of the `bios.rom` image
+measured for the floppy contract (`spec-1b-fdd.md`), so no
+genuine-static grade is available here. The contract below
+rests on two independent secondary sources that agree on
+every point: the fork bundle's SASI ROM source (whose
+header states its function set mirrors the reference SASI
+BIOS) and NP21W's SXSI BIOS (`sasibios_format`). Grade:
+**Bundle + NP21W, mutually corroborating; genuine
+UNVERIFIED.** The DOS 3.3D installer's case is a SASI-class
+call; this project serves classes 0/8 with its IDE service,
+so the SASI-derived contract is the behaviour the project's
+FORMAT must reproduce at the register level.
+
+- **Addressing forms.** The parameter form follows the
+  arrival class, as for READ/WRITE. Class 0 (AL bit 7
+  clear): the LBA form below. Class 8 (AL bit 7 set):
+  CHS parameters — CX = cylinder, DH = head, DL =
+  zero-based sector — and the track at that cylinder
+  and head is formatted; an out-of-range cylinder,
+  head or sector → AH=D0h, CF=1. The class-8 CHS form
+  is caller-measured: the DOS 3.3D installer's traced
+  allocation walk issues AH=0Dh with exactly these
+  parameters, cylinder by cylinder, head by head
+  (emulator trace, 2026-12-10). This corrects the
+  earlier reading of this sheet, which had the class-8
+  arrival taking the LBA form; that reading was an
+  inference from the SASI sheet, and the trace
+  disproves it for this service. (The SASI ROM itself
+  rejects the class-8 FORMAT arrival with AH=D0h — a
+  different class ROM's contract, not this one's.)
+- **AH=8Dh: AH=D0h, CF=1, nothing formatted** (both
+  sources, for SASI). (NP21W's SCSI class instead formats
+  the whole disk track by track in this form; that is a
+  different class's behaviour and does not transfer.)
+- **LBA form: DL must be 00h; DL ≠ 0 → AH=30h, CF=1.** The
+  addressed track is the one containing the LBA whose low
+  16 bits are CX (the SASI command block carries CX as LBA
+  bits 15–0 and zeroes above; NP21W masks a SASI position
+  to 21 bits and range-checks it against the disk size,
+  out-of-range → AH=D0h).
+- **One track per call.** The controller's format-track
+  command fills the addressed track with its format
+  pattern. No interleave or sector-layout parameter is
+  passed by the BIOS.
+- **No caller data buffer is consumed**: ES:BP and BX play
+  no part in the fixed-disk FORMAT (contrast the floppy
+  FORMAT, § FORMAT of `spec-1b-fdd.md`, where ES:BP/BX
+  carry the ID table). NP21W's source carries a
+  commented-out read of a caller block at ES:BP with count
+  BX, which suggests the question was considered there;
+  whether the genuine SASI ROM reads such a block (e.g. an
+  interleave table) is **UNVERIFIED**.
+- **Returns.** Success AH=00h, CF=0. A unit that does not
+  answer ready → AH=60h. A controller-reported failure is
+  mapped from its sense data (bundle: sense class 7Fh →
+  60h, 0Fh → D0h, anything else → 80h). A bus timeout is
+  answered with a bus reset and AH=80h (bundle).
+- **Divergence:** the bundle's IDE ROM implements no
+  FORMAT at all — nibble Dh falls into its
+  no-op-success group and returns AH=00h without touching
+  the medium. That is a bundle stub, not a contract; a
+  caller that trusts the AH=00h believes a track was
+  formatted when none was.
+- UNVERIFIED (dynamic measurement would settle): the exact
+  INT 1Bh call sequence the DOS 3.3D installer issues for
+  領域確保 (class, unit, CX/DL values, whether it verifies
+  after formatting) — trace it on cloned media in NP21W or
+  on the fork, stopping before any real format; whether
+  DOS FORMAT's own fixed-disk path uses the same form; the
+  genuine SASI ROM's ES:BP question above; and the
+  behaviour for a unit beyond unit 1 (the bundle rejects
+  classes with AL bits 2–6 set and units that fail its
+  ready check with 60h).
+- **Implementation (this project, 2026-12-10).** FORMAT is
+  implemented in the IDE option ROM (`src/ide/ide.c`):
+  AH=0Dh with the parameter form following the arrival
+  class (class 0 LBA form, class 8 CHS form); AH=8Dh
+  returns AH=D0h before any other check but the
+  unit gate. The ATA device on the emulator path honours
+  no format-track command, so the ROM effects the format
+  the way the reference device model does: it writes every
+  sector of the addressed track with the pattern E5h
+  through ATA WRITE SECTORS. On the ATA path the sense
+  mapping has no counterpart: a unit that fails IDENTIFY
+  returns AH=60h, and an ATA error or a bounded-wait expiry
+  during the fill returns AH=D0h, the same failure this
+  service's READ/WRITE report. Pinned by CORE-IDE-FORMAT
+  and CORE-IDE-FORMAT-ERRORS.
+
+## VERIFY (nibble 1h)
+
+Added 2026-12-10, from a live caller trace. With FORMAT
+implemented, the DOS 3.3D installer's allocation phase
+(領域確保) still did not complete: after formatting
+part of the disk it walks the partition track by track
+issuing **AH=01h** through the fixed-disk class, and the
+walk only advances on success. The traced caller (the
+installer's own code, register- and code-level evidence
+on the emulator) loads AH=01h, AL = its stored class/unit
+byte masked to 7 bits, CX = the track LBA's low 16 bits
+with DX as the high word of a DX:CX pair it advances by
+the sectors-per-track count each step, and loops over the
+head count; on CF it leaves the walk through its error
+path. So VERIFY is part of the same allocation contract
+as FORMAT: one track per call, success AH=00h / CF=0.
+
+- **Addressing** follows the arrival class, as for
+  READ/WRITE: class 0 takes the LBA form, the LBA is
+  (DL << 16) | CX; class 8 takes CHS parameters
+  (CX = cylinder, DH = head, DL = zero-based sector).
+  The track verified is the one containing the
+  addressed LBA. No caller buffer is consumed.
+- **The AH=21h form.** The same traced walk issues
+  AH=21h (nibble 1h with the 20h bit) with class-8 CHS
+  parameters immediately before each FORMAT call, one
+  per track. It is served as VERIFY: the walk advances
+  identically, and no other fixed-disk meaning for the
+  20h bit is evidenced. Whether the genuine ROM gives
+  21h a distinct shade (e.g. a format-availability
+  check) is **UNVERIFIED**; a caller that needs the
+  track freshly formatted issues FORMAT itself, as
+  this one does. Also observed in the trace: the
+  installer issues AH=8Eh a few times early on and
+  ignores its AH=40h failure; it is left unsupported.
+- **Returns.** Success AH=00h, CF=0. A unit that does
+  not answer ready → AH=60h. An out-of-range LBA
+  → AH=D0h. A device error → AH=D0h (the failure
+  form this service's READ/WRITE use on the ATA path).
+- **Evidence grade:** the function's existence and its
+  register surface are caller-measured (above) plus the
+  NP21W command inventory ("1h VERIFY — entry exists;
+  register and range behavior UNVERIFIED"). The return
+  forms are this service's own conventions, chosen to
+  match FORMAT/READ on the same path. **Genuine
+  UNVERIFIED**, including whether a CHS-form AH=81h
+  exists; only the measured AH=01h form is implemented.
+- **Implementation (this project, 2026-12-10).** VERIFY
+  (AH=01h and AH=21h) issues one ATA VERIFY SECTORS
+  command covering the addressed track and reports
+  completion. Pinned by CORE-IDE-VERIFY.
 
 ## Initial fixed-disk class query contract
 
@@ -278,7 +434,10 @@ and the IDE attempt follows the IDE device, not the bitmap:
   unready IDE images.
 - Verify the 100 MB image's reported geometry and sector size; keep unsupported
   geometry behavior UNVERIFIED until observed.
-- Measure FORMAT's exact calls and requirements; FORMAT is not implemented.
+- Measure FORMAT's exact caller sequences (DOS FORMAT and
+  the DOS 3.3D installer); the register-level contract is
+  specified in section FORMAT and implemented in the IDE
+  ROM.
 - Verify the IDE handler at runtime where the project reset and INT 1Bh paths
   are active.
 

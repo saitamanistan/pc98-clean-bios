@@ -1110,6 +1110,36 @@
    "title": "IDE ATA ERR and stuck BSY return bounded I/O failures"
   },
   {
+   "id": "CORE-IDE-VERIFY",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (VERIFY)",
+   "title": "IDE VERIFY (AH=01h) verifies the addressed track with one ATA VERIFY SECTORS and range-checks the LBA"
+  },
+  {
+   "id": "CORE-IDE-FORMAT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (FORMAT)",
+   "title": "IDE FORMAT (LBA form) fills exactly the addressed track with the controller pattern E5h and consumes no caller buffer"
+  },
+  {
+   "id": "CORE-IDE-FORMAT-ERRORS",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (FORMAT error forms)",
+   "title": "IDE FORMAT rejects DL != 0, the CHS form, out-of-range LBAs and ATA errors, and formats nothing on failure"
+  },
+  {
    "id": "CORE-IDE-IPL",
    "layers": {
     "core": {
