@@ -820,6 +820,36 @@
    "title": "INT 1Bh floppy READ on 256-byte-sector 2HD media walks 26 sectors per track"
   },
   {
+   "id": "CORE-FD-NOREADY",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (SENSE / Errors)",
+   "title": "INT 1Bh floppy READ and SENSE with no medium inserted return AH=60h, CF=1"
+  },
+  {
+   "id": "CORE-IPL-HANDOFF-N1",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-fd-ipl.md; spec/bios/minimal-boot.md (POST IPL load)",
+   "title": "FD IPL hand-off from a 256-byte-sector (N=1, 2DD-form) medium loads 512 bytes in whole sectors"
+  },
+  {
+   "id": "CORE-FD-FORMAT-MEDIA",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers, READ ID)",
+   "title": "FDI (77/2/8x1024) and D88 2DD (80/2/16x256) media loaded from their on-disk formats deliver recorded sectors via INT 1Bh"
+  },
+  {
    "id": "CORE-FD-WRITE",
    "layers": {
     "core": {
