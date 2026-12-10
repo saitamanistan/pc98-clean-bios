@@ -55,7 +55,7 @@ panel — see the user guide in
 
 ```sh
 make
-printf '100\n' | basic/tools/pc98-run basic/examples/sum_squares.bas
+printf '100\n' | basic/tools/n86basic basic/examples/sum_squares.bas
 ```
 
 ### Building and running on Linux / WSL (Ubuntu / Debian)
@@ -77,13 +77,21 @@ Options for `make test` can be passed with `JOBS` and `ARGS` (for example,
 `make test JOBS=8 ARGS="--layers core"`). From Windows PowerShell, the same
 targets can be invoked directly via WSL (e.g. `wsl make` / `wsl make test`).
 
+Project-local tooling lives inside the repository, in the git-ignored
+`.tools/` area at the repository root: the user-level gcc-ia16
+extraction (`.tools/ia16/`, used when no system `ia16-elf-gcc` is
+installed) and the standalone `venv-basic` Python environment
+(`.tools/venv-basic/`, used by the genuine-diff tooling). `make setup`
+runs `tools/setup-dot-tools.sh`, which (re)creates whatever of that
+area is missing; nothing for this project needs to live in `$HOME`.
+
 - **Using local genuine BIOS ROMs from Windows** (local verification only,
   never commit):
   - Set `PC98_GENUINE_DIR=/mnt/<drive>/...` in the environment or a gitignored
     `.env` file (or place `bios.rom` and `itf.rom` in
     `basic/tests/genuine-roms/`, see
     [`basic/tests/genuine-roms/README.md`](basic/tests/genuine-roms/README.md)).
-    This works for `basic/tools/pc98-run --rom`, `make -C basic genuine-diff`,
+    This works for `basic/tools/n86basic --rom`, `make -C basic genuine-diff`,
     and QEMU oracle runs (`make test ARGS="--oracle"` with `PC98_QEMU` set).
 - QEMU layers are skipped automatically unless `PC98_QEMU` is set. WSLg on
   Windows 11 supports the SDL and GTK4 tools in [`tools/README.md`](tools/README.md)

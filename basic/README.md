@@ -70,7 +70,7 @@ make -C basic basic_harness.bin basic_gfx_ext.bin
 printf '100\n' | .venv/bin/python basic/tools/run_basic.py basic/examples/sum_squares.bas
 ```
 
-From a fresh shell, `basic/tools/pc98-run` is the friendly entry
+From a fresh shell, `basic/tools/n86basic` is the friendly entry
 point: it selects the project `.venv` itself and delegates to
 `run_basic.py`. With `--rom` it runs the same listing on the
 genuine N88-BASIC(86) ROM instead (see
@@ -89,7 +89,7 @@ as a PNG, build the harness and use `--screenshot-view graphics`:
 ```sh
 make -C basic basic_harness.bin basic_gfx_ext.bin
 mkdir -p build
-.venv/bin/python basic/tools/pc98-run basic/examples/graphics_demo.bas \
+.venv/bin/python basic/tools/n86basic basic/examples/graphics_demo.bas \
   --screenshot build/clean-graphics.png --screenshot-view graphics
 ```
 
@@ -103,7 +103,7 @@ the example path with the listing to run.
 export PC98_GENUINE_DIR=/path/to/local/roms
 .venv/bin/python tools/unicorn_diff/run_unicorn_diff.py \
   --genuine-dir "$PC98_GENUINE_DIR" --boot-check
-.venv/bin/python basic/tools/pc98-run --rom \
+.venv/bin/python basic/tools/n86basic --rom \
   basic/tests/genuine_diff/corpus/structural/st01_for_next.bas
 ```
 
@@ -123,7 +123,7 @@ it automatically. A custom `--rom-dir` can provide this image directly,
 in `pc98bank7.bin`, or in a complete 96 KiB BIOS image.
 
 [`tools/README.md`](../tools/README.md) is the user-facing
-guide to all the runnable tools, including `pc98-run`.
+guide to all the runnable tools, including `n86basic`.
 
 Standard input is routed to the input device used by the program: keyboard
 `INPUT` or `INPUT$`, or COM1 `INPUT #` or `INPUT$(n,#1)`. This is batch input:

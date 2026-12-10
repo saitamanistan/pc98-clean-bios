@@ -64,14 +64,18 @@ LOAD_SEG = 0x1000
 def toolchain():
     bindir = os.environ.get("IA16_BIN")
     if not bindir:
-        cand = os.path.expanduser("~/tools/ia16/root/usr/bin")
+        cand = os.path.abspath(os.path.join(
+            os.path.dirname(__file__), "..", "..", "..",
+            ".tools", "ia16", "root", "usr", "bin"))
         if os.path.exists(os.path.join(cand, "ia16-elf-gcc")):
             bindir = cand
     prefix = (bindir + "/") if bindir else ""
     libdir = os.environ.get("IA16_LIB")
     if not libdir:
-        cand = os.path.expanduser(
-            "~/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib")
+        cand = os.path.abspath(os.path.join(
+            os.path.dirname(__file__), "..", "..", "..",
+            ".tools", "ia16", "root", "usr",
+            "x86_64-linux-gnu", "ia16-elf", "lib"))
         if os.path.isdir(cand):
             libdir = cand
     env = dict(os.environ)

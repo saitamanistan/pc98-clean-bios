@@ -19,7 +19,7 @@ make setup   # first time only (Ubuntu/Debian/WSL): installs OS packages, gcc-ia
 make         # auto-syncs .venv and builds the font, BIOS/BASIC banks, and harness binaries
 ```
 
-You never activate `.venv/` by hand — `pc98-run` and the other tools pick
+You never activate `.venv/` by hand — `n86basic` and the other tools pick
 `.venv` themselves. Run `make` again after pulling source or dependency
 changes (`pyproject.toml`, `uv.lock`); run `make doctor` to check what is
 installed and built.
@@ -30,26 +30,26 @@ If you want to run individual pieces by hand instead of `make`:
 uv sync                                             # creates/updates .venv/ (uses .python-version)
 make -C font                                        # the font image, build/font/pc98font.bin
 make -C src banks                                   # the BIOS/BASIC bank set, build/banks/
-make -C basic basic_harness.bin basic_gfx_ext.bin   # the binaries pc98-run loads
+make -C basic basic_harness.bin basic_gfx_ext.bin   # the binaries n86basic loads
 ```
 
 The font image is needed for screenshots and by the SDL
 and GNOME tools; the bank set is what the SDL and GNOME
-tools boot; the harness binaries are what `pc98-run`
+tools boot; the harness binaries are what `n86basic`
 runs the project's BASIC on.
 
 The builds need the gcc-ia16 toolchain (`ia16-elf-gcc`
 and friends) on `PATH`; see `basic/STATUS.md` for manual
 toolchain setup outside Ubuntu/WSL.
 
-## pc98-run — run a BASIC program from the command line
+## n86basic — run a BASIC program from the command line
 
-`basic/tools/pc98-run` runs a numbered BASIC listing and
+`basic/tools/n86basic` runs a numbered BASIC listing and
 prints its output. It selects the project `.venv` itself, so
 no interpreter path has to be spelled out:
 
 ```sh
-basic/tools/pc98-run PROGRAM.bas
+basic/tools/n86basic PROGRAM.bas
 ```
 
 This runs the program on this project's own BASIC in the
@@ -60,7 +60,7 @@ Programs that run longer than the default instruction budget
 (4,000,000) need it raised with `--instructions`:
 
 ```sh
-basic/tools/pc98-run --instructions 40000000 basic/examples/primes.bas
+basic/tools/n86basic --instructions 40000000 basic/examples/primes.bas
 ```
 
 A program that reads keyboard input takes it from standard
@@ -68,16 +68,16 @@ input; a program that reads COM1 takes it from
 `--serial-input`:
 
 ```sh
-printf '100\n' | basic/tools/pc98-run basic/examples/sum_squares.bas
+printf '100\n' | basic/tools/n86basic basic/examples/sum_squares.bas
 printf 'HELLO\n' > /tmp/in.txt
-basic/tools/pc98-run --serial-input /tmp/in.txt basic/examples/serial_echo.bas
+basic/tools/n86basic --serial-input /tmp/in.txt basic/examples/serial_echo.bas
 ```
 
 Graphics programs can save the composited screen with
 `--screenshot` (the font image comes from `make -C font`):
 
 ```sh
-basic/tools/pc98-run --font build/font/pc98font.bin \
+basic/tools/n86basic --font build/font/pc98font.bin \
     --screenshot screen.png basic/examples/graphics_demo.bas
 ```
 
@@ -87,8 +87,8 @@ With `--rom`, the same listing runs on the genuine
 N88-BASIC(86) ROM instead of this project's BASIC:
 
 ```sh
-basic/tools/pc98-run --rom PROGRAM.bas
-basic/tools/pc98-run --rom --boot-check
+basic/tools/n86basic --rom PROGRAM.bas
+basic/tools/n86basic --rom --boot-check
 ```
 
 The genuine ROM images are local-only and are never
@@ -101,7 +101,7 @@ check cold-starts the genuine interpreter and evaluates
 ## run_basic.py — the runner underneath
 
 `basic/tools/run_basic.py` is the batch runner that
-`pc98-run` wraps for the in-tree leg: it tokenizes the
+`n86basic` wraps for the in-tree leg: it tokenizes the
 listing and runs it in the Unicorn harness. Call it directly
 when you want its full option list (`--rom-dir`,
 `--serial-output`, `--screenshot-view`, ...):
@@ -110,7 +110,7 @@ when you want its full option list (`--rom-dir`,
 .venv/bin/python basic/tools/run_basic.py --help
 ```
 
-For everyday use, `pc98-run` is the friendly entry point.
+For everyday use, `n86basic` is the friendly entry point.
 
 ## Sample programs — basic/examples/
 
@@ -120,9 +120,9 @@ Its own README (`basic/examples/README.md`) catalogues them
 all. The ones that need a raised instruction budget:
 
 ```sh
-basic/tools/pc98-run --instructions 40000000 basic/examples/primes.bas
-basic/tools/pc98-run --instructions 40000000 basic/examples/collatz.bas
-basic/tools/pc98-run --instructions 1500000000 basic/examples/mandelbrot.bas
+basic/tools/n86basic --instructions 40000000 basic/examples/primes.bas
+basic/tools/n86basic --instructions 40000000 basic/examples/collatz.bas
+basic/tools/n86basic --instructions 1500000000 basic/examples/mandelbrot.bas
 ```
 
 `mandelbrot.bas` draws the Mandelbrot set as text graphics
@@ -132,7 +132,7 @@ prefectures of Japan, colour-coded by region — needs the
 font image for its screenshot:
 
 ```sh
-basic/tools/pc98-run --instructions 100000000 \
+basic/tools/n86basic --instructions 100000000 \
     --font build/font/pc98font.bin \
     --screenshot japan_map.png basic/examples/japan_map.bas
 ```
@@ -279,7 +279,7 @@ is complete; none of it is needed to run the tools above.
   (spec/basic/statements/cassette-load.md) records them as
   such.
 - `tools/hooks/` — the repository's pre-commit hook.
-- `basic/tools/` — apart from `pc98-run` and
+- `basic/tools/` — apart from `n86basic` and
   `run_basic.py`: the harness library (`harness.py`), the
   tokenizer, and the scripts the BASIC test suites drive
   (`rom_test_suite.py`, `qemu_check.sh`, and friends).

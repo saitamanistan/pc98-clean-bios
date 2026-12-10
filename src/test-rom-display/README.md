@@ -37,7 +37,7 @@ policy) and the AH dispatch.
 
 ## Build
 
-`make` (gcc-ia16 at ~/tools/ia16, flags as in
+`make` (gcc-ia16 in the project `.tools/ia16`, flags as in
 `basic/Makefile`: `-march=i8086 -Os -ffreestanding -nostdlib
 -fno-jump-tables`). `make sizes` prints the per-symbol sizes.
 

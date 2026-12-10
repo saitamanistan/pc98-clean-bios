@@ -259,9 +259,11 @@ outside it and read back as zeros.
 
 - C core: **gcc-ia16** — `ia16-elf-gcc` 6.3.0 from TK Chia's
   Launchpad PPA (build-ia16) resolute .debs, extracted user-level
-  at `~/tools/ia16/` (no sudo).  Needs
-  `LD_LIBRARY_PATH=~/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib`
-  (the Makefile sets it; `~/tools/ia16/env.sh` for interactive use).
+  in the project-local tool area `.tools/ia16/` at the repository
+  root (no sudo; set up by `make setup` via
+  `tools/setup-dot-tools.sh`).  Needs
+  `LD_LIBRARY_PATH=.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib`
+  (the Makefile sets it; `.tools/ia16/env.sh` for interactive use).
   Verified first with a freestanding hello-world flat binary at a
   controlled address (0x7C00) before any project code depended on it.
 - Assembly + linking: GNU as/ld (binutils-ia16-elf 2.39) for the

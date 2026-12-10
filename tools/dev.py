@@ -93,7 +93,7 @@ def build_env() -> dict[str, str]:
     for candidate in (
         home / ".local" / "bin",
         home / ".cargo" / "bin",
-        home / "tools" / "ia16" / "root" / "usr" / "bin",
+        ROOT / ".tools" / "ia16" / "root" / "usr" / "bin",
     ):
         if candidate.is_dir():
             extra_bins.append(str(candidate))
@@ -353,6 +353,17 @@ def cmd_setup(args: argparse.Namespace, env: dict[str, str]) -> int:
             return 1
 
     rc = ensure_venv(env, force=True, dry_run=args.dry_run)
+    if rc != 0:
+        return rc
+
+    # Project-local tool area (.tools/): gcc-ia16 extraction and the
+    # standalone venv-basic, kept inside the project (see
+    # tools/setup-dot-tools.sh).
+    rc = run_cmd(
+        ["sh", str(ROOT / "tools" / "setup-dot-tools.sh")],
+        env=env,
+        dry_run=args.dry_run,
+    )
     if rc != 0:
         return rc
 
