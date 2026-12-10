@@ -495,11 +495,21 @@ void post_main(uint16_t seg)
 
     /* Display initialisation (minimal-boot.md sections
      * 2/4): mode set for the 80x25 text screen, VRAM
-     * cleared with the standard fill, display started,
-     * cursor shown at the home position. */
+     * cleared with the standard fill, display started.
+     * The cursor is handed over HIDDEN: the stock
+     * firmware's POST leaves its cursor-visibility state
+     * clear ("initially hidden until AH=11h", fork
+     * bundled-BIOS source, POST display init), and the
+     * consumer that wants a cursor -- DOS's console, the
+     * BASIC prompt -- asks for it with INT 18h AH=11h
+     * itself.  A program that never asks (a game that
+     * takes over the screen) must not inherit a blinking
+     * text cursor from POST (measured on the fork,
+     * 2026-12-09).  The mode set below applies CSRFORM
+     * from this flag, so DC stays clear. */
     wa_wr16(WA_CRT_AREA, 0);
     wa_wr16(WA_CRT_CURAD, 0);
-    wa_wr8(WA_CRT_CURON, 1);
+    wa_wr8(WA_CRT_CURON, 0);
     wa_wr8(WA_CRT_BLINK, 1);
     wa_wr8(WA_CRT_DISPON, 0);
     wa_wr8(WA_CRT_LINES, 8);
@@ -510,7 +520,6 @@ void post_main(uint16_t seg)
     disp_mode_set(0x00, seg);
     disp_vram_clear(0x20, 0xE1);
     disp_start();
-    disp_cursor_start();
     disp_cursor_pos(0);
 
     /* Default 8-color digital palette (identity map). */

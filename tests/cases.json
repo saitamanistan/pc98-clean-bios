@@ -41,6 +41,16 @@
    "title": "POST completes the BIOS-range IVT (00h-1Fh): no vector left at 0000:0000, unserved vectors point at the IRET stub"
   },
   {
+   "id": "CORE-POST-CURSOR",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md section 3 (cursor hand-off note)",
+   "title": "POST hands over with the text cursor hidden (flag [053Eh] clear, CSRFORM DC=0); INT 18h AH=11h shows it, AH=12h hides it"
+  },
+  {
    "id": "CORE-DISP-CLEAR",
    "layers": {
     "core": {

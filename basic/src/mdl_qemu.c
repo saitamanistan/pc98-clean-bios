@@ -198,6 +198,7 @@ static void draw_fkey_bar(void)
 
 void mdl_init(void)
 {
+    uint16_t ax = 0x1100;
     *cursor_row() = 7;
     *cursor_col() = 0;
     con_esc = 0;
@@ -206,6 +207,13 @@ void mdl_init(void)
     fkey_rem = 0;
     resident_available = 1;
     draw_fkey_bar();
+    /* The firmware hands the screen over with the text
+     * cursor hidden (the POST hand-off contract); the
+     * console is the consumer that wants one, so it asks
+     * for it itself with INT 18h AH=11h, as the genuine
+     * BASIC does.  mdl_init runs at cold start, ahead of
+     * both the files prompt and the Ok prompt. */
+    __asm__ volatile ("int $0x18" : "+a" (ax) : : "cc", "memory");
 }
 
 int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
