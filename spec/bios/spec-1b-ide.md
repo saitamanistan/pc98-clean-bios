@@ -26,8 +26,8 @@ governs placement, the entry contracts and the POST interaction.
   verification must stop before executing the destructive format operation.
 - Target: primary-master 100 MB HDI through a clean-room ATA PIO service.
   The callable slice covers geometry queries (cached in `0000:05F0..05F5h`
-  after POST/INITIALIZE), sector transfers, and primary-master fixed-disk IPL
-  boot; it does not implement FORMAT.
+  after POST/INITIALIZE), sector transfers, primary-master fixed-disk IPL
+  boot, and FORMAT (section FORMAT).
 - The system INT 1Bh router is specified in `bios-functions.md`; the FD class
   contract is in `spec-1b-fdd.md`.
 
@@ -235,6 +235,20 @@ FORMAT must reproduce at the register level.
   behaviour for a unit beyond unit 1 (the bundle rejects
   classes with AL bits 2–6 set and units that fail its
   ready check with 60h).
+- **Implementation (this project, 2026-12-10).** FORMAT is
+  implemented in the IDE option ROM (`src/ide/ide.c`) in
+  exactly this LBA form for both class arrivals (AH=0Dh;
+  AH=8Dh returns AH=D0h before any other check but the
+  unit gate). The ATA device on the emulator path honours
+  no format-track command, so the ROM effects the format
+  the way the reference device model does: it writes every
+  sector of the addressed track with the pattern E5h
+  through ATA WRITE SECTORS. On the ATA path the sense
+  mapping has no counterpart: a unit that fails IDENTIFY
+  returns AH=60h, and an ATA error or a bounded-wait expiry
+  during the fill returns AH=D0h, the same failure this
+  service's READ/WRITE report. Pinned by CORE-IDE-FORMAT
+  and CORE-IDE-FORMAT-ERRORS.
 
 ## Initial fixed-disk class query contract
 
@@ -353,7 +367,10 @@ and the IDE attempt follows the IDE device, not the bitmap:
   unready IDE images.
 - Verify the 100 MB image's reported geometry and sector size; keep unsupported
   geometry behavior UNVERIFIED until observed.
-- Measure FORMAT's exact calls and requirements; FORMAT is not implemented.
+- Measure FORMAT's exact caller sequences (DOS FORMAT and
+  the DOS 3.3D installer); the register-level contract is
+  specified in section FORMAT and implemented in the IDE
+  ROM.
 - Verify the IDE handler at runtime where the project reset and INT 1Bh paths
   are active.
 

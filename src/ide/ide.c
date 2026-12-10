@@ -17,7 +17,8 @@
  * caller's values, and results go back through the
  * frame.  The class serves INT 1Bh classes 0 (LBA form)
  * and 8 (CHS form) for primary-master unit 0 through
- * bounded ATA PIO; FORMAT is not implemented.
+ * bounded ATA PIO, including FORMAT (nibble Dh) in the
+ * SASI-derived LBA form of the companion sheet.
  */
 
 #include <stdint.h>
@@ -264,6 +265,60 @@ static uint8_t ide_transfer(struct saved_regs __far *r, uint8_t al,
     return 0x00;
 }
 
+/* FORMAT one track (companion sheet, section FORMAT).
+ * The contract is the SASI-derived LBA form: AH=8Dh (the
+ * CHS form) formats nothing and returns AH=D0h; DL must be
+ * 00h (else AH=30h); CX carries LBA bits 15..0 and the
+ * track containing that LBA is formatted, one track per
+ * call; no caller buffer is consumed.  The ATA device on
+ * this path offers no format-track command the emulator
+ * honours, so the format is effected the way the reference
+ * device model effects it: every sector of the addressed
+ * track is written with the controller's format pattern,
+ * E5h.  A unit that does not answer ready returns AH=60h;
+ * an out-of-range LBA and a failed sector write return
+ * AH=D0h, the sense-mapped and ATA-conventional failure of
+ * this service. */
+static uint8_t ide_format(struct saved_regs __far *r, uint8_t ah)
+{
+    uint16_t cylinders = 0, heads = 0, sectors = 0;
+    uint32_t capacity, first, lba;
+    uint16_t i, j;
+
+    if (ah & 0x80)
+        return 0xD0;
+    if ((uint8_t)r->dx)
+        return 0x30;
+    if (!ide_identify(&cylinders, &heads, &sectors) ||
+        !cylinders || !heads || heads > 0xFF ||
+        !sectors || sectors > 0xFF)
+        return 0x60;
+
+    capacity = (uint32_t)cylinders * heads * sectors;
+    lba = r->cx;
+    if (lba >= capacity)
+        return 0xD0;
+    first = (lba / sectors) * sectors;
+
+    for (i = 0; i < sectors; i++) {
+        uint32_t at = first + i;
+        outb(IDE_CHANNEL_SELECT, 0x00);
+        outb(IDE_DEVICE, (uint8_t)(0xE0 | ((at >> 24) & 0x0F)));
+        outb(0x0644, 1);
+        outb(0x0646, (uint8_t)at);
+        outb(0x0648, (uint8_t)(at >> 8));
+        outb(0x064A, (uint8_t)(at >> 16));
+        outb(IDE_COMMAND, IDE_CMD_WRITE);
+        if (!ide_wait_drq())
+            return 0xD0;
+        for (j = 0; j < 256; j++)
+            outw(IDE_DATA, 0xE5E5);
+        if (!ide_wait_complete())
+            return 0xD0;
+    }
+    return 0x00;
+}
+
 void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
 {
     uint8_t ah = (uint8_t)(r->ax >> 8);
@@ -314,6 +369,11 @@ void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
     if (ah == 0x05 || ah == 0x06) {
         ide_result(r, ide_transfer(r, al,
                     ah == 0x05 ? IDE_CMD_WRITE : IDE_CMD_READ));
+        return;
+    }
+
+    if (ah == 0x0D || ah == 0x8D) {
+        ide_result(r, ide_format(r, ah));
         return;
     }
 
