@@ -273,6 +273,35 @@ static void fd_dma_setup(uint32_t phys, uint16_t size, int fdc_write)
     outb(0x15, 0x02);                           /* unmask ch.2 */
 }
 
+/* The stack-overlap guard's state (see fdc_xfer) lives
+ * in scratch RAM beside the bounce buffer, not in any
+ * frame of the chain: the INT 1Bh stack budget
+ * (bios-functions.md, "Stack contract") leaves no room
+ * for it on the stack.  The pending block at 9E40:0300:
+ *   +0  the caller's SS (the pending window's segment)
+ *   +2  SS offset of the first pending byte
+ *   +4  pending byte count (0 = nothing pending)
+ *   +6  SS offset the image at 9E40:0000 starts at
+ *   +8  this sector's window start, as an SS offset
+ *   +0Ah this sector's window [blo, bhi) as buffer
+ *        offsets; bhi > blo exactly when guarded
+ * The image accumulates the sector bytes that belong
+ * over the live stack span; fd_deliver writes them back
+ * from the class entry's exit, once the chain has
+ * unwound (see fd_deliver below). */
+struct fd_pend {
+    uint16_t seg;
+    uint16_t lo;
+    uint16_t len;
+    uint16_t base;
+    uint16_t wlo;
+    uint16_t blo;
+    uint16_t bhi;
+};
+#define FD_PEND ((struct fd_pend __far *) \
+                 (((uint32_t)0x9E40 << 16) | 0x300u))
+#define FD_PEND_IMG ((uint8_t __far *)((uint32_t)0x9E40 << 16))
+
 /* One sector transfer, parameterised by a block the walk
  * builds once in its own frame: passing the nine fields as
  * call arguments cost ~20 bytes of stack at the deepest
@@ -303,6 +332,44 @@ static int fdc_xfer(const struct fd_xfer_req *q)
      * 64 KiB DMA wrap and stays clear of low OS/IO.SYS memory. */
     int use_bounce = (q->keep < size) ||
                      (((phys & 0xFFFFu) + size) > 0x10000u);
+    /* Stack-overlap guard (spec-1b-fdd.md, Transfers: "The
+     * buffer may overlap the caller's own stack ... the BIOS
+     * ... writes the caller's frame back after the data
+     * phase").  A read-form transfer whose data phase would
+     * land on the live stack span -- this chain's frames up
+     * to the caller's frame top, published in WA_FD_STK_TOP
+     * by the class handler -- is staged through the bounce
+     * buffer instead, so the DMA never touches the stack.
+     * The sector bytes that belong over the span are not
+     * delivered from here -- this chain's own frames occupy
+     * the span -- but merged into the pending image in the
+     * 9E40 scratch; fd_deliver writes them back from the
+     * class entry's exit, after the chain has unwound, and
+     * never over the caller's frame itself.  All guard
+     * state lives in the pending block (see its definition
+     * above): the stack budget leaves no room for it in
+     * this frame.  A WRITE only reads its buffer, and the
+     * POST IPL path publishes no frame top: neither is
+     * guarded. */
+    if (!q->fdc_write) {
+        /* fd_guard_decide (assembly, below) makes the
+         * staging decision and records the window in the
+         * pending block: AX:DX = phys, CX = size, BX =
+         * keep in, AX = 1 when the transfer must stage
+         * through the bounce buffer.  It runs entirely in
+         * registers -- this frame has no room for the
+         * decision's temporaries (CORE-FD-SHALLOW-STACK
+         * leaves the chain two bytes of margin).  Its
+         * result travels in i, dead at this point. */
+        __asm__ volatile (
+            "call fd_guard_decide"
+            : "=a" (i)
+            : "a" ((uint16_t)phys), "d" ((uint16_t)(phys >> 16)),
+              "c" (size), "b" (q->keep)
+            : "memory", "cc");
+        if (i)
+            use_bounce = 1;
+    }
     uint8_t __far *dma_buf = use_bounce
         ? (uint8_t __far *)((uint32_t)0x9E00 << 16)
         : q->buf;
@@ -337,20 +404,25 @@ static int fdc_xfer(const struct fd_xfer_req *q)
                 break;
             }
             if (msr & 0x20) {
-                /* Non-DMA (PIO) execution phase (e.g. CPU-only harness). */
+                /* Non-DMA (PIO) execution phase.  The bytes
+                 * move through the same target the DMA form
+                 * would use -- the bounce buffer when the
+                 * transfer is staged (boundary cross or the
+                 * stack-overlap guard) -- so a guarded buffer
+                 * is only ever written by the delivery step,
+                 * and the copy-back below applies uniformly. */
                 for (i = 0; i < size; i++) {
                     if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
                                  q->fdc_write ? MSR_RQM : (uint8_t)(MSR_RQM | MSR_DIO)))
                         goto xfer_fail;
                     if (q->fdc_write) {
-                        outb(FDC_DATA, i < q->keep ? q->buf[i] : 0);
+                        outb(FDC_DATA, i < q->keep ? dma_buf[i] : 0);
                     } else {
                         uint8_t b = inb(FDC_DATA);
                         if (i < q->keep)
-                            q->buf[i] = b;
+                            dma_buf[i] = b;
                     }
                 }
-                use_bounce = 0;
                 break;
             }
             outb(0x5F, 0);
@@ -366,8 +438,36 @@ static int fdc_xfer(const struct fd_xfer_req *q)
     if (io.res[0] & 0xC0)
         return -1;
     if (!q->fdc_write && use_bounce) {
-        for (i = 0; i < q->keep; i++)
-            q->buf[i] = dma_buf[i];
+        if (FD_PEND->bhi) {
+            /* Guarded (see the decision above): deliver
+             * the bytes outside the window now, and merge
+             * the window bytes into the pending image;
+             * fd_deliver writes them back from the class
+             * entry's exit, once this chain has unwound. */
+            struct fd_pend __far *p = FD_PEND;
+            for (i = 0; i < p->blo; i++)
+                q->buf[i] = dma_buf[i];
+            for (i = p->bhi; i < q->keep; i++)
+                q->buf[i] = dma_buf[i];
+            for (i = p->blo; i < p->bhi; i++)
+                FD_PEND_IMG[p->wlo - p->base + (i - p->blo)]
+                    = dma_buf[i];
+            if (!p->len) {
+                p->lo = p->wlo;
+                p->len = (uint16_t)(p->bhi - p->blo);
+            } else {
+                uint16_t end = (uint16_t)(p->wlo + (p->bhi - p->blo));
+                uint16_t nlo = p->wlo < p->lo ? p->wlo : p->lo;
+                uint16_t nend = (uint16_t)(p->lo + p->len);
+                if (end > nend)
+                    nend = end;
+                p->lo = nlo;
+                p->len = (uint16_t)(nend - nlo);
+            }
+        } else {
+            for (i = 0; i < q->keep; i++)
+                q->buf[i] = dma_buf[i];
+        }
     }
     return 0;
 
@@ -516,6 +616,8 @@ int fd_try_ipl(void)
         (uint8_t __far *)((uint32_t)0x1FE0 << 16);
 
     fd_if_init(0x90);
+    wa_wr16(WA_FD_STK_TOP, 0);   /* no INT 1Bh frame in flight:
+                                  * the transfer guard stays off */
     if (!fd_ready(0))
         return -1;
     if (fdc_specify())
@@ -778,6 +880,14 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         uint16_t count = r->bx;
         uint8_t __far *buf = (uint8_t __far *)
             (((uint32_t)r->es << 16) | r->bp);
+        /* Publish the caller-frame top for the transfer
+         * path's stack-overlap guard (spec-1b-fdd.md,
+         * Transfers): the saved-register block r addresses
+         * is 18 bytes and the CPU interrupt frame above it
+         * 6 more, so the frame top -- the caller's SP at
+         * the interrupt -- sits 24 bytes above r. */
+        wa_wr16(WA_FD_STK_TOP,
+                (uint16_t)((uint16_t)(uint32_t)r + 24u));
         uint8_t tcyl = (ah & 0x10) ? cyl : fd_pos_get(unit);
         uint8_t thead = (uint8_t)(head ^ ((al & 0x04) >> 2));
         if ((ah & 0x10) && fdc_seek(unit, thead, tcyl)) {
@@ -835,6 +945,7 @@ __asm__(
     "  push %bp\n"
     "  call fd_dispatch\n"
     "  add $6, %sp\n"
+    "  call fd_deliver\n"
     "  pop %ds\n"
     "  lret\n"
     ".previous\n"
@@ -847,3 +958,232 @@ __asm__(
  * (spec/option-rom/spec-ide-rom.md), whose own entry
  * serves them; the router reaches each class through the
  * segment its provider registered. */
+/* The decision half of the stack-overlap guard (see
+ * fdc_xfer): fd_guard_decide decides, for one read-form
+ * sector transfer, whether it must stage through the
+ * bounce buffer, and records the deferred window in the
+ * pending block.  Custom register convention: in DX:AX
+ * = the buffer's physical address, CX = the sector
+ * size, BX = the kept byte count; out AX = 1 when the
+ * transfer stages (the data phase may not touch the
+ * caller's stack span), else 0.  It preserves every
+ * register it uses: the INT 1Bh stack budget leaves the
+ * C chain no frame for this decision (the chain's
+ * measured margin over the shallowest caller is two
+ * bytes), so the whole computation runs in registers
+ * and in the 9E40 scratch (workspace at 0310h-0328h),
+ * and its transient stack use stays far above the
+ * chain's deepest point.  The span it tests against is
+ * [SS:SP, WA_FD_STK_TOP): SP is read after this
+ * routine's own pushes, which only widens the window
+ * downward over stack that is dead by delivery time. */
+__asm__(
+    ".text\n"
+    ".globl fd_guard_decide\n"
+    "fd_guard_decide:\n"
+    "  push %ds\n"
+    "  push %es\n"
+    "  push %bx\n"
+    "  push %si\n"
+    "  push %di\n"
+    "  mov $0x9E40, %si\n"
+    "  mov %si, %ds\n"
+    "  movw $0, 0x30C\n"
+    "  xor %si, %si\n"
+    "  mov %si, %ds\n"
+    "  mov 0x0586, %di\n"
+    "  mov $0x9E40, %si\n"
+    "  mov %si, %ds\n"
+    "  test %di, %di\n"
+    "  jz 8f\n"
+    "  mov %bx, 0x328\n"
+    "  mov %ax, 0x31C\n"
+    "  mov %dx, 0x31E\n"
+    "  xor %si, %si\n"
+    "  mov %si, 0x312\n"
+    "  mov %ss, %si\n"
+    "  mov %si, 0x310\n"
+    "  shl $1, 0x310\n"
+    "  rcl $1, 0x312\n"
+    "  shl $1, 0x310\n"
+    "  rcl $1, 0x312\n"
+    "  shl $1, 0x310\n"
+    "  rcl $1, 0x312\n"
+    "  shl $1, 0x310\n"
+    "  rcl $1, 0x312\n"
+    "  mov 0x310, %si\n"
+    "  mov %si, 0x314\n"
+    "  mov 0x312, %si\n"
+    "  mov %si, 0x316\n"
+    "  mov %sp, %si\n"
+    "  add %si, 0x314\n"
+    "  adc $0, 0x316\n"
+    "  mov %sp, %si\n"
+    "  sub %si, %di\n"
+    "  jb 8f\n"
+    "  cmp $0x300, %di\n"
+    "  ja 8f\n"
+    "  mov 0x314, %si\n"
+    "  mov %si, 0x318\n"
+    "  mov 0x316, %si\n"
+    "  mov %si, 0x31A\n"
+    "  add %di, 0x318\n"
+    "  adc $0, 0x31A\n"
+    "  mov 0x31E, %dx\n"
+    "  cmp 0x31A, %dx\n"
+    "  ja 8f\n"
+    "  jb 1f\n"
+    "  mov 0x31C, %ax\n"
+    "  cmp 0x318, %ax\n"
+    "  jae 8f\n"
+    "1:\n"
+    "  mov 0x31C, %ax\n"
+    "  add %cx, %ax\n"
+    "  mov 0x31E, %dx\n"
+    "  adc $0, %dx\n"
+    "  cmp 0x316, %dx\n"
+    "  jb 8f\n"
+    "  ja 2f\n"
+    "  cmp 0x314, %ax\n"
+    "  jbe 8f\n"
+    "2:\n"
+    "  mov 0x31C, %ax\n"
+    "  mov %ax, 0x320\n"
+    "  mov 0x31E, %ax\n"
+    "  mov %ax, 0x322\n"
+    "  mov 0x31E, %dx\n"
+    "  cmp 0x316, %dx\n"
+    "  jb 3f\n"
+    "  ja 4f\n"
+    "  mov 0x31C, %ax\n"
+    "  cmp 0x314, %ax\n"
+    "  jae 4f\n"
+    "3:\n"
+    "  mov 0x314, %ax\n"
+    "  mov %ax, 0x320\n"
+    "  mov 0x316, %ax\n"
+    "  mov %ax, 0x322\n"
+    "4:\n"
+    "  mov 0x31C, %ax\n"
+    "  add 0x328, %ax\n"
+    "  mov %ax, 0x324\n"
+    "  mov 0x31E, %dx\n"
+    "  adc $0, %dx\n"
+    "  mov %dx, 0x326\n"
+    "  cmp 0x31A, %dx\n"
+    "  ja 5f\n"
+    "  jb 6f\n"
+    "  mov 0x324, %ax\n"
+    "  cmp 0x318, %ax\n"
+    "  jbe 6f\n"
+    "5:\n"
+    "  mov 0x318, %ax\n"
+    "  mov %ax, 0x324\n"
+    "  mov 0x31A, %ax\n"
+    "  mov %ax, 0x326\n"
+    "6:\n"
+    "  mov %ss, %ax\n"
+    "  mov %ax, 0x300\n"
+    "  mov 0x320, %ax\n"
+    "  sub 0x310, %ax\n"
+    "  mov %ax, 0x308\n"
+    "  mov 0x320, %ax\n"
+    "  sub 0x31C, %ax\n"
+    "  mov %ax, 0x30A\n"
+    "  mov 0x324, %ax\n"
+    "  sub 0x31C, %ax\n"
+    "  mov %ax, 0x30C\n"
+    "  cmp 0x30A, %ax\n"
+    "  ja 7f\n"
+    "  xor %ax, %ax\n"
+    "  mov %ax, 0x30C\n"
+    "  mov %ax, 0x30A\n"
+    "7:\n"
+    "  mov 0x304, %ax\n"
+    "  test %ax, %ax\n"
+    "  jnz 9f\n"
+    "  mov 0x314, %ax\n"
+    "  sub 0x310, %ax\n"
+    "  mov %ax, 0x306\n"
+    "9:\n"
+    "  mov $1, %ax\n"
+    "  jmp 10f\n"
+    "8:\n"
+    "  xor %ax, %ax\n"
+    "  jmp 10f\n"
+    "10:\n"
+    "  pop %di\n"
+    "  pop %si\n"
+    "  pop %bx\n"
+    "  pop %es\n"
+    "  pop %ds\n"
+    "  ret\n"
+    ".previous\n"
+);
+
+/* The delivery half of the stack-overlap guard (see
+ * fdc_xfer): write the pending image (9E40:0000) back over
+ * the caller's stack span.  fd_entry calls this on its
+ * exit path -- the one point where the transfer chain
+ * has unwound and only the caller's frame is still live.
+ * The write stops at the frame floor (BP - 6: the saved
+ * DS and the far return the router planted below the
+ * frame base): the frame's own bytes are never
+ * overwritten, so the exit path consumes them exactly
+ * as the transfer left them.  The parameter block sits
+ * at 9E40:0300 (+0 segment, +2 first SS offset, +4
+ * count, +6 image base offset); 0330h/0332h/0334h are
+ * this routine's own save cells (return address,
+ * caller's DS, caller's ES).  A call that failed (CF
+ * set in the frame's stacked FLAGS, BP + 22) delivers
+ * nothing: the pending bytes belong to a transfer the
+ * caller was told did not happen.  All working state
+ * is in registers; the return address is popped before
+ * the copy and pushed back after it. */
+__asm__(
+    ".text\n"
+    ".globl fd_deliver\n"
+    "fd_deliver:\n"
+    "  pop %ax\n"
+    "  mov %ds, %bx\n"
+    "  mov $0x9E40, %cx\n"
+    "  mov %cx, %ds\n"
+    "  mov %ax, 0x330\n"
+    "  mov %bx, 0x332\n"
+    "  mov %es, %bx\n"
+    "  mov %bx, 0x334\n"
+    "  mov 0x304, %cx\n"
+    "  test %cx, %cx\n"
+    "  jz 9f\n"
+    "  xor %ax, %ax\n"
+    "  mov %ax, 0x304\n"
+    "  testb $1, 22(%bp)\n"
+    "  jnz 9f\n"
+    "  mov 0x302, %di\n"
+    "  mov %di, %bx\n"
+    "  add %cx, %bx\n"
+    "  mov %bp, %dx\n"
+    "  sub $6, %dx\n"
+    "  cmp %dx, %bx\n"
+    "  jbe 1f\n"
+    "  mov %dx, %bx\n"
+    "1:\n"
+    "  mov %bx, %cx\n"
+    "  sub %di, %cx\n"
+    "  jbe 9f\n"
+    "  mov %di, %si\n"
+    "  sub 0x306, %si\n"
+    "  mov 0x300, %ax\n"
+    "  mov %ax, %es\n"
+    "  cld\n"
+    "  rep movsb\n"
+    "9:\n"
+    "  mov 0x330, %ax\n"
+    "  mov 0x334, %bx\n"
+    "  mov %bx, %es\n"
+    "  mov 0x332, %bx\n"
+    "  mov %bx, %ds\n"
+    "  push %ax\n"
+    "  ret\n"
+    ".previous\n"
+);
