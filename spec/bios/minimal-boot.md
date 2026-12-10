@@ -165,6 +165,17 @@ MUST:
 | AH=00h keyboard read (wait) | Blocks until a key is available; returns the key code (the BASIC reads AL as the ASCII code). The one call `basic/` makes |
 | AH=03h keyboard initialize | The port sequence that initialises the keyboard controller and clears the buffer head/count cells ([0522h]/[0524h] region). POST executes it; it is also callable |
 | The keyboard interrupt handler + key buffer | Keys arriving between POST and any read are buffered FIFO and delivered to AH=00h/AH=05h in order. Buffer cells per §3. The handler's vector number and the controller port sequence are `../io-map.md`/`boot-sequence.md` material; this sheet fixes the observable behaviour only |
+| The key-state group table | The handler maintains the 16-byte table at [052Ah]-[0539h] for every received code: a make sets bit (code AND 7) of the byte at [052Ah] + (code SHR 3); a break clears the same bit. Modifier and keypad codes take part like any other code (the keypad codes 40h-50h land in groups 8-10). This is the byte AH=04h returns, and the held-key state software polls directly |
+| The shift-state byte | [053Ah] bit 0 = SHIFT (makes 70h and 7Dh), bit 1 = GRPH (71h), bit 2 = KANA (72h), bit 3 = CAPS (73h), bit 4 = CTRL (74h). A make sets its key's bit and the matching break (F0h-F4h, FDh for the right-hand shift) clears it, so the KANA/CAPS bits track those keys' engaged state. AH=02h returns the byte |
+
+The group-table maintenance and the [053Ah] bit map are
+corroborated by NP21W's genuine-model handler
+(`bios/bios09.c`) and by live observation under a
+held-key-polling title (2026-12-10): with the bundled BIOS,
+[0533h] read 08h while keypad 2 (code 4Bh) was held and
+[0532h] read 08h while keypad 8 (43h) was held; under this
+implementation the table stayed zeroed and the title's menu
+never reacted.
 
 SHOULD:
 
@@ -423,12 +434,11 @@ them. (Added 2026-12-04, with the M0 implementation.)
   §2 publishing cell, adopted without asserting the
   original generation's own cell or semantics).
 - The key buffer stores (ASCII, make) pairs, two bytes
-  per key in the 0502h-0521h ring. [053Ah] bit assignment:
-  bit 0 = SHIFT, bit 1 = CTRL, bit 2 = GRPH. AH=01h
-  returns the AH=05h result without dequeuing. The
-  AH=04h group table at [052Ah] is maintained cleared in
-  M0. Keys with no ASCII mapping (function keys and
-  friends) are not queued.
+  per key in the 0502h-0521h ring. AH=01h returns the
+  AH=05h result without dequeuing. (The [053Ah] bit map
+  and the [052Ah] group-table maintenance, recorded here
+  as implementation choices in M0, are §5 contract since
+  2026-12-10.)
 - Display module state lives in the CRT work block:
   cursor address [054Ah]; the lines-per-cell value in
   CRT_RASTER [053Bh]; the cursor-on, blink and display-on
@@ -590,9 +600,10 @@ UNVERIFIED for each item unless a measurement is cited.
   genuine-derived layout claim in the file header.)
 - **Modifier translation.** CTRL+letter (either case) yields
   `ASCII & 0x1F`; CTRL has no effect on non-letters; GRPH is tracked
-  in [053Ah] bit 2 but never alters translation; break codes of
-  non-modifier keys are discarded entirely. Section 11 fixes only the
-  [053Ah] bit assignment. (`src/bios/keyboard.c:134-160`)
+  in [053Ah] but never alters translation; break codes of
+  non-modifier keys are never queued (they clear the key's
+  group-table bit per §5). Section 5 fixes the [053Ah] bit
+  assignment. (`src/bios/keyboard.c`)
 - **Buffer-full policy.** When the [0528h] count reaches 16 slots, a
   new key is silently dropped (no overwrite, no beep, no flag).
   Section 5 requires FIFO buffering only. (`src/bios/keyboard.c:88-102`)

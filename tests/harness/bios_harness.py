@@ -1444,6 +1444,121 @@ def case_kbd_dequeue(banks):
     return "pass", "BH flag and FIFO order conform"
 
 
+def _deliver_key(m, code):
+    """Feed one device-side make/break code through the
+    keyboard ISR (delivery substituted, as in case_kbd_read)."""
+    m.kbd_rx += bytes([code])
+    seg, off = ivt(m, 0x09)
+    m.invoke(seg, off)
+
+
+def case_kbd_sense(banks):
+    """The ISR maintains the key-state group table at
+    [052Ah]-[0539h]: a make sets bit (code AND 7) of the byte
+    at [052Ah] + (code SHR 3), a break clears it, for every
+    code including the keypad codes in groups 8-10
+    (minimal-boot section 5).  AH=04h returns the table byte
+    for the group in AL."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg18, off18 = ivt(m, 0x18)
+
+    def sense(group):
+        m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0x0400 | group})
+        return m.uc.reg_read(UC_X86_REG_AX) >> 8
+
+    for i in range(16):
+        if m.byte(0x052A + i) != 0:
+            return "fail", "group table byte %d is %02x after POST, want 00" \
+                % (i, m.byte(0x052A + i))
+    _deliver_key(m, 0x4B)          # keypad 2 make: group 9 bit 3
+    if m.byte(0x0533) != 0x08:
+        return "fail", "[0533h]=%02x with keypad 2 held, want 08" % m.byte(0x0533)
+    _deliver_key(m, 0x43)          # keypad 8 make: group 8 bit 3
+    if m.byte(0x0532) != 0x08:
+        return "fail", "[0532h]=%02x with keypad 8 held, want 08" % m.byte(0x0532)
+    if sense(9) != 0x08 or sense(8) != 0x08 or sense(0) != 0x00:
+        return "fail", "AH=04h disagrees with the group table"
+    _deliver_key(m, 0xCB)          # keypad 2 break
+    if m.byte(0x0533) != 0x00:
+        return "fail", "[0533h]=%02x after keypad 2 break, want 00" % m.byte(0x0533)
+    if m.byte(0x0532) != 0x08:
+        return "fail", "keypad 8 bit lost when keypad 2 was released"
+    _deliver_key(m, 0x1D)          # A make: group 3 bit 5
+    if m.byte(0x052D) != 0x20:
+        return "fail", "[052Dh]=%02x with A held, want 20" % m.byte(0x052D)
+    _deliver_key(m, 0x9D)          # A break
+    if m.byte(0x052D) != 0x00:
+        return "fail", "[052Dh]=%02x after A break, want 00" % m.byte(0x052D)
+    _deliver_key(m, 0x70)          # SHIFT make: group 14 bit 0
+    if m.byte(0x0538) != 0x01:
+        return "fail", "[0538h]=%02x with SHIFT held, want 01" % m.byte(0x0538)
+    _deliver_key(m, 0xF0)          # SHIFT break
+    if m.byte(0x0538) != 0x00:
+        return "fail", "[0538h]=%02x after SHIFT break, want 00" % m.byte(0x0538)
+    _deliver_key(m, 0xC3)          # keypad 8 break
+    if m.byte(0x0532) != 0x00:
+        return "fail", "[0532h]=%02x after keypad 8 break, want 00" % m.byte(0x0532)
+    return "pass", "make sets and break clears the group-table bit for " \
+        "keypad, letter and modifier codes; AH=04h agrees"
+
+
+def case_kbd_shift(banks):
+    """[053Ah] carries the genuine bit map: bit 0 SHIFT,
+    bit 1 GRPH, bit 2 KANA, bit 3 CAPS, bit 4 CTRL; a make
+    sets its key's bit and the break clears it (minimal-boot
+    section 5).  AH=02h returns the byte, and translation
+    follows the same bits (SHIFT selects the shifted
+    keymap; CTRL+letter yields the control code)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg18, off18 = ivt(m, 0x18)
+
+    def shift_sense():
+        m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0x0200})
+        return m.uc.reg_read(UC_X86_REG_AX) & 0xFF
+
+    steps = [
+        (0x70, 0x01), (0x71, 0x03), (0x72, 0x07), (0x73, 0x0F),
+        (0x74, 0x1F), (0xF4, 0x0F), (0xF2, 0x0B), (0xF1, 0x09),
+        (0xF3, 0x01), (0xF0, 0x00), (0x7D, 0x01), (0xFD, 0x00),
+    ]
+    for code, want in steps:
+        _deliver_key(m, code)
+        got = m.byte(0x053A)
+        if got != want:
+            return "fail", "[053Ah]=%02x after code %02x, want %02x" \
+                % (got, code, want)
+        got = shift_sense()
+        if got != want:
+            return "fail", "AH=02h returned %02x after code %02x, want %02x" \
+                % (got, code, want)
+    _deliver_key(m, 0x70)          # SHIFT+A must read back 'A'
+    _deliver_key(m, 0x1D)
+    _deliver_key(m, 0xF0)
+    _deliver_key(m, 0x9D)
+    m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0x0000})
+    al = m.uc.reg_read(UC_X86_REG_AX) & 0xFF
+    if al != 0x41:
+        return "fail", "SHIFT+A read back AL=%02x, want 41" % al
+    _deliver_key(m, 0x74)          # CTRL+A must read back 01h
+    _deliver_key(m, 0x1D)
+    _deliver_key(m, 0xF4)
+    _deliver_key(m, 0x9D)
+    m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0x0000})
+    al = m.uc.reg_read(UC_X86_REG_AX) & 0xFF
+    if al != 0x01:
+        return "fail", "CTRL+A read back AL=%02x, want 01" % al
+    return "pass", "[053Ah] tracks SHIFT/GRPH/KANA/CAPS/CTRL on the " \
+        "genuine bit map and translation follows it"
+
+
 def case_ipl_handoff(banks):
     err = need_banks(banks)
     if err:
@@ -5198,6 +5313,8 @@ CASE_FUNCS = {
     "CORE-KBD-READ": case_kbd_read,
     "CORE-KBD-BLOCK": case_kbd_block,
     "CORE-KBD-DEQUEUE": case_kbd_dequeue,
+    "CORE-KBD-SENSE": case_kbd_sense,
+    "CORE-KBD-SHIFT": case_kbd_shift,
     "CORE-IPL-HANDOFF": case_ipl_handoff,
     "CORE-KCG-MODE": case_kcg_mode,
     "CORE-FONT-READ-ANK": case_font_read_ank,
