@@ -5,15 +5,24 @@
 
 Inputs:  src/bios/bios.bin (the flat E800h image, bank 5),
          src/ide/ide.bin (the IDE option ROM, bank 3 head),
-         basic/basic.bin (the in-tree BASIC, banks 5-6), and
+         basic/basic.bin (the in-tree BASIC, banks 5-6),
+         basic/basic_num_ext.bin (the BASIC numeric extension
+         module, bank 2 offset 0), and
          basic/basic_kanji_ext.bin (the BASIC kanji / DATA
-         extension module, bank 2).
+         extension module, bank 2 offset 3000h).
 Output:  build/banks/ with both loader forms of the fork's
          firmware set: pc98bank0-7.bin and the split files
          pc98bios.bin (banks 5-7), pc98itf.bin (bank 4),
          pc98basic.bin (bank 2).
 
-Bank 7 is shared four ways: the BIOS main image at
+Bank 2 carries the two BASIC extension modules: the
+numeric module (basic_num_ext.bin, gated at F800:0000) at
+offset 0 and the kanji / DATA module (basic_kanji_ext.bin,
+gated at F800:3000) at offset 3000h, both paged into the
+F8000h window through port 043Fh; the rest of the bank is
+blank.  Both modules must end by offset 4000h: the BASIC
+harness's flat model pre-maps bank 2 at F8000h with the
+cold image at F800:4000 over it.  Bank 7 is shared four ways: the BIOS main image at
 0000..3FFF, basic_cold.bin at 4000h, the INT 1Fh section
 (int1f.o/int1fcopy.o, linked at 7700h), and the POST verbose
 section (post_verbose.o, linked at 7A00h) in the tail; it
@@ -117,14 +126,23 @@ def main():
         print("basic.bin is %d bytes; banks 5-6 must be %d"
               % (len(basic), 2 * BANK))
         return 1
+    KANJI_EXT_OFF = 0x3000
+    num_ext = open(os.path.join(ROOT, "basic", "basic_num_ext.bin"),
+                   "rb").read()
+    if len(num_ext) > KANJI_EXT_OFF:
+        print("basic_num_ext.bin is %d bytes; bank 2 gives it %d"
+              " before the kanji / DATA module at 0x%x"
+              % (len(num_ext), KANJI_EXT_OFF, KANJI_EXT_OFF))
+        return 1
     kanji_ext = open(os.path.join(ROOT, "basic",
                                   "basic_kanji_ext.bin"), "rb").read()
-    if len(kanji_ext) > BANK:
+    if KANJI_EXT_OFF + len(kanji_ext) > BANK:
         print("basic_kanji_ext.bin is %d bytes; bank 2 holds %d"
-              % (len(kanji_ext), BANK))
+              " from offset 0x%x" % (len(kanji_ext), BANK, KANJI_EXT_OFF))
         return 1
     b2 = bytearray(BANK)
-    b2[:len(kanji_ext)] = kanji_ext
+    b2[:len(num_ext)] = num_ext
+    b2[KANJI_EXT_OFF:KANJI_EXT_OFF + len(kanji_ext)] = kanji_ext
 
     b5 = bytearray(basic[:BANK])
     b6 = bytearray(basic[BANK:2 * BANK])
@@ -155,7 +173,7 @@ def main():
     banks = [
         blank(),                    # 0: PCI window (absent)
         blank(),                    # 1: APIC window (absent)
-        finish(b2),                 # 2: BASIC kanji / DATA extension module
+        finish(b2),                 # 2: BASIC extension modules (numeric + kanji / DATA)
         finish(b3),                 # 3: IDE option ROM (head 8 KiB)
         finish_itf(b4),             # 4: ITF (F8000h window / reset)
         bytes(b5),                  # 5: BASIC lower 32 KiB (E8000h-EFFFFh)
@@ -176,9 +194,9 @@ def main():
     write_atomic(os.path.join(OUT, "ITF.ROM"), banks[4])
     print("banks written to %s (BASIC 64 KiB, BIOS %d bytes, BASIC cold code %d bytes,"
           " %d bytes free in bank 7 before reset vector, ITF %d bytes, IDE ROM %d bytes,"
-          " BASIC kanji/DATA module %d bytes in bank 2)"
+          " BASIC numeric module %d bytes and kanji/DATA module %d bytes in bank 2)"
           % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold), len(itf), len(ide),
-             len(kanji_ext)))
+             len(num_ext), len(kanji_ext)))
     return 0
 
 
