@@ -2825,7 +2825,9 @@ def case_fd_format_media(banks):
     2DD image (80 cyl x 2 heads x 16 x 256) deliver their
     sectors through INT 1Bh unchanged, and READ ID on the D88
     medium reports its recorded N=1 (spec-1b-fdd.md, Transfers
-    and READ ID)."""
+    and READ ID).  The far-track reads use the seek-first form
+    (AH bit 10h): a plain READ transfers at the drive's tracked
+    position, it does not take the caller to another cylinder."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -2857,8 +2859,8 @@ def case_fd_format_media(banks):
         f.write(data)
     m = Machine(banks, media=load_fdi(fdi_path))
     run_post(m)
-    for (c, h, r) in ((0, 0, 1), (76, 1, 8)):
-        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=secsize,
+    for (c, h, r, op) in ((0, 0, 1, 0x06), (76, 1, 8, 0x16)):
+        got, cf, _ = _fdx(m, op, al=0x90, bx=secsize,
                           cx=(3 << 8) | c, dx=(h << 8) | r)
         buf = bytes(m.uc.mem_read(0x3000 * 16, secsize))
         if got != 0 or cf != 0:
@@ -2901,8 +2903,8 @@ def case_fd_format_media(banks):
     if got != 0 or cf != 0 or have != (1, 0, 0, 1):
         problems.append("D88 READ ID: AH=%02x CF=%d ID=%s, want 00/0 (1,0,0,1)"
                         % (got, cf, have))
-    for (c, h, r) in ((0, 0, 16), (79, 1, 16)):
-        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=256,
+    for (c, h, r, op) in ((0, 0, 16, 0x06), (79, 1, 16, 0x16)):
+        got, cf, _ = _fdx(m, op, al=0x90, bx=256,
                           cx=(1 << 8) | c, dx=(h << 8) | r)
         buf = bytes(m.uc.mem_read(0x3000 * 16, 256))
         if got != 0 or cf != 0:
