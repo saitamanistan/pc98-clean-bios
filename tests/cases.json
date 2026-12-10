@@ -830,6 +830,26 @@
    "title": "INT 1Bh floppy WRITE (AH=05h) writes sector data and READ reads it back"
   },
   {
+   "id": "CORE-FD-DMA-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers); the fork uPD71071 device model (hw/dma/pc98-dma.c)",
+   "title": "INT 1Bh floppy READ in DMA form moves the sector through DMAC channel 2 (direct buffer and 64 KiB-boundary bounce staging)"
+  },
+  {
+   "id": "CORE-FD-DMA-WRITE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers); the fork uPD71071 device model (hw/dma/pc98-dma.c)",
+   "title": "INT 1Bh floppy WRITE in DMA form pulls the caller's bytes through DMAC channel 2 into the medium"
+  },
+  {
    "id": "CORE-FD-FORMAT",
    "layers": {
     "core": {

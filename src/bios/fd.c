@@ -847,3 +847,97 @@ __asm__(
  * (spec/option-rom/spec-ide-rom.md), whose own entry
  * serves them; the router reaches each class through the
  * segment its provider registered. */
+
+__asm__(
+    ".text\n"
+    ".globl fd_guard_stage\n"
+    "fd_guard_stage:\n"
+    "  push %bp\n"
+    "  mov %sp, %bp\n"
+    "  push %ds\n"
+    "  push %es\n"
+    "  push %si\n"
+    "  push %di\n"
+    "  mov $0x9E40, %ax\n"
+    "  mov %ax, %ds\n"
+    "  mov 4(%bp), %ax\n"
+    "  mov %ax, 0x300\n"
+    "  mov 6(%bp), %ax\n"
+    "  mov %ax, 0x302\n"
+    "  mov 8(%bp), %ax\n"
+    "  mov %ax, 0x304\n"
+    "  mov 10(%bp), %ax\n"
+    "  mov %ax, 0x306\n"
+    "  mov 12(%bp), %ax\n"
+    "  mov %ax, 0x308\n"
+    "  mov %ss, %ax\n"
+    "  mov %ax, %ds\n"
+    "  mov 10(%bp), %si\n"
+    "  mov $0x9E40, %ax\n"
+    "  mov %ax, %es\n"
+    "  xor %di, %di\n"
+    "  mov 12(%bp), %cx\n"
+    "  cld\n"
+    "  rep movsb\n"
+    "  pop %di\n"
+    "  pop %si\n"
+    "  pop %es\n"
+    "  pop %ds\n"
+    "  pop %bp\n"
+    "  ret\n"
+    ".previous\n"
+);
+
+/* The delivery half of the stack-overlap guard (see
+ * fdc_xfer): copy the staged sector from the bounce buffer
+ * (9E00:0000) to the caller's buffer, then write the saved
+ * stack span (9E40:0000) back over SS:[span start, +length).
+ * The parameter block sits at 9E40:0300: +0 destination
+ * segment, +2 destination offset, +4 byte count, +6 span
+ * start, +8 span length; +0Ah/+0Ch/+0Eh are this routine's
+ * own save cells (return address, caller's DS, caller's
+ * ES).  All working state is in registers: the copies
+ * overwrite this chain's frames, including the stack slot
+ * this routine was called through -- the return address is
+ * popped into AX before the first copy and pushed back
+ * after the span is restored.  DS and ES are restored;
+ * AX-DX, SI and DI are clobbered (declared at the call
+ * site). */
+__asm__(
+    ".text\n"
+    ".globl fd_deliver\n"
+    "fd_deliver:\n"
+    "  pop %ax\n"
+    "  mov %ds, %bx\n"
+    "  mov $0x9E40, %cx\n"
+    "  mov %cx, %ds\n"
+    "  mov %ax, 0x30A\n"
+    "  mov %bx, 0x30C\n"
+    "  mov %es, 0x30E\n"
+    "  mov 0x300, %bx\n"
+    "  mov 0x302, %dx\n"
+    "  mov 0x304, %cx\n"
+    "  mov $0x9E00, %ax\n"
+    "  mov %ax, %ds\n"
+    "  xor %si, %si\n"
+    "  mov %bx, %es\n"
+    "  mov %dx, %di\n"
+    "  cld\n"
+    "  rep movsb\n"
+    "  mov $0x9E40, %ax\n"
+    "  mov %ax, %ds\n"
+    "  xor %si, %si\n"
+    "  mov %ss, %ax\n"
+    "  mov %ax, %es\n"
+    "  mov 0x306, %di\n"
+    "  mov 0x308, %cx\n"
+    "  rep movsb\n"
+    "  mov 0x30A, %ax\n"
+    "  mov 0x30E, %bx\n"
+    "  mov %bx, %es\n"
+    "  mov 0x30C, %bx\n"
+    "  mov %bx, %ds\n"
+    "  push %ax\n"
+    "  ret\n"
+    ".previous\n"
+);

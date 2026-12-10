@@ -76,6 +76,7 @@ naming via the census). A field whose role is given as
 | 055Fh | 1 | DISK_INTH | Disk interrupt level, high (name only). |
 | 0564h | block | DISK_RESULT | INT 1Bh result block. |
 | 0584h | 1 | DISK_BOOT | Boot device code (read by IPL code as BOOT_DEVICE; project-measured). |
+| 0586h | 2 | FD_STK_TOP (project) | Offset in SS of the INT 1Bh FD caller's frame top (its SP at the interrupt), published by the FD class on transfer calls and zero outside them (POST IPL). When a transfer's DMA target covers the live stack span under it, the FD path stages the sector through the bounce buffer and writes the caller's frame back after the data phase (spec-1b-fdd.md, Transfers). Project-defined cell in the work-area slack; no genuine name. |
 | 058Ah | 2 | CA_TIM_CNT | Timer-count cell: INT 1Ch AH = 02h stores the count CX here. |
 | 0597h | 1 | CRT_BIOS | Bit 7 selects the INT 18h banked extension regime (measured 84h under DOS on the 9821 class). |
 | 0594h | 2 | — | Extended-memory size above the 16 MiB line, in MiB: (MiB above 1 MiB) − 15 when the extended size reaches 15 MiB, else 0. Genuine-measured 2026-12-09 (the NEC set on the qemu-pc98 fork): 16 on a 32 MiB machine, 0 at 16 MiB — agreeing with the NP21W simulated-BIOS model's reading. Published by the ITF phase; see `itf/spec-itf.md` section 4. |
