@@ -18,7 +18,10 @@
  * fd_probe_units, POST's one-shot FD probe -- POST-only code
  * kept with the tail sections; pack.py guards the BASIC cold
  * path against overrunning it); and
- * F800:7FF0..7FFF holds the reset vector.
+ * F800:7FF0..7FFF holds the reset vector.  The INT 1Eh
+ * seat (int1e_thunk.o: a lone retf,
+ * spec/bios/spec-dos-fixed-entry.md) is pinned at
+ * F800:7FEC, in the tail gap the timer section leaves.
  * The POST entry section comes first so bios_entry lands at
  * offset 0, and the INT 1Bh FD class entry is pinned at
  * offset 18h, where the class router's far call lands.  Read-only data follows the code in the same
@@ -50,5 +53,13 @@ SECTIONS {
   .text.timer : { *(.text.timer) *(.rodata_timer) }
   ASSERT(. <= 0x7FF0,
          "POST verbose section exceeds the F800:7A00..7FEF slot")
+  ASSERT(. <= 0x7FEC,
+         "bank-7 tail sections reach the INT 1Eh seat at 7FECh")
+  . = 0x7FEC;
+  .text.int1e : { *(.text.int1e) }
+  ASSERT(int1e_thunk == 0x7FEC,
+         "int1e_thunk must sit at image offset 7FECh (the INT 1Eh seat, FD80:27ECh)")
+  ASSERT(. <= 0x7FF0,
+         "INT 1Eh thunk overruns the reset vector at 7FF0h")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

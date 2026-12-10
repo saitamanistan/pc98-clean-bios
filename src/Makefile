@@ -16,7 +16,7 @@ endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
 BIOS_DIR := bios
-BIOS_OBJS := post.o post_verbose.o extmem.o int1fcopy.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o int1f.o fd.o ide.o div32.o timer.o int08.o
+BIOS_OBJS := post.o post_verbose.o extmem.o int1fcopy.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o int1f.o fd.o ide.o div32.o timer.o int08.o int1e_thunk.o
 OBJS     := $(addprefix $(BIOS_DIR)/,$(BIOS_OBJS))
 
 all: banks
@@ -61,6 +61,11 @@ $(BIOS_DIR)/extmem.o: $(BIOS_DIR)/extmem.S
 # (.text.timer, named in the source); plain 8086 code,
 # assembled with the standard flags.
 $(BIOS_DIR)/int08.o: $(BIOS_DIR)/int08.S
+	$(CC) -march=i8086 -c $< -o $@
+
+# int1e_thunk.S is the INT 1Eh seat (bios.ld: window
+# offset 7FECh), a lone lret; plain 8086, standard flags.
+$(BIOS_DIR)/int1e_thunk.o: $(BIOS_DIR)/int1e_thunk.S
 	$(CC) -march=i8086 -c $< -o $@
 
 # int1fcopy.S carries the same 386 instructions for the
