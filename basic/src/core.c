@@ -4259,6 +4259,128 @@ void basic_repl_line(void) {
     if (err && !has_runtime_error_message()) error_output(2, 0);
 }
 
+/* Read one console line into linebuf with the REPL's editing
+   keys (BS erases; other control keys are ignored).  Returns
+   the line length, or -1 when CTRL+C is pressed: the partial
+   line is then discarded and nothing is echoed for the break.
+   Shared by the Ok loop and the AUTO session below. */
+static int repl_read_line(void) {
+    int n = 0;
+    for (;;) {
+        int c = mdl_getkey();
+        if (c == 0x03) return -1;                       /* CTRL+C */
+        if (c == 0x0D) { mdl_putc('\n'); break; }
+        if (c == 0x08 || c == 0x7F) {
+            if (n > 0) {
+                n--;
+                mdl_putc(0x08); mdl_putc(' '); mdl_putc(0x08);
+            }
+            continue;
+        }
+        if ((c >= 0x20 && c < 0x7F) || c == 0x09) {
+            if (n < LINE_MAX) { linebuf[n++] = (char)c; mdl_putc(c); }
+            continue;
+        }
+        /* other control keys are ignored */
+    }
+    linebuf[n] = 0;
+    return n;
+}
+
+/* ---- AUTO: direct-mode auto line numbering ----
+   The contract (spec/basic/statements/auto.md) was measured on
+   the genuine N88-BASIC(86) with the genuine_diff rig on
+   2026-12-10: the prompt is the line number followed by a
+   space, or by '*' when the line already exists; typed text
+   stores (or replaces) the line and the number advances by
+   the increment; an empty entry deletes an existing line and
+   is ?UL on a missing one; CTRL+C ends the session without
+   storing the pending line and without an Ok; when the next
+   number would pass 65529 the session ends silently after
+   the store.  AUTO <line> resets the increment to the
+   default 10, while AUTO <line>, reuses the previous AUTO's
+   increment (auto_prev_inc).  An increment of 0 is ?FC; a
+   line number above 65529 is ?SN. */
+#define AUTO_LINE_MAX 65529
+static unsigned int auto_prev_inc = 10;
+
+static const char *auto_skip_sp(const char *p) {
+    while (*p == ' ' || *p == '\t') p++;
+    return p;
+}
+
+static int auto_parse_num(const char **pp, unsigned int *out) {
+    const char *p = *pp;
+    unsigned int v = 0;
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') {
+        if (v > 6553) v = 0xFFFF;         /* saturate; the caller
+                                             range-checks */
+        else v = (unsigned int)(v * 10 + (unsigned int)(*p - '0'));
+        p++;
+    }
+    *pp = p;
+    *out = v;
+    return 1;
+}
+
+/* If the line in linebuf is an AUTO command, run it: returns
+   2 when a session ran (the caller suppresses Ok), 1 when an
+   argument error was printed (the caller prints Ok as usual),
+   or 0 when the line is not an AUTO command. */
+static int repl_auto_command(void) {
+    const char *p = auto_skip_sp(linebuf);
+    unsigned int start = 10, inc = 0, no;
+    int have_inc = 0, comma = 0;
+    if (!((p[0] == 'A' || p[0] == 'a') && (p[1] == 'U' || p[1] == 'u') &&
+          (p[2] == 'T' || p[2] == 't') && (p[3] == 'O' || p[3] == 'o')))
+        return 0;
+    p += 4;
+    if (*p >= '0') return 0;   /* a longer identifier (AUTOx, AUTO100)
+                                  or a suffixed form, not the command;
+                                  the normal path reports it as ?SN */
+    p = auto_skip_sp(p);
+    auto_parse_num(&p, &start);
+    p = auto_skip_sp(p);
+    if (*p == ',') {
+        comma = 1;
+        p = auto_skip_sp(p + 1);
+        have_inc = auto_parse_num(&p, &inc);
+        p = auto_skip_sp(p);
+    }
+    if (*p || start < 1 || start > AUTO_LINE_MAX ||
+        (have_inc && inc > AUTO_LINE_MAX)) {
+        out_str("?SN\n"); return 1;
+    }
+    if (!have_inc) inc = comma ? auto_prev_inc : 10;
+    if (inc == 0) { err_fc(); return 1; }
+    auto_prev_inc = inc;
+    no = start;
+    for (;;) {
+        int exists = find_line(no) ? 1 : 0;
+        const char *t = linebuf;
+        int n, blen = 0;
+        out_unum(no);
+        mdl_putc(exists ? '*' : ' ');
+        n = repl_read_line();
+        if (n < 0) break;                       /* CTRL+C */
+        while (*t == ' ' || *t == '\t') t++;
+        if (*t == 0 && !exists) { out_str("?UL\n"); break; }
+        if (*t) {                               /* text: store it; an
+                                                   empty entry on an
+                                                   existing line falls
+                                                   through as a delete */
+            blen = basic_tokenize(linebuf, tokbuf, (int)sizeof(tokbuf));
+            if (blen < 0) { out_str("?SN\n"); break; }
+        }
+        basic_prog_store(no, tokbuf, blen);
+        user_function_count = 0; clear_caches();
+        if (no > (unsigned int)(AUTO_LINE_MAX - (int)inc)) break;
+        no += inc;
+    }
+    return 2;
+}
+
 /* The Ok prompt loop; never returns.  The program area starts
    empty: the caller reached the prompt because no resident
    program was found there. */
@@ -4267,25 +4389,12 @@ void core_repl(void) {
     b[0] = 0; b[1] = 0;
     out_str("Ok\n");
     for (;;) {
-        int n = 0;
-        for (;;) {
-            int c = mdl_getkey();
-            if (c == 0x0D) { mdl_putc('\n'); break; }
-            if (c == 0x08 || c == 0x7F) {
-                if (n > 0) {
-                    n--;
-                    mdl_putc(0x08); mdl_putc(' '); mdl_putc(0x08);
-                }
-                continue;
-            }
-            if ((c >= 0x20 && c < 0x7F) || c == 0x09) {
-                if (n < LINE_MAX) { linebuf[n++] = (char)c; mdl_putc(c); }
-                continue;
-            }
-            /* other control keys are ignored */
-        }
-        if (n == 0) continue;
-        linebuf[n] = 0;
+        int n = repl_read_line();
+        int a;
+        if (n <= 0) continue;   /* empty line or CTRL+C: no Ok */
+        a = repl_auto_command();
+        if (a == 2) continue;                   /* an AUTO session ran */
+        if (a == 1) { out_str("Ok\n"); continue; }
         basic_repl_line();
         if (linebuf[0] < '0' || linebuf[0] > '9') out_str("Ok\n");
     }
