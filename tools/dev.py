@@ -74,6 +74,17 @@ def build_env() -> dict[str, str]:
     env = dict(os.environ)
     load_dotenv(env)
 
+    # Project-local toolchain (.tools/): default IA16_BIN / IA16_LIB to the
+    # in-repo gcc-ia16 extraction unless the environment already sets them,
+    # so a plain `make` uses the dot-directory tools (see
+    # tools/setup-dot-tools.sh).
+    ia16_root = ROOT / ".tools" / "ia16" / "root"
+    if ia16_root.is_dir():
+        env.setdefault("IA16_BIN", str(ia16_root / "usr" / "bin"))
+        ia16_lib = ia16_root / "usr" / "x86_64-linux-gnu" / "ia16-elf" / "lib"
+        if ia16_lib.is_dir():
+            env.setdefault("IA16_LIB", str(ia16_lib))
+
     # Non-login shells (e.g. `wsl make` from Windows) often omit ~/.local/bin.
     extra_bins: list[str] = []
     if env.get("IA16_BIN"):
