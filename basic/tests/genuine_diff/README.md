@@ -45,8 +45,8 @@ Pieces:
   The differ invokes it with stdin from /dev/null (the corpus
   has no INPUT).
 - Both legs are also reachable through the friendly front end
-  `basic/tools/pc98-run`: `pc98-run LISTING.bas` (in-tree) and
-  `pc98-run --rom LISTING.bas` / `pc98-run --rom --boot-check`
+  `basic/tools/n86basic`: `n86basic LISTING.bas` (in-tree) and
+  `n86basic --rom LISTING.bas` / `n86basic --rom --boot-check`
   (genuine).
 - `differ.py [filters]` — runs both legs per corpus program and
   prints MATCH / MISMATCH (both outputs verbatim) / ERROR, plus a

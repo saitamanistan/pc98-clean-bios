@@ -55,7 +55,7 @@ panel — see the user guide in
 
 ```sh
 make
-printf '100\n' | basic/tools/pc98-run basic/examples/sum_squares.bas
+printf '100\n' | basic/tools/n86basic basic/examples/sum_squares.bas
 ```
 
 ### Building and running on Linux / WSL (Ubuntu / Debian)
@@ -83,7 +83,7 @@ targets can be invoked directly via WSL (e.g. `wsl make` / `wsl make test`).
     `.env` file (or place `bios.rom` and `itf.rom` in
     `basic/tests/genuine-roms/`, see
     [`basic/tests/genuine-roms/README.md`](basic/tests/genuine-roms/README.md)).
-    This works for `basic/tools/pc98-run --rom`, `make -C basic genuine-diff`,
+    This works for `basic/tools/n86basic --rom`, `make -C basic genuine-diff`,
     and QEMU oracle runs (`make test ARGS="--oracle"` with `PC98_QEMU` set).
 - QEMU layers are skipped automatically unless `PC98_QEMU` is set. WSLg on
   Windows 11 supports the SDL and GTK4 tools in [`tools/README.md`](tools/README.md)

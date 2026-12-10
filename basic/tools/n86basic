@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""pc98-run -- run a PC-98 BASIC program, in-tree or on the genuine ROM.
+"""n86basic -- run a PC-98 BASIC program, in-tree or on the genuine ROM.
 
 Friendly front end for the two BASIC runners:
 
@@ -10,7 +10,7 @@ Friendly front end for the two BASIC runners:
 - genuine:  basic/tests/genuine_diff/genuine_run.py (the genuine
   N88-BASIC(86) ROM image on the same stub machine)
 
-pc98-run contains no runner logic of its own; it selects the project
+n86basic contains no runner logic of its own; it selects the project
 virtual environment (the repo-root .venv, as used by the Makefiles
 and READMEs) when the current interpreter is not already running
 under it, then delegates to the chosen runner unchanged.
@@ -25,9 +25,9 @@ ROOT = BASIC_DIR.parent
 GENUINE_DIR = BASIC_DIR / "tests" / "genuine_diff"
 
 USAGE = """\
-usage: pc98-run [--rom] PROGRAM.bas [options]
-       pc98-run --rom --boot-check
-       pc98-run --help
+usage: n86basic [--rom] PROGRAM.bas [options]
+       n86basic --rom --boot-check
+       n86basic --help
 
 Run a numbered PC-98 BASIC listing.
 
@@ -62,9 +62,9 @@ def _ensure_venv():
         return
     if Path(sys.prefix).resolve() == venv.resolve():
         return
-    if os.environ.get("PC98_RUN_REEXECED"):
+    if os.environ.get("N86BASIC_REEXECED"):
         return
-    os.environ["PC98_RUN_REEXECED"] = "1"
+    os.environ["N86BASIC_REEXECED"] = "1"
     os.execv(str(venv_py),
              [str(venv_py), str(Path(__file__).resolve()), *sys.argv[1:]])
 
