@@ -2,6 +2,7 @@
 *.img
 *.bin
 build/
+.tools/
 .venv/
 .env
 __pycache__/

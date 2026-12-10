@@ -5,8 +5,8 @@ ifneq (,$(wildcard ../.env))
 include ../.env
 export
 endif
-IA16_DEFAULT_BIN := $(HOME)/tools/ia16/root/usr/bin
-IA16_DEFAULT_LIB := $(HOME)/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
+IA16_DEFAULT_BIN := $(abspath $(CURDIR)/../.tools/ia16/root/usr/bin)
+IA16_DEFAULT_LIB := $(abspath $(CURDIR)/../.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib)
 IA16BIN  ?= $(if $(IA16_BIN),$(IA16_BIN),$(if $(wildcard $(IA16_DEFAULT_BIN)/ia16-elf-gcc),$(IA16_DEFAULT_BIN),))
 IA16LIB  ?= $(if $(IA16_LIB),$(IA16_LIB),$(if $(wildcard $(IA16_DEFAULT_LIB)),$(IA16_DEFAULT_LIB),))
 ifneq ($(IA16LIB),)

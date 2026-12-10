@@ -3,8 +3,8 @@
 # test-rom-display -- build with gcc-ia16, project flags as in
 # basic/Makefile (-march=i8086 -Os -ffreestanding -nostdlib
 # -fno-jump-tables).
-IA16BIN  := $(HOME)/tools/ia16/root/usr/bin
-IA16LIB  := $(HOME)/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
+IA16BIN  := $(abspath $(CURDIR)/../../.tools/ia16/root/usr/bin)
+IA16LIB  := $(abspath $(CURDIR)/../../.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib)
 export LD_LIBRARY_PATH := $(IA16LIB)
 CC       := $(IA16BIN)/ia16-elf-gcc
 OBJCOPY  := $(IA16BIN)/ia16-elf-objcopy

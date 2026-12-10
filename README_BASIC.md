@@ -29,13 +29,14 @@ selects `.venv` automatically.
 
 ```sh
 make -C basic basic_harness.bin basic_cold.bin
-make -C src banks IA16_BIN=$HOME/tools/ia16/root/usr/bin \
-  IA16_LIB=$HOME/tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
+make -C src banks IA16_BIN=$PWD/.tools/ia16/root/usr/bin \
+  IA16_LIB=$PWD/.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib
 ```
 
 `src/Makefile` takes the toolchain from `PATH` or from
 `IA16_BIN` / `IA16_LIB`. The values above are for this machine
-(VM1, with gcc-ia16 placed under `~/tools/ia16/`; see
+(VM1, with gcc-ia16 placed in the project-local `.tools/ia16/`
+area at the repository root, set up by `make setup`; see
 `basic/STATUS.md` for details).
 
 ### 2. Assemble a run ROM directory
