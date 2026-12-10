@@ -18,7 +18,10 @@
  * frame.  The class serves INT 1Bh classes 0 (LBA form)
  * and 8 (CHS form) for primary-master unit 0 through
  * bounded ATA PIO, including FORMAT (nibble Dh) in the
- * SASI-derived LBA form of the companion sheet.
+ * SASI-derived LBA form of the companion sheet.  When the
+ * host provides the bus-master DMA engine (probed per
+ * call), READ/WRITE run as one ATA DMA command instead;
+ * the moved bytes and the results are identical.
  */
 
 #include <stdint.h>
@@ -45,6 +48,27 @@
 #define IDE_CMD_READ        0x20
 #define IDE_CMD_WRITE       0x30
 #define IDE_CMD_VERIFY      0x40
+#define IDE_CMD_READ_DMA    0xC8
+#define IDE_CMD_WRITE_DMA   0xCA
+
+/* Bus-master DMA engine (later-period style, BMDMA register layout):
+ * command at 750h, status at 752h, PRDT address byte lanes at
+ * 754h-757h, primary channel.  Present only on hosts that implement
+ * it; ide_dma_present() probes by sentinel readback and every other
+ * host keeps the PIO path below. */
+#define BMDMA_CMD           0x0750
+#define BMDMA_STATUS        0x0752
+#define BMDMA_ADDR          0x0754
+#define BMDMA_CMD_START     0x01
+#define BMDMA_CMD_READ      0x08    /* direction: device -> memory */
+#define BMDMA_ST_INT        0x04
+
+/* PRD table scratch at phys 9E800h: clear of the FD bounce buffer
+ * (9E000h) and the FD guard block (9E400h).  8 entries of 8 bytes;
+ * a maximal transfer (127 sectors) needs at most 2. */
+#define IDE_PRD_SEG         0x9E80
+#define IDE_PRD_PHYS        0x9E800UL
+#define IDE_PRD_MAX         8
 #define IDE_STATUS_BSY      0x80
 #define IDE_STATUS_DRQ      0x08
 #define IDE_STATUS_ERR      0x01
@@ -185,6 +209,112 @@ static int ide_wait_complete(void)
     return 0;
 }
 
+
+/* The engine answers the PRDT-address sentinel; an open bus or a
+ * PIO-only host does not.  The pattern's low two bits are zero
+ * because the address register masks them off, as BMDMA does. */
+static int ide_dma_present(void)
+{
+    /* Stack-built, not static const: at service time DS belongs
+     * to the caller, so a static table in the ROM data segment
+     * would not read back as written. */
+    uint8_t pat[4];
+    uint8_t i;
+
+    pat[0] = 0xA4; pat[1] = 0x5A; pat[2] = 0x3C; pat[3] = 0xC3;
+
+    for (i = 0; i < 4; i++)
+        outb(BMDMA_ADDR + i, pat[i]);
+    for (i = 0; i < 4; i++) {
+        if (inb(BMDMA_ADDR + i) != pat[i])
+            return 0;
+    }
+    for (i = 0; i < 4; i++)
+        outb(BMDMA_ADDR + i, 0);
+    return 1;
+}
+
+/* Build the PRD table for [phys, phys+len), splitting at 64 KiB
+ * boundaries (one entry carries at most 64 KiB).  Returns the entry
+ * count, or 0 when the range cannot be described. */
+static uint8_t ide_dma_build_prd(uint32_t phys, uint32_t len)
+{
+    uint32_t __far *prd =
+        (uint32_t __far *)((uint32_t)IDE_PRD_SEG << 16);
+    uint8_t n = 0;
+
+    while (len) {
+        uint32_t chunk = 0x10000UL - (phys & 0xFFFFUL);
+        if (chunk > len)
+            chunk = len;
+        if (n >= IDE_PRD_MAX)
+            return 0;
+        prd[n * 2] = phys;
+        prd[n * 2 + 1] = (chunk & 0xFFFFUL) |
+            ((len == chunk) ? 0x80000000UL : 0);
+        phys += chunk;
+        len -= chunk;
+        n++;
+    }
+    return n;
+}
+
+/* Attempt the whole transfer by bus-master DMA.  Returns 1 when the
+ * request was carried out (*result holds the service result), 0 when
+ * the caller should run the PIO loop instead -- because DMA cannot
+ * describe the buffer, or because the engine did not complete the
+ * request.  A redo by PIO is data-safe in both directions: it moves
+ * the same bytes between the same sectors and the same buffer. */
+static int ide_try_dma(struct saved_regs __far *r, uint8_t al,
+                       uint8_t command, uint16_t heads, uint16_t sectors,
+                       uint32_t first, uint16_t count, uint8_t *result)
+{
+    uint32_t phys = ((uint32_t)r->es << 4) + (uint16_t)r->bp;
+    uint32_t len = (uint32_t)count * 512UL;
+    uint8_t i;
+
+    if ((phys & 1) || !ide_dma_build_prd(phys, len))
+        return 0;
+
+    outb(IDE_CHANNEL_SELECT, 0x00);
+    if (al & 0x80) {
+        uint32_t track = first / sectors;
+        uint16_t cylinder = (uint16_t)(track / heads);
+        uint8_t head = (uint8_t)(track - (track / heads) * heads);
+        uint8_t sector = (uint8_t)(first - (first / sectors) * sectors);
+        outb(IDE_DEVICE, (uint8_t)(0xA0 | head));
+        outb(0x0644, (uint8_t)count);
+        outb(0x0646, (uint8_t)(sector + 1));
+        outb(0x0648, (uint8_t)cylinder);
+        outb(0x064A, (uint8_t)(cylinder >> 8));
+    } else {
+        outb(IDE_DEVICE, (uint8_t)(0xE0 | ((first >> 24) & 0x0F)));
+        outb(0x0644, (uint8_t)count);
+        outb(0x0646, (uint8_t)first);
+        outb(0x0648, (uint8_t)(first >> 8));
+        outb(0x064A, (uint8_t)(first >> 16));
+    }
+
+    for (i = 0; i < 4; i++)
+        outb(BMDMA_ADDR + i, (uint8_t)(IDE_PRD_PHYS >> (i * 8)));
+    outb(BMDMA_STATUS, 0x06);   /* clear the error/interrupt latches */
+    outb(BMDMA_CMD, (uint8_t)(BMDMA_CMD_START |
+             (command == IDE_CMD_READ ? BMDMA_CMD_READ : 0)));
+    outb(IDE_COMMAND, command == IDE_CMD_READ ?
+         IDE_CMD_READ_DMA : IDE_CMD_WRITE_DMA);
+
+    if (!ide_wait_complete() || !(inb(BMDMA_STATUS) & BMDMA_ST_INT)) {
+        /* The engine stopped without completing the request (or
+         * completed nothing at all): stop it and let PIO redo the
+         * whole transfer. */
+        outb(BMDMA_CMD, 0);
+        return 0;
+    }
+    outb(BMDMA_CMD, 0);
+    *result = 0x00;
+    return 1;
+}
+
 /* Transfer one 512-byte sector at a time. The public class uses
  * 24-bit LBA (class 00h) or zero-based CHS (class 80h); ATA's
  * task file receives the corresponding LBA or one-based CHS sector. */
@@ -221,6 +351,12 @@ static uint8_t ide_transfer(struct saved_regs __far *r, uint8_t al,
         return 0xD0;
 
     buffer = (uint8_t __far *)(((uint32_t)r->es << 16) | r->bp);
+    if (ide_dma_present()) {
+        uint8_t dma_result;
+        if (ide_try_dma(r, al, command, heads, sectors, first, count,
+                        &dma_result))
+            return dma_result;
+    }
     for (i = 0; i < count; i++) {
         uint8_t device;
         lba = first + i;
