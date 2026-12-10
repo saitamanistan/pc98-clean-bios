@@ -168,6 +168,21 @@ font.rom. The build therefore produces one image set, shipped
 under both naming conventions, and the implementation is
 verified on both emulators.
 
+## Compatibility notes
+
+- **NEC MS-DOS and the "EPSON check".** NEC MS-DOS 3.1-3.3
+  and 5.0/5.0A carry a boot-time check (historically known as
+  the EPSON check) that verifies the machine's ROM is a
+  genuine NEC ROM. An unmodified copy - MS-DOS 3.3C is one -
+  therefore cannot boot on this BIOS: its IO.SYS deliberately
+  loops through the reset entry when the check fails. This is
+  a property of that DOS, not a defect in this BIOS, and a
+  clean-room BIOS cannot pass it. Copies whose check has been
+  disabled on the DOS side (as was commonly done with Epson's
+  SIP tool or utilities such as DISPELL) boot normally; many
+  surviving 3.3D images are already patched in this way.
+  MS-DOS 6.2 dropped the check entirely and boots unmodified.
+
 ## Status
 
 M0: repository scaffolding. The specification/test pairs for
