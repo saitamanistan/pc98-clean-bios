@@ -4,8 +4,11 @@ Updated: 2026-12-06
 
 Status: **implementation contract for the IDE fixed-disk class
 service**. The project targets NP21W's primary-master ATA path.
-Genuine-BIOS compatibility, FORMAT behavior, and runtime execution
-through the project BIOS remain UNVERIFIED. Since 2026-12-10 the
+Genuine-BIOS compatibility and runtime execution through the
+project BIOS remain UNVERIFIED; FORMAT behavior is specified
+from corroborating secondary sources in section FORMAT (the
+genuine fixed-disk ROM is not part of the measured `bios.rom`
+set). Since 2026-12-10 the
 service lives in the separate IDE option ROM at D8000h
 (`../option-rom/spec-ide-rom.md`), not in the main BIOS image; this
 sheet remains the service's behaviour contract, and the ROM sheet
@@ -153,13 +156,85 @@ service. This is a starting inventory, not a genuine-BIOS contract.
 | 84h | Extended SENSE form | NP21W places sector size in BX, cylinder count in CX, head/surface count in DH, and sectors per track in DL. Genuine behavior and exact unit mapping UNVERIFIED. |
 | 5h / 6h | WRITE / READ | Entries exist in the reference service. The project contract below is an emulator-target implementation choice; genuine behavior UNVERIFIED. |
 | 7h / Fh | RETRACT | Successful entries in NP21W; exact hardware meaning UNVERIFIED. |
-| Dh | FORMAT | Entry exists. Parameters and IDE behavior are UNVERIFIED. This slice must not invoke it. |
+| Dh | FORMAT | See section FORMAT. The fixed-disk contract is established from the bundle SASI ROM and NP21W's SXSI BIOS, which agree; DOS FORMAT / installer call traces remain UNVERIFIED. |
 | Other values | Unsupported | NP21W returns AH=40h for unsupported commands. |
 
 NP21W reports AH=60h when its IDE interface or requested unit is unavailable;
 its disk router sets CF when the returned status is 20h or greater. These are
 reference observations only. An out-of-range data address is reported as
 AH=D0h by the NP21W service; genuine return behavior remains UNVERIFIED.
+
+## FORMAT (nibble Dh)
+
+Added 2026-12-10. The motivating caller is the NEC DOS 3.3D
+installer's fixed-disk preparation (領域確保）, which issues
+FORMAT through the fixed-disk classes and stalls when the
+service does not answer.
+
+**Where the genuine contract lives.** On the genuine
+PC-9801VX the fixed-disk classes 0 (LBA form) and 8 (CHS
+form) are served by an option ROM at D8000h, not by the
+main BIOS: POST reaches it through the far-call cell, and
+NP21W's IDE BIOS stub registers the same segment byte for
+both classes. That ROM is not part of the `bios.rom` image
+measured for the floppy contract (`spec-1b-fdd.md`), so no
+genuine-static grade is available here. The contract below
+rests on two independent secondary sources that agree on
+every point: the fork bundle's SASI ROM source (whose
+header states its function set mirrors the reference SASI
+BIOS) and NP21W's SXSI BIOS (`sasibios_format`). Grade:
+**Bundle + NP21W, mutually corroborating; genuine
+UNVERIFIED.** The DOS 3.3D installer's case is a SASI-class
+call; this project serves classes 0/8 with its IDE service,
+so the SASI-derived contract is the behaviour the project's
+FORMAT must reproduce at the register level.
+
+- **Addressing forms.** AH bit 7 selects the form, as for
+  READ/WRITE: clear = LBA form (class 0), set = CHS form
+  (class 8).
+- **CHS form: AH=D0h, CF=1, nothing formatted** (both
+  sources, for SASI). (NP21W's SCSI class instead formats
+  the whole disk track by track in this form; that is a
+  different class's behaviour and does not transfer.)
+- **LBA form: DL must be 00h; DL ≠ 0 → AH=30h, CF=1.** The
+  addressed track is the one containing the LBA whose low
+  16 bits are CX (the SASI command block carries CX as LBA
+  bits 15–0 and zeroes above; NP21W masks a SASI position
+  to 21 bits and range-checks it against the disk size,
+  out-of-range → AH=D0h).
+- **One track per call.** The controller's format-track
+  command fills the addressed track with its format
+  pattern. No interleave or sector-layout parameter is
+  passed by the BIOS.
+- **No caller data buffer is consumed**: ES:BP and BX play
+  no part in the fixed-disk FORMAT (contrast the floppy
+  FORMAT, § FORMAT of `spec-1b-fdd.md`, where ES:BP/BX
+  carry the ID table). NP21W's source carries a
+  commented-out read of a caller block at ES:BP with count
+  BX, which suggests the question was considered there;
+  whether the genuine SASI ROM reads such a block (e.g. an
+  interleave table) is **UNVERIFIED**.
+- **Returns.** Success AH=00h, CF=0. A unit that does not
+  answer ready → AH=60h. A controller-reported failure is
+  mapped from its sense data (bundle: sense class 7Fh →
+  60h, 0Fh → D0h, anything else → 80h). A bus timeout is
+  answered with a bus reset and AH=80h (bundle).
+- **Divergence:** the bundle's IDE ROM implements no
+  FORMAT at all — nibble Dh falls into its
+  no-op-success group and returns AH=00h without touching
+  the medium. That is a bundle stub, not a contract; a
+  caller that trusts the AH=00h believes a track was
+  formatted when none was.
+- UNVERIFIED (dynamic measurement would settle): the exact
+  INT 1Bh call sequence the DOS 3.3D installer issues for
+  領域確保 (class, unit, CX/DL values, whether it verifies
+  after formatting) — trace it on cloned media in NP21W or
+  on the fork, stopping before any real format; whether
+  DOS FORMAT's own fixed-disk path uses the same form; the
+  genuine SASI ROM's ES:BP question above; and the
+  behaviour for a unit beyond unit 1 (the bundle rejects
+  classes with AL bits 2–6 set and units that fail its
+  ready check with 60h).
 
 ## Initial fixed-disk class query contract
 
