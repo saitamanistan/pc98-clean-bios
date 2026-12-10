@@ -91,15 +91,27 @@ static int fdc_cmd(const uint8_t *p, uint8_t n)
 }
 
 /* The 7-byte result phase; res[0] is ST0, whose top two
- * bits are the interrupt code (nonzero = abnormal). */
+ * bits are the interrupt code (nonzero = abnormal).  Each
+ * byte is published as it is read into the family's result
+ * block (spec/bios/spec-1b-fdd.md, Work-area cells): the
+ * raw result bytes ST0, ST1, ST2, C, H, R, N land at
+ * +0..+6 of the addressed unit's eight-byte slot at
+ * 0564h + unit*8, per call; byte +7 is not written by the
+ * result phase, and a call that never reaches a result
+ * phase publishes nothing.  The slot is selected by the
+ * unit field of ST0 itself (bits 1-0): the unit the
+ * controller completed for is the unit the caller
+ * addressed.  No unit argument is taken, and the store
+ * rides this loop rather than a helper of its own: this
+ * poll is the deepest point of every INT 1Bh chain, and
+ * both an extra argument word and a call level are stack
+ * the budget cannot spare (CORE-INT1B-CALLER-STACK). */
 static int fdc_result(uint8_t res[7])
 {
     uint8_t i;
     uint16_t spin;
     for (i = 0; i < 7; i++) {
-        /* fdc_wait, open-coded: this poll is the deepest
-         * point of every INT 1Bh chain, and its call level
-         * is stack the budget cannot spare. */
+        /* fdc_wait, open-coded (see above). */
         for (spin = 0; spin < FDC_SPIN; spin++) {
             if ((inb(FDC_MSR) & (uint8_t)(MSR_RQM | MSR_DIO)) ==
                 (uint8_t)(MSR_RQM | MSR_DIO))
@@ -108,6 +120,8 @@ static int fdc_result(uint8_t res[7])
         if (spin >= FDC_SPIN)
             return -1;
         res[i] = inb(FDC_DATA);
+        wa_wr8((uint16_t)(0x0564u + (uint16_t)(res[0] & 3u) * 8u + i),
+               res[i]);
     }
     return 0;
 }
@@ -546,34 +560,27 @@ int fd_try_ipl(void)
 
 /* ---- the INT 1Bh class handler ---- */
 
-/* Record the outcome in the family's result block
- * (spec/memory-map.md 0564h, DISK_RESULT): the last
- * command's status byte and the FDC result ST0 where one
- * exists.  Bookkeeping only; no contract reads it yet. */
-static void fd_book(uint8_t ah_status)
-{
-    wa_wr8(0x0564, ah_status);
-}
-
+/* The outcome helpers below set the caller's AH and CF
+ * only.  The family's result block (0564h, DISK_RESULT) is
+ * published inside fdc_result, never from here: a call
+ * with no result phase leaves the block exactly as it
+ * found it. */
 static void fd_fail(struct saved_regs __far *r, uint8_t status)
 {
     r->ax = (uint16_t)((r->ax & 0x00FF) | ((uint16_t)status << 8));
     ((uint16_t __far *)r)[11] |= 0x0001;
-    fd_book(status);
 }
 
 static void fd_ok(struct saved_regs __far *r)
 {
     r->ax = (uint16_t)(r->ax & 0x00FF);
     ((uint16_t __far *)r)[11] &= 0xFFFE;
-    fd_book(0);
 }
 
 static void fd_ok_ah(struct saved_regs __far *r, uint8_t ah)
 {
     r->ax = (uint16_t)((r->ax & 0x00FF) | ((uint16_t)ah << 8));
     ((uint16_t __far *)r)[11] &= 0xFFFE;
-    fd_book(0);
 }
 
 /* FORMAT one track: the caller's table supplies the ID
@@ -632,7 +639,11 @@ __attribute__((noinline)) static void fd_format(struct saved_regs __far *r, uint
             }
         }
     }
-    if (fdc_result(io.res) || (io.res[0] & 0xC0)) {
+    if (fdc_result(io.res)) {
+        fd_fail(r, 0xD0);
+        return;
+    }
+    if (io.res[0] & 0xC0) {
         fd_fail(r, 0xD0);
         return;
     }

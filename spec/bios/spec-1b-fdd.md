@@ -252,7 +252,7 @@ Measured on the genuine ROM (`pc9801`, 2026-12-05, probe IPL on
 
 | Cell | Role | Grade |
 |---|---|---|
-| 0564h (DISK_RESULT) | per-unit result block: eight bytes per unit holding the controller's last result phase for that unit — bytes +0..+6 are the raw result bytes (ST0, ST1, ST2, C, H, R, N for a seven-byte result); byte +7 is not written by the result phase (INITIALIZE clears it) | layout Measured (static), 2026-12-10 (this implementation currently stores only a one-byte AH copy at 0564h) |
+| 0564h (DISK_RESULT) | per-unit result block: eight bytes per unit holding the controller's last result phase for that unit — bytes +0..+6 are the raw result bytes (ST0, ST1, ST2, C, H, R, N for a seven-byte result); byte +7 is not written by the result phase (INITIALIZE clears it) | layout Measured (static), 2026-12-10 |
 | 055Ch (DISK_EQUIP) | unit map above | Ref-observed |
 | 0493h / 05CAh | mode bytes above | Ref-observed |
 

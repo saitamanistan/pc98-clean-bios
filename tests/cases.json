@@ -673,8 +673,7 @@
    "id": "CORE-FD-RESULTPUB",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "fd.c publishes only a one-byte AH copy at 0564h (fd_book); the genuine contract (spec/bios/spec-1b-fdd.md, Work-area cells, Measured (static)) stores the raw result bytes ST0..N at +0..+6 of the addressed unit's slot per call, leaves +7 to INITIALIZE, and publishes nothing for a call with no result phase. Case written from that contract (test-first); flip to pass in the commit that implements the publication."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (Work-area cells, DISK_RESULT)",
