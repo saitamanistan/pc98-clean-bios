@@ -54,7 +54,7 @@ import sys
 import tempfile
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN, \
-    UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_PROT_ALL
+    UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_HOOK_MEM_WRITE, UC_PROT_ALL
 from unicorn.x86_const import (
     UC_X86_INS_IN, UC_X86_INS_OUT,
     UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX, UC_X86_REG_DX,
