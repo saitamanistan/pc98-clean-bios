@@ -49,13 +49,13 @@ source = '''10 DIM D%(1)
 20 PRINT D%(2)
 30 PRINT "BAD"
 40 END'''
- run = ""
+run = "Subscript out of range in 20\n"
 [[case]]
 name = "implicit_integer_array_rejects_subscript_above_default_maximum"
 source = '''10 PRINT E%(11)
 20 PRINT "BAD"
 30 END'''
-run = ""
+run = "Subscript out of range in 10\n"
 
 [[case]]
 name = "option_base_one_basic"
