@@ -2448,9 +2448,13 @@ def case_fd_resultpub(banks):
     case pins).
 
     Bench notes (the harness's limits, stated plainly): the
-    FDC stub is reset after POST and between legs, the
-    convention of CORE-FD-SHALLOW-STACK (POST's IPL transfer
-    leaves PIO bytes pending in the stub).  The stub reports
+    medium is mounted only after POST has run, for the
+    reason CORE-INT1B-CALLER-STACK records (the harness
+    DMAC delivers no IPL data, so a mounted medium makes
+    POST enter a zero-filled buffer and spray the work
+    area).  The FDC stub is reset after POST and between
+    legs, the convention of CORE-FD-SHALLOW-STACK (POST's
+    IPL transfer leaves PIO bytes pending in the stub).  The stub reports
     READY on unit 0 only, so publication into a nonzero
     unit's slot cannot be exercised; those slots are asserted
     untouched instead.  For the READ leg the harness DMAC
@@ -2464,8 +2468,9 @@ def case_fd_resultpub(banks):
     if err:
         return "fail", err
     media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     seed = bytes(range(0xA0, 0xC0))
     problems = []
 
