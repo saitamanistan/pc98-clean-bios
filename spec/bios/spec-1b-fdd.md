@@ -291,6 +291,10 @@ New core cases (written red-first against the current
 
 - CORE-FD-SENSE — AH=04h → 01h; AH=84h → 0Dh on 2HD; BX kept.
 - CORE-FD-READID — AH=0Ah returns CH/CL/DH/DL from the ID.
+- CORE-FD-RESULTPUB — a result phase stores ST0..N at
+  +0..+6 of the addressed unit's 0564h slot; +7 and the
+  other slots untouched; a call with no result phase
+  publishes nothing.
 - CORE-FD-BADCMD — nibbles 8/9/Bh/Ch/Fh → AH=40h, CF=1;
   N>3 transfer → AH=20h, CF=1.
 - CORE-FD-STALE-N — the non-transfer commands issued with

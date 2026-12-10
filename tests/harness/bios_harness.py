@@ -2282,6 +2282,103 @@ def case_fd_readid(banks):
     return "pass", "READ ID returns CH=N CL=C DH=H DL=R"
 
 
+def case_fd_resultpub(banks):
+    """spec-1b-fdd.md, Work-area cells (DISK_RESULT): a call
+    that ends in a controller result phase stores the raw
+    result bytes ST0, ST1, ST2, C, H, R, N at +0..+6 of the
+    addressed unit's eight-byte slot at 0564h + unit*8, per
+    call; byte +7 is not written by the result phase, the
+    other units' slots are untouched, and a call with no
+    result phase publishes nothing at all (no bare status
+    byte -- the one-byte AH copy at 0564h is the defect this
+    case pins).
+
+    Bench notes (the harness's limits, stated plainly): the
+    FDC stub is reset after POST and between legs, the
+    convention of CORE-FD-SHALLOW-STACK (POST's IPL transfer
+    leaves PIO bytes pending in the stub).  The stub reports
+    READY on unit 0 only, so publication into a nonzero
+    unit's slot cannot be exercised; those slots are asserted
+    untouched instead.  For the READ leg the harness DMAC
+    reports TC at once, so the handler's result phase is fed
+    the sector's leading bytes; the sector content is swapped
+    in after POST with a distinctive seven-byte head so the
+    bytes the handler read as its result phase are
+    recognisable.  The READ ID and missing-sector legs
+    consume the stub's own result bytes directly."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    seed = bytes(range(0xA0, 0xC0))
+    problems = []
+
+    def legs_reset():
+        m.fdc.reset()
+        m.uc.mem_write(0x0564, seed)
+
+    def check(tag, want7):
+        blk = bytes(m.uc.mem_read(0x0564, 32))
+        if want7 is None:
+            if blk[0:8] != seed[0:8]:
+                problems.append("%s: slot0 = %s, want seed %s "
+                                "(no result phase, no publication)"
+                                % (tag, blk[0:8].hex(), seed[0:8].hex()))
+        else:
+            if blk[0:7] != want7:
+                problems.append("%s: slot0 +0..+6 = %s, want %s"
+                                % (tag, blk[0:7].hex(), want7.hex()))
+            if blk[7] != seed[7]:
+                problems.append("%s: slot0 +7 = %02x, want seed %02x "
+                                "(the result phase must not write +7)"
+                                % (tag, blk[7], seed[7]))
+        if blk[8:32] != seed[8:32]:
+            problems.append("%s: slots 1-3 changed: %s"
+                            % (tag, blk[8:32].hex()))
+
+    # Leg A: a bad-parameter READ is rejected before any
+    # controller traffic -- no result phase, no publication.
+    legs_reset()
+    got, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0400, dx=0x0001)
+    if got != 0x20 or cf != 1:
+        problems.append("leg A: AH=%02x CF=%d, want 20/1" % (got, cf))
+    check("leg A (bad parameter)", None)
+
+    # Leg B: READ ID -- the stub's own result bytes.
+    legs_reset()
+    got, cf, _ = _fdx(m, 0x0A, bx=0, cx=0x0000, dx=0x0000)
+    if got != 0 or cf != 0:
+        problems.append("leg B: AH=%02x CF=%d, want 00/0" % (got, cf))
+    check("leg B (READ ID)", bytes([0, 0, 0, 0, 0, 1, 3]))
+
+    # Leg C: READ -- in this bench the handler's result phase
+    # is fed the sector's leading bytes (see the docstring);
+    # the crafted head makes them recognisable.
+    head = bytes([0x00, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56])
+    m.fdc.media["sectors"][(0, 0, 1)] = head + bytes(1024 - 7)
+    legs_reset()
+    got, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got != 0 or cf != 0:
+        problems.append("leg C: AH=%02x CF=%d, want 00/0" % (got, cf))
+    check("leg C (READ)", head)
+
+    # Leg D: READ of a missing sector -- the faulting result
+    # phase is published on the error path too.
+    legs_reset()
+    got, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0002)
+    if got != 0xD0 or cf != 1:
+        problems.append("leg D: AH=%02x CF=%d, want d0/1" % (got, cf))
+    check("leg D (READ missing sector)", bytes([0x40, 0x04, 0, 0, 0, 2, 3]))
+
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "DISK_RESULT: result bytes at +0..+6 of the " \
+        "unit slot per call, +7 and other slots untouched, " \
+        "no publication without a result phase"
+
+
 def case_fd_badcmd(banks):
     """spec-1b-fdd.md, error returns: nibbles 8/9/Bh/Ch/Fh are
     bad commands (AH=40h, CF=1); a transfer with N>3 is a bad
@@ -4968,6 +5065,7 @@ CASE_FUNCS = {
     "CORE-INT1B-CALLER-STACK": case_int1b_caller_stack,
     "CORE-FD-SENSE": case_fd_sense,
     "CORE-FD-READID": case_fd_readid,
+    "CORE-FD-RESULTPUB": case_fd_resultpub,
     "CORE-FD-BADCMD": case_fd_badcmd,
     "CORE-FD-STALE-N": case_fd_stale_n,
     "CORE-FD-FORMAT-PARAM": case_fd_format_param,
