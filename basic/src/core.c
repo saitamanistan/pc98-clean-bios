@@ -753,10 +753,74 @@ static int st_option(void)
     return 0;
 }
 
+/* The console line editor (spec/basic/editor.md), shared by the Ok
+   prompt and console INPUT.  In the byte-stream key model the editor
+   is a buffer with a cursor: printable bytes and TAB are written at
+   the cursor (overwrite, the genuine default mode), BS deletes the
+   character left of the cursor, DEL the character at it, CTRL+E
+   deletes from the cursor to the end of the line and CTRL+U the
+   whole line; CTRL+K / CTRL+X move the cursor to the start / end of
+   the line.  A deletion left of the cursor echoes one BS-space-BS
+   erase sequence per character; cursor moves and deletions at or
+   right of the cursor echo nothing.  Return submits the whole
+   buffer wherever the cursor sits.  Cursor keys, insert mode and
+   the screen re-read cannot be expressed in this key model and are
+   not implemented (see the sheet's Tests section); BREAK inside the
+   editor is break.md's contract, so CTRL+C is ignored here like the
+   other unassigned control keys.  lf_submits keeps console INPUT's
+   long-standing LF-ends-the-line behaviour; the prompt submits on
+   CR only.  Returns the line length; buf is NUL-terminated. */
+static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
+                                   int lf_submits)
+{
+    unsigned int len = 0, cur = 0;
+    for (;;) {
+        int c = mdl_getkey();
+        unsigned int k;
+        if (c == '\r' || (lf_submits && c == '\n')) break;
+        if (c == 0x08) {                    /* BS */
+            if (cur) {
+                for (k = cur; k < len; k++) buf[k - 1] = buf[k];
+                cur--; len--;
+                mdl_putc(0x08); mdl_putc(' '); mdl_putc(0x08);
+            }
+            continue;
+        }
+        if (c == 0x7F) {                    /* DEL */
+            if (cur < len) {
+                for (k = cur + 1; k < len; k++) buf[k - 1] = buf[k];
+                len--;
+            }
+            continue;
+        }
+        if (c == 0x15) {                    /* CTRL+U: delete the line */
+            while (cur) {
+                cur--;
+                mdl_putc(0x08); mdl_putc(' '); mdl_putc(0x08);
+            }
+            len = 0;
+            continue;
+        }
+        if (c == 0x05) { len = cur; continue; }  /* CTRL+E */
+        if (c == 0x0B) { cur = 0; continue; }    /* CTRL+K */
+        if (c == 0x18) { cur = len; continue; }  /* CTRL+X */
+        if ((c >= 0x20 && c != 0x7F) || c == 0x09) {
+            if (cur < len) buf[cur] = (unsigned char)c;
+            else if (len < max) buf[len++] = (unsigned char)c;
+            else continue;
+            cur++;
+            mdl_putc(c);
+            continue;
+        }
+        /* ESC and the other control keys are ignored */
+    }
+    buf[len] = 0;
+    return len;
+}
+
 static int st_input(void)
 {
     unsigned int i, count = 0, j;
-    int c;
     unsigned int sep = 0;
     struct BasicString prompt;
     mbf32_t __far *targets[MAXVAR];
@@ -818,13 +882,7 @@ static int st_input(void)
             col = prompt.len;
             if (!prompt.data || sep == ';') { mdl_putc('?'); col++; }
             if (!prompt.data || sep == ';') { mdl_putc(' '); col++; }
-            for (i = 0; i < sizeof(input_text) - 1; i++) {
-                c = mdl_getkey();
-                if (c == '\r' || c == '\n') break;
-                input_text[i] = (unsigned char)c;
-                mdl_putc(c); col++;
-            }
-            input_text[i] = 0;
+            i = edit_read_line(input_text, sizeof(input_text) - 1, 1);
             mdl_putc('\n'); col = 0;
         }
         if (has_string_target) {
@@ -4389,9 +4447,10 @@ void core_repl(void) {
     b[0] = 0; b[1] = 0;
     out_str("Ok\n");
     for (;;) {
-        int n = repl_read_line();
+        int n = (int)edit_read_line((unsigned char *)linebuf, LINE_MAX, 0);
         int a;
-        if (n <= 0) continue;   /* empty line or CTRL+C: no Ok */
+        mdl_putc('\n');
+        if (n == 0) continue;   /* empty line: no Ok */
         a = repl_auto_command();
         if (a == 2) continue;                   /* an AUTO session ran */
         if (a == 1) { out_str("Ok\n"); continue; }
