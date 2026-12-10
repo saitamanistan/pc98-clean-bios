@@ -2259,7 +2259,22 @@ def case_int1b_caller_stack(banks):
     phase (a stub artifact; a completed hardware transfer
     leaves none).  FD data delivery is not asserted (the
     harness DMAC reports TC at once; CORE-FD-SHALLOW-STACK
-    records the same limitation)."""
+    records the same limitation).
+
+    The FD legs attach their medium only after POST has
+    run: the harness DMAC reports TC at once and delivers
+    no data, so POST's IPL transfer "succeeds" over a
+    zero-filled buffer and POST enters the zeros, whose
+    execution sprays writes across the work area (the IVT
+    and the class table included) in a pattern that
+    depends chaotically on the exact POST code layout.
+    With no medium mounted, POST's FD attempt fails NOT
+    READY and POST completes by its defined hand-over;
+    the legs then mount the medium and reset the stub,
+    and probe on the stacks their premises name (a booted
+    IPL's stack is a state the probe sets up itself:
+    SS:SP and the parameter table are written by the
+    case, not inherited from a boot)."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -2269,8 +2284,9 @@ def case_int1b_caller_stack(banks):
     table = struct.pack("<HHHHB", 0x0060, 0x0104, 0x1400, 0x2000, 0x0A)
 
     # Leg 1: FD READ on the DOS IPL's stack.
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     m.fdc.reset()
     m.uc.mem_write(0x200, table)
     ivt_before = _int1b_sentinels(m)
@@ -2334,8 +2350,9 @@ def case_int1b_caller_stack(banks):
                         % (len(foreign), min(foreign)))
 
     # Leg 3: FD READ on the POST hand-off stack (FreeDOS geometry).
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     m.fdc.reset()
     ivt_before = _int1b_sentinels(m)
     got = _int1b_shallow_probe(m, 0x0000, 0x0400, {
