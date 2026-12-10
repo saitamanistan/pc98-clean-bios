@@ -339,6 +339,18 @@ int mdl_com_getc(void)
 
 void mdl_com_close(void) { }
 
+typedef int __far (*basic_num_gate_fn)(int, void __far *);
+
+int mdl_bank_call(int service, void __far *request)
+{
+    /* The harness pre-maps the module image at F8000h (the
+       flat model has no paging), so the gate is called
+       directly; the QEMU path pages the bank in first. */
+    basic_num_gate_fn gate =
+        (basic_num_gate_fn)(void __far *)0xF8000000UL;
+    return gate(service, request);
+}
+
 void mdl_halt(void)
 {
     for (;;) { }

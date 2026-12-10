@@ -20,7 +20,7 @@ LDFLAGS  := -T bank.ld -Wl,--no-check-sections
 
 OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o src/gfx_ext.o src/kwtab.o
 
-all: basic.bin basic_harness.bin basic_cold.bin basic_kanji_ext.bin
+all: basic.bin basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
 
 src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 	python3 tools/gen_kwtab.py $@
@@ -33,6 +33,7 @@ src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 src/core.o src/list.o src/program.o src/entry.o: src/basic_internal.h src/mbf.h
 src/core.o src/cold.o src/gfx_ext.o: src/cold_using.h src/mbf.h
 src/kanji_ext.o: src/basic_internal.h src/mbf.h
+src/num_ext.o: src/cold_using.h src/mbf.h
 src/mbf32.o src/mbf64.o: src/mbf.h
 src/core.o src/tokenizer.o: src/tokenizer.h
 src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o: src/mdl.h
@@ -117,6 +118,23 @@ basic_kanji_ext.bin: basic_kanji_ext.elf
 
 basic_harness.bin: | basic_cold.bin
 
+# The bank-2 numeric extension module (src/num_ext.c + the MBF
+# library): the cold image's numeric complex, relocated so the
+# bank-7 pack limit leaves room for the screen editor.  The
+# module link forces the same runtime symbol set the cold link
+# used while the numeric code lived there, plus the unsigned
+# div/mod pair the print services use.
+NUM_USYMS  := $(COLD_USYMS) __udivsi3 __umodsi3
+NUM_UFLAGS := $(foreach s,$(NUM_USYMS),-Wl,-u,$(s))
+
+basic_num_ext.elf: src/num_ext.o src/runtime.a src/runtime_mbf.a basic_num_ext.ld Makefile
+	$(CC) $(CFLAGS) -T basic_num_ext.ld -Wl,-Map=basic_num_ext.map $(NUM_UFLAGS) $(filter %.o %.a,$^) -o $@
+
+basic_num_ext.bin: basic_num_ext.elf
+	$(OBJCOPY) -O binary $< $@
+
+basic_harness.bin: | basic_cold.bin basic_num_ext.bin basic_kanji_ext.bin
+
 %.bin: %.elf tools/fixbank.py
 	$(OBJCOPY) -O binary $< $@.raw
 	python3 tools/fixbank.py $@.raw $@
@@ -133,7 +151,7 @@ else
 GENUINE_DIFF_DEPS := basic_harness.bin
 endif
 
-test: basic_harness.bin basic_cold.bin basic_kanji_ext.bin
+test: basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tests/test_run_basic.py
 	$(PYTHON) tools/harness.py

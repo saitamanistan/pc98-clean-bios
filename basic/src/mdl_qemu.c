@@ -442,6 +442,28 @@ void mdl_com_close(void)
     q_outb(0x32, 0x00);
 }
 
+typedef int __far (*basic_num_gate_fn)(int, void __far *);
+
+int mdl_bank_call(int service, void __far *request)
+{
+    basic_num_gate_fn gate =
+        (basic_num_gate_fn)(void __far *)0xF8000000UL;
+    int result;
+    /* Page bank 2 into the F8000h window (port 043Fh bank
+       select: value 0xE0 | bank << 1), call the module gate,
+       then page bank 7 (the BIOS top bank) back.  Interrupts
+       stay masked across the call: an interrupt handler in
+       bank 7 could not run while the window shows bank 2, so
+       module services must be short and must not wait. */
+    __asm__ volatile ("pushf" ::: "memory");
+    __asm__ volatile ("cli" ::: "memory");
+    q_outb(0x043f, 0xe4);
+    result = gate(service, request);
+    q_outb(0x043f, 0xee);
+    __asm__ volatile ("popf" ::: "memory");
+    return result;
+}
+
 void mdl_halt(void)
 {
     __asm__ volatile ("cli");

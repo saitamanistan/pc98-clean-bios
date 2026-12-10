@@ -288,10 +288,9 @@ mdl_numeric_format_ext(const mbf32_t __far *value,
 {
     if (mbf) return numeric_format_mbf(mbf, is_double, buffer);
     struct BasicColdSinglePrint request = { value, buffer };
-    unsigned int length = (unsigned int)&request;
-    __asm__ volatile ("lcall $0xf800, $0x400c"
-                      : "+a" (length) : : "bx", "cx", "dx", "cc", "memory");
-    return length;
+    return (unsigned int)mdl_bank_call(
+        BASIC_NUM_SVC_SINGLE_PRINT,
+        (void __far *)basic_near_far(&request));
 }
 
 #define NUMERIC_MATH_BODY \

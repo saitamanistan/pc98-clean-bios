@@ -19,6 +19,10 @@
    into the island, or the island out of its 32-byte
    reserve, the link fails instead of moving the island.
    Rebalance the groups deliberately when that happens. */
+   Offsets 4000h..4013h are reserved: the numeric gates that
+   lived there moved to the bank-2 extension module
+   (basic/src/num_ext.c), and the live gates keep their
+   pinned offsets behind the reservation. */
 SECTIONS {
   . = 0x4000;
   .text : {
@@ -57,10 +61,6 @@ SECTIONS {
     *(.text.*)
     *(.numeric_*)
   }
-  ASSERT(basic_cold_entry == 0x4000, "BASIC cold gate moved")
-  ASSERT(basic_cold_decode_entry == 0x4004, "BASIC cold decode gate moved")
-  ASSERT(basic_cold_encode_entry == 0x4008, "BASIC cold encode gate moved")
-  ASSERT(basic_cold_single_print_entry == 0x400c, "BASIC cold single print gate moved")
   ASSERT(basic_cold_statement_end_entry == 0x4014, "BASIC cold statement scan gate moved")
   ASSERT(basic_cold_error_text_entry == 0x401c, "BASIC cold error text gate moved")
   ASSERT(basic_cold_gfx_draw_entry == 0x4024, "BASIC cold gfx draw gate moved")

@@ -62,6 +62,16 @@ int  mdl_com_getc(void); /* received byte 0..255, or -1 on error/end */
 void mdl_com_close(void);
 int  mdl_getkey(void); /* blocking key read: ASCII code of the key */
 void mdl_get_cursor(int *x, int *y); /* the current text cursor cell */
+/* Banked numeric extension module (ROM bank 2): call a
+   module service through its gate at F800:0000 (services and
+   request structs: cold_using.h, BASIC_NUM_SVC_*).  The QEMU
+   path pages bank 2 into the F8000h window via port 043Fh
+   with interrupts masked for the duration of the call and
+   restores bank 7 after; the harness path calls the
+   pre-mapped image directly.  Module services are short pure
+   computations: while bank 2 is paged in, bank 7 (BIOS, cold
+   gates) is not visible. */
+int mdl_bank_call(int service, void __far *request);
 void mdl_halt(void);   /* never returns */
 /* Cassette byte stream (spec/bios/spec-1a-cmt.md): on the
    QEMU path these are the INT 1Ah group; on the harness

@@ -1057,21 +1057,20 @@ static mbf32_t decode_mbf(const unsigned char *p) {
 static mbf64_t decode_mbf_double(unsigned char *p)
 {
     struct BasicColdMbf request;
-    struct BasicColdMbf *address = &request;
     request.bytes = p;
-    __asm__ volatile ("lcall $0xf800, $0x4004"
-                      : "+a" (address) : : "bx", "cx", "dx", "cc", "memory");
+    mdl_bank_call(BASIC_NUM_SVC_DECODE,
+                  (void __far *)basic_near_far(&request));
     return request.value;
 }
 
 static void encode_mbf_double(mbf64_t number, unsigned char *p)
 {
     struct BasicColdMbf request;
-    unsigned int result = (unsigned int)&request;
+    int result;
     request.bytes = p;
     request.value = number;
-    __asm__ volatile ("lcall $0xf800, $0x4008"
-                      : "+a" (result) : : "bx", "cx", "dx", "cc", "memory");
+    result = mdl_bank_call(BASIC_NUM_SVC_ENCODE,
+                           (void __far *)basic_near_far(&request));
     if (result) err = ERR_OVERFLOW;
 }
 
@@ -2431,18 +2430,17 @@ static unsigned int using_parse_numeric(const struct BasicString *fmt,
     return p - pos;
 }
 
-/* DS and SS share the BASIC work segment. Pass the stack request in
-   AX, and emit the returned bytes through the regular PRINT path. */
+/* The render runs in the bank-2 numeric module (mdl_bank_call);
+   the stack request travels by far pointer, and the returned
+   bytes are emitted through the regular PRINT path. */
 static void using_render(const struct UsingNum *number, mbf32_t value)
 {
     struct UsingRender request;
-    struct UsingRender *address;
     unsigned int i;
     request.number = number;
     request.value = value;
-    address = &request;
-    __asm__ volatile ("lcall $0xf800, $0x4000"
-                      : "+a" (address) : : "bx", "cx", "dx", "cc", "memory");
+    mdl_bank_call(BASIC_NUM_SVC_USING,
+                  (void __far *)basic_near_far(&request));
     for (i = 0; i < request.length; i++) using_putc(request.bytes[i]);
 }
 

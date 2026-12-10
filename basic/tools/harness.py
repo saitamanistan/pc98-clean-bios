@@ -34,6 +34,7 @@ BANK = os.path.join(ROOT, "basic_harness.bin")
 GFX_EXT = os.path.join(ROOT, "basic_gfx_ext.bin")
 COLD_BANK = os.path.join(ROOT, "basic_cold.bin")
 KANJI_EXT_BANK = os.path.join(ROOT, "basic_kanji_ext.bin")
+NUM_EXT_BANK = os.path.join(ROOT, "basic_num_ext.bin")
 MAPF = os.path.join(ROOT, "basic_harness.map")
 OUT_LEN, OUT_BUF = 0x30000, 0x30010
 KEY_PTR, KEY_BUF = 0x38000, 0x38010
@@ -122,6 +123,12 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
         # written next still owns F800:4000 on, exactly as
         # in the paged ROM layout.
         uc.mem_write(0xF8000, open(KANJI_EXT_BANK, "rb").read())
+    if os.path.exists(NUM_EXT_BANK):
+        # The bank-2 numeric module: the flat model pre-maps it
+        # in the F8000h window, where mdl_bank_call enters it;
+        # the cold image written next still owns F800:4000 on,
+        # exactly as in the paged ROM layout.
+        uc.mem_write(0xF8000, open(NUM_EXT_BANK, "rb").read())
     if cold_image is None:
         with open(COLD_BANK, "rb") as cold:
             cold_image = cold.read()
@@ -286,6 +293,8 @@ def run_cold(bank, syms, cfg):
     uc.mem_write(0xE8000, bank)
     if os.path.exists(KANJI_EXT_BANK):
         uc.mem_write(0xF8000, open(KANJI_EXT_BANK, "rb").read())
+    if os.path.exists(NUM_EXT_BANK):
+        uc.mem_write(0xF8000, open(NUM_EXT_BANK, "rb").read())
     with open(COLD_BANK, "rb") as cold:
         uc.mem_write(0xFC000, cold.read())
     if len(bank) <= 0x8000:

@@ -13,6 +13,17 @@
 #define USING_SUFFIX_MINUS 2
 #define USING_MAX_REGION 18
 
+/* Bank-2 numeric extension module services, reached through
+   mdl_bank_call (the module gate is at F800:0000; the services
+   and their request structs are implemented in
+   basic/src/num_ext.c).  USING takes a struct UsingRender,
+   DECODE/ENCODE a struct BasicColdMbf and SINGLE_PRINT a
+   struct BasicColdSinglePrint, each by far pointer. */
+#define BASIC_NUM_SVC_USING        0
+#define BASIC_NUM_SVC_DECODE       1
+#define BASIC_NUM_SVC_ENCODE       2
+#define BASIC_NUM_SVC_SINGLE_PRINT 3
+
 struct UsingNum {
     unsigned char int_digits;
     unsigned char frac_digits;
