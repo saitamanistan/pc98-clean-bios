@@ -16,7 +16,7 @@ endif
 CFLAGS   := -march=i8086 -Os -ffreestanding -nostdlib -fno-jump-tables -Wall
 
 BIOS_DIR := bios
-BIOS_OBJS := post.o post_verbose.o extmem.o int1fcopy.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o int1f.o fd.o ide.o div32.o timer.o int08.o int1e_thunk.o
+BIOS_OBJS := post.o post_verbose.o extmem.o int1fcopy.o int18.o display.o keyboard.o int1b.o graphics.o lio.o int1a.o int19.o int1f.o fd.o div32.o timer.o int08.o int1e_thunk.o
 OBJS     := $(addprefix $(BIOS_DIR)/,$(BIOS_OBJS))
 
 all: banks
@@ -95,11 +95,30 @@ $(ITF_DIR)/itf-pci.o: $(ITF_DIR)/itf-pci.S
 $(ITF_DIR)/itf-extmem.o: $(BIOS_DIR)/extmem.S
 	$(CC) -march=i8086 -Wa,-march=i386 -c $< -o $@
 
-banks: bios/bios.bin itf/itf.bin
+IDE_DIR  := ide
+IDE_OBJS := $(addprefix $(IDE_DIR)/,ide_entry.o ide.o)
+
+$(IDE_DIR)/ide.bin: $(IDE_DIR)/ide.elf
+	$(OBJCOPY) -O binary $< $@
+
+# The ROM links the BIOS's own 32-bit division helper
+# (bios/div32.o): ide.c's CHS arithmetic needs __udivsi3,
+# and the helper is shared source, not BIOS state.
+$(IDE_DIR)/ide.elf: $(IDE_OBJS) $(BIOS_DIR)/div32.o $(IDE_DIR)/ide.ld Makefile
+	$(CC) $(CFLAGS) -T $(IDE_DIR)/ide.ld $(IDE_OBJS) $(BIOS_DIR)/div32.o -o $@
+
+$(IDE_DIR)/%.o: $(IDE_DIR)/%.c $(BIOS_DIR)/bios.h
+	$(CC) $(CFLAGS) -I$(BIOS_DIR) -c $< -o $@
+
+$(IDE_DIR)/%.o: $(IDE_DIR)/%.S
+	$(CC) -march=i8086 -c $< -o $@
+
+banks: bios/bios.bin itf/itf.bin ide/ide.bin
 	$(MAKE) -C ../basic
 	python3 pack.py
 
 clean:
 	rm -f bios/*.o bios/*.elf bios/*.bin bios/*.map
 	rm -f itf/*.o itf/*.elf itf/*.bin itf/*.map
+	rm -f ide/*.o ide/*.elf ide/*.bin ide/*.map
 .PHONY: all banks clean

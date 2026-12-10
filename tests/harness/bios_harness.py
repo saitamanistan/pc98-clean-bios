@@ -89,6 +89,19 @@ def load_banks():
     return banks
 
 
+IDE_PATH = os.path.join(ROOT, "build", "banks", "pc98ide.bin")
+
+
+def load_ide_rom():
+    """The project's IDE option ROM image
+    (spec/option-rom/spec-ide-rom.md): the 8 KiB
+    pc98ide.bin from build/banks, or None when unbuilt."""
+    if not os.path.exists(IDE_PATH):
+        return None
+    data = open(IDE_PATH, "rb").read()
+    return data if len(data) == 8192 else None
+
+
 FONT_PATH = os.path.join(ROOT, "build", "font", "pc98font.bin")
 
 
@@ -488,7 +501,7 @@ class IDEStub:
 class Machine:
     def __init__(self, banks, media=None, verbose=False,
                  cmt=None, fd_drives=(0,), ide_present=False,
-                 ext_mib=0):
+                 ext_mib=0, ide_rom=None):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -548,6 +561,12 @@ class Machine:
         uc.mem_write(0xE8000, banks[5] + banks[6] + banks[7])
         self.window = 4
         uc.mem_write(0xF8000, banks[4])
+        # IDE option ROM (spec/option-rom/spec-ide-rom.md):
+        # the image at D8000h, where the fork's loader maps
+        # bank 3 once the window gate is open; the harness
+        # models that post-gate state unconditionally.
+        if ide_rom is not None:
+            uc.mem_write(0xD8000, ide_rom)
         self.fdc = FDStub(media, fd_drives)
         self.cmt = CMTStub(cmt)
         self.ide = IDEStub(ide_present)
@@ -1793,15 +1812,16 @@ def _fd_machine(banks):
 
 
 def case_ide_post_present(banks):
-    """IDE recognition slice (spec/bios/spec-1b-ide.md): a ready primary
-    master completes IDENTIFY DEVICE, sets DISK_EQUIP bit 8, preserves the
-    floppy byte.  INT 1Bh classes remain unregistered in this slice."""
+    """IDE recognition (spec/bios/spec-1b-ide.md): with the IDE
+    option ROM mapped, a ready primary master completes IDENTIFY
+    DEVICE through the ROM's initialise, sets DISK_EQUIP bit 8,
+    preserves the floppy byte, and the classes name D800h."""
     err = need_banks(banks)
     if err:
         return "fail", err
-    baseline = Machine(banks, media=None, ide_present=False)
+    baseline = Machine(banks, media=None, ide_present=False, ide_rom=load_ide_rom())
     run_post(baseline)
-    m = Machine(banks, media=None, ide_present=True)
+    m = Machine(banks, media=None, ide_present=True, ide_rom=load_ide_rom())
     run_post(m)
     equip = m.word(0x055C)
     problems = []
@@ -1811,8 +1831,8 @@ def case_ide_post_present(banks):
         problems.append("FDD equipment byte changed from %02x to %02x" %
                         (baseline.word(0x055C) & 0xFF, equip & 0xFF))
     for class_ in (0, 8):
-        if m.word(0x04B0 + 2 * class_) != 0xF800:
-            problems.append("class %x segment=%04x, want f800" %
+        if m.word(0x04B0 + 2 * class_) != 0xD800:
+            problems.append("class %x segment=%04x, want d800" %
                             (class_, m.word(0x04B0 + 2 * class_)))
     if m.ide.commands != [0xEC, 0x20] or m.ide.identify_words_read != 256:
         problems.append("commands=%r words=%d, want [ec, 20]/256" %
@@ -1844,11 +1864,11 @@ def case_ide_sense(banks):
     err = need_banks(banks)
     if err:
         return "fail", err
-    m = Machine(banks, media=None, ide_present=True)
+    m = Machine(banks, media=None, ide_present=True, ide_rom=load_ide_rom())
     run_post(m)
     problems = []
     for class_ in (0, 8):
-        if m.word(0x04B0 + 2 * class_) != 0xF800:
+        if m.word(0x04B0 + 2 * class_) != 0xD800:
             problems.append("class %x not registered" % class_)
 
     out, cf = _ide_service_call(m, 0x03, al=0x00)
@@ -1885,7 +1905,7 @@ def case_ide_extended_sense(banks):
     err = need_banks(banks)
     if err:
         return "fail", err
-    m = Machine(banks, media=None, ide_present=True)
+    m = Machine(banks, media=None, ide_present=True, ide_rom=load_ide_rom())
     m.ide.words[1] = 1505
     m.ide.words[3] = 8
     m.ide.words[6] = 17
@@ -1903,7 +1923,9 @@ def case_ide_extended_sense(banks):
 
 
 def case_ide_post_absent(banks):
-    """No-device POST path leaves fixed-disk state and IDE classes clear."""
+    """No IDE ROM mapped and no disk: POST registers no IDE
+    classes and publishes no fixed-disk state (the pre-ROM POST
+    behaviour when the D8000h window is empty)."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -1923,7 +1945,7 @@ def case_ide_lba_read(banks):
     err = need_banks(banks)
     if err:
         return "fail", err
-    m = Machine(banks, ide_present=True)
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
     first = bytes((i * 7) & 0xFF for i in range(512))
     second = bytes((255 - i) & 0xFF for i in range(512))
     m.ide.sectors[0x1234] = first
@@ -1947,7 +1969,7 @@ def case_ide_chs_read(banks):
     err = need_banks(banks)
     if err:
         return "fail", err
-    m = Machine(banks, ide_present=True)
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
     # CHS 0/7/16 maps to LBA 135; the next sector is CHS 1/0/0.
     first = bytes([0x5A]) * 512
     second = bytes([0xC3]) * 512
@@ -1968,7 +1990,7 @@ def case_ide_write_and_errors(banks):
     err = need_banks(banks)
     if err:
         return "fail", err
-    m = Machine(banks, ide_present=True)
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
     run_post(m)
     original = bytes([0xCC]) * 512
     m.ide.sectors[9] = original
@@ -2009,7 +2031,7 @@ def case_ide_ata_errors(banks):
     err = need_banks(banks)
     if err:
         return "fail", err
-    m = Machine(banks, ide_present=True)
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
     run_post(m)
     original = bytes([0xC7]) * 512
     m.ide.sectors[12] = original
@@ -2237,7 +2259,22 @@ def case_int1b_caller_stack(banks):
     phase (a stub artifact; a completed hardware transfer
     leaves none).  FD data delivery is not asserted (the
     harness DMAC reports TC at once; CORE-FD-SHALLOW-STACK
-    records the same limitation)."""
+    records the same limitation).
+
+    The FD legs attach their medium only after POST has
+    run: the harness DMAC reports TC at once and delivers
+    no data, so POST's IPL transfer "succeeds" over a
+    zero-filled buffer and POST enters the zeros, whose
+    execution sprays writes across the work area (the IVT
+    and the class table included) in a pattern that
+    depends chaotically on the exact POST code layout.
+    With no medium mounted, POST's FD attempt fails NOT
+    READY and POST completes by its defined hand-over;
+    the legs then mount the medium and reset the stub,
+    and probe on the stacks their premises name (a booted
+    IPL's stack is a state the probe sets up itself:
+    SS:SP and the parameter table are written by the
+    case, not inherited from a boot)."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -2247,8 +2284,9 @@ def case_int1b_caller_stack(banks):
     table = struct.pack("<HHHHB", 0x0060, 0x0104, 0x1400, 0x2000, 0x0A)
 
     # Leg 1: FD READ on the DOS IPL's stack.
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     m.fdc.reset()
     m.uc.mem_write(0x200, table)
     ivt_before = _int1b_sentinels(m)
@@ -2282,7 +2320,7 @@ def case_int1b_caller_stack(banks):
                         "below the 0209h floor" % lowest)
 
     # Leg 2: IDE READ (LBA) on the same stack.
-    m = Machine(banks, ide_present=True)
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
     sector = bytes((i * 7) & 0xFF for i in range(512))
     m.ide.sectors[0x1234] = sector
     run_post(m)
@@ -2312,8 +2350,9 @@ def case_int1b_caller_stack(banks):
                         % (len(foreign), min(foreign)))
 
     # Leg 3: FD READ on the POST hand-off stack (FreeDOS geometry).
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     m.fdc.reset()
     ivt_before = _int1b_sentinels(m)
     got = _int1b_shallow_probe(m, 0x0000, 0x0400, {
@@ -2409,9 +2448,13 @@ def case_fd_resultpub(banks):
     case pins).
 
     Bench notes (the harness's limits, stated plainly): the
-    FDC stub is reset after POST and between legs, the
-    convention of CORE-FD-SHALLOW-STACK (POST's IPL transfer
-    leaves PIO bytes pending in the stub).  The stub reports
+    medium is mounted only after POST has run, for the
+    reason CORE-INT1B-CALLER-STACK records (the harness
+    DMAC delivers no IPL data, so a mounted medium makes
+    POST enter a zero-filled buffer and spray the work
+    area).  The FDC stub is reset after POST and between
+    legs, the convention of CORE-FD-SHALLOW-STACK (POST's
+    IPL transfer leaves PIO bytes pending in the stub).  The stub reports
     READY on unit 0 only, so publication into a nonzero
     unit's slot cannot be exercised; those slots are asserted
     untouched instead.  For the READ leg the harness DMAC
@@ -2425,8 +2468,9 @@ def case_fd_resultpub(banks):
     if err:
         return "fail", err
     media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     seed = bytes(range(0xA0, 0xC0))
     problems = []
 
@@ -4886,7 +4930,7 @@ def case_ide_ipl(banks):
     err = need_banks(banks)
     if err:
         return "fail", err
-    m = Machine(banks, media=None, ide_present=True)
+    m = Machine(banks, media=None, ide_present=True, ide_rom=load_ide_rom())
     sec0 = bytearray(512)
     sec0[0:8] = b"\xEB\x06\x90\x90IPL1"
     sec0[8] = 0xF4  # HLT
@@ -4931,6 +4975,159 @@ def case_ide_ipl(banks):
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "fixed-disk IPL1 loaded to 1FC0:0000 with [0584]=80h"
+
+
+def case_ide_rom_pack(banks):
+    """spec/option-rom/spec-ide-rom.md (image form, header
+    and entry table): pc98ide.bin is exactly 8 KiB with the
+    content FFh-filled beyond the linked span, bank 3 of the
+    container carries the same 8 KiB at its head, the header
+    carries the AA55h signature and 2Ah byte at 09h, the stub
+    slots are CB 90 90 triples, and the four live entries are
+    independent 3-byte near jumps landing at 40h or later."""
+    rom = load_ide_rom()
+    if rom is None:
+        return "fail", "IDE ROM image not built (build/banks/pc98ide.bin)"
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    problems = []
+    if banks[3][:8192] != rom:
+        problems.append("bank 3 head differs from pc98ide.bin")
+    if rom[0x09:0x0C] != bytes([0x55, 0xAA, 0x2A]):
+        problems.append("header at 09h = %s, want 55 aa 2a" % rom[0x09:0x0C].hex())
+    for off in (0x00, 0x03, 0x06, 0x12, 0x1B, 0x1E, 0x21, 0x24,
+                0x27, 0x2A, 0x2D, 0x30, 0x33, 0x36, 0x39, 0x3C):
+        if rom[off:off + 3] != bytes([0xCB, 0x90, 0x90]):
+            problems.append("stub slot at %02xh = %s, want cb 90 90"
+                            % (off, rom[off:off + 3].hex()))
+    for off in (0x0C, 0x0F, 0x15, 0x18):
+        if rom[off] != 0xE9:
+            problems.append("entry at %02xh starts %02x, want e9 (jmp rel16)"
+                            % (off, rom[off]))
+            continue
+        rel = struct.unpack("<h", rom[off + 1:off + 3])[0]
+        target = off + 3 + rel
+        if not (0x40 <= target < 0x2000):
+            problems.append("entry at %02xh targets %03xh, want 40h..1fffh"
+                            % (off, target))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "8 KiB image, bank 3 carries it, header and entry table per spec"
+
+
+def case_ide_rom_claim(banks):
+    """Install + initialise contracts
+    (spec/option-rom/spec-ide-rom.md): with the ROM mapped
+    and a disk present, POST far-calls install, which writes
+    D8h to the report cell at 04D8h and claims classes 0/8
+    for D800h; initialise publishes unit 0 in DISK_EQUIP and
+    the IDENTIFY geometry in the cache at 05F0h."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    rom = load_ide_rom()
+    if rom is None:
+        return "fail", "IDE ROM image not built (build/banks/pc98ide.bin)"
+    m = Machine(banks, media=None, ide_present=True, ide_rom=rom)
+    run_post(m)
+    problems = []
+    if m.word(0x04B0) != 0xD800:
+        problems.append("class 0 cell = %04x, want d800" % m.word(0x04B0))
+    if m.word(0x04C0) != 0xD800:
+        problems.append("class 8 cell = %04x, want d800" % m.word(0x04C0))
+    if m.byte(0x04D8) != 0xD8:
+        problems.append("report cell [04d8] = %02x, want d8" % m.byte(0x04D8))
+    if m.byte(0x055D) != 0x01:
+        problems.append("DISK_EQUIP upper byte = %02x, want 01 (unit 0)"
+                        % m.byte(0x055D))
+    cache = (m.word(0x05F0), m.word(0x05F2), m.word(0x05F4))
+    if cache != (1505, 8, 17):
+        problems.append("geometry cache = %r, want (1505, 8, 17)" % (cache,))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "install claimed classes 0/8, report D8h, unit 0 and cache published"
+
+
+def case_ide_rom_firstclaim(banks):
+    """First claim wins + publication follows ownership
+    (spec/option-rom/spec-ide-rom.md, Install/Initialise):
+    entered directly, the install entry leaves a pre-claimed
+    class 0 cell untouched and claims only class 8; the
+    initialise entry of a non-owning ROM still probes and
+    publishes the geometry cache, but writes no DISK_EQUIP
+    bit."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    rom = load_ide_rom()
+    if rom is None:
+        return "fail", "IDE ROM image not built (build/banks/pc98ide.bin)"
+    m = Machine(banks, media=None, ide_present=True, ide_rom=rom)
+    m.uc.mem_write(0x04B0, struct.pack("<H", 0xC000))
+    m.invoke(0xD800, 0x000C, regs={UC_X86_REG_BX: 0x04D8,
+                                   UC_X86_REG_DS: 0})
+    problems = []
+    if m.word(0x04B0) != 0xC000:
+        problems.append("class 0 cell = %04x, want c000 (pre-claim kept)"
+                        % m.word(0x04B0))
+    if m.word(0x04C0) != 0xD800:
+        problems.append("class 8 cell = %04x, want d800" % m.word(0x04C0))
+    if m.byte(0x04D8) != 0xD8:
+        problems.append("report cell [04d8] = %02x, want d8" % m.byte(0x04D8))
+    m.invoke(0xD800, 0x000F, regs={UC_X86_REG_DS: 0})
+    if m.byte(0x055D) != 0x00:
+        problems.append("DISK_EQUIP upper byte = %02x, want 00 "
+                        "(non-owner publishes nothing)" % m.byte(0x055D))
+    cache = (m.word(0x05F0), m.word(0x05F2), m.word(0x05F4))
+    if cache != (1505, 8, 17):
+        problems.append("geometry cache = %r, want (1505, 8, 17)" % (cache,))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "first claim wins; non-owning IDE publishes cache only"
+
+
+def case_ide_rom_nodisk(banks):
+    """ROM present, disk absent
+    (spec/option-rom/spec-ide-rom.md): install still claims
+    classes 0/8 for D800h and reports D8h, but initialise
+    publishes no DISK_EQUIP bit and zeroes the geometry
+    cache; the service answers SENSE for the absent unit
+    with AH=60h/CF=1 and INITIALIZE with success."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    rom = load_ide_rom()
+    if rom is None:
+        return "fail", "IDE ROM image not built (build/banks/pc98ide.bin)"
+    m = Machine(banks, media=None, ide_present=False, ide_rom=rom)
+    run_post(m)
+    problems = []
+    if m.word(0x04B0) != 0xD800 or m.word(0x04C0) != 0xD800:
+        problems.append("classes 0/8 = %04x/%04x, want d800/d800"
+                        % (m.word(0x04B0), m.word(0x04C0)))
+    if m.byte(0x04D8) != 0xD8:
+        problems.append("report cell [04d8] = %02x, want d8" % m.byte(0x04D8))
+    if m.byte(0x055D) != 0x00:
+        problems.append("DISK_EQUIP upper byte = %02x, want 00"
+                        % m.byte(0x055D))
+    cache = (m.word(0x05F0), m.word(0x05F2), m.word(0x05F4))
+    if cache != (0, 0, 0):
+        problems.append("geometry cache = %r, want (0, 0, 0)" % (cache,))
+    out, cf = _ide_service_call(m, 0x04, al=0x00)
+    if (out["AX"] >> 8, cf) != (0x60, 1):
+        problems.append("SENSE absent unit: AH=%02x CF=%d, want 60/1"
+                        % (out["AX"] >> 8, cf))
+    out, cf = _ide_service_call(m, 0x03, al=0x00)
+    if (out["AX"], cf) != (0x0000, 0):
+        problems.append("INITIALIZE absent unit: AX=%04x CF=%d, want 0000/0"
+                        % (out["AX"], cf))
+    if m.byte(0x055D) != 0x00:
+        problems.append("DISK_EQUIP upper byte after INITIALIZE = %02x, want 00"
+                        % m.byte(0x055D))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "claimed but unpublished: no bit, zero cache, 60h SENSE"
 
 
 def case_kbd_special(banks):
@@ -5358,6 +5555,10 @@ CASE_FUNCS = {
     "CORE-IDE-WRITE-ERRORS": case_ide_write_and_errors,
     "CORE-IDE-ATA-ERRORS": case_ide_ata_errors,
     "CORE-IDE-IPL": case_ide_ipl,
+    "CORE-IDE-ROM-PACK": case_ide_rom_pack,
+    "CORE-IDE-ROM-CLAIM": case_ide_rom_claim,
+    "CORE-IDE-ROM-FIRSTCLAIM": case_ide_rom_firstclaim,
+    "CORE-IDE-ROM-NODISK": case_ide_rom_nodisk,
     "CORE-KBD-SPECIAL": case_kbd_special,
     "CORE-INT1C-READ": case_int1c_read,
     "CORE-INT1C-READ-4990": case_int1c_read_4990,

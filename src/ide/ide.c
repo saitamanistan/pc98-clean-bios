@@ -1,13 +1,38 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * ide.c -- primary-master recognition and fixed-disk class services
- * for the NP21W ATA interface (spec/bios/spec-1b-ide.md).
- * Sector transfers use bounded ATA PIO; FORMAT is not implemented.
+ * ide.c -- the IDE fixed-disk class service of the
+ * separate option ROM (spec/bios/spec-1b-ide.md; the
+ * ROM's own contracts are spec/option-rom/
+ * spec-ide-rom.md).  The image is linked flat at
+ * D800:0000 and executes from that segment; like the
+ * BIOS image it keeps no mutable state of its own --
+ * the published geometry cache lives in the work area,
+ * and every transfer re-probes the device, so a call's
+ * result never depends on an earlier one.
+ *
+ * Entry is ide_entry (ide_entry.S), which mirrors the
+ * BIOS's class entries: SS:BP addresses the caller's
+ * saved-register frame, registers still hold the
+ * caller's values, and results go back through the
+ * frame.  The class serves INT 1Bh classes 0 (LBA form)
+ * and 8 (CHS form) for primary-master unit 0 through
+ * bounded ATA PIO; FORMAT is not implemented.
  */
 
 #include <stdint.h>
 #include "bios.h"
+
+/* ---- work-area cells (spec/option-rom/spec-ide-rom.md) ---- */
+#define WA_IDE_GEOM_C  0x05F0  /* word: cached cylinders */
+#define WA_IDE_GEOM_H  0x05F2  /* word: cached heads */
+#define WA_IDE_GEOM_S  0x05F4  /* word: cached sectors/track */
+#define WA_CLASS0_SEG  0x04B0  /* class 0 cell of the
+                                * registration table: this
+                                * ROM owns the fixed-disk
+                                * classes while it holds
+                                * its own segment, D800h */
+#define IDE_ROM_SEG    0xD800
 
 #define IDE_CHANNEL_SELECT 0x0432
 #define IDE_DATA            0x0640
@@ -87,17 +112,36 @@ static int ide_identify(uint16_t *cylinders, uint16_t *heads,
     return 0;
 }
 
-int ide_probe_primary_master(void)
+/* Publication (ROM sheet, Initialise): the geometry cache
+ * is refreshed from every probe, zeros when no disk
+ * answers.  The DISK_EQUIP unit-0 bit (bit 8 of the word)
+ * is published only while this ROM owns classes 0/8: it
+ * clears exactly its own bit first, then sets it when the
+ * probe found the disk -- a read-modify-write that
+ * touches no other bit, so a co-resident provider's
+ * publication is never erased. */
+static void ide_publish(int found, uint16_t cylinders,
+                        uint16_t heads, uint16_t sectors)
 {
-    return ide_identify(0, 0, 0);
+    wa_wr16(WA_IDE_GEOM_C, found ? cylinders : 0);
+    wa_wr16(WA_IDE_GEOM_H, found ? heads : 0);
+    wa_wr16(WA_IDE_GEOM_S, found ? sectors : 0);
+    if (wa_rd16(WA_CLASS0_SEG) == IDE_ROM_SEG) {
+        uint16_t equip = wa_rd16(WA_DISK_EQUIP);
+        equip &= (uint16_t)~0x0100;
+        if (found)
+            equip |= 0x0100;
+        wa_wr16(WA_DISK_EQUIP, equip);
+    }
 }
 
-/* The POST banner variant: the same IDENTIFY probe, with
- * the geometry handed back for the verbose POST screen. */
-int ide_probe_geometry(uint16_t *cylinders, uint16_t *heads,
-                       uint16_t *sectors)
+/* The initialise entry body (+0Fh): probe the primary
+ * master and publish the result. */
+void ide_initialise_body(void)
 {
-    return ide_identify(cylinders, heads, sectors);
+    uint16_t cylinders = 0, heads = 0, sectors = 0;
+    int found = ide_identify(&cylinders, &heads, &sectors);
+    ide_publish(found, cylinders, heads, sectors);
 }
 
 static void ide_result(struct saved_regs __far *r, uint8_t status)
@@ -225,18 +269,16 @@ void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
     uint8_t ah = (uint8_t)(r->ax >> 8);
     uint8_t al = (uint8_t)r->ax;
     uint8_t command = (uint8_t)(ah & 0x0F);
-    uint16_t equip;
     (void)seg;
 
     /* INITIALIZE is class-wide in the reference service. This
-     * project currently probes and publishes primary master only. */
+     * project currently probes and publishes primary master only:
+     * the probe refreshes the geometry cache and, while this ROM
+     * owns the classes, the DISK_EQUIP unit bit. */
     if (command == 0x03) {
-        equip = wa_rd16(WA_DISK_EQUIP);
-        if (ide_probe_primary_master())
-            equip |= 0x0100;
-        else
-            equip &= (uint16_t)~0x0100;
-        wa_wr16(WA_DISK_EQUIP, equip);
+        uint16_t cylinders = 0, heads = 0, sectors = 0;
+        int found = ide_identify(&cylinders, &heads, &sectors);
+        ide_publish(found, cylinders, heads, sectors);
         ide_result(r, 0x00);
         return;
     }
@@ -278,14 +320,21 @@ void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
     ide_result(r, 0x40);
 }
 
-int ide_try_ipl(void)
+/* The boot entry body (+15h): when initialise's probe
+ * found the primary master (the geometry cache is
+ * non-zero), load the fixed-disk IPL (LBA 0 and LBA 1,
+ * 1024 bytes) to 1FC0:0000, check the "IPL1" signature,
+ * publish [0584h] = 80h and enter the IPL with DS = 0,
+ * BP = 0, IF = 1.  Any failure returns to POST with
+ * [0584h] unchanged. */
+void ide_boot_body(void)
 {
     uint8_t __far *dst =
         (uint8_t __far *)((uint32_t)0x1FC0 << 16);
     uint16_t i, j;
 
-    if (!(wa_rd16(WA_DISK_EQUIP) & 0x0100))
-        return -1;
+    if (!wa_rd16(WA_IDE_GEOM_C))
+        return;
 
     for (i = 0; i < 2; i++) {
         outb(IDE_CHANNEL_SELECT, 0x00);
@@ -296,7 +345,7 @@ int ide_try_ipl(void)
         outb(0x064A, 0);
         outb(IDE_COMMAND, IDE_CMD_READ);
         if (!ide_wait_drq())
-            return -1;
+            return;
         for (j = 0; j < 256; j++) {
             uint16_t word = inw(IDE_DATA);
             uint16_t offset = (uint16_t)(i * 512u + j * 2u);
@@ -304,10 +353,10 @@ int ide_try_ipl(void)
             dst[(uint16_t)(offset + 1)] = (uint8_t)(word >> 8);
         }
         if (!ide_wait_complete())
-            return -1;
+            return;
         if (i == 0 && (dst[4] != 'I' || dst[5] != 'P' ||
                        dst[6] != 'L' || dst[7] != '1'))
-            return -1;
+            return;
     }
 
     wa_wr8(WA_DISK_BOOT, 0x80);
@@ -319,5 +368,4 @@ int ide_try_ipl(void)
         "mov %ax, %bp\n"
         "sti\n"
         "ljmp $0x1FC0, $0x0000\n");
-    return 0;   /* not reached */
 }

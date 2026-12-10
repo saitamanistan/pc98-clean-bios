@@ -398,7 +398,7 @@ def cmd_build(args: argparse.Namespace, env: dict[str, str]) -> int:
     rom_dir = ROOT / "build" / "roms"
     required_images = [
         *(f"pc98bank{i}.bin" for i in range(8)),
-        "pc98bios.bin", "pc98itf.bin", "pc98basic.bin", "BIOS.ROM", "ITF.ROM",
+        "pc98bios.bin", "pc98itf.bin", "pc98basic.bin", "pc98ide.bin", "BIOS.ROM", "ITF.ROM",
     ]
     if (all((bank_dir / name).is_file() for name in required_images)
             and (font_dir / "pc98font.bin").is_file()

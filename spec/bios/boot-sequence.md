@@ -279,6 +279,27 @@ the VX and 9821 model settings gave identical results.
   SCSI **register** entry state is **UNVERIFIED**; only the
   load address is firm.
 
+### Disk option ROM interaction (project delta, 2026-12-10)
+
+The project's POST interacts with the separate IDE option
+ROM (`../option-rom/spec-ide-rom.md`) in this order, as a
+delta over the base sequence: the option-ROM phase opens
+with the D8000h window gate-in (port 53Dh bit 4; already
+open on non-PCI machines), then presence is the AA55h word
+at D800:0009. The ROM's install entry (report cell
+0000:04D8h) runs before the FD class registration and
+claims INT 1Bh classes 0/8 while unclaimed (a SASI ROM's
+install, when present, runs before it and claims first);
+the ROM's initialise entry runs after the FD registration
+and publishes the dense 055Dh unit bit and the geometry
+cache at 05F0h (publication follows class ownership;
+`spec-1b-ide.md`). The auto boot order is FD, then the IDE
+ROM's boot entry (gated on the ROM's own probe), then the
+SASI boot entry, then BASIC; the ITF menu policies FD-only
+and IDE-only suppress the other devices' attempts. POST
+prints no IDE device information in its boot display, and
+neither does the ROM.
+
 ### BASIC fallback (measured)
 
 - No bootable device → the BIOS's BASIC-start service enters

@@ -50,6 +50,7 @@ naming via the census). A field whose role is given as
 | 04B0h | table | DISK_XROM | INT 1Bh device-class registration table: one segment word per device class, far-called at entry offset 18h. Empty in the POST/BASIC state; filled during boot-device setup. |
 | 04D0h | 1 | ITF_BOOTREQ (project) | Boot-device request from the ITF boot menu (`itf/spec-itf.md` section 8): 0 auto, 1 FD only, 2 IDE only. Project-defined cell with no genuine name; written by the ITF, consumed by POST before its work-area clear. |
 | 04D1h | 1 | ITF_TABSEEN (project) | Boot-menu trigger from the ITF key polls (`itf/spec-itf.md` section 8): cleared by the ITF before its first poll, set on a TAB make code seen during the check. Project-defined cell with no genuine name; deliberately a work-area cell, not a variable in the ROM image (the image runs with DS = 0, so an image variable aliases free RAM -- fork-measured 2026-12-09). |
+| 04D8h | 1 | DISK_ROM_REPORT (project) | The report cell POST passes in BX to a disk option ROM's install entry; the IDE ROM writes its report byte D8h there, the SASI ROM D9h (`option-rom/spec-ide-rom.md`, `option-rom/spec-sasi-rom.md`). Project-defined cell with no genuine name; the offset is the same one the reference POST passes. |
 | 0500h | 1 | BIOS_FLAG0 | BIOS flag 0. Bit 5 (20h) is set by the post-IPL hand-back continuation at E800:0002 (project-measured). |
 | 0501h | 1 | BIOS_FLAG1 | BIOS flag 1: bits 2:0 = conventional memory size in 128 KiB units minus 1 (`4` = 640 KiB); bit 5 (`20h`) = 5 MHz-series system clock (`24h` on a 640 KiB machine; Ref-observed in reference ITF and read by FreeDOS(98) kernel relocation). |
 | 0502h | 32 | KB_BUF | Keyboard code ring buffer (0502h–0521h). |
@@ -70,7 +71,7 @@ naming via the census). A field whose role is given as
 | 054Eh | 2 | PRXGLS / PRXGCPTN | Graphics pattern work: INT 18h AH=47h/48h store the 2 pattern bytes here, AH=49h stores its 8 pattern bytes at 054Eh-0555h (NP21W-measured, 2026-12-04). |
 | 0556h | 4 | RS_CH0_OFST / RS_CH0_SEG | RS-232C channel-0 far pointer. Non-null records the open channel and gates INT 19h AH = 02h–06h. |
 | 055Bh | 1 | RS_S_FLAG | RS-232C flag (name only). |
-| 055Ch | 2 | DISK_EQUIP | Disk equipment word: low-byte floppy-unit map is Ref-observed; NP21W's IDE HLE uses high-byte bits 8–11 for four fixed-disk units. This project's first IDE slice uses bit 8 for primary-master presence only. Genuine fixed-disk bit meanings remain UNVERIFIED; see `bios/spec-1b-ide.md`. |
+| 055Ch | 2 | DISK_EQUIP | Disk equipment word: low-byte floppy-unit map is Ref-observed; the high byte (055Dh) is the dense fixed-disk unit bitmap - bit n set exactly when BIOS fixed-disk unit n (drive 80h + n) is present, assigned densely from unit 0 by the provider that owns INT 1Bh classes 0/8; a non-owning provider publishes nothing there (project contract, resolved 2026-12-10; `bios/spec-1b-sasi.md`). NP21W's IDE HLE uses high-byte bits 8-11 for four fixed-disk units, the same dense reading. Genuine fixed-disk bit meanings remain UNVERIFIED. |
 | 055Eh | 1 | DISK_INTL | Disk interrupt level, low (name only). |
 | 055Fh | 1 | DISK_INTH | Disk interrupt level, high (name only). |
 | 0564h | block | DISK_RESULT | INT 1Bh result block. |
@@ -84,6 +85,7 @@ naming via the census). A field whose role is given as
 | 05C6h | 4 | KB_CODE_OFF / KB_CODE_SEG | Keyboard code table far pointer (name only). |
 | 05CAh | 1 | F2DD_MODE | 2DD floppy mode (name only). |
 | 05CCh | 4 | F2DD_POINTER | 2DD parameter table far pointer (name only). |
+| 05F0h | 6 | IDE_GEOM_CACHE (project) | The IDE ROM's published primary-master geometry: cylinders at 05F0h, heads at 05F2h, sectors at 05F4h, refreshed by the ROM's initialise and INITIALIZE from IDENTIFY (zeros when no disk answers) (`option-rom/spec-ide-rom.md`). Project-defined cells; genuine publication UNVERIFIED. |
 | 05F8h | 4 | F2HD_POINTER | 2HD parameter table far pointer (name only). Cf. INT 1Eh, which points at the ROM-resident floppy parameter table. |
 | 05FCh | 2 | INT1F_DEPTH (project) | Nesting depth of the INT 1Fh AH=90h service (0, 1 or 2): the entry trampoline claims a private-stack level by incrementing this cell and releases it by decrementing. It sits outside both private-stack claims (0600h/0680h) because a level's frames travel its whole span. Project-defined cell in the work-area slack; no genuine name. |
 | 0600h | 122 | — (project) | The INT 1Fh private stack, nesting level 1 (grows down from 067Ah; `bios/spec-1f-90.md`, "Stack contract"). Claimed so no other work-area use takes the range; measured handler floor 060Ah (2026-12-10). |
