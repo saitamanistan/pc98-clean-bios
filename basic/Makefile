@@ -20,7 +20,7 @@ LDFLAGS  := -T bank.ld -Wl,--no-check-sections
 
 OBJS     := src/entry_boot.o src/entry.o src/core.o src/list.o src/program.o src/tokenizer.o src/gfx_ext.o src/kwtab.o
 
-all: basic.bin basic_harness.bin basic_cold.bin
+all: basic.bin basic_harness.bin basic_cold.bin basic_kanji_ext.bin
 
 src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 	python3 tools/gen_kwtab.py $@
@@ -32,6 +32,7 @@ src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 
 src/core.o src/list.o src/program.o src/entry.o: src/basic_internal.h src/mbf.h
 src/core.o src/cold.o src/gfx_ext.o: src/cold_using.h src/mbf.h
+src/kanji_ext.o: src/basic_internal.h src/mbf.h
 src/mbf32.o src/mbf64.o: src/mbf.h
 src/core.o src/tokenizer.o: src/tokenizer.h
 src/core.o src/list.o src/program.o src/entry.o src/mdl_harness.o src/mdl_qemu.o: src/mdl.h
@@ -99,6 +100,21 @@ basic_cold.elf: src/cold_entry.o src/cold.o src/dos_entry.o src/runtime.a src/ru
 basic_cold.bin: basic_cold.elf
 	$(OBJCOPY) -O binary $< $@
 
+# The bank-2 kanji / DATA extension module (src/kanji_ext.c):
+# the two scanners relocated out of the resident image so
+# the 64 KiB gate leaves room again; the resident F000:7700
+# gate forwards to it through the bank pager.  The module
+# link forces the same runtime symbol set the cold link
+# uses, plus the unsigned div/mod pair.
+KANJI_USYMS  := $(COLD_USYMS) __udivsi3 __umodsi3
+KANJI_UFLAGS := $(foreach s,$(KANJI_USYMS),-Wl,-u,$(s))
+
+basic_kanji_ext.elf: src/kanji_ext.o src/runtime.a src/runtime_mbf.a kanji_ext.ld Makefile
+	$(CC) $(CFLAGS) -T kanji_ext.ld -Wl,-Map=basic_kanji_ext.map $(KANJI_UFLAGS) $(filter %.o %.a,$^) -o $@
+
+basic_kanji_ext.bin: basic_kanji_ext.elf
+	$(OBJCOPY) -O binary $< $@
+
 basic_harness.bin: | basic_cold.bin
 
 %.bin: %.elf tools/fixbank.py
@@ -117,7 +133,7 @@ else
 GENUINE_DIFF_DEPS := basic_harness.bin
 endif
 
-test: basic_harness.bin basic_cold.bin
+test: basic_harness.bin basic_cold.bin basic_kanji_ext.bin
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tests/test_run_basic.py
 	$(PYTHON) tools/harness.py

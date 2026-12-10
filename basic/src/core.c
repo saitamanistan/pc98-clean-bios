@@ -998,9 +998,11 @@ static void encode_mbf_double(mbf64_t number, unsigned char *p)
 
 /* ---- kanji string functions (spec/basic/kanji-strings.md) ----
  * The character scanner and the K-function bodies live in
- * the extension bank behind the F000:7700 gate (the main
- * bank is full; basic/src/gfx_ext.c carries the model and
- * the readings).  The wrappers below marshal the request. */
+ * the bank-2 extension module behind the F000:7700 gate
+ * (the main bank is full; basic/src/kanji_ext.c carries
+ * the model and the readings, the gate in
+ * basic/src/gfx_ext.c forwards through the bank pager).
+ * The wrappers below marshal the request. */
 typedef int (*basic_kanji_data_ext_fn)(int, void __far *);
 
 static int kanji_call(struct BasicKanjiRequest *req)
@@ -3007,9 +3009,9 @@ static const unsigned char __far *find_line(unsigned int no);
 
 /* DATA stores its payload as source bytes after the DATA token
    (spec/basic/statements/data.md, read.md).  The item scanner
-   lives in the extension bank behind the F000:7700 gate (the
-   main bank is full); the (rec, pos) cursor pair travels in
-   the request. A datum is a quoted string, a decimal
+   lives in the bank-2 extension module behind the F000:7700
+   gate (the main bank is full); the (rec, pos) cursor pair
+   travels in the request. A datum is a quoted string, a decimal
    number, or an unquoted string; the type rules are
    read.md's: a string datum into a numeric variable is an
    error, a numeric datum into a string variable yields the
