@@ -925,7 +925,7 @@ class Machine:
         # mem_write does not invalidate it: without this flush
         # the CPU keeps executing the outgoing bank's code at
         # F800:0000 (seen when BASIC pages bank 2 in for its
-        # kanji / DATA extension module and runs bank 7 bytes
+        # extension modules and runs bank 7 bytes
         # instead).
         self.uc.ctl_flush_tb()
 
