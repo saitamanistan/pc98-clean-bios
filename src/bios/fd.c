@@ -813,16 +813,29 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
  * call arrives with SS:BP at the caller's saved-register
  * frame (the router stub's convention); the arguments
  * pushed below mirror the other entry stubs: the frame
- * far pointer, then this image's segment. */
+ * far pointer, then this image's segment.  DS is set to
+ * SS for the dispatch, as at the disk ROMs' entries:
+ * the compiled service reaches its stack-resident
+ * command blocks through DS-based near pointers, so the
+ * entry -- not an accident of the call chain -- must
+ * establish DS == SS.  (Until the IDE split removed the
+ * intermediate dispatch layer, that layer's compiled
+ * frame access happened to leave DS == SS behind; the
+ * dependence was latent, and CORE-FD-RESULTPUB's legs
+ * exposed it.) */
 __asm__(
     ".section .text.fdentry,\"ax\"\n"
     ".globl fd_entry\n"
     "fd_entry:\n"
+    "  push %ds\n"
+    "  mov %ss, %ax\n"
+    "  mov %ax, %ds\n"
     "  push %cs\n"
     "  push %ss\n"
     "  push %bp\n"
     "  call fd_dispatch\n"
     "  add $6, %sp\n"
+    "  pop %ds\n"
     "  lret\n"
     ".previous\n"
 );
