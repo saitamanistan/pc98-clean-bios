@@ -7,7 +7,6 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 `n86basic` is a command that runs a numbered BASIC listing
 (a `.bas` file) on this repository's clean-room N88-BASIC(86)
-(renamed from the former name `pc98-run`).
 
 - Execution happens on a Unicorn CPU harness
   (`basic/tools/run_basic.py`) — the same execution environment
