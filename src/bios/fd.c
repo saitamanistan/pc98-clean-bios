@@ -273,6 +273,17 @@ static void fd_dma_setup(uint32_t phys, uint16_t size, int fdc_write)
     outb(0x15, 0x02);                           /* unmask ch.2 */
 }
 
+/* The staging half of the stack-overlap guard (see
+ * fdc_xfer): fd_guard_stage(dst_seg, dst_off, keep, sp0,
+ * len) writes fd_deliver's parameter block at 9E40:0300
+ * and snapshots the live stack span SS:[sp0, sp0+len) to
+ * 9E40:0000.  Assembly, like fd_deliver below: the copies
+ * move between segment:offset pairs a C far-pointer loop
+ * spends more code juggling than the whole routine. */
+extern void fd_guard_stage(uint16_t dst_seg, uint16_t dst_off,
+                           uint16_t keep, uint16_t sp0,
+                           uint16_t len);
+
 /* One sector transfer, parameterised by a block the walk
  * builds once in its own frame: passing the nine fields as
  * call arguments cost ~20 bytes of stack at the deepest
@@ -303,6 +314,33 @@ static int fdc_xfer(const struct fd_xfer_req *q)
      * 64 KiB DMA wrap and stays clear of low OS/IO.SYS memory. */
     int use_bounce = (q->keep < size) ||
                      (((phys & 0xFFFFu) + size) > 0x10000u);
+    /* Stack-overlap guard (spec-1b-fdd.md, Transfers: "The
+     * buffer may overlap the caller's own stack ... the BIOS
+     * ... writes the caller's frame back after the data
+     * phase").  A read-form transfer whose DMA would land on
+     * the live stack span -- this chain's frames up to the
+     * caller's frame top, published in WA_FD_STK_TOP by the
+     * class handler -- is staged through the bounce buffer
+     * instead, so the DMA never touches the stack;
+     * fd_guard_stage snapshots the span first and fd_deliver
+     * copies the sector out and the span back after the
+     * result phase.  sp0 is nonzero exactly when the guard
+     * is on.  A WRITE only reads its buffer, and the POST
+     * IPL path publishes no frame top: neither is guarded. */
+    uint16_t stk_top = q->fdc_write ? 0 : wa_rd16(WA_FD_STK_TOP);
+    uint16_t sp0 = 0;
+    if (stk_top) {
+        uint16_t ss;
+        uint32_t sbase;
+        __asm__ volatile ("mov %%ss, %0" : "=r" (ss));
+        __asm__ volatile ("mov %%sp, %0" : "=r" (sp0));
+        sbase = (uint32_t)ss << 4;
+        if (stk_top > sp0 && phys < (sbase + stk_top) &&
+            (phys + size) > (sbase + sp0))
+            use_bounce = 1;
+        else
+            sp0 = 0;
+    }
     uint8_t __far *dma_buf = use_bounce
         ? (uint8_t __far *)((uint32_t)0x9E00 << 16)
         : q->buf;
@@ -312,6 +350,11 @@ static int fdc_xfer(const struct fd_xfer_req *q)
         for (i = 0; i < size; i++)
             dma_buf[i] = (i < q->keep) ? q->buf[i] : 0;
     }
+
+    if (sp0)
+        fd_guard_stage((uint16_t)((uint32_t)q->buf >> 16),
+                       (uint16_t)(uint32_t)q->buf, q->keep,
+                       sp0, (uint16_t)(stk_top - sp0));
 
     fd_dma_setup(phys, size, q->fdc_write);
 
@@ -337,20 +380,25 @@ static int fdc_xfer(const struct fd_xfer_req *q)
                 break;
             }
             if (msr & 0x20) {
-                /* Non-DMA (PIO) execution phase (e.g. CPU-only harness). */
+                /* Non-DMA (PIO) execution phase.  The bytes
+                 * move through the same target the DMA form
+                 * would use -- the bounce buffer when the
+                 * transfer is staged (boundary cross or the
+                 * stack-overlap guard) -- so a guarded buffer
+                 * is only ever written by the delivery step,
+                 * and the copy-back below applies uniformly. */
                 for (i = 0; i < size; i++) {
                     if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
                                  q->fdc_write ? MSR_RQM : (uint8_t)(MSR_RQM | MSR_DIO)))
                         goto xfer_fail;
                     if (q->fdc_write) {
-                        outb(FDC_DATA, i < q->keep ? q->buf[i] : 0);
+                        outb(FDC_DATA, i < q->keep ? dma_buf[i] : 0);
                     } else {
                         uint8_t b = inb(FDC_DATA);
                         if (i < q->keep)
-                            q->buf[i] = b;
+                            dma_buf[i] = b;
                     }
                 }
-                use_bounce = 0;
                 break;
             }
             outb(0x5F, 0);
@@ -366,8 +414,20 @@ static int fdc_xfer(const struct fd_xfer_req *q)
     if (io.res[0] & 0xC0)
         return -1;
     if (!q->fdc_write && use_bounce) {
-        for (i = 0; i < q->keep; i++)
-            q->buf[i] = dma_buf[i];
+        if (sp0) {
+            /* Copy the sector out and the stack span back
+             * (fd_deliver): the copy runs with all state in
+             * registers -- the destination covers this
+             * chain's own frames, so no stack slot may be
+             * read between the first byte landing and the
+             * span restore. */
+            __asm__ volatile ("call fd_deliver"
+                              ::: "ax", "bx", "cx", "dx",
+                                  "si", "di", "memory", "cc");
+        } else {
+            for (i = 0; i < q->keep; i++)
+                q->buf[i] = dma_buf[i];
+        }
     }
     return 0;
 
@@ -516,6 +576,8 @@ int fd_try_ipl(void)
         (uint8_t __far *)((uint32_t)0x1FE0 << 16);
 
     fd_if_init(0x90);
+    wa_wr16(WA_FD_STK_TOP, 0);   /* no INT 1Bh frame in flight:
+                                  * the transfer guard stays off */
     if (!fd_ready(0))
         return -1;
     if (fdc_specify())
@@ -778,6 +840,14 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         uint16_t count = r->bx;
         uint8_t __far *buf = (uint8_t __far *)
             (((uint32_t)r->es << 16) | r->bp);
+        /* Publish the caller-frame top for the transfer
+         * path's stack-overlap guard (spec-1b-fdd.md,
+         * Transfers): the saved-register block r addresses
+         * is 18 bytes and the CPU interrupt frame above it
+         * 6 more, so the frame top -- the caller's SP at
+         * the interrupt -- sits 24 bytes above r. */
+        wa_wr16(WA_FD_STK_TOP,
+                (uint16_t)((uint16_t)(uint32_t)r + 24u));
         uint8_t tcyl = (ah & 0x10) ? cyl : fd_pos_get(unit);
         uint8_t thead = (uint8_t)(head ^ ((al & 0x04) >> 2));
         if ((ah & 0x10) && fdc_seek(unit, thead, tcyl)) {
@@ -847,7 +917,6 @@ __asm__(
  * (spec/option-rom/spec-ide-rom.md), whose own entry
  * serves them; the router reaches each class through the
  * segment its provider registered. */
-
 __asm__(
     ".text\n"
     ".globl fd_guard_stage\n"
