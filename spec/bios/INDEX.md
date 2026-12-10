@@ -42,6 +42,18 @@ clean-suite coverage audit below is the current state.
   path. Its test side is the deferred MB-3/MB-4 and CORE-FD-*
   cases.
 
+- `spec-dos-fixed-entry.md` — the two addresses NEC
+  MS-DOS hard-codes in the FD80 page (the FD80:091Eh
+  return-to-BIOS exit target and the FD80:27ECh INT 1Eh
+  seat), the DOS-side evidence across the 3.3C/3.3D/
+  5.00A/6.20 IO.SYS binaries, and the entries this BIOS
+  deliberately provides there (a warm re-entry island
+  in the BASIC cold image; a safe-return thunk in the
+  tail gap). Not a pair document in the (INT, AH)
+  sense — its test side is the CORE-DOS-ENTRY-* cases.
+  The exit's invoker is unidentified and the sheet says
+  so.
+
 ## Pair format
 
 **Unit.** One (INT, AH) value, or a tight group that shares one
