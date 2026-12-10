@@ -17,6 +17,11 @@ Evidence grades used below (rule 6 of AGENTS.md):
   until a probe has measured it (§ Measurement queue).
 - **Measured** — already measured on the genuine set elsewhere
   in `spec/` (cited).
+- **Measured (static)** — established by reading the genuine
+  ROM's code (PC-9801VX `bios.rom`, 2026-12-10) rather than by
+  a runtime probe: the behaviour the code implements, stated
+  as a contract. No genuine code is transcribed; a runtime
+  probe remains the stronger evidence where one exists.
 
 Public documentation summaries disagree with one another on
 several status-code assignments; the codes in § Status bytes
@@ -247,13 +252,17 @@ Measured on the genuine ROM (`pc9801`, 2026-12-05, probe IPL on
 
 | Cell | Role | Grade |
 |---|---|---|
-| 0564h (DISK_RESULT) | per-unit result block: eight bytes per unit — ST0, ST1, ST2, C, H, R, N, NCN — holding the controller's last result for that unit | public summary; **UNVERIFIED** layout (this implementation currently stores only a one-byte AH copy at 0564h) |
+| 0564h (DISK_RESULT) | per-unit result block: eight bytes per unit holding the controller's last result phase for that unit — bytes +0..+6 are the raw result bytes (ST0, ST1, ST2, C, H, R, N for a seven-byte result); byte +7 is not written by the result phase (INITIALIZE clears it) | layout Measured (static), 2026-12-10 (this implementation currently stores only a one-byte AH copy at 0564h) |
 | 055Ch (DISK_EQUIP) | unit map above | Ref-observed |
 | 0493h / 05CAh | mode bytes above | Ref-observed |
 
-The 0564h layout is the largest open gap: a measurement must
-fix whether the block is written per call and which bytes a
-failed call leaves.
+The 0564h block **is written per call**: the completion
+interrupt handler stores the result bytes into the unit's
+block as they are read from the controller (Measured
+(static), 2026-12-10). What a *failed* call leaves in the
+bytes beyond the faulting result — and the block's state
+after commands with no result phase — remains a probe item
+(measurement queue item 3).
 
 ## Measurement queue (probes to write against a genuine ROM)
 
@@ -261,6 +270,10 @@ failed call leaves.
 2. MODE SET: bytes 0493h/05CAh before/after, per AH form.
 3. DISK_RESULT block after success and after each failure
    class; status byte for write-protect, CRC, no-sector.
+   (The layout and the per-call write are settled by static
+   analysis, 2026-12-10 — § Work-area cells. Remaining: the
+   block's residue after a failed call, and a dynamic
+   confirmation of the status bytes.)
 4. Positional drive: read without 10h after a seek to
    another cylinder; effect of CL.
 5. FORMAT: sector count per N and class; BX shortfall.
