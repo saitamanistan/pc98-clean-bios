@@ -1120,6 +1120,46 @@
    "title": "POST loads 1024-byte IPL1 from primary-master IDE to 1FC0:0000 and publishes 0584h=80h"
   },
   {
+   "id": "CORE-IDE-ROM-PACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/option-rom/spec-ide-rom.md (image form, header and entry table)",
+   "title": "IDE ROM image: 8 KiB pc98ide.bin, AA55h+2Ah header, stub slots, four E9 entries, bank 3 carries the same image"
+  },
+  {
+   "id": "CORE-IDE-ROM-CLAIM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/option-rom/spec-ide-rom.md (Install, Initialise)",
+   "title": "POST installs the IDE ROM: classes 0/8 claimed for D800h, report cell D8h, unit 0 published, geometry cache at 05F0h"
+  },
+  {
+   "id": "CORE-IDE-ROM-FIRSTCLAIM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/option-rom/spec-ide-rom.md (Install, Initialise; first claim wins)",
+   "title": "IDE install claims only unclaimed classes: a pre-claimed class 0 is left, class 8 is claimed, the non-owner publishes no DISK_EQUIP bit"
+  },
+  {
+   "id": "CORE-IDE-ROM-NODISK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/option-rom/spec-ide-rom.md (Install, Initialise)",
+   "title": "IDE ROM present but no disk: classes claimed, DISK_EQUIP bit stays clear, cache zeroed, SENSE returns 60h"
+  },
+  {
    "id": "CORE-KBD-SPECIAL",
    "layers": {
     "core": {
