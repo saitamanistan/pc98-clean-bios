@@ -80,6 +80,27 @@ into 120000h from ROM code during EMM386 initialisation).
   page-directory block fires with the CPU executing BIOS ROM
   code performing the copy.
 
+## Interrupt-flag contract
+
+Measured on the genuine NEC set (PC-9801VX bios.rom,
+2026-12-10; disassembly preserved in the measurement
+notes): the genuine handler's first instruction is CLI
+(FD80:023Ch); it runs the whole service -- descriptor
+setup, the protected-mode excursion and the copy -- with
+IF=0, and exits STI immediately before IRET
+(FD80:0342h-0343h).  The caller's IF is preserved exactly,
+because IRET restores the stacked FLAGS and the handler
+touches only that word's CF bit.  No hardware interrupt
+is delivered inside the service: an IRQ raised during a
+long copy waits at the PIC.
+
+This implementation matches that observable contract: the
+CPU clears IF at the INT 1Fh entry itself, no instruction
+in the entry trampoline, the dispatch or the copy helper
+enables interrupts (the copy helper additionally brackets
+itself pushf/CLI ... popf), and the exit patches only the
+CF bit of the caller's stacked FLAGS before IRET.
+
 ## Stack contract
 
 A caller may invoke this service on a stack perched
@@ -90,30 +111,81 @@ stack SS:SP = 0000:0400, and a handler that runs its C
 register-save frames on that stack overwrites the top IVT
 slots -- in that instance the DCh/DDh vectors at
 0370h-0377h, which FreeCom later calls, leaving the CPU
-executing zeroed memory with interrupts off.  The
-reference firmware leaves the IVT intact under the same
-call sequence: the fork's bundled compatible BIOS runs the
-service on the caller's stack with a bounded footprint of
-about 72 bytes below the interrupt frame (its source,
-roms/pc98bios/bios.S), and NP21W's model performs the copy
-host-side with no guest stack use at all.  The genuine NEC
-handler's internal stack use is UNVERIFIED; the pinned
+executing zeroed memory with interrupts off.  The pinned
 observable contract is that a call on the POST hand-off
-stack leaves the IVT intact.
+stack leaves the IVT intact and preserves every register.
 
-This implementation therefore runs the whole dispatch on a
-private stack (SS:SP = 0000:0700, claim 0680h-06FFh in the
-work-area slack; spec/memory-map.md).  The entry
-trampoline (src/bios/int1fcopy.S) stashes the caller's
-SS:SP/AX/DS in the save block at 0658h-0665h, switches
-stacks before any bulk register saving, rebuilds the
-register frame on the private stack, and returns the carry
-by patching the FLAGS word in the caller's own interrupt
-frame (addressed through the saved SS:SP).  The caller's
-stack sees only the CPU interrupt frame plus four bytes.
-The copy helper's GDT is a ROM constant and its saved GDTR
-lives in the save block, keeping the private stack shallow
-(measured floor 069Ah).  Pinned by CORE-INT1F-SHALLOW-STACK.
+The genuine NEC handler meets that contract on the
+caller's own stack (measured 2026-12-10, same measurement
+as the interrupt-flag contract): its real-mode footprint
+is the interrupt frame plus about 28 bytes, and its only
+work-area save is the caller's SS:SP, held in two words
+at 0000:0404h/0406h across the mode switch.  The fork's
+bundled compatible BIOS takes the same posture with a
+bounded footprint of about 72 bytes below the interrupt
+frame (its source, roms/pc98bios/bios.S), and NP21W's
+model performs the copy host-side with no guest stack use
+at all.
+
+This implementation deliberately diverges in mechanism
+while keeping the observable contract: the dispatch is C
+and its frames do not fit a genuine-class caller-stack
+budget, so the whole dispatch runs on a private stack in
+the work-area slack (spec/memory-map.md).  The divergence
+is internal only -- results, register preservation, the
+interrupt-flag contract above and the IVT guarantee are
+unchanged.
+
+### Private stack levels and per-invocation save
+
+The private stack has two levels, selected by the
+nesting-depth cell INT1F_DEPTH (0658h,
+spec/memory-map.md):
+
+- level 0 -- top 0000:0700, claim 0680h-06FFh;
+- level 1 -- top 0000:067A, claim 0600h-0679h (the
+  INT1F_DEPTH cell lies inside this reservation).
+
+The entry trampoline (src/bios/int1fcopy.S) claims a
+level (incrementing INT1F_DEPTH) before switching,
+switches stacks before any bulk register saving, and
+rebuilds the register frame on the level's stack.  All
+saved state is per-invocation and lives on the
+invocation's own level: the caller's SS:SP is held in the
+level frame, and the trampoline saves and restores the
+copy helper's GDTR slot (INT1F_SAVEGDTR, 067Ah) around
+the dispatch, so the helper's one fixed slot composes
+across nesting as well.  The exit restores the GDTR slot,
+restores the frame registers, releases the level
+(decrementing INT1F_DEPTH) and returns the carry by
+patching the FLAGS word in the caller's own interrupt
+frame.  The caller's stack sees only the CPU interrupt
+frame plus twelve transient bytes (the trampoline's
+stage-1 pushes; every value is restored before IRET, and
+the words themselves are dead scratch below the restored
+SP).  Pinned by CORE-INT1F-SHALLOW-STACK.
+
+### Re-entrancy requirement
+
+A nested AH=90h issued while an outer AH=90h is still in
+progress must not destroy the outer call's saved state or
+its live private-stack frames.  The reachable nesting
+path is a synchronous re-entry -- for example a V86
+monitor that faults inside the copy and calls the service
+itself; IRQ-driven nesting cannot occur, because IF=0
+throughout (see the interrupt-flag contract).  Depth 2 --
+one nested call inside an outer call -- is supported by
+the two stack levels.  A third concurrent entry
+(INT1F_DEPTH already 2) fails cleanly: CF=1, nothing
+moved, and no state touched beyond the CF bit of its own
+caller's stacked FLAGS.  The genuine handler offers no
+nesting support at all (its SS:SP save words are
+single-slot), so the depth-2 support and the clean
+third-entry failure are both divergences from the genuine
+mechanism, in the caller's favour; the observable
+contract of any single call is unchanged.  Pinned, as far
+as the Unicorn harness can drive a synthetic nested call,
+by CORE-INT1F-NESTED.
 
 ## UNVERIFIED
 
