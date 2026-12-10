@@ -2771,6 +2771,186 @@ def case_fd_write(banks):
     return "pass", "WRITE writes sector data and READ reads it back"
 
 
+
+def _fd_dma_call(m, ah, bp=0):
+    """One INT 1Bh transfer call (unit 0, N=3, C0/H0/S1,
+    BX=1024) with ES=3000h and an explicit BP, for the DMA
+    cases: _fdx fixes BP at 0, and the bounce leg needs a
+    buffer that crosses a 64 KiB boundary."""
+    out = _call_int(m, 0x1B, {UC_X86_REG_AX: (ah << 8) | 0x90,
+                              UC_X86_REG_BX: 1024,
+                              UC_X86_REG_CX: 0x0300,
+                              UC_X86_REG_DX: 0x0001,
+                              UC_X86_REG_BP: bp,
+                              UC_X86_REG_DS: 0x0000,
+                              UC_X86_REG_ES: 0x3000})
+    cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
+    return out["AX"] >> 8, cf
+
+
+def _no_dmac(m):
+    return getattr(m, "dmac", None) is None
+
+
+_NO_DMAC = "the harness has no DMAC model: the uPD71071 " \
+    "ports are accept-and-forget and port 11h reads back " \
+    "FFh, so the handler sees TC at once and no DMA byte " \
+    "ever moves"
+
+
+def case_fd_dma_read(banks):
+    """spec/bios/spec-1b-fdd.md, Transfers; the uPD71071
+    register contract the handler programs in fd_dma_setup
+    (src/bios/fd.c), as the fork device model defines it
+    (hw/dma/pc98-dma.c): a READ in DMA form moves the
+    sector through DMAC channel 2 -- the bytes land at the
+    programmed page:address, the channel's transferred
+    count reaches the programmed total (the handler
+    completes on the channel's TC), and the register
+    readbacks follow the device rules (current count =
+    base - transferred, current address = base +
+    transferred).  Leg 1 is a direct buffer at 3000:0000.
+    Leg 2's buffer crosses a 64 KiB boundary (3000:FF00),
+    where the handler stages through its bounce buffer at
+    9E000h: the DMAC must be found programmed at the
+    bounce address, the sector must land there, and the
+    handler's copy-back must deliver it to the caller.
+    The medium is zero-filled while POST runs and the
+    pattern is swapped in afterwards, the convention of
+    CORE-FD-RESULTPUB (POST far-calls whatever IPL the
+    medium carries)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    pattern = bytes((i * 5 + 1) & 0xFF for i in range(1024))
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    if _no_dmac(m):
+        return "fail", _NO_DMAC
+    run_post(m)
+    m.fdc.media["sectors"][(0, 0, 1)] = pattern
+    problems = []
+
+    # Leg 1: direct buffer.
+    m.uc.mem_write(0x3000 * 16, bytes(1024))
+    got_ah, cf = _fd_dma_call(m, 0x06)
+    if got_ah != 0 or cf != 0:
+        problems.append("leg 1: READ AH=%02x CF=%d, want 00/0"
+                        % (got_ah, cf))
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != pattern:
+        problems.append("leg 1: the caller's buffer does not "
+                        "hold the sector (no DMA delivery)")
+    ch = m.dmac.chan[2]
+    if (ch.base_addr, ch.page, ch.base_count) != (0x0000, 0x03, 1023):
+        problems.append("leg 1: ch2 programmed addr/page/count = "
+                        "%04x/%02x/%d, want 0000/03/1023"
+                        % (ch.base_addr, ch.page, ch.base_count))
+    if ch.now_count != 1024:
+        problems.append("leg 1: ch2 transferred %d bytes, want 1024"
+                        % ch.now_count)
+    if ch.mode != 0x46:
+        problems.append("leg 1: ch2 mode = %02x, want 46h (single, "
+                        "increment, write transfer)" % ch.mode)
+    if not (m.dmac.mask & 0x04):
+        problems.append("leg 1: ch2 is not masked after the transfer")
+    # Register readbacks (device rules): clear the byte
+    # flip-flop first, then read the two bytes of each pair.
+    m.port_out(0x19, 0x00)
+    cnt = m.port_in(0x0B) | (m.port_in(0x0B) << 8)
+    if cnt != 0xFFFF:
+        problems.append("leg 1: current-count readback = %04x, "
+                        "want ffff (base - transferred)" % cnt)
+    m.port_out(0x19, 0x00)
+    adr = m.port_in(0x09) | (m.port_in(0x09) << 8)
+    if adr != 0x0400:
+        problems.append("leg 1: current-address readback = %04x, "
+                        "want 0400 (base + transferred)" % adr)
+
+    # Leg 2: boundary-crossing buffer -> bounce staging.
+    m2 = Machine(banks, media={"n": 3,
+                               "sectors": {(0, 0, 1): bytes(1024)}})
+    run_post(m2)
+    m2.fdc.media["sectors"][(0, 0, 1)] = pattern
+    m2.uc.mem_write(0x3000 * 16 + 0xFF00, bytes(1024))
+    m2.uc.mem_write(0x9E000, bytes(1024))
+    got_ah, cf = _fd_dma_call(m2, 0x06, bp=0xFF00)
+    if got_ah != 0 or cf != 0:
+        problems.append("leg 2: READ AH=%02x CF=%d, want 00/0"
+                        % (got_ah, cf))
+    ch = m2.dmac.chan[2]
+    if (ch.base_addr, ch.page) != (0xE000, 0x09):
+        problems.append("leg 2: ch2 programmed at %02x:%04x, want "
+                        "09:e000 (the bounce buffer, not the "
+                        "caller's boundary-crossing address)"
+                        % (ch.page, ch.base_addr))
+    if ch.now_count != 1024:
+        problems.append("leg 2: ch2 transferred %d bytes, want 1024"
+                        % ch.now_count)
+    if bytes(m2.uc.mem_read(0x9E000, 1024)) != pattern:
+        problems.append("leg 2: the bounce buffer does not hold "
+                        "the sector (the DMA landing is wrong)")
+    if bytes(m2.uc.mem_read(0x3000 * 16 + 0xFF00, 1024)) != pattern:
+        problems.append("leg 2: the caller's buffer does not hold "
+                        "the sector after the copy-back")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "DMA READ delivers through ch2 to a direct " \
+        "buffer and to the 9E000h bounce on a boundary cross; " \
+        "channel state and readbacks follow the device rules"
+
+
+def case_fd_dma_write(banks):
+    """spec/bios/spec-1b-fdd.md, Transfers; the same
+    uPD71071 contract, memory -> device: a WRITE in DMA
+    form pulls the caller's bytes through DMAC channel 2
+    (mode 4Ah, read transfer) into the medium, the
+    channel's transferred count reaching the programmed
+    total on TC; a following DMA READ returns the bytes
+    to the caller's buffer."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    pattern = bytes((i * 11 + 7) & 0xFF for i in range(1024))
+    media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+    m = Machine(banks, media=media)
+    if _no_dmac(m):
+        return "fail", _NO_DMAC
+    run_post(m)
+    problems = []
+    m.uc.mem_write(0x3000 * 16, pattern)
+    got_ah, cf = _fd_dma_call(m, 0x05)
+    if got_ah != 0 or cf != 0:
+        problems.append("WRITE AH=%02x CF=%d, want 00/0" % (got_ah, cf))
+    if m.fdc.media["sectors"].get((0, 0, 1)) != pattern:
+        problems.append("the medium does not hold the caller's "
+                        "bytes (no DMA pull)")
+    ch = m.dmac.chan[2]
+    if (ch.base_addr, ch.page, ch.base_count) != (0x0000, 0x03, 1023):
+        problems.append("ch2 programmed addr/page/count = "
+                        "%04x/%02x/%d, want 0000/03/1023"
+                        % (ch.base_addr, ch.page, ch.base_count))
+    if ch.now_count != 1024:
+        problems.append("ch2 transferred %d bytes, want 1024"
+                        % ch.now_count)
+    if ch.mode != 0x4A:
+        problems.append("ch2 mode = %02x, want 4ah (single, "
+                        "increment, read transfer)" % ch.mode)
+    if not (m.dmac.mask & 0x04):
+        problems.append("ch2 is not masked after the transfer")
+    m.uc.mem_write(0x3000 * 16, bytes(1024))
+    got_ah, cf = _fd_dma_call(m, 0x06)
+    if got_ah != 0 or cf != 0:
+        problems.append("READ back AH=%02x CF=%d, want 00/0"
+                        % (got_ah, cf))
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != pattern:
+        problems.append("the read-back does not match the written "
+                        "pattern")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "DMA WRITE pulls the caller's bytes through " \
+        "ch2 into the medium; DMA READ returns them"
+
+
 def case_fd_format(banks):
     """spec-1b-fdd.md, FORMAT TRACK: INT 1Bh FORMAT (AH=0Dh)
     formats a track from the caller's ES:BP ID table and DL fill
@@ -5344,6 +5524,8 @@ CASE_FUNCS = {
     "CORE-FD-IFACE-INIT": case_fd_iface_init,
     "CORE-FD-N1-WALK": case_fd_n1_walk,
     "CORE-FD-WRITE": case_fd_write,
+    "CORE-FD-DMA-READ": case_fd_dma_read,
+    "CORE-FD-DMA-WRITE": case_fd_dma_write,
     "CORE-FD-FORMAT": case_fd_format,
     "CORE-FD-MIXED-N": case_fd_mixed_n,
     "CORE-FD-POS-SEEK": case_fd_pos_seek,
