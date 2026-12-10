@@ -71,6 +71,19 @@ BIOS and BASIC reside in the 96 KiB `E8000h–FFFFFh` region
    under the established bank/window layout, and regions that
    must not overlap still must not overlap.
 
+9. **Which DOS may be used in tests.** The test suite runs
+   under Unicorn; the one emulator-level exception is the
+   FreeDOS(98) boot test - FreeDOS is free software, and its
+   fixture image is built locally from the distribution image
+   and never committed. NEC MS-DOS is local, manual
+   verification material only, never a test fixture: it is not
+   distributable, and the versions carrying the EPSON check
+   (3.1-3.3, 5.0/5.0A, unpatched) cannot boot on this BIOS at
+   all - an unmodified copy loops at boot by design, so a boot
+   failure with such a copy is not a BIOS defect and must not
+   be recorded as one. MS-DOS 6.2 has no such check and boots;
+   like every MS-DOS version it stays out of this repository.
+
 ## Repository hygiene
 
 - Public repository: never put game titles, game-company names,
