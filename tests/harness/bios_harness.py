@@ -918,6 +918,16 @@ class Machine:
     def _set_window(self, bank):
         self.window = bank
         self.uc.mem_write(0xF8000, self.banks[bank])
+        # The device switches what the CPU fetches at F8000h,
+        # so translations cached from the previous bank's
+        # bytes must not survive the switch.  Unicorn keys its
+        # translation cache by physical address and a raw
+        # mem_write does not invalidate it: without this flush
+        # the CPU keeps executing the outgoing bank's code at
+        # F800:0000 (seen when BASIC pages bank 2 in for its
+        # kanji / DATA extension module and runs bank 7 bytes
+        # instead).
+        self.uc.ctl_flush_tb()
 
     def port_in(self, port, size=1):
         self.port_log.append(("in", port))
