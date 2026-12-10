@@ -139,12 +139,19 @@ unchanged.
 ### Private stack levels and per-invocation save
 
 The private stack has two levels, selected by the
-nesting-depth cell INT1F_DEPTH (0658h,
+nesting-depth cell INT1F_DEPTH (05FCh,
 spec/memory-map.md):
 
 - level 0 -- top 0000:0700, claim 0680h-06FFh;
-- level 1 -- top 0000:067A, claim 0600h-0679h (the
-  INT1F_DEPTH cell lies inside this reservation).
+- level 1 -- top 0000:067A, claim 0600h-0679h.
+
+INT1F_DEPTH sits at 05FCh, outside both levels: a
+level's frames travel its whole claim, so no live cell
+may sit inside either span.  Measured floors on this
+tree (2026-12-10, harness instrumentation for
+CORE-INT1F-NESTED): level 0 reaches 0690h and level 1
+reaches 060Ah -- 112 bytes per level, independent of
+the move size.
 
 The entry trampoline (src/bios/int1fcopy.S) claims a
 level (incrementing INT1F_DEPTH) before switching,
@@ -160,8 +167,8 @@ restores the frame registers, releases the level
 (decrementing INT1F_DEPTH) and returns the carry by
 patching the FLAGS word in the caller's own interrupt
 frame.  The caller's stack sees only the CPU interrupt
-frame plus twelve transient bytes (the trampoline's
-stage-1 pushes; every value is restored before IRET, and
+frame plus eight transient bytes (the trampoline's
+stage-1/2 pushes; every value is restored before IRET, and
 the words themselves are dead scratch below the restored
 SP).  Pinned by CORE-INT1F-SHALLOW-STACK.
 

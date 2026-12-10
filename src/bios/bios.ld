@@ -7,7 +7,10 @@
  * reserved for BASIC cold-path routines (basic_cold.bin) reached
  * via far calls; F800:7A00..7FEF holds the POST verbose section
  * (post_verbose.o: the screen printers and detail lines, split
- * out because the main image is nearly full) followed by the
+ * out because the main image is nearly full), the INT 1Fh
+ * copy helper's read-only GDT (.rodata.int1f from
+ * int1fcopy.o; the 7700h slot is full, and the table must
+ * stay in the F800h window for lgdt %cs:), followed by the
  * INT 1Ch timer section (timer.o/int08.o: the AH=02h/03h
  * services and the IRQ0 handler), which comes last so the
  * sections before it keep their addresses; F800:7700..79FF
@@ -42,7 +45,8 @@ SECTIONS {
   ASSERT(. <= 0x7A00,
          "INT 1Fh section exceeds the F800:7700..79FF slot")
   . = 0x7A00;
-  .text.verbose : { *(.text.verbose) *(.rodata_verbose) }
+  .text.verbose : { *(.text.verbose) *(.rodata_verbose)
+                    *(.rodata.int1f) }
   .text.timer : { *(.text.timer) *(.rodata_timer) }
   ASSERT(. <= 0x7FF0,
          "POST verbose section exceeds the F800:7A00..7FEF slot")

@@ -13,15 +13,16 @@
 # restored before returning.  Interrupts are off inside and
 # restored from the saved FLAGS at exit.
 #
-# The GDT and its lgdt pseudo-descriptor are constants in
-# this section (below): the descriptor is read-only in use,
+# The GDT and its lgdt pseudo-descriptor are constants
+# (below, in .rodata.int1f): the descriptor is read-only in use,
 # so it no longer needs 22 bytes of the caller's stack every
-# call.  The saved GDTR (6 bytes) lives in the INT 1Fh save
-# block at segment 0 (INT1F_SAVEGDTR, 0660h; see int1f.c) --
-# the service is non-reentrant and runs with interrupts off,
-# so a single fixed save slot is sufficient.  Keeping the
-# scratch off the stack is what lets the whole INT 1Fh chain
-# run on the handler's small private stack (int1f.c).
+# call.  The saved GDTR (6 bytes) lives in the slot at
+# segment 0 (INT1F_SAVEGDTR, 067Ah; see int1f.c).  The slot
+# is single, but the entry trampoline saves and restores it
+# around every dispatch, so a nested call leaves the outer
+# call's saved GDTR intact.  Keeping the scratch off the
+# stack is what lets the whole INT 1Fh chain run on the
+# handler's small private stack (int1f.c).
     .code16gcc
     .section .text.int1f
     .globl int1f_xcopy
@@ -37,7 +38,7 @@ int1f_xcopy:
     push %ds
     xorw %ax, %ax
     movw %ax, %ds           # DS = 0: the save block's segment
-    sgdt 0x0660
+    sgdt 0x067A
     lgdt %cs:int1f_gdtr
     mov %cr0, %eax
     or $1, %al
@@ -60,7 +61,7 @@ int1f_xcopy:
     inc %edx
     dec %ecx
     jmp 3b
-4:  lgdt 0x0660             # restore the caller's GDTR
+4:  lgdt 0x067A             # restore the caller's GDTR
     pop %ds
     popl %edx
     popl %ecx
@@ -74,6 +75,11 @@ int1f_xcopy:
 # (base 0, limit 4 GiB).  int1f_gdtr is the lgdt
 # pseudo-descriptor for it; its base is the descriptor's
 # linear address in the F800h window, fixed at link time.
+# The table lives in .rodata.int1f, which bios.ld places
+# with the tail's read-only data (the F800:7A00 block): the
+# 7700h INT 1Fh slot is full, and the table must stay inside
+# the F800h window where lgdt %cs: can address it.
+    .section .rodata.int1f
     .globl int1f_gdt
 int1f_gdt:
     .word 0, 0, 0, 0
@@ -85,76 +91,107 @@ int1f_gdt:
 int1f_gdtr:
     .word 15
     .long int1f_gdt + 0xF8000
+    .section .text.int1f
 
 # int1f_trampoline -- the INT 1Fh entry body (int1f_entry in
 # int1f.c jumps here; the main image has no room for it).
 # Implements the stack contract documented in int1f.c:
-# stage 1 stashes the caller's SS:SP and the two registers
-# the switch itself needs (AX, DS) in the save block at
-# segment 0 -- 0658h INT1F_SAVESP, 065Ah INT1F_SAVESS,
-# 065Ch INT1F_SAVEAX, 065Eh INT1F_SAVEDS -- using four bytes
-# of the caller's stack beyond the CPU interrupt frame;
-# stage 2 switches to the private stack (0000:0700); stage 3
-# builds the saved_regs frame there in the push order the
-# dispatch expects (AX first, ES last), taking AX/DS from
-# the save block; stage 4, with every register restored to
-# the caller's value, switches SS:SP back with a single LSS
-# (the SS override addresses the save block through the
-# private stack's segment, which is still 0000) and returns
-# through the caller's interrupt frame.
+# stage 1 pushes three transit words on the caller's stack
+# (AX, DS, BP); stage 2 claims a private-stack level via
+# INT1F_DEPTH (05FCh) and parks the level top in a fourth
+# transit word; stage 3 switches stacks, builds this
+# invocation's own save block (caller SS:SP and the saved-GDTR
+# slot's previous contents) and the dispatch frame on the
+# level's stack, and calls int1f_dispatch; stage 4 restores
+# the caller's stacked FLAGS carry, pops the frame back,
+# restores the GDTR slot and the depth counter, and returns
+# to the caller's stack through the save pair with one LSS.
+# A third concurrent entry (depth already 2) fails with CF=1
+# without moving any data.
     .globl int1f_trampoline
 int1f_trampoline:
+    # --- stage 1: transit words on the caller's stack ----------
     push %ax
     pushw %ds
+    pushw %bp
+    movw %sp, %bp           # BP -> transit base (S0-6), SS = caller's
+    # --- stage 2: claim a private-stack level ------------------
     xorw %ax, %ax
-    movw %ax, %ds
-    movw %sp, %ax
-    addw $4, %ax
-    movw %ax, 0x0658
+    movw %ax, %ds           # DS = 0 (work area)
+    movw 0x05FC, %ax        # INT1F_DEPTH
+    cmpw $2, %ax
+    jae int1f_depth_fail
+    incw 0x05FC
+    testw %ax, %ax
+    movw $0x0700, %ax       # level 0 top
+    jz 1f
+    subw $0x86, %ax         # level 1 top = 067Ah
+1:  push %ax                # transit: level top at BP-2
     movw %ss, %ax
-    movw %ax, 0x065A
-    popw 0x065E
-    popw 0x065C
+    movw %ax, %ds           # DS = caller's SS
     xorw %ax, %ax
-    movw %ax, %ss
-    movw $0x0700, %sp
-    pushw 0x065C
-    push %bx
-    push %cx
-    push %dx
-    push %si
-    push %di
-    push %bp
-    pushw 0x065E
-    pushw %es
-    mov %sp, %bp
+    movw %ax, %ss           # SS = 0
+    movw %ds:-2(%bp), %sp   # SP = this level's top
+    # --- stage 3: per-invocation save + dispatch frame ---------
+    pushw %ds               # save: caller SS
+    leaw 6(%bp), %ax        # caller SP (transit base + 6)
+    pushw %ax               # save: caller SP
+    pushw %ss:0x067E        # save: GDTR slot +4
+    pushw %ss:0x067C        # save: GDTR slot +2
+    pushw %ss:0x067A        # save: GDTR slot +0
+    pushw %ds:4(%bp)        # frame AX (transit)
+    pushw %bx
+    pushw %cx
+    pushw %dx
+    pushw %si
+    pushw %di
+    pushw %ds:0(%bp)        # frame BP (transit)
+    pushw %ds:2(%bp)        # frame DS (transit)
+    pushw %es               # frame ES
+    movw %sp, %bp           # BP -> dispatch frame
+    xorw %ax, %ax
+    movw %ax, %ds           # DS = 0 for the C chain, as before
     pushw %cs
     pushw %ss
-    push %bp
+    pushw %bp
     callw int1f_dispatch
-    add $6, %sp
-    # The dispatch returns the carry in AX; write it into
-    # the caller's stacked FLAGS (saved entry SP + 4, in the
-    # caller's SS -- reached through ES, loaded from the
-    # save block).  The frame on this private stack is a
-    # copy; the word the IRET will pop lives on the caller's
-    # stack.  BX and ES are scratch: the pops below restore
-    # both from the frame.
-    test %ax, %ax
-    movw 0x0658, %bx
-    movw 0x065A, %es
-    jnz 1f
-    andw $0xFFFE, %es:4(%bx)
-    jmp 2f
-1:  orw $1, %es:4(%bx)
-2:  popw %es
+    addw $6, %sp
+    # --- stage 4: unwind ----------------------------------------
+    # Patch the caller's stacked FLAGS carry (the low byte at
+    # saveSS:saveSP+4): clear bit 0, then OR the returned carry
+    # (AL is 0/1) in.  The save pair sits above the frame:
+    # +24 = caller SP, +26 = caller SS.
+    andb $1, %al
+    movw 24(%bp), %bx
+    movw 26(%bp), %es
+    andb $0xFE, %es:4(%bx)
+    orb %al, %es:4(%bx)
+    decw %ss:0x05FC         # release the level (SS = 0 here)
+    popw %es
     popw %ds
-    pop %bp
-    pop %di
-    pop %si
-    pop %dx
-    pop %cx
-    pop %bx
-    pop %ax
-    lss %ss:0x0658, %sp
+    addw $2, %sp            # skip the BP slot: BP stays the frame base
+    popw %di
+    popw %si
+    popw %dx
+    popw %cx
+    popw %bx
+    popw %ax
+    popw %ss:0x067A         # GDTR slot +0
+    popw %ss:0x067C         # GDTR slot +2
+    popw %ss:0x067E         # GDTR slot +4
+    lss 24(%bp), %sp        # back on the caller's stack
+    movw %sp, %bp
+    subw $6, %bp            # BP -> transit base
+    movw (%bp), %bp         # caller's BP (transit word)
+    iret
+
+int1f_depth_fail:
+    # Both levels are busy: fail cleanly with CF=1, nothing
+    # moved.  BP still addresses the caller's stack (SS =
+    # caller's); the stacked FLAGS are at S0+4 = BP+10.  The
+    # three transit words are popped back off.
+    orw $1, 10(%bp)
+    popw %bp
+    popw %ds
+    popw %ax
     iret

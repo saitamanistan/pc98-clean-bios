@@ -85,10 +85,10 @@ naming via the census). A field whose role is given as
 | 05CAh | 1 | F2DD_MODE | 2DD floppy mode (name only). |
 | 05CCh | 4 | F2DD_POINTER | 2DD parameter table far pointer (name only). |
 | 05F8h | 4 | F2HD_POINTER | 2HD parameter table far pointer (name only). Cf. INT 1Eh, which points at the ROM-resident floppy parameter table. |
-| 0600h | 378 | — (project) | The INT 1Fh private stack, nesting level 1 (grows down from 067Ah; `bios/spec-1f-90.md`, "Stack contract"). Claimed so no other work-area use takes the range; the INT1F_DEPTH cell at 0658h lies inside this reservation. |
-| 0658h | 2 | INT1F_DEPTH (project) | Nesting depth of the INT 1Fh AH=90h service (0, 1 or 2): the entry trampoline claims a private-stack level by incrementing this cell and releases it by decrementing. Project-defined cell in the work-area slack; no genuine name. |
+| 05FCh | 2 | INT1F_DEPTH (project) | Nesting depth of the INT 1Fh AH=90h service (0, 1 or 2): the entry trampoline claims a private-stack level by incrementing this cell and releases it by decrementing. It sits outside both private-stack claims (0600h/0680h) because a level's frames travel its whole span. Project-defined cell in the work-area slack; no genuine name. |
+| 0600h | 122 | — (project) | The INT 1Fh private stack, nesting level 1 (grows down from 067Ah; `bios/spec-1f-90.md`, "Stack contract"). Claimed so no other work-area use takes the range; measured handler floor 060Ah (2026-12-10). |
 | 067Ah | 6 | INT1F_SAVEGDTR (project) | The caller's GDTR, saved by int1f_xcopy across its unreal-mode copy (its GDT is a ROM constant). The entry trampoline saves and restores this slot around every dispatch, so it composes across nested calls. At 0660h until 2026-12-10; moved to clear the level-1 stack's travel range. |
-| 0680h | 128 | — (project) | The INT 1Fh private stack, nesting level 0 (grows down from 0700h). Claimed so no other work-area use takes the range; measured handler floor 069Ah (2026-12-09). |
+| 0680h | 128 | — (project) | The INT 1Fh private stack, nesting level 0 (grows down from 0700h). Claimed so no other work-area use takes the range; measured handler floor 0690h (2026-12-10; the 2026-12-09 figure 069Ah predates the two-level trampoline). |
 
 One census-recorded cell sits outside this range: the genuine
 INT 1Ch AH = 02h stores its callback address at offsets 001Ch/001Eh

@@ -15,24 +15,27 @@
  * (measured on the fork, 2026-12-09).
  *
  * Stack contract (spec/bios/spec-1f-90.md): the whole
- * dispatch runs on a private stack in the work-area slack
- * (SS:SP = 0000:0700, claim 0680h-06FFh), because callers
- * may arrive on a stack perched directly above the IVT --
- * the FreeDOS(98) kernel's SYSINIT calls AH=90h on the
- * inherited POST stack 0000:0400, and a handler that runs
- * its C frames there overwrites the top IVT slots (the
- * DCh/DDh vectors, in that instance) with register saves.
- * The entry trampoline (int1fcopy.S) therefore stashes the
- * caller's SS:SP/AX/DS in the save block (0658h-065Fh,
- * segment 0; SP first, then SS, so the exit switch is a
- * single LSS),
- * switches stacks before any bulk register saving, and
- * switches back with a single LSS once every register has
- * been restored; the caller's stack sees only the CPU
- * interrupt frame plus four bytes.  The save block's last
- * cell (0660h, INT1F_SAVEGDTR) holds int1f_xcopy's saved
- * GDTR.  All of these are project cells in otherwise
- * unassigned work-area slack (spec/memory-map.md).
+ * dispatch runs on a private stack in the work-area slack,
+ * because callers may arrive on a stack perched directly
+ * above the IVT -- the FreeDOS(98) kernel's SYSINIT calls
+ * AH=90h on the inherited POST stack 0000:0400, and a
+ * handler that runs its C frames there overwrites the top
+ * IVT slots (the DCh/DDh vectors, in that instance) with
+ * register saves.  The private stack has two levels,
+ * claimed through INT1F_DEPTH (05FCh): level 0 at
+ * SS:SP = 0000:0700 (claim 0680h-06FFh) and the nesting
+ * level 1 at 0000:067A (claim 0600h-0679h).  The entry
+ * trampoline (int1fcopy.S) holds every piece of saved
+ * state on the invocation's own level -- the caller's
+ * SS:SP in the level frame, and int1f_xcopy's GDTR slot
+ * (INT1F_SAVEGDTR, 067Ah) saved and restored around the
+ * dispatch -- so a nested AH=90h composes instead of
+ * overwriting the outer call, and the exit pops the frame
+ * back and switches stacks with a single LSS through the
+ * save pair; the caller's stack sees only the CPU
+ * interrupt frame plus eight transient bytes.  All of these are project cells
+ * in otherwise unassigned work-area slack
+ * (spec/memory-map.md).
  */
 #include <stdint.h>
 #include "bios.h"
