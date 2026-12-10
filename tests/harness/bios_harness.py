@@ -61,6 +61,10 @@ from unicorn.x86_const import (
     UC_X86_REG_SI, UC_X86_REG_DI, UC_X86_REG_BP, UC_X86_REG_SP,
     UC_X86_REG_IP, UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES,
     UC_X86_REG_SS, UC_X86_REG_EFLAGS,
+    UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX,
+    UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP, UC_X86_REG_ESP,
+    UC_X86_REG_EIP, UC_X86_REG_FS, UC_X86_REG_GS,
+    UC_X86_REG_CR0, UC_X86_REG_GDTR, UC_X86_REG_IDTR,
 )
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -3413,14 +3417,17 @@ def case_int1f_shallow_stack(banks):
     still running on the inherited stack SS:SP = 0000:0400,
     directly above the IVT page.  The handler must run on its
     own private stack in the work-area slack: the caller's
-    stack may see only the CPU interrupt frame plus four
-    bytes, the IVT -- in particular the DCh/DDh slots, planted
-    here with the handler addresses the FreeDOS kernel itself
-    installs (fork-measured 2026-12-09) -- must be
-    byte-identical afterwards (below the interrupt frame
-    and the trampoline's four transient bytes), and the
-    private stack must stay inside its claimed bounds (no
-    writes in the unclaimed slack 0600h-0657h / 0666h-067Fh)."""
+    stack may see only the CPU interrupt frame plus twelve
+    transient bytes, the IVT -- in particular the DCh/DDh
+    slots, planted here with the handler addresses the
+    FreeDOS kernel itself installs (fork-measured
+    2026-12-09) -- must be byte-identical afterwards (below
+    the interrupt frame and the trampoline's twelve
+    transient bytes), and the private stack must stay inside
+    its claimed bounds (no writes in the level-1 reserve
+    0600h-0657h / 065Ah-0679h; the only low cells a level-0
+    call may touch are INT1F_DEPTH at 0658h and the GDTR
+    slot at 067Ah)."""
     m, err = _census_machine(banks)
     if err:
         return "fail", err
@@ -3436,7 +3443,7 @@ def case_int1f_shallow_stack(banks):
     ivt_before = bytes(m.uc.mem_read(0, 0x400))
     violations = []
     def hook(uc, access, address, size, value, user):
-        if 0x600 <= address < 0x658 or 0x666 <= address < 0x680:
+        if 0x600 <= address < 0x658 or 0x65A <= address < 0x67A:
             violations.append(address)
     m.uc.hook_add(UC_HOOK_MEM_WRITE, hook)
     src = bytes((i * 7 + 3) & 0xFF for i in range(0x100))
@@ -3461,9 +3468,10 @@ def case_int1f_shallow_stack(banks):
                            m.uc.reg_read(UC_X86_REG_SP)))
     ivt_after = bytes(m.uc.mem_read(0, 0x400))
     # Exempt the CPU interrupt frame (03FAh-03FFh) and the
-    # trampoline's four transient stage-1 bytes (03F6h-03F9h):
-    # the contract is that nothing below them changes.
-    diffs = [i for i in range(0x3F6) if ivt_before[i] != ivt_after[i]]
+    # trampoline's twelve transient stage-1 bytes
+    # (03EEh-03F9h): the contract is that nothing below
+    # them changes.
+    diffs = [i for i in range(0x3EE) if ivt_before[i] != ivt_after[i]]
     if diffs:
         problems.append("IVT bytes changed at %s (DCh/DDh slots at "
                         "0370h-0377h)" % ", ".join("%03x" % i
@@ -3475,6 +3483,194 @@ def case_int1f_shallow_stack(banks):
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "AH=90h on SS:SP=0000:0400 moved 40h bytes, IVT "         "byte-identical (DCh/DDh intact), private stack in bounds"
+
+
+def case_int1f_nested(banks):
+    """INT 1Fh AH=90h re-entrancy (spec/bios/spec-1f-90.md,
+    "Re-entrancy requirement"): a nested AH=90h issued while
+    an outer AH=90h is still in progress must not destroy
+    the outer call's saved state or its live private-stack
+    frames.  The harness drives the nesting synthetically:
+    a write hook stops the outer copy mid-loop -- GDTR
+    already switched to the service GDT, the level-0 frames
+    live -- the full CPU state is snapshotted, an
+    independent second AH=90h runs to completion on a
+    different caller stack, the snapshot is restored and
+    the outer copy resumes.  Both moves must land with
+    CF=0, the outer caller's registers and IF must survive,
+    the nested call must run on the level-1 stack (writes
+    in 0600h-0679h, none in the level-0 range 0680h-06FFh),
+    INT1F_DEPTH must be 1 while the outer call is suspended
+    and 0 at the end, and the caller's GDTR must be intact
+    after the pair.  A genuine synchronous re-entry (a V86
+    monitor faulting inside the copy and calling the
+    service itself) cannot be reproduced in the harness;
+    this snapshot drive is the closest synthetic form, and
+    it is fatal to a single-slot save design: the nested
+    call overwrites the outer call's saved SS:SP and resets
+    its stack pointer over the live frames, so the resumed
+    outer call cannot complete."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    uc = m.uc
+    problems = []
+
+    # Outer move: 100h bytes 30000h -> 50000h, caller stack
+    # 0900:8000.  The probe enters with STI + STC, so the
+    # caller's IF preservation is measured, not assumed.
+    src = bytes((i * 7 + 3) & 0xFF for i in range(0x100))
+    uc.mem_write(0x30000, src)
+    uc.mem_write(0x50000, bytes(0x100))
+    regs = _int1f_table(m, 0x30000, 0xFFFF, 0x50000, 0xFFFF)
+    regs.update({UC_X86_REG_AX: 0x9000, UC_X86_REG_SI: 0,
+                 UC_X86_REG_DI: 0, UC_X86_REG_CX: 0x100,
+                 UC_X86_REG_SS: 0x0900, UC_X86_REG_SP: 0x8000})
+    gdtr_before = uc.reg_read(UC_X86_REG_GDTR)
+
+    phase = ["outer"]
+    mid = {"hit": False}
+    region_writes = []      # (phase, address) inside [05FCh, 0700h)
+    def hook(uc_, access, address, size, value, user):
+        if 0x5FC <= address < 0x700:
+            region_writes.append((phase[0], address))
+        if (phase[0] == "outer" and address == 0x50010
+                and not mid["hit"]):
+            mid["hit"] = True
+            uc_.emu_stop()
+    uc.hook_add(UC_HOOK_MEM_WRITE, hook)
+
+    seg, off = 0x0800, 0x0100
+    code = bytes([0xFB,              # sti
+                  0xF9,              # stc
+                  0xCD, 0x1F,        # int 1fh
+                  0xF4])             # hlt
+    uc.mem_write(seg * 16 + off, code)
+    for reg, val in regs.items():
+        uc.reg_write(reg, val)
+    hlt_addr = seg * 16 + off + len(code) - 1
+    m.stop_addrs = {hlt_addr}
+    m.run(seg, off)
+    m.stop_addrs = set()
+    if not mid["hit"]:
+        return "fail", "outer copy never reached its midpoint"
+
+    snap_regs = (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX,
+                 UC_X86_REG_EDX, UC_X86_REG_ESI, UC_X86_REG_EDI,
+                 UC_X86_REG_EBP, UC_X86_REG_ESP, UC_X86_REG_EIP,
+                 UC_X86_REG_EFLAGS, UC_X86_REG_CS, UC_X86_REG_DS,
+                 UC_X86_REG_ES, UC_X86_REG_FS, UC_X86_REG_GS,
+                 UC_X86_REG_SS, UC_X86_REG_CR0, UC_X86_REG_IDTR,
+                 UC_X86_REG_GDTR)
+    snap = {r: uc.reg_read(r) for r in snap_regs}
+
+    # Nested move: 20h bytes 40000h -> 60000h, its own
+    # descriptor table at 0800:0400, caller stack 0900:7000.
+    nsrc = bytes((i * 3 + 0x41) & 0xFF for i in range(0x20))
+    uc.mem_write(0x40000, nsrc)
+    uc.mem_write(0x60000, b"\xCC" * 0x20)
+    tbl = bytearray(0x20)
+    struct.pack_into("<H", tbl, 0x10, 0xFFFF)
+    struct.pack_into("<H", tbl, 0x12, 0x0000)
+    tbl[0x14] = 0x04            # source base 040000h
+    tbl[0x15] = 0x93
+    struct.pack_into("<H", tbl, 0x18, 0xFFFF)
+    struct.pack_into("<H", tbl, 0x1A, 0x0000)
+    tbl[0x1C] = 0x06            # destination base 060000h
+    tbl[0x1D] = 0x93
+    uc.mem_write(0x8400, bytes(tbl))
+    for reg, val in ((UC_X86_REG_AX, 0x9000),
+                     (UC_X86_REG_ES, 0x0800),
+                     (UC_X86_REG_BX, 0x0400),
+                     (UC_X86_REG_SI, 0), (UC_X86_REG_DI, 0),
+                     (UC_X86_REG_CX, 0x20),
+                     (UC_X86_REG_SS, 0x0900),
+                     (UC_X86_REG_SP, 0x7000)):
+        uc.reg_write(reg, val)
+    phase[0] = "nested"
+    m.stopped = None
+    m.stop_addrs = {hlt_addr}
+    m.run(seg, off)
+    m.stop_addrs = set()
+    if m.stopped != hlt_addr:
+        return "fail", "nested call did not reach the halt"
+    if uc.reg_read(UC_X86_REG_EFLAGS) & 1:
+        problems.append("nested call returned CF=1")
+    if bytes(uc.mem_read(0x60000, 0x20)) != nsrc:
+        problems.append("nested move bytes differ")
+    if struct.unpack("<H", uc.mem_read(0x658, 2))[0] != 1:
+        problems.append("INT1F_DEPTH not 1 with the outer call "
+                        "still in progress")
+    if uc.reg_read(UC_X86_REG_GDTR) != snap[UC_X86_REG_GDTR]:
+        problems.append("GDTR changed across the nested call "
+                        "(outer copy would resume under a wrong GDT)")
+
+    # Restore the outer CPU state (GDTR first, so the FS
+    # write below reloads its descriptor cache from the
+    # service GDT) and resume the outer copy.
+    uc.reg_write(UC_X86_REG_GDTR, snap[UC_X86_REG_GDTR])
+    for reg in snap_regs:
+        if reg != UC_X86_REG_GDTR:
+            uc.reg_write(reg, snap[reg])
+    phase[0] = "resume"
+    m.stopped = None
+    m.stop_addrs = {hlt_addr}
+    m.run(snap[UC_X86_REG_CS], snap[UC_X86_REG_EIP] & 0xFFFF)
+    m.stop_addrs = set()
+    if m.stopped != hlt_addr:
+        problems.append("outer call did not reach the halt "
+                        "after the resume")
+    else:
+        if uc.reg_read(UC_X86_REG_EFLAGS) & 1:
+            problems.append("outer call returned CF=1")
+        if not (uc.reg_read(UC_X86_REG_EFLAGS) >> 9) & 1:
+            problems.append("outer caller's IF not preserved "
+                            "(probe entered with IF=1)")
+    if bytes(uc.mem_read(0x50000, 0x100)) != src:
+        problems.append("outer move bytes differ after the "
+                        "nested call")
+    if (uc.reg_read(UC_X86_REG_SS) != 0x0900
+            or uc.reg_read(UC_X86_REG_SP) != 0x8000):
+        problems.append("outer SS:SP not restored (got %04x:%04x)"
+                        % (uc.reg_read(UC_X86_REG_SS),
+                           uc.reg_read(UC_X86_REG_SP)))
+    if uc.reg_read(UC_X86_REG_AX) != 0x9000:
+        problems.append("outer AX not preserved")
+    if struct.unpack("<H", uc.mem_read(0x658, 2))[0] != 0:
+        problems.append("INT1F_DEPTH not back to 0")
+    if uc.reg_read(UC_X86_REG_GDTR) != gdtr_before:
+        problems.append("caller's GDTR not restored after the "
+                        "outer call")
+
+    # Region discipline: the outer call (both phases) stays
+    # out of the level-1 reserve except INT1F_DEPTH (0658h)
+    # and the GDTR slot (067Ah); the nested call stays out
+    # of the level-0 stack entirely and does use level 1.
+    for ph, addr in region_writes:
+        if ph in ("outer", "resume"):
+            if 0x600 <= addr < 0x658 or 0x65A <= addr < 0x67A:
+                problems.append("%s phase wrote the level-1 "
+                                "reserve at %04x" % (ph, addr))
+                break
+    for ph, addr in region_writes:
+        if ph == "nested" and 0x680 <= addr < 0x700:
+            problems.append("nested call wrote the level-0 "
+                            "stack at %04x" % addr)
+            break
+    if not any(ph == "nested" and 0x600 <= a < 0x67A
+               for ph, a in region_writes):
+        problems.append("nested call never used the level-1 stack")
+    floor0 = min([a for ph, a in region_writes
+                  if ph != "nested" and 0x680 <= a < 0x700]
+                 or [0x700])
+    floor1 = min([a for ph, a in region_writes
+                  if ph == "nested" and 0x600 <= a < 0x67A]
+                 or [0x67A])
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", ("nested AH=90h inside a suspended AH=90h: "
+                    "both moves landed, outer state intact, "
+                    "level floors %04x / %04x" % (floor0, floor1))
 
 
 def case_int1f_dispatch(banks):
@@ -4825,6 +5021,7 @@ CASE_FUNCS = {
     "CORE-INT1F-MOVE-WRAP": case_int1f_move_wrap,
     "CORE-INT1F-MOVE-LIMIT": case_int1f_move_limit,
     "CORE-INT1F-SHALLOW-STACK": case_int1f_shallow_stack,
+    "CORE-INT1F-NESTED": case_int1f_nested,
     "CORE-INT1F-DISPATCH": case_int1f_dispatch,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,
     "CORE-GFX-START": case_gfx_start,

@@ -580,6 +580,16 @@
    "title": "INT 1Fh AH=90h called on the POST hand-off stack (SS:SP=0000:0400) leaves the IVT byte-identical and runs on the handler's private stack"
   },
   {
+   "id": "CORE-INT1F-NESTED",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h nested inside a suspended AH=90h: both moves land, the outer call's saved state and level-0 frames survive, the nested call runs on the level-1 stack"
+  },
+  {
    "id": "CORE-INT1F-DISPATCH",
    "layers": {
     "core": {
