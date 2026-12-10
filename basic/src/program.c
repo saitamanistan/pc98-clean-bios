@@ -258,7 +258,7 @@ int basic_load(const unsigned char *t)
           (name[2] | 0x20) == 's' &&
           (name[3] == '1' || name[3] == '2') && name[4] == ':')) {
     sn_err:
-        out_str("?SN\n");
+        basic_command_error(2);
         return 0;
     }
     rate = name[3] - '0';
