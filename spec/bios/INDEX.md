@@ -20,6 +20,13 @@ clean-suite coverage audit below is the current state.
 
 ## Companion spec documents
 
+- `implementation-status.md` — the census of what is
+  not yet in the BIOS (main BIOS, ITF, option ROMs):
+  absent / stub / done-but-unmerged / divergent, with
+  the blocker for each item. Census dated 2026-12-10
+  against `main` 827e367; re-checked against the
+  dispatch code, the sheets, and `tests/cases.json`.
+
 - `spec-1b-ide.md` — NP21W-targeted IDE POST, query, and sector PIO contract;
   genuine BIOS behavior remains UNVERIFIED. Eight IDE cases cover POST,
   INITIALIZE/SENSE, geometry, LBA/CHS READ, WRITE, ATA errors, and invalid requests.
