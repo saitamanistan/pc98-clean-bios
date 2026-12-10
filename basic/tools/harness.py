@@ -400,6 +400,13 @@ def check_cold(case, bank, syms):
         got = uc.mem_read(addr, len(want)).decode("ascii", "replace")
         if got != want:
             problems.append("memstr[%#06x]: want %r got %r" % (addr, want, got))
+    for row, want in cfg.get("screen", []):
+        raw = uc.mem_read(0xA0000 + row * 160, 160)
+        got = "".join(chr(raw[i * 2]) if 0x20 <= raw[i * 2] < 0x7F
+                      else " " for i in range(80)).rstrip()
+        if got != want.rstrip():
+            problems.append("screen row %d: want %r got %r"
+                            % (row, want.rstrip(), got))
     if "log" in cfg:
         n = int.from_bytes(uc.mem_read(LOG_CNT, 2), "little")
         got = [int.from_bytes(uc.mem_read(LOG_BUF + 2 * i, 2), "little")

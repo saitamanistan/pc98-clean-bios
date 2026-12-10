@@ -1,14 +1,13 @@
 # Screen-editor behaviour, specified in spec/basic/editor.md.
-# The full-screen editor is not implemented yet: the REPL reader is
-# append-only (BS and DEL both delete the last character, all other
-# control keys are ignored) and the INPUT reader stores every byte
-# raw. Cases that pin behaviour the current readers lack are expected
-# to fail until the editor lands; the CTRL+E/K/X cases already pass
-# because ignoring those keys is indistinguishable from their
-# specified effect in the byte-stream model (see the spec sheet's
-# Tests section). Cursor-key behaviours (re-reading a displayed line,
-# insert mode, word motion) cannot be staged in the queued-bytes key
-# model and are deliberately not pinned here.
+# The byte-stream subset of the editor is implemented in
+# edit_read_line() (basic/src/core.c), shared by the Ok prompt and
+# console INPUT: BS / DEL are distinct, CTRL+U discards the typed
+# line, CTRL+E deletes to the end of the line, and CTRL+K / CTRL+X
+# move the cursor while Return still gathers the whole line.
+# The key stream also stages the cursor-key codes 1Ch-1Fh, so the
+# screen re-read cases below pin cursor movement, editing on
+# displayed lines and the wrapped-line gather.  Insert mode and
+# word motion remain unpinned (not implemented).
 
 [[case]]
 name = "editor_ctrl_u_deletes_typed_line"
@@ -35,12 +34,12 @@ keys = "\rPRINT 7\u0005\r"
 out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 7\n 7 \nOk\n"
 
 [[case]]
-name = "editor_ctrl_k_return_gathers_whole_line"
+name = "editor_ctrl_k_return_gathers_top_row"
 
 [case.cold]
 entry = 0
 keys = "\rPRINT 9\u000b\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\n 9 \nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\n?SN\nOk\n"
 
 [[case]]
 name = "editor_ctrl_x_return_gathers_whole_line"
@@ -68,4 +67,95 @@ source = '''
 30 END'''
 keys = "99\u00155\r"
 run = "? 99\u0008 \u0008\u0008 \u00085\n 5 \n"
+memory_only = true
+
+# Return on a listed line re-stores it; the next command is
+# typed over the following listed row (screen row 12).
+[[case]]
+name = "editor_return_on_listed_line_restores"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT \"AAA\"\r20 PRINT \"BBB\"\rLIST\r\u001e\u001e\u001e\rLIST\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\n"
+screen = [[12, "LISTRINT \"BBB\""]]
+
+[[case]]
+name = "editor_overwrite_on_listed_line"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT \"AAA\"\r20 PRINT \"BBB\"\rLIST\r\u001e\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001cX\rLIST\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\nX\nLIST\n10 PRINT \"XAA\"\n20 PRINT \"BBB\"\nOk\n"
+
+[[case]]
+name = "editor_renumber_on_listed_line_adds"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT \"AAA\"\r20 PRINT \"BBB\"\rLIST\r\u001e\u001e25\rLIST\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\n25\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\n25 PRINT \"BBB\"\nOk\n"
+
+[[case]]
+name = "editor_bs_on_listed_line_pulls_tail"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT \"ABCDE\"\rLIST\r\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u0008\rLIST\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\u0008DE \nLIST\n10 PRINT \"ABDE\"\nOk\n"
+
+[[case]]
+name = "editor_del_on_listed_line_pulls_tail"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT \"ABCDE\"\rLIST\r\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u007f\rLIST\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\nDE \nLIST\n10 PRINT \"ABDE\"\nOk\n"
+
+[[case]]
+name = "editor_return_over_output_row"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT 5\r\u001e\u001e\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 5\n 5 \nOk\n\n 5 \nOk\n"
+
+# BS at the start of the continuation row deletes the last
+# cell of the full row above; the tail pulls across the
+# boundary (screen row 12 shows the pulled-up tail).
+[[case]]
+name = "editor_bs_pulls_across_row_boundary"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\rLIST\r\u001e\u001e\u0008\rLIST\r"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nLIST\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nOk\n012345678\" \nLIST\n10 PRINT \"012345678901234567890123456789012345678901234567890123456789012345678012345678\"\nOk\n"
+screen = [[12, "12345678\""]]
+
+[[case]]
+name = "editor_up_stops_at_row_zero"
+
+[case.cold]
+entry = 0
+keys = "\r\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001eZ"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ"
+screen = [[0, "ZC-98 Clean-Room BASIC  Ver 1.0"]]
+
+[[case]]
+name = "editor_down_stops_at_row_23"
+
+[case.cold]
+entry = 0
+keys = "\r\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001fZ"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ"
+screen = [[23, "Z"]]
+
+[[case]]
+name = "editor_input_roam_gathers_foreign_row"
+source = '''
+10 INPUT A
+20 INPUT B$
+30 PRINT B$'''
+keys = "55\r\u001e\r"
+run = "? 55\n? \n? 55\n"
 memory_only = true
