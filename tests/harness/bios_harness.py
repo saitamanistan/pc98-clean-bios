@@ -2747,6 +2747,174 @@ def case_fd_n1_walk(banks):
 
 
 
+def case_fd_noready(banks):
+    """spec-1b-fdd.md, SENSE / Errors: with a drive attached but
+    no medium inserted, INT 1Bh reports not ready -- READ and
+    SENSE both return AH=60h, CF=1 (the form DOS relies on to
+    prompt for a disk).  This is the BIOS-visible surface of an
+    empty drive bay, independent of the image format."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    problems = []
+    got, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got != 0x60 or cf != 1:
+        problems.append("READ no media: AH=%02x CF=%d, want 60/1"
+                        % (got, cf))
+    got, cf, _ = _fdx(m, 0x04, al=0x90, bx=0x1234)
+    if got != 0x60 or cf != 1:
+        problems.append("SENSE no media: AH=%02x CF=%d, want 60/1"
+                        % (got, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "no-medium READ and SENSE return AH=60h, CF=1"
+
+
+def case_ipl_handoff_n1(banks):
+    """spec-fd-ipl.md / minimal-boot.md: the POST IPL load is
+    512 bytes in whole sectors; on a 256-byte-sector (N=1)
+    medium -- the 2DD form carried by D88 images -- that is the
+    first two sectors, and the hand-off state matches the
+    measured contract (CS=1FE0h, DS=BP=0000, IF=1, [0584h]=90h).
+    """
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    probe = build_probe_ipl()
+    if probe is None:
+        return "skip", "gcc-ia16 toolchain not available for the probe"
+    image = probe + bytes(512 - len(probe))
+    image = image[:510] + b"\x5a" + image[511:]
+    media = {"n": 1, "sectors": {(0, 0, 1): image[:256],
+                                 (0, 0, 2): image[256:]}}
+    m = Machine(banks, media=media)
+    m.stop_on_magic = True
+    m.run(0xF800, 0x7FF0)
+    blk = m.uc.mem_read(RESULT_PHYS, 64)
+    if struct.unpack_from("<H", blk, 0)[0] != 0xD00D:
+        return "fail", "probe IPL never ran (no result magic)"
+    words = struct.unpack_from("<13H", blk, 2)
+    names = ["AX", "BX", "CX", "DX", "SI", "DI", "BP", "SP", "SS",
+             "DS", "ES", "CS", "FLAGS"]
+    st = dict(zip(names, words))
+    problems = []
+    if st["CS"] != 0x1FE0:
+        problems.append("CS=%04x want 1fe0" % st["CS"])
+    if st["DS"] != 0:
+        problems.append("DS=%04x want 0000" % st["DS"])
+    if st["BP"] != 0:
+        problems.append("BP=%04x want 0000" % st["BP"])
+    if not (st["FLAGS"] & 0x200):
+        problems.append("IF clear at entry")
+    if blk[0x1C] != 0x90:
+        problems.append("[0584]=%02x want 90" % blk[0x1C])
+    if blk[0x1F] != 1:
+        problems.append("512-byte load sentinel missing")
+    desc = "CS=%04x DS=%04x [0584]=%02x" % (st["CS"], st["DS"], blk[0x1C])
+    if problems:
+        return "fail", "; ".join(problems) + " | " + desc
+    return "pass", "N=1 IPL hand-off matches the measured contract: " + desc
+
+
+def case_fd_format_media(banks):
+    """The on-disk formats the fork's block drivers serve, seen
+    from the BIOS side through the harness's own loaders: an
+    Anex86 FDI image (77 cyl x 2 heads x 8 x 1024) and a D88
+    2DD image (80 cyl x 2 heads x 16 x 256) deliver their
+    sectors through INT 1Bh unchanged, and READ ID on the D88
+    medium reports its recorded N=1 (spec-1b-fdd.md, Transfers
+    and READ ID)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    import os
+    import tempfile
+    problems = []
+
+    def pat(c, h, r, size):
+        return bytes([(c * 3 + h * 5 + r * 7) & 0xFF]) * size
+
+    tmp = tempfile.mkdtemp(prefix="fd-format-media")
+
+    # --- FDI (Anex86): flat C/H/S data segment behind a header ---
+    cyls, heads, spt, secsize = 77, 2, 8, 1024
+    data = bytearray(cyls * heads * spt * secsize)
+    for (c, h, r) in ((0, 0, 1), (76, 1, 8)):
+        off = ((c * heads + h) * spt + (r - 1)) * secsize
+        data[off:off + secsize] = pat(c, h, r, secsize)
+    hdr = bytearray(4096)
+    struct.pack_into("<I", hdr, 0x08, 4096)
+    struct.pack_into("<I", hdr, 0x0C, len(data))
+    struct.pack_into("<I", hdr, 0x10, secsize)
+    struct.pack_into("<I", hdr, 0x14, spt)
+    struct.pack_into("<I", hdr, 0x18, heads)
+    struct.pack_into("<I", hdr, 0x1C, cyls)
+    fdi_path = os.path.join(tmp, "probe.fdi")
+    with open(fdi_path, "wb") as f:
+        f.write(hdr)
+        f.write(data)
+    m = Machine(banks, media=load_fdi(fdi_path))
+    run_post(m)
+    for (c, h, r) in ((0, 0, 1), (76, 1, 8)):
+        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=secsize,
+                          cx=(3 << 8) | c, dx=(h << 8) | r)
+        buf = bytes(m.uc.mem_read(0x3000 * 16, secsize))
+        if got != 0 or cf != 0:
+            problems.append("FDI READ (%d,%d,%d): AH=%02x CF=%d, want 00/0"
+                            % (c, h, r, got, cf))
+        elif buf != pat(c, h, r, secsize):
+            problems.append("FDI READ (%d,%d,%d): data differs" % (c, h, r))
+
+    # --- D88 2DD: recorded per-sector headers, N=1 throughout ---
+    def d88_track(c, h):
+        out = bytearray()
+        for r in range(1, 17):
+            out += struct.pack("<BBBBHBBB5sH", c, h, r, 1, 16,
+                               0, 0, 0, b"\0" * 5, 256)
+            out += pat(c, h, r, 256)
+        return bytes(out)
+
+    tracks = {0: d88_track(0, 0), 159: d88_track(79, 1)}
+    hdr_size = 0x20 + 164 * 4
+    body = bytearray()
+    offsets = {}
+    for idx in sorted(tracks):
+        offsets[idx] = hdr_size + len(body)
+        body += tracks[idx]
+    hdr = bytearray(hdr_size)
+    hdr[0:9] = b"CASE-D88\0"
+    hdr[0x1B] = 0x10  # 2DD media byte
+    struct.pack_into("<I", hdr, 0x1C, hdr_size + len(body))
+    for idx, off in offsets.items():
+        struct.pack_into("<I", hdr, 0x20 + idx * 4, off)
+    d88_path = os.path.join(tmp, "probe.d88")
+    with open(d88_path, "wb") as f:
+        f.write(hdr)
+        f.write(body)
+    m = Machine(banks, media=load_d88(d88_path))
+    run_post(m)
+    got, cf, out = _fdx(m, 0x0A, bx=0, cx=0x0000, dx=0x0000)
+    have = (out["CX"] >> 8, out["CX"] & 0xFF, out["DX"] >> 8,
+            out["DX"] & 0xFF)
+    if got != 0 or cf != 0 or have != (1, 0, 0, 1):
+        problems.append("D88 READ ID: AH=%02x CF=%d ID=%s, want 00/0 (1,0,0,1)"
+                        % (got, cf, have))
+    for (c, h, r) in ((0, 0, 16), (79, 1, 16)):
+        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=256,
+                          cx=(1 << 8) | c, dx=(h << 8) | r)
+        buf = bytes(m.uc.mem_read(0x3000 * 16, 256))
+        if got != 0 or cf != 0:
+            problems.append("D88 READ (%d,%d,%d): AH=%02x CF=%d, want 00/0"
+                            % (c, h, r, got, cf))
+        elif buf != pat(c, h, r, 256):
+            problems.append("D88 READ (%d,%d,%d): data differs" % (c, h, r))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "FDI and D88 media deliver their recorded sectors via INT 1Bh"
+
+
 def case_fd_write(banks):
     """spec-1b-fdd.md, Transfers: INT 1Bh WRITE (AH=05h) writes
     the caller's buffer to the addressed sector and READ (AH=06h)
@@ -5343,6 +5511,9 @@ CASE_FUNCS = {
     "CORE-FD-UNREG": case_fd_unreg,
     "CORE-FD-IFACE-INIT": case_fd_iface_init,
     "CORE-FD-N1-WALK": case_fd_n1_walk,
+    "CORE-FD-NOREADY": case_fd_noready,
+    "CORE-IPL-HANDOFF-N1": case_ipl_handoff_n1,
+    "CORE-FD-FORMAT-MEDIA": case_fd_format_media,
     "CORE-FD-WRITE": case_fd_write,
     "CORE-FD-FORMAT": case_fd_format,
     "CORE-FD-MIXED-N": case_fd_mixed_n,
