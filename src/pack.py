@@ -5,8 +5,9 @@
 
 Inputs:  src/bios/bios.bin (the flat E800h image, bank 5),
          src/ide/ide.bin (the IDE option ROM, bank 3 head),
-         basic/basic.bin (the in-tree BASIC, bank 2), and
-         basic/basic_gfx_ext.bin (BASIC graphics helper, bank 6).
+         basic/basic.bin (the in-tree BASIC, banks 5-6), and
+         basic/basic_kanji_ext.bin (the BASIC kanji / DATA
+         extension module, bank 2).
 Output:  build/banks/ with both loader forms of the fork's
          firmware set: pc98bank0-7.bin and the split files
          pc98bios.bin (banks 5-7), pc98itf.bin (bank 4),
@@ -116,6 +117,14 @@ def main():
         print("basic.bin is %d bytes; banks 5-6 must be %d"
               % (len(basic), 2 * BANK))
         return 1
+    kanji_ext = open(os.path.join(ROOT, "basic",
+                                  "basic_kanji_ext.bin"), "rb").read()
+    if len(kanji_ext) > BANK:
+        print("basic_kanji_ext.bin is %d bytes; bank 2 holds %d"
+              % (len(kanji_ext), BANK))
+        return 1
+    b2 = bytearray(BANK)
+    b2[:len(kanji_ext)] = kanji_ext
 
     b5 = bytearray(basic[:BANK])
     b6 = bytearray(basic[BANK:2 * BANK])
@@ -146,7 +155,7 @@ def main():
     banks = [
         blank(),                    # 0: PCI window (absent)
         blank(),                    # 1: APIC window (absent)
-        blank(),                    # 2: unused (BASIC in banks 5-6)
+        finish(b2),                 # 2: BASIC kanji / DATA extension module
         finish(b3),                 # 3: IDE option ROM (head 8 KiB)
         finish_itf(b4),             # 4: ITF (F8000h window / reset)
         bytes(b5),                  # 5: BASIC lower 32 KiB (E8000h-EFFFFh)
@@ -166,8 +175,10 @@ def main():
                  banks[5] + banks[6] + banks[7])
     write_atomic(os.path.join(OUT, "ITF.ROM"), banks[4])
     print("banks written to %s (BASIC 64 KiB, BIOS %d bytes, BASIC cold code %d bytes,"
-          " %d bytes free in bank 7 before reset vector, ITF %d bytes, IDE ROM %d bytes)"
-          % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold), len(itf), len(ide)))
+          " %d bytes free in bank 7 before reset vector, ITF %d bytes, IDE ROM %d bytes,"
+          " BASIC kanji/DATA module %d bytes in bank 2)"
+          % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold), len(itf), len(ide),
+             len(kanji_ext)))
     return 0
 
 
