@@ -2078,8 +2078,9 @@ def case_ide_format(banks):
     in CX is filled with the controller pattern E5h; DL must
     be 00h (DH is not inspected); no caller buffer is consumed
     and caller registers are preserved.  The class 8 arrival
-    (the DOS 3.3D installer's SASI-class call) takes the same
-    LBA form."""
+    takes CHS parameters (CX = cylinder, DH = head,
+    DL = sector), the form the DOS 3.3D installer's traced
+    allocation walk issues."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -2125,16 +2126,23 @@ def case_ide_format(banks):
         problems.append("FORMAT issued %d ATA writes, want 17 (one track)"
                         % (m.ide.commands.count(0x30) - writes_before))
 
-    # Class 8 arrival with AH=0Dh takes the same LBA form:
-    # CX=100 formats track 5 (LBA 85..101).
+    # Class 8 arrival: CHS parameters, as the DOS 3.3D
+    # installer's traced walk issues them (CX = cylinder,
+    # DH = head, DL = sector).  Cylinder 5, head 2 is the
+    # track at LBA (5*8 + 2) * 17 = 714.
+    m.ide.sectors[713] = guards[17]
+    m.ide.sectors[731] = guards[17]
     out, cf = _ide_service_call(m, 0x0D, al=0x80, bx=0x1357,
-                                cx=100, dx=0x0000, bp=0x0800)
+                                cx=5, dx=0x0200, bp=0x0800)
     if (out["AX"] >> 8, cf) != (0, 0):
-        problems.append("FORMAT class 8: AH=%02x CF=%d, want 00/0"
+        problems.append("FORMAT class 8 CHS: AH=%02x CF=%d, want 00/0"
                         % (out["AX"] >> 8, cf))
-    for lba in range(85, 102):
+    for lba in range(714, 731):
         if m.ide.sectors.get(lba) != pattern:
             problems.append("class-8 FORMAT left LBA %d unfilled" % lba)
+    for lba in (713, 731):
+        if m.ide.sectors.get(lba) != guards[17]:
+            problems.append("class-8 FORMAT changed neighbour LBA %d" % lba)
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "one track per call filled with E5h; neighbours, caller buffer and registers untouched"
@@ -2172,13 +2180,33 @@ def case_ide_verify(banks):
         problems.append("verifies %r, want [(0, 17), (34, 17)]"
                         % (m.ide.verifies,))
 
+    # Class 8 arrival, CHS parameters (the installer's
+    # traced form): cylinder 5, head 2 -> track LBA 714.
+    out, cf = _ide_service_call(m, 0x01, al=0x80, cx=5, dx=0x0200)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("VERIFY class 8 CHS: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17), (34, 17), (714, 17)]:
+        problems.append("verifies %r, want [(0, 17), (34, 17), (714, 17)]"
+                        % (m.ide.verifies,))
+
+    # The AH=21h form the installer issues before each
+    # FORMAT: cylinder 5, head 3 -> track LBA 731.
+    out, cf = _ide_service_call(m, 0x21, al=0x80, cx=5, dx=0x0300)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("VERIFY AH=21h class 8: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17), (34, 17), (714, 17), (731, 17)]:
+        problems.append("verifies %r, want [..., (731, 17)]"
+                        % (m.ide.verifies,))
+
     # Out of range (stub capacity 1505*8*17 = 204680):
     # LBA = (DL << 16) | CX = 204680 -> AH=D0h, no command.
     out, cf = _ide_service_call(m, 0x01, al=0x00, cx=8072, dx=0x0003)
     if (out["AX"] >> 8, cf) != (0xD0, 1):
         problems.append("out-of-range: AH=%02x CF=%d, want d0/1"
                         % (out["AX"] >> 8, cf))
-    if m.ide.verifies != [(0, 17), (34, 17)]:
+    if m.ide.verifies != [(0, 17), (34, 17), (714, 17), (731, 17)]:
         problems.append("rejected VERIFY issued a command: %r"
                         % (m.ide.verifies,))
 
@@ -2218,6 +2246,12 @@ def case_ide_format_errors(banks):
     out, cf = _ide_service_call(m, 0x8D, al=0x00, cx=0, dx=0x0000)
     if (out["AX"] >> 8, cf) != (0xD0, 1):
         problems.append("CHS form: AH=%02x CF=%d, want d0/1"
+                        % (out["AX"] >> 8, cf))
+    # Class 8 CHS form with the cylinder off the disk
+    # (stub geometry has 1505 cylinders): AH=D0h.
+    out, cf = _ide_service_call(m, 0x0D, al=0x80, cx=1505, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        problems.append("CHS cylinder out of range: AH=%02x CF=%d, want d0/1"
                         % (out["AX"] >> 8, cf))
     if m.ide.sectors != before:
         problems.append("a rejected FORMAT modified the medium")

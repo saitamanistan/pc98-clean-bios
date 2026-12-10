@@ -189,10 +189,24 @@ call; this project serves classes 0/8 with its IDE service,
 so the SASI-derived contract is the behaviour the project's
 FORMAT must reproduce at the register level.
 
-- **Addressing forms.** AH bit 7 selects the form, as for
-  READ/WRITE: clear = LBA form (class 0), set = CHS form
-  (class 8).
-- **CHS form: AH=D0h, CF=1, nothing formatted** (both
+- **Addressing forms.** The parameter form follows the
+  arrival class, as for READ/WRITE. Class 0 (AL bit 7
+  clear): the LBA form below. Class 8 (AL bit 7 set):
+  CHS parameters — CX = cylinder, DH = head, DL =
+  zero-based sector — and the track at that cylinder
+  and head is formatted; an out-of-range cylinder,
+  head or sector → AH=D0h, CF=1. The class-8 CHS form
+  is caller-measured: the DOS 3.3D installer's traced
+  allocation walk issues AH=0Dh with exactly these
+  parameters, cylinder by cylinder, head by head
+  (emulator trace, 2026-12-10). This corrects the
+  earlier reading of this sheet, which had the class-8
+  arrival taking the LBA form; that reading was an
+  inference from the SASI sheet, and the trace
+  disproves it for this service. (The SASI ROM itself
+  rejects the class-8 FORMAT arrival with AH=D0h — a
+  different class ROM's contract, not this one's.)
+- **AH=8Dh: AH=D0h, CF=1, nothing formatted** (both
   sources, for SASI). (NP21W's SCSI class instead formats
   the whole disk track by track in this form; that is a
   different class's behaviour and does not transfer.)
@@ -236,10 +250,11 @@ FORMAT must reproduce at the register level.
   classes with AL bits 2–6 set and units that fail its
   ready check with 60h).
 - **Implementation (this project, 2026-12-10).** FORMAT is
-  implemented in the IDE option ROM (`src/ide/ide.c`) in
-  exactly this LBA form for both class arrivals (AH=0Dh;
-  AH=8Dh returns AH=D0h before any other check but the
-  unit gate). The ATA device on the emulator path honours
+  implemented in the IDE option ROM (`src/ide/ide.c`):
+  AH=0Dh with the parameter form following the arrival
+  class (class 0 LBA form, class 8 CHS form); AH=8Dh
+  returns AH=D0h before any other check but the
+  unit gate. The ATA device on the emulator path honours
   no format-track command, so the ROM effects the format
   the way the reference device model does: it writes every
   sector of the addressed track with the pattern E5h
@@ -267,10 +282,24 @@ head count; on CF it leaves the walk through its error
 path. So VERIFY is part of the same allocation contract
 as FORMAT: one track per call, success AH=00h / CF=0.
 
-- **Addressing** follows this class's READ/WRITE LBA
-  form: the LBA is (DL << 16) | CX; the track verified
-  is the one containing that LBA. No caller buffer is
-  consumed.
+- **Addressing** follows the arrival class, as for
+  READ/WRITE: class 0 takes the LBA form, the LBA is
+  (DL << 16) | CX; class 8 takes CHS parameters
+  (CX = cylinder, DH = head, DL = zero-based sector).
+  The track verified is the one containing the
+  addressed LBA. No caller buffer is consumed.
+- **The AH=21h form.** The same traced walk issues
+  AH=21h (nibble 1h with the 20h bit) with class-8 CHS
+  parameters immediately before each FORMAT call, one
+  per track. It is served as VERIFY: the walk advances
+  identically, and no other fixed-disk meaning for the
+  20h bit is evidenced. Whether the genuine ROM gives
+  21h a distinct shade (e.g. a format-availability
+  check) is **UNVERIFIED**; a caller that needs the
+  track freshly formatted issues FORMAT itself, as
+  this one does. Also observed in the trace: the
+  installer issues AH=8Eh a few times early on and
+  ignores its AH=40h failure; it is left unsupported.
 - **Returns.** Success AH=00h, CF=0. A unit that does
   not answer ready → AH=60h. An out-of-range LBA
   → AH=D0h. A device error → AH=D0h (the failure
@@ -284,9 +313,9 @@ as FORMAT: one track per call, success AH=00h / CF=0.
   UNVERIFIED**, including whether a CHS-form AH=81h
   exists; only the measured AH=01h form is implemented.
 - **Implementation (this project, 2026-12-10).** VERIFY
-  issues one ATA VERIFY SECTORS command covering the
-  addressed track and reports completion. Pinned by
-  CORE-IDE-VERIFY.
+  (AH=01h and AH=21h) issues one ATA VERIFY SECTORS
+  command covering the addressed track and reports
+  completion. Pinned by CORE-IDE-VERIFY.
 
 ## Initial fixed-disk class query contract
 
