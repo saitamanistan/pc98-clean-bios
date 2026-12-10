@@ -280,25 +280,29 @@ with it, and the class chain was trimmed to the budget.
 
 This implementation's measured footprints (harness,
 SS:SP = 0000:0400, bytes below the entry SP including the
-6-byte CPU frame):
+6-byte CPU frame; re-measured 2026-12-10 on the re-landed
+caller-stack tree -- the figures first recorded here were
+measured on the archive-era tree and ran 2-18 bytes lower
+on several paths):
 
 | Path | Footprint |
 |---|---|
-| FD READ / WRITE / VERIFY | 120 |
-| FD SEEK (seek-first form) | 110 |
+| FD READ / WRITE / VERIFY | 122 |
+| FD SEEK (seek-first form) | 122 |
 | FD RECALIBRATE | 106 |
-| FD FORMAT | 116 |
+| FD FORMAT | 134 |
 | FD INITIALIZE | 94 |
-| IDE READ / WRITE (LBA) | 94 |
-| IDE READ (CHS) | 100 |
-| IDE INITIALIZE | 96 |
-| FD SENSE | 130 |
-| FD READ ID | 132 |
+| IDE READ / WRITE (LBA) | 96 |
+| IDE READ (CHS) | 102 |
+| IDE INITIALIZE | 98 |
+| FD SENSE | 142 |
+| FD READ ID | 146 |
 
-SENSE and READ ID exceed the 128-byte band figure; that is
-recorded, not waived. Neither command is issued by the IPL
-or by POST -- the two shallow-stack callers above -- they
-are DOS-level calls whose callers keep ordinary stacks
+SENSE, READ ID and FORMAT exceed the 128-byte band figure;
+that is recorded, not waived. None of these commands is
+issued by the IPL or by POST -- the two shallow-stack
+callers above -- they are DOS-level calls whose callers
+keep ordinary stacks
 away from the IVT page. Any future class path (banked
 providers included) must hold the 129-byte IPL budget on
 every path the IPL or POST can issue, and should hold it
