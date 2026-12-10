@@ -187,6 +187,30 @@ until measured otherwise:
 - A transfer's byte count that is not a whole number of
   sectors transfers the tail partially (the last sector is
   read whole, only the remainder is delivered).
+- **No staging outside the caller's buffer.** The data
+  phase writes only the caller's buffer (on WRITE it reads
+  only the caller's buffer, plus filler for the tail). No
+  fixed RAM address may stage a sector: every
+  conventional-memory address belongs to the caller once an
+  OS is resident. Measured the hard way (2026-12-10): this
+  implementation staged DMA through `9E000h-9E3FFh`, and
+  MS-DOS 6.20's SYSINIT relocates IO.SYS across exactly
+  that span (segment `9A5Dh`; its resident code occupies
+  `9E000h-9E3FFh`), so a staged transfer silently destroyed
+  the resident DOS code and the DOS 6.20 FD boot stalled
+  after its banner; the same media boots on the reference
+  BIOS. A sector that cannot move directly between the
+  controller and the caller's buffer -- the partial tail
+  above, a VERIFY (no buffer at all), or a buffer crossing
+  a 64 KiB boundary (the DMAC wraps inside its page) --
+  therefore moves in non-DMA mode through the data port,
+  the undelivered remainder drained (READ) or filler-fed
+  (WRITE) in place. The fork's bundled reference BIOS moves
+  every sector this way (its SPECIFY sets ND=1;
+  source-observed). How the genuine BIOS moves such a
+  sector internally is UNVERIFIED; the observable contract
+  pinned here is the partial delivery above plus "no
+  memory outside the caller's buffer is written".
 - **The buffer may overlap the caller's own stack.** A
   loader may read a whole track over the memory its own stack
   occupies; the call must still return through its frame:
@@ -310,6 +334,11 @@ New core cases (written red-first against the current
 - CORE-FD-UNITMAP — POST publishes 055Ch from attached
   drives, empty bay included.
 - CORE-FD-UNREG — an unregistered class returns CF=1.
+- CORE-FD-BOUNCE — with the harness's opt-in DMAC model,
+  a partial READ, a partial WRITE, a VERIFY and a
+  64 KiB-straddling READ deliver byte-correct data and
+  leave the former staging span `9E000h-9E3FFh` untouched;
+  a whole, boundary-contained READ still moves by DMA.
 
 ## Real-ROM runtime deltas (2026-12-06)
 
@@ -319,8 +348,13 @@ Verified under NP21W with HLE BIOS disabled:
   (ports `09h`/`0Bh`/`23h`/`15h`/`17h`/`19h`), enable `DMAE` on port `94h`
   (`98h`), specify DMA mode (`00h`), and wait for DMAC ch.2 Terminal Count
   (`inb(11h) & 04h`) with a bounded timeout (falling back to PIO when the
-  controller asserts `NDM`). Buffers that cross a 64 KiB boundary (such as
-  1024-byte IPL loads at `1FE0:0000`) use a bounce buffer at `9E00:0000`.
+  controller asserts `NDM`). The bounce buffer at `9E00:0000` this
+  record originally named (for boundary-crossing buffers such as
+  1024-byte IPL loads at `1FE0:0000`, and for partial tails) was
+  this implementation's own device, not reference behaviour; it
+  is the defect behind the DOS 6.20 FD stall (see the Transfers
+  section, "No staging outside the caller's buffer"), and since
+  2026-12-10 such sectors run in non-DMA mode instead.
 - **MFM READ ID**: `READ ID` issues `4Ah` (MFM) first and falls back to `0Ah`.
 - **Seek completion and cylinder wrap**: `fdc_sense_int` retries on `ST0=80h`
   with `5Fh` I/O waits; multi-sector walks issue `fdc_seek` when advancing to
