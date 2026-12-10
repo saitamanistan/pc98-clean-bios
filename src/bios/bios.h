@@ -117,6 +117,13 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 #define WA_PRXDUPD    0x054D  /* PRXDUPD: drawing/mode state */
 #define WA_PRXGLS     0x054E  /* PRXGLS: pattern work (8 bytes) */
 #define WA_DISK_BOOT  0x0584  /* DISK_BOOT: 00h when no disk boot */
+#define WA_FD_STK_TOP 0x0586  /* project cell: offset in SS of the
+                               * INT 1Bh FD caller's frame top (its
+                               * SP at the interrupt); the FD transfer
+                               * path guards that frame against its
+                               * own DMA (spec-1b-fdd.md, Transfers).
+                               * Zero when no INT 1Bh call is in
+                               * flight (the POST IPL path). */
 #define WA_CA_TIM_CNT 0x058A  /* CA_TIM_CNT: the INT 1Ch interval
                                * timer count (spec-1c-02.md) */
 #define WA_DISK_EQUIP 0x055C  /* DISK_EQUIP: fixed-disk presence bit */
