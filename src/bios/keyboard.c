@@ -34,12 +34,18 @@
  *
  * Translation: the PC-98 make codes of the printable keys
  * (the JIS arrangement) map to their unshifted / shifted
- * ASCII; CTRL + a letter yields the control code.  SHIFT
- * (70h), CTRL (74h) and GRPH (71h) makes/breaks maintain
- * the [053Ah] byte (bit 0/1/2 - this implementation's bit
- * assignment; the spec does not fix the bit map).  Keys
- * with no ASCII mapping (function keys and friends) are
- * not queued in the minimal set.
+ * ASCII; CTRL + a letter yields the control code.
+ *
+ * Two state surfaces are maintained for every received
+ * code (spec section 5).  The key-state group table at
+ * [052Ah]-[0539h] -- the byte AH=04h returns -- sets bit
+ * (code AND 7) of byte [052Ah] + (code SHR 3) on a make
+ * and clears it on a break, so software polling a held
+ * key sees it for exactly the press duration.  The
+ * [053Ah] shift-state byte carries the genuine bit map:
+ * bit 0 SHIFT (70h, and the right-hand 7Dh), bit 1 GRPH
+ * (71h), bit 2 KANA (72h), bit 3 CAPS (73h), bit 4 CTRL
+ * (74h); a make sets the key's bit, its break clears it.
  */
 
 #include <stdint.h>
@@ -58,7 +64,16 @@
 
 #define MAKE_SHIFT      0x70
 #define MAKE_GRPH       0x71
+#define MAKE_KANA       0x72
+#define MAKE_CAPS       0x73
 #define MAKE_CTRL       0x74
+#define MAKE_RSHIFT     0x7D
+
+/* [053Ah] bit for a modifier make code: the five
+ * modifiers 70h-74h sit at bits 0-4 in code order. */
+#define SHIFT_BIT(m)    ((uint8_t)(1u << ((m) & 7)))
+#define STS_SHIFT       0x01
+#define STS_CTRL        0x10
 
 /* Unshifted / shifted ASCII for make codes 00h-34h;
  * 0 = no code.  Rows: 00-0Dh digits row, 0Eh BS, 0Fh TAB,
@@ -139,47 +154,69 @@ void kbd_init(void)
     wa_wr16(WA_KB_TAIL, KB_BUF_BASE);
     wa_wr8(WA_KB_COUNT, 0);
     wa_wr8(WA_SHIFT_STS, 0);
+    {
+        uint16_t a;
+        for (a = WA_KB_GROUP; a < WA_SHIFT_STS; a++)
+            wa_wr8(a, 0);
+    }
 }
 
 /* ---- the interrupt handler ---- */
 
 void kbd_isr_c(struct saved_regs __far *r, uint16_t seg)
 {
-    uint8_t code, make;
+    uint8_t code, make, sbit;
+    uint16_t gaddr;
     (void)r;
     if ((inb(PORT_KBD_CMD) & KST_RXRDY) == 0)
         goto eoi;                   /* spurious: nothing latched */
     code = inb(PORT_KBD_DATA);
     make = (uint8_t)(code & 0x7F);
-    if (code & 0x80) {              /* break: modifier release */
-        if (make == MAKE_SHIFT)
-            wa_wr8(WA_SHIFT_STS, (uint8_t)(wa_rd8(WA_SHIFT_STS) & ~1));
-        else if (make == MAKE_CTRL)
-            wa_wr8(WA_SHIFT_STS, (uint8_t)(wa_rd8(WA_SHIFT_STS) & ~2));
-        else if (make == MAKE_GRPH)
-            wa_wr8(WA_SHIFT_STS, (uint8_t)(wa_rd8(WA_SHIFT_STS) & ~4));
-    } else if (make == MAKE_SHIFT) {
-        wa_wr8(WA_SHIFT_STS, (uint8_t)(wa_rd8(WA_SHIFT_STS) | 1));
-    } else if (make == MAKE_CTRL) {
-        wa_wr8(WA_SHIFT_STS, (uint8_t)(wa_rd8(WA_SHIFT_STS) | 2));
-    } else if (make == MAKE_GRPH) {
-        wa_wr8(WA_SHIFT_STS, (uint8_t)(wa_rd8(WA_SHIFT_STS) | 4));
-    } else if (make < 0x35) {
-        const uint8_t __far *tab = IMG_PTR(seg,
-            (wa_rd8(WA_SHIFT_STS) & 1) ? keymap_hi : keymap_lo,
-            const uint8_t);
-        uint8_t ascii = tab[make];
-        if ((wa_rd8(WA_SHIFT_STS) & 2) &&
-            ((ascii >= 'a' && ascii <= 'z') ||
-             (ascii >= 'A' && ascii <= 'Z')))
-            ascii = (uint8_t)(ascii & 0x1F);   /* CTRL+letter */
-        if (ascii)
-            kbd_enqueue(ascii, make);
-    } else if (make >= 0x36 && make <= 0x6F) {
-        /* Non-ASCII keys (arrows 3Ah-3Dh, function keys, etc.). */
-        kbd_enqueue(0x00, make);
-    } else if (make >= 0x62 && make <= 0x6B) {
-        kbd_enqueue(0x00, make);
+
+    /* The key-state group table: every received code
+     * takes part -- a make sets its bit, a break clears
+     * it (spec section 5). */
+    gaddr = (uint16_t)(WA_KB_GROUP + (make >> 3));
+    if (code & 0x80)
+        wa_wr8(gaddr, (uint8_t)(wa_rd8(gaddr) &
+                                (uint8_t)~(1u << (make & 7))));
+    else
+        wa_wr8(gaddr, (uint8_t)(wa_rd8(gaddr) |
+                                (uint8_t)(1u << (make & 7))));
+
+    /* The shift-state byte: the modifiers 70h-74h carry
+     * bits 0-4 in code order; the right-hand shift (7Dh)
+     * shares bit 0.  A make sets the bit, a break clears
+     * it; modifier codes are never queued. */
+    if (make == MAKE_SHIFT || make == MAKE_RSHIFT)
+        sbit = STS_SHIFT;
+    else if (make >= MAKE_GRPH && make <= MAKE_CTRL)
+        sbit = SHIFT_BIT(make);
+    else
+        sbit = 0;
+    if (sbit) {
+        if (code & 0x80)
+            wa_wr8(WA_SHIFT_STS, (uint8_t)(wa_rd8(WA_SHIFT_STS) & ~sbit));
+        else
+            wa_wr8(WA_SHIFT_STS, (uint8_t)(wa_rd8(WA_SHIFT_STS) | sbit));
+    } else if (!(code & 0x80)) {
+        if (make < 0x35) {
+            const uint8_t __far *tab = IMG_PTR(seg,
+                (wa_rd8(WA_SHIFT_STS) & STS_SHIFT) ? keymap_hi : keymap_lo,
+                const uint8_t);
+            uint8_t ascii = tab[make];
+            if ((wa_rd8(WA_SHIFT_STS) & STS_CTRL) &&
+                ((ascii >= 'a' && ascii <= 'z') ||
+                 (ascii >= 'A' && ascii <= 'Z')))
+                ascii = (uint8_t)(ascii & 0x1F);   /* CTRL+letter */
+            if (ascii)
+                kbd_enqueue(ascii, make);
+        } else if (make >= 0x36 && make <= 0x6F) {
+            /* Non-ASCII keys (arrows 3Ah-3Dh, function keys, etc.). */
+            kbd_enqueue(0x00, make);
+        } else if (make >= 0x62 && make <= 0x6B) {
+            kbd_enqueue(0x00, make);
+        }
     }
 eoi:
     outb(PORT_PIC_CMD, PIC_EOI);

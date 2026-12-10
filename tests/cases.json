@@ -260,8 +260,7 @@
    "id": "CORE-KBD-SENSE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "The keyboard ISR never writes the key-state group table at [052Ah]-[0539h] (minimal-boot section 5): INT 18h AH=04h reads a permanently zeroed table, so held-key polling sees an idle keyboard. Case written test-first; flip to pass in the commit that maintains the table."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (keyboard MUST set)",
@@ -271,8 +270,7 @@
    "id": "CORE-KBD-SHIFT",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "The [053Ah] shift-state byte uses a private bit map (bit 0 SHIFT, bit 1 CTRL, bit 2 GRPH; KANA/CAPS untracked) instead of the genuine map (bit 0 SHIFT, bit 1 GRPH, bit 2 KANA, bit 3 CAPS, bit 4 CTRL) fixed in minimal-boot section 5. Case written test-first; flip to pass in the commit that aligns the byte."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/minimal-boot.md (keyboard MUST set)",
