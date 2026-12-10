@@ -8,35 +8,37 @@
    sits at 611Eh, inside this span: the link splits around
    it into three consecutive sections (.text, .text.dosisland,
    .text.high), which objcopy flattens into the one cold
-   image.  The functions named in the low group are the ones
-   that currently fill 4000h..611Eh; every other function
-   section goes high, at 613Eh.  The split works because
-   the cold link is built with -ffunction-sections (see
-   basic/Makefile), so each function is its own input
-   section and the groups are named, not measured.  The
-   ASSERTs make any drift loud: if code growth pushes the
-   low group into the island, or the island out of its
-   32-byte reserve, the link fails instead of moving the
-   island.  Rebalance the groups deliberately when that
-   happens. */
+   image.  The functions named in the low group below are
+   the ones that currently fill 4000h..611Eh; every other
+   function section goes high, at 613Eh.  The split works
+   because the cold link line carries -ffunction-sections
+   (see basic/Makefile for why it is on the link line
+   only), so each function is its own input section and
+   the groups are named, not measured.  The ASSERTs make
+   any drift loud: if code growth pushes the low group
+   into the island, or the island out of its 32-byte
+   reserve, the link fails instead of moving the island.
+   Rebalance the groups deliberately when that happens. */
 SECTIONS {
   . = 0x4000;
   .text : {
     KEEP(*(.text.cold_entry))
     /* Low group: fills 4028h..611Eh. */
     *(.text.using_render_overflow)
+    *(.text.cold_clip_line*)
+    *(.text.cold_grcg_begin*)
+    *(.text.cold_gdc_segment*)
+    *(.text.basic_cold_error_text)
+    *(.text.basic_cold_statement_end)
     *(.text.basic_cold_single_print)
     *(.text.basic_cold_mbf_encode)
     *(.text.basic_cold_mbf_decode)
     *(.text.basic_cold_using_render)
     *(.text.mbf32_pack)
     *(.text.mbf32_unpack)
-    *(.text.rint_lshrsi3)
-    *(.text.rint_ashlsi3)
+    *(.text.cold_rect_edge)
     *(.text.mbf64_cmp)
     *(.text.mbf64_pack*)
-    *(.text.mbf64_unpack*)
-    *(.text.mbf64_mul)
   }
   ASSERT(. <= 0x611E,
          "BASIC cold low group outgrew the DOS fixed-entry island at 611Eh")

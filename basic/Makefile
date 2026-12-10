@@ -61,18 +61,20 @@ src/rint_shift.o src/mbf32.o src/mbf64.o: CFLAGS := $(CFLAGS) -ffat-lto-objects
 
 # The cold link is split around the DOS fixed-entry island
 # (cold.ld; spec/bios/spec-dos-fixed-entry.md), which needs
-# the cold functions individually placeable: src/cold.o and
-# the cold-only MBF copies are built with
-# -ffunction-sections.  The copies exist so the shared
-# runtime_mbf.a objects keep their current flags -- they
-# also feed the main and harness links, whose layouts are
-# not part of this change.
-src/cold.o: CFLAGS := $(CFLAGS) -ffunction-sections
-src/mbf32_cold.o src/mbf64_cold.o: CFLAGS := $(CFLAGS) -ffat-lto-objects -ffunction-sections
-src/mbf32_cold.o: src/mbf32.c src/mbf.h
-	$(CC) $(CFLAGS) -c $< -o $@
-src/mbf64_cold.o: src/mbf64.c src/mbf.h
-	$(CC) $(CFLAGS) -c $< -o $@
+# the cold functions individually placeable.  That is done
+# with -ffunction-sections on the basic_cold.elf LINK line
+# only (below): the flag makes the LTO units emit
+# per-function sections at link time while every object's
+# own compile flags stay exactly as they were.  Do NOT add
+# the flag to any object's compile flags instead: doing so
+# (tried first, with cold-only MBF copies to keep the
+# shared runtime_mbf.a untouched) repartitions the LTO
+# units and the resulting cold image breaks the cassette
+# LOAD path (CORE-CMT-LOAD: the loaded program's output
+# never appears, text memory is sprayed with a repeating
+# pattern) while every other check still passes.  The
+# mechanism was not pinned down; the link-line-only form
+# is verified good, so keep it that way.
 
 src/runtime.a: src/rint_divu.o src/rint_divs.o src/rint_shift.o src/rint_clz.o src/rint_di.o Makefile
 	$(AR) rcs $@.new $(filter %.o,$^)
@@ -91,7 +93,7 @@ basic_harness.elf: $(OBJS) src/mdl_harness.o src/mdl_harness_entry.o src/runtime
 basic_gfx_ext.elf: src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_mbf.a gfx_ext.ld
 	$(CC) $(CFLAGS) -T gfx_ext.ld -Wl,-Map=basic_gfx_ext.map $(EXT_UFLAGS) src/gfx_ext.o src/kwtab.o src/resident_table.o src/runtime.a src/runtime_mbf.a -o $@
 
-basic_cold.elf: src/cold_entry.o src/cold.o src/dos_entry.o src/mbf32_cold.o src/mbf64_cold.o src/runtime.a cold.ld Makefile
+basic_cold.elf: src/cold_entry.o src/cold.o src/dos_entry.o src/runtime.a src/runtime_mbf.a cold.ld Makefile
 	$(CC) $(CFLAGS) -ffunction-sections -T cold.ld -Wl,-Map=basic_cold.map $(COLD_UFLAGS) $(filter %.o %.a,$^) -o $@
 
 basic_cold.bin: basic_cold.elf
