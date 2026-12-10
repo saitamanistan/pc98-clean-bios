@@ -680,6 +680,39 @@
    "title": "INT 1Bh DISK_RESULT publication: result-phase bytes ST0..N into the addressed unit's 0564h slot per call"
   },
   {
+   "id": "CORE-DOS-ENTRY-PACK",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "bank 7 window 611Eh is mid-function BASIC cold code (mbf64_unpack) and window 7FECh is zeros; spec/bios/spec-dos-fixed-entry.md requires the warm re-entry prologue at 611Eh and a lone retf at 7FECh. Case written from that contract (test-first); flip to pass in the commit that implements the DOS fixed entries."
+    }
+   },
+   "spec": "spec/bios/spec-dos-fixed-entry.md",
+   "title": "DOS fixed entries, placement: bank 7 carries the re-entry prologue at 611Eh and a retf at 7FECh"
+  },
+  {
+   "id": "CORE-DOS-ENTRY-ENTER",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "entering at F800:611Eh today lands inside mbf64_unpack; the contract (spec/bios/spec-dos-fixed-entry.md) is a warm re-entry that trusts no incoming state, loads the POST stack (0030:FFFE) and vectors into bios_entry, after which POST reaches the normal BASIC hand-over. Flip to pass with the implementation."
+    }
+   },
+   "spec": "spec/bios/spec-dos-fixed-entry.md (contract 1)",
+   "title": "DOS fixed entry 611Eh: warm re-entry from a DOS-like state reaches bios_entry on the POST stack and hands over to BASIC"
+  },
+  {
+   "id": "CORE-DOS-ENTRY-THUNK",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "window 7FECh is zeros today (a zero-slide into the reset vector); the contract (spec/bios/spec-dos-fixed-entry.md) is a lone retf there -- a far call returns with registers, flags and stack balance preserved. Flip to pass with the implementation."
+    }
+   },
+   "spec": "spec/bios/spec-dos-fixed-entry.md (contract 2)",
+   "title": "DOS fixed entry 7FECh: the INT 1Eh seat is a safe retf (registers, flags, stack preserved)"
+  },
+  {
    "id": "CORE-FD-BADCMD",
    "layers": {
     "core": {

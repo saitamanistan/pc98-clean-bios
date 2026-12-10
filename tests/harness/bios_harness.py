@@ -5038,6 +5038,154 @@ def case_timer_noop(banks):
 
 
 
+DOS_ENTRY_STUB = bytes([
+    0xFA,                       # cli
+    0x31, 0xC0,                 # xor ax, ax
+    0x8E, 0xD8,                 # mov ds, ax
+    0x8E, 0xC0,                 # mov es, ax
+    0xB8, 0x30, 0x00,           # mov ax, 0030h
+    0x8E, 0xD0,                 # mov ss, ax
+    0xBC, 0xFE, 0xFF,           # mov sp, 0FFFEh
+    0xEA, 0x00, 0x00, 0x00, 0xF8,   # ljmp F800:0000
+])
+
+
+def case_dos_entry_pack(banks):
+    """spec/bios/spec-dos-fixed-entry.md: the packaged bank 7
+    carries the DOS fixed entries -- the warm re-entry
+    prologue at window 611Eh (FD80:091Eh, the target every
+    NEC MS-DOS IO.SYS far-jumps to on its return-to-BIOS
+    exit) and the lone retf at window 7FECh (FD80:27ECh,
+    the seat DOS forces into the INT 1Eh vector)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    b7 = banks[7]
+    problems = []
+    got = b7[0x611E:0x611E + len(DOS_ENTRY_STUB)]
+    if got != DOS_ENTRY_STUB:
+        problems.append("bank 7 +611Eh = %s, want the re-entry "
+                        "prologue %s" % (got.hex(), DOS_ENTRY_STUB.hex()))
+    if b7[0x7FEC] != 0xCB:
+        problems.append("bank 7 +7FECh = %02x, want CBh (retf)"
+                        % b7[0x7FEC])
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "DOS fixed entries: prologue at 611Eh, retf at 7FECh"
+
+
+def case_dos_entry_enter(banks):
+    """spec/bios/spec-dos-fixed-entry.md, contract 1:
+    entering at F800:611Eh from the DOS exit's state
+    (DS = 0; SS:SP and every other register untrusted)
+    must land on bios_entry with the POST stack
+    (0030:FFFE) already loaded, and POST must proceed
+    to the normal BASIC hand-over.  The drive starts
+    after a completed POST (bank 7 in the window),
+    scrambles every register the exit does not
+    guarantee, and starts at the island."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    uc = m.uc
+    seen = {}
+
+    def hook(uc_, address, size, ud):
+        if address == 0xF8000 and "entry" not in seen:
+            seen["entry"] = (uc_.reg_read(UC_X86_REG_SS),
+                             uc_.reg_read(UC_X86_REG_SP))
+        if address == 0xE8000 and m.window == 7:
+            seen["handover"] = True
+            uc_.emu_stop()
+
+    uc.hook_add(UC_HOOK_CODE, hook)
+    for reg, val in ((UC_X86_REG_DS, 0x0000),
+                     (UC_X86_REG_ES, 0x9999),
+                     (UC_X86_REG_SS, 0x1111),
+                     (UC_X86_REG_SP, 0x2222),
+                     (UC_X86_REG_AX, 0xBEEF),
+                     (UC_X86_REG_BX, 0xCAFE),
+                     (UC_X86_REG_CX, 0x1234),
+                     (UC_X86_REG_DX, 0x5678),
+                     (UC_X86_REG_SI, 0x9ABC),
+                     (UC_X86_REG_DI, 0xDEF0),
+                     (UC_X86_REG_BP, 0x3456)):
+        uc.reg_write(reg, val)
+    uc.reg_write(UC_X86_REG_EFLAGS, 0x0202)   # IF=1: trust nothing
+    m.run(0xF800, 0x611E)
+    problems = []
+    if "entry" not in seen:
+        problems.append("bios_entry (F800:0000) never reached from 611Eh")
+    elif seen["entry"] != (0x0030, 0xFFFE):
+        problems.append("at bios_entry SS:SP = %04x:%04x, want "
+                        "0030:FFFE (the island loads the POST stack "
+                        "before the jump)" % seen["entry"])
+    if "handover" not in seen:
+        problems.append("POST did not reach the BASIC hand-over "
+                        "after the re-entry")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "611Eh re-entry: POST stack at bios_entry, hand-over reached"
+
+
+def case_dos_entry_thunk(banks):
+    """spec/bios/spec-dos-fixed-entry.md, contract 2: the
+    INT 1Eh seat at window 7FECh (FD80:27ECh) is a lone
+    retf -- a far call there returns to the caller with
+    every register and the flags untouched and the stack
+    balanced.  (The genuine thunk calls an unidentified
+    routine first; ours is deliberately a safe return,
+    recorded as a divergence in the sheet.)"""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    uc = m.uc
+    ret_seg, ret_off = 0x0800, 0x0200
+    uc.mem_write(ret_seg * 16 + ret_off, b"\xF4")   # hlt cell
+    ss, sp = 0x0900, 0x8000
+    uc.mem_write(ss * 16 + sp - 4, struct.pack("<HH", ret_off, ret_seg))
+    regs = (("AX", UC_X86_REG_AX, 0x1234),
+            ("BX", UC_X86_REG_BX, 0x5678),
+            ("CX", UC_X86_REG_CX, 0x9ABC),
+            ("DX", UC_X86_REG_DX, 0xDEF0),
+            ("SI", UC_X86_REG_SI, 0x1357),
+            ("DI", UC_X86_REG_DI, 0x2468),
+            ("BP", UC_X86_REG_BP, 0x1111),
+            ("DS", UC_X86_REG_DS, 0x2222),
+            ("ES", UC_X86_REG_ES, 0x3333))
+    uc.reg_write(UC_X86_REG_SS, ss)
+    uc.reg_write(UC_X86_REG_SP, sp - 4)
+    for _name, reg, val in regs:
+        uc.reg_write(reg, val)
+    uc.reg_write(UC_X86_REG_EFLAGS, 0x0A03)
+    flags_before = uc.reg_read(UC_X86_REG_EFLAGS) & 0x0FD5
+    m.stop_addrs = {ret_seg * 16 + ret_off}
+    m.run(0xF800, 0x7FEC)
+    m.stop_addrs = set()
+    problems = []
+    if m.stopped != ret_seg * 16 + ret_off:
+        problems.append("far call to F800:7FEC did not return to the "
+                        "caller (stopped = %r)" % (m.stopped,))
+    else:
+        if uc.reg_read(UC_X86_REG_SP) != sp:
+            problems.append("SP = %04x after retf, want %04x (stack "
+                            "balanced)" % (uc.reg_read(UC_X86_REG_SP), sp))
+        for name, reg, val in regs:
+            got = uc.reg_read(reg)
+            if got != val:
+                problems.append("%s = %04x, want %04x (the thunk "
+                                "touches nothing)" % (name, got, val))
+        if uc.reg_read(UC_X86_REG_EFLAGS) & 0x0FD5 != flags_before:
+            problems.append("EFLAGS changed across the thunk")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "7FECh thunk: retf, registers/flags/stack preserved"
+
+
 CASE_FUNCS = {
     "CORE-SELFTEST": _case_selftest_entry,
     "CORE-POST-WA": case_post_wa,
@@ -5066,6 +5214,9 @@ CASE_FUNCS = {
     "CORE-FD-SENSE": case_fd_sense,
     "CORE-FD-READID": case_fd_readid,
     "CORE-FD-RESULTPUB": case_fd_resultpub,
+    "CORE-DOS-ENTRY-PACK": case_dos_entry_pack,
+    "CORE-DOS-ENTRY-ENTER": case_dos_entry_enter,
+    "CORE-DOS-ENTRY-THUNK": case_dos_entry_thunk,
     "CORE-FD-BADCMD": case_fd_badcmd,
     "CORE-FD-STALE-N": case_fd_stale_n,
     "CORE-FD-FORMAT-PARAM": case_fd_format_param,
