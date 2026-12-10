@@ -4,6 +4,7 @@
 """Assemble the bank container for the minimal BIOS.
 
 Inputs:  src/bios/bios.bin (the flat E800h image, bank 5),
+         src/ide/ide.bin (the IDE option ROM, bank 3 head),
          basic/basic.bin (the in-tree BASIC, bank 2), and
          basic/basic_gfx_ext.bin (BASIC graphics helper, bank 6).
 Output:  build/banks/ with both loader forms of the fork's
@@ -19,8 +20,12 @@ carries a far jump to the BIOS entry at offset 7FF0h.
 Bank 4 is the ITF (src/itf/itf.bin, linked at bank
 offset 4000h) with its own reset vector at 7FF0h - a far
 jump to F800:4000; the reset vector reads bank 4 offset
-7FF0h. Banks 0, 1 and 3 are empty in the minimal set (no
-option-ROM banks). Every bank this script composes gets
+7FF0h. Bank 3 carries the IDE option ROM
+(src/ide/ide.bin) in its first 8 KiB -- the region the
+emulator aliases at D8000h -- and pc98ide.bin is the
+same 8 KiB as a standalone file, so the bank and split
+loader forms agree byte for byte. Banks 0 and 1 are
+empty in the minimal set. Every bank this script composes gets
 its last byte adjusted so the bank's byte sum is
 0 mod 256 - this project's own packaging gate (the same
 convention basic/'s fixbank.py applies to bank 2) -
@@ -102,6 +107,10 @@ def main():
         print("itf.bin is %d bytes; it must end before the reset vector"
               " at bank offset 0x7FF0" % len(itf))
         return 1
+    ide = open(os.path.join(SRC, "ide", "ide.bin"), "rb").read()
+    if len(ide) > 0x2000:
+        print("ide.bin is %d bytes; the D8000h window holds 8192" % len(ide))
+        return 1
     basic = open(os.path.join(ROOT, "basic", "basic.bin"), "rb").read()
     if len(basic) != 2 * BANK:
         print("basic.bin is %d bytes; banks 5-6 must be %d"
@@ -130,11 +139,15 @@ def main():
     b4 = bytearray(BANK)
     b4[0x4000:0x4000 + len(itf)] = itf
     b4[0x7FF0:0x7FF0 + len(ITF_RESET_JMP)] = ITF_RESET_JMP
+    ide_img = bytearray([0xFF] * 8192)
+    ide_img[:len(ide)] = ide
+    b3 = bytearray(BANK)
+    b3[:8192] = ide_img
     banks = [
         blank(),                    # 0: PCI window (absent)
         blank(),                    # 1: APIC window (absent)
         blank(),                    # 2: unused (BASIC in banks 5-6)
-        blank(),                    # 3: IDE option ROM (absent)
+        finish(b3),                 # 3: IDE option ROM (head 8 KiB)
         finish_itf(b4),             # 4: ITF (F8000h window / reset)
         bytes(b5),                  # 5: BASIC lower 32 KiB (E8000h-EFFFFh)
         bytes(b6),                  # 6: BASIC upper 32 KiB (F0000h-F7FFFh)
@@ -146,14 +159,15 @@ def main():
     write_atomic(os.path.join(OUT, "pc98bios.bin"),
                  banks[5] + banks[6] + banks[7])
     write_atomic(os.path.join(OUT, "pc98itf.bin"), banks[4])
+    write_atomic(os.path.join(OUT, "pc98ide.bin"), bytes(ide_img))
     write_atomic(os.path.join(OUT, "pc98basic.bin"), banks[2])
     # NP21W naming convention
     write_atomic(os.path.join(OUT, "BIOS.ROM"),
                  banks[5] + banks[6] + banks[7])
     write_atomic(os.path.join(OUT, "ITF.ROM"), banks[4])
     print("banks written to %s (BASIC 64 KiB, BIOS %d bytes, BASIC cold code %d bytes,"
-          " %d bytes free in bank 7 before reset vector, ITF %d bytes)"
-          % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold), len(itf)))
+          " %d bytes free in bank 7 before reset vector, ITF %d bytes, IDE ROM %d bytes)"
+          % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold), len(itf), len(ide)))
     return 0
 
 

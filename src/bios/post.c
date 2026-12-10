@@ -60,6 +60,77 @@ __asm__(
     "  iret\n"
 );
 
+/* ---- the IDE option ROM at D800h
+ * (spec/option-rom/spec-ide-rom.md) ----
+ * POST's only contact with the ROM is three far calls
+ * through the core below: install (+0Ch, with BX at the
+ * report cell 04D8h and DS = 0, as the ROM sheet's call
+ * contract fixes), initialise (+0Fh) and boot (+15h).
+ * The core's register convention is asm only (AX = entry
+ * offset, BX = the entry's BX, DL = the entry's AL), the
+ * form the SASI ROM's core also uses: DS is zeroed for
+ * the call and the registers a C caller relies on are
+ * preserved; the far call itself is a RETF into the
+ * target with the return address pushed by hand. */
+void ide_install_call(void);
+void ide_initialise_call(void);
+void ide_boot_call(void);
+__asm__(
+    ".text\n"
+    ".globl ide_far_core\n"
+    "ide_far_core:\n"
+    "  push %ds\n"
+    "  push %bx\n"
+    "  push %si\n"
+    "  push %di\n"
+    "  xor %cx, %cx\n"
+    "  mov %cx, %ds\n"
+    "  push %cs\n"
+    "  mov $1f, %cx\n"
+    "  push %cx\n"
+    "  mov $0xD800, %cx\n"
+    "  push %cx\n"
+    "  push %ax\n"
+    "  movb %dl, %al\n"
+    "  retf\n"
+    "1:\n"
+    "  pop %di\n"
+    "  pop %si\n"
+    "  pop %bx\n"
+    "  pop %ds\n"
+    "  ret\n"
+    ".globl ide_install_call\n"
+    "ide_install_call:\n"
+    "  mov $0x000C, %ax\n"
+    "  mov $0x04D8, %bx\n"
+    "  xor %dl, %dl\n"
+    "  jmp ide_far_core\n"
+    ".globl ide_initialise_call\n"
+    "ide_initialise_call:\n"
+    "  mov $0x000F, %ax\n"
+    "  xor %bx, %bx\n"
+    "  xor %dl, %dl\n"
+    "  jmp ide_far_core\n"
+    ".globl ide_boot_call\n"
+    "ide_boot_call:\n"
+    "  mov $0x0015, %ax\n"
+    "  xor %bx, %bx\n"
+    "  xor %dl, %dl\n"
+    "  jmp ide_far_core\n"
+    ".previous\n"
+);
+
+/* Presence is the AA55h signature word at D800:0009. */
+static int ide_install_if_present(void)
+{
+    volatile uint16_t __far *sig =
+        (volatile uint16_t __far *)(((uint32_t)0xD800 << 16) + 9);
+    if (*sig != 0xAA55)
+        return 0;
+    ide_install_call();
+    return 1;
+}
+
 
 static void ivt_set(uint8_t vec, uint16_t seg, uint16_t off)
 {
@@ -276,7 +347,7 @@ void post_main(uint16_t seg)
 {
     uint16_t i;
     uint16_t memsw_p[4] = { 0, 0, 0, 0 };
-    uint16_t ide_c = 0, ide_h = 0, ide_s = 0;
+    int ide_present;
 
     /* The memory-switch bytes are mirrored by the machine
      * at A3FE2h + 4n in the attribute plane (the genuine
@@ -389,6 +460,19 @@ void post_main(uint16_t seg)
         }
     }
 
+    /* The IDE option ROM (spec/option-rom/
+     * spec-ide-rom.md): open the D8000h window's gate
+     * first -- on the PCI machine family the window
+     * starts gated off (port 53Dh bit 4; bit 1, the
+     * writable BIOS copy gate, stays clear), and the
+     * gate-in refreshes part of the work area, so it
+     * runs before every publication of POST's own --
+     * then far-call the ROM's install entry if an image
+     * answers at D800:0000.  The ROM claims classes 0/8
+     * itself; POST registers nothing for IDE. */
+    outb(0x53D, 0x10);
+    ide_present = ide_install_if_present();
+
     /* The FD class registration (FDD generation delta,
      * spec/bios/spec-fd-ipl.md): class 9 in the table at
      * 0000:04B0h, the segment of this image; the INT 1Bh
@@ -399,21 +483,13 @@ void post_main(uint16_t seg)
     wa_wr16(0x04B0 + 2 * 1, 0xF800);
     fd_probe_units();
 
-    /* The initial IDE class service supports safe initialization
-     * and geometry queries only (spec-1b-ide.md). */
-    {
-        uint16_t equip = wa_rd16(WA_DISK_EQUIP);
-        if (ide_probe_geometry(&ide_c, &ide_h, &ide_s)) {
-            equip |= 0x0100;
-            wa_wr16(0x04B0 + 2 * 0, 0xF800);
-            wa_wr16(0x04B0 + 2 * 8, 0xF800);
-        } else {
-            equip &= (uint16_t)~0x0100;
-            wa_wr16(0x04B0 + 2 * 0, 0);
-            wa_wr16(0x04B0 + 2 * 8, 0);
-        }
-        wa_wr16(WA_DISK_EQUIP, equip);
-    }
+    /* The IDE ROM's initialise entry: probe the primary
+     * master and publish its unit bit and geometry cache
+     * (spec/option-rom/spec-ide-rom.md).  It runs where
+     * the folded service's probe ran: after the FD
+     * registration, before the PIC and display setup. */
+    if (ide_present)
+        ide_initialise_call();
 
     pic_init();
 
@@ -485,9 +561,7 @@ void post_main(uint16_t seg)
         pos = post_puthex(pos, equip, 4);
         pos = post_puts_cs(pos, "h  FDD: ");
         pos = post_puthex(pos, (uint16_t)(equip & 0xFF), 2);
-        pos = post_puts_cs(pos, "h  IDE#0: ");
-        pos = post_puts_cs(pos, (equip & 0x0100) ? "READY" : "NONE");
-        post_puts_cs(pos, "  SASI/SCSI: NOT PROBED");
+        post_puts_cs(pos, "h  SASI/SCSI: NOT PROBED");
 
         pos = post_puts_cs(320, "BOOT: ");
         pos = post_puts_cs(pos, (equip & 0x0100) ? "FD -> IDE#0" : "FD -> BASIC");
@@ -519,18 +593,18 @@ void post_main(uint16_t seg)
      * only, 2 = IDE only, anything else = the auto order. */
     if (itf_bootreq != 2 && itf_bootreq != 1) {
         int fd_rc = fd_try_ipl();
-        int ide_rc = ide_try_ipl();
+        if (ide_present)
+            ide_boot_call();
 
         /* Both IPL attempts fell through (a success does
          * not return): the BOOT row is rewritten with the
          * outcome and the reasons, then BASIC falls back. */
-        post_boot_outcome(fd_rc, ide_rc, wa_rd16(WA_DISK_EQUIP));
+        post_boot_outcome(fd_rc);
 
         /* Rows 5/6: the verbose POST detail (memory, FD
-         * units, IDE geometry, switches), printed by
-         * post_verbose.c from the bank-7 tail section. */
+         * units, switches), printed by post_verbose.c
+         * from the bank-7 tail section. */
         post_verbose_lines(conv_blocks, wa_rd16(WA_DISK_EQUIP),
-                           ide_c, ide_h, ide_s,
                            memsw_p[0], memsw_p[1], memsw_p[2], memsw_p[3]);
     } else {
         /* A menu-forced order keeps the plain POST
@@ -542,8 +616,8 @@ void post_main(uint16_t seg)
             uint16_t pos = post_puts_cs(400, "FD_IPL_RC: -");
             post_puthex(pos, (uint16_t)(-fd_rc), 2);
         }
-        if (itf_bootreq != 1)
-            ide_try_ipl();
+        if (itf_bootreq != 1 && ide_present)
+            ide_boot_call();
     }
 
     basic_trampoline(seg);

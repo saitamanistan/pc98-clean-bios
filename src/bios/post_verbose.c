@@ -98,11 +98,13 @@ static void post_blank_row(uint16_t row)
  * memory-switch bytes POST captured at entry (packed two
  * to a word, lowest byte first).
  * Row 6 (devices and switches): the per-unit FD attachment
- * map behind DISK_EQUIP, the IDE IDENTIFY geometry and
- * size in MiB when a disk answered, and the DIP switches
- * as read from ports 841Eh/851Eh/861Eh. */
+ * map behind DISK_EQUIP, and the DIP switches as read
+ * from ports 841Eh/851Eh/861Eh.  (The IDE geometry that
+ * used to share this row moved out with the IDE service:
+ * spec/option-rom/spec-ide-rom.md -- POST prints no IDE
+ * line; the ROM publishes the geometry to the work-area
+ * cache instead.) */
 void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
-                        uint16_t ide_c, uint16_t ide_h, uint16_t ide_s,
                         uint16_t memsw01, uint16_t memsw23,
                         uint16_t memsw45, uint16_t memsw67)
 {
@@ -135,20 +137,6 @@ void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
     for (i = 0; i < 4; i++) {
         pos = post_putdec(pos, i);
         pos = post_puts_cs(pos, (equip & (1u << i)) ? ":ATT " : ":--- ");
-    }
-    pos = post_puts_cs(pos, " IDE: ");
-    if (equip & 0x0100) {
-        pos = post_putdec(pos, ide_c);
-        pos = post_puts_cs(pos, "C/");
-        pos = post_putdec(pos, ide_h);
-        pos = post_puts_cs(pos, "H/");
-        pos = post_putdec(pos, ide_s);
-        pos = post_puts_cs(pos, "S ");
-        pos = post_putdec(pos,
-            ((uint32_t)ide_c * ide_h * ide_s) / 2048u);
-        pos = post_puts_cs(pos, "MB");
-    } else {
-        pos = post_puts_cs(pos, "NONE");
     }
     pos = post_puts_cs(pos, "  DIPSW: ");
     pos = post_puthex(pos, inb(0x841E), 2);
@@ -183,12 +171,13 @@ static const char *fd_rc_text(int rc)
     return "ERR";
 }
 
-/* Rewrite the BOOT row (row 4) after both IPL attempts
- * fell through: the outcome and the reasons, ahead of the
- * BASIC fallback.  ide_try_ipl() reports every failure as
- * -1; with no IDE device published in DISK_EQUIP it never
- * ran at all, which the text keeps distinct. */
-void post_boot_outcome(int fd_rc, int ide_rc, uint16_t equip)
+/* Rewrite the BOOT row (row 4) after the IPL attempts
+ * fell through: the FD outcome and its reason, ahead of
+ * the BASIC fallback.  The IDE ROM's boot entry reports
+ * no result code (the disk-ROM ABI has none), so the row
+ * carries no IDE segment -- a disk's own boot detail is
+ * its ROM's business, not POST's display's. */
+void post_boot_outcome(int fd_rc)
 {
     uint16_t pos;
 
@@ -199,16 +188,6 @@ void post_boot_outcome(int fd_rc, int ide_rc, uint16_t equip)
         pos = post_puthex(pos, (uint16_t)(-fd_rc), 2);
         pos = post_puts_cs(pos, " ");
         pos = post_puts_cs(pos, fd_rc_text(fd_rc));
-    } else {
-        pos = post_puts_cs(pos, "OK");
-    }
-    pos = post_puts_cs(pos, "  IDE ");
-    if (!(equip & 0x0100)) {
-        pos = post_puts_cs(pos, "NONE (NO DEVICE)");
-    } else if (ide_rc < 0) {
-        pos = post_puts_cs(pos, "-");
-        pos = post_puthex(pos, (uint16_t)(-ide_rc), 2);
-        pos = post_puts_cs(pos, " READ/SIG ERR");
     } else {
         pos = post_puts_cs(pos, "OK");
     }

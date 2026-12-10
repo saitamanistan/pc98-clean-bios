@@ -821,20 +821,16 @@ __asm__(
     "  push %cs\n"
     "  push %ss\n"
     "  push %bp\n"
-    "  call bios_disk_dispatch\n"
+    "  call fd_dispatch\n"
     "  add $6, %sp\n"
     "  lret\n"
     ".previous\n"
 );
 
-/* The common INT 1Bh class entry is fixed at F800:0018h.
- * Route fixed-disk classes 0/8 to IDE and retain the existing
- * floppy class handler for classes 1/3/7/9. */
-void bios_disk_dispatch(struct saved_regs __far *r, uint16_t seg)
-{
-    uint8_t class_ = (uint8_t)((r->ax & 0x00FF) >> 4);
-    if (class_ == 0 || class_ == 8)
-        ide_dispatch(r, seg);
-    else
-        fd_dispatch(r, seg);
-}
+/* The INT 1Bh class entry is fixed at F800:0018h and
+ * serves the floppy classes registered for this segment
+ * (1/3/7/9).  The fixed-disk classes 0/8 belong to the
+ * separate IDE option ROM at D800h
+ * (spec/option-rom/spec-ide-rom.md), whose own entry
+ * serves them; the router reaches each class through the
+ * segment its provider registered. */
