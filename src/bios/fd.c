@@ -178,10 +178,13 @@ static void fd_pos_set(uint8_t unit, uint8_t cyl)
     wa_wr8((uint16_t)(0x05F6u + (unit & 3u)), cyl);
 }
 
-/* SPECIFY (non-DMA: this core is PIO) + the settle that
- * the seek family needs.  Issued by INITIALIZE and once
- * by the IPL attempt before its first read. */
-static int fdc_specify(void)
+/* SPECIFY + the settle that the seek family needs.
+ * fdc_specify selects DMA mode (ND=0), the mode INITIALIZE
+ * establishes; fdc_specify_mode(1) selects the non-DMA mode
+ * a non-direct sector transfer runs in (see fdc_xfer).
+ * Issued by INITIALIZE and once by the IPL attempt before
+ * its first read. */
+static int fdc_specify_mode(int nd)
 {
     /* The command block is built on the stack, not in a
      * static const array: fdc_cmd takes a near (DS-based)
@@ -194,8 +197,13 @@ static int fdc_specify(void)
     uint8_t cmd[3];
     cmd[0] = 0x03;
     cmd[1] = 0xDF;   /* step rate / head unload (conventional) */
-    cmd[2] = 0x00;   /* head load, DMA mode */
+    cmd[2] = nd ? 0x01 : 0x00;   /* head load; ND bit */
     return fdc_cmd(cmd, 3);
+}
+
+static int fdc_specify(void)
+{
+    return fdc_specify_mode(0);
 }
 
 /* SEEK (0Fh, 3-byte command) and RECALIBRATE (07h, 2-byte
@@ -328,10 +336,41 @@ static int fdc_xfer(const struct fd_xfer_req *q)
     uint16_t i;
     uint32_t phys = (((uint32_t)q->buf >> 16) << 4) +
                     ((uint32_t)q->buf & 0xFFFFu);
-    /* Bounce buffer at 9E00:0000 (phys 9E000h, top of 640 KiB) avoids
-     * 64 KiB DMA wrap and stays clear of low OS/IO.SYS memory. */
-    int use_bounce = (q->keep < size) ||
-                     (((phys & 0xFFFFu) + size) > 0x10000u);
+    /* A sector moves by DMA only when it can go straight
+     * between the controller and the caller's buffer: the
+     * whole sector is the caller's (keep == size) and the
+     * buffer does not cross a 64 KiB boundary (the DMAC
+     * wraps inside its page).  Every other sector -- a
+     * partial tail (keep < size; VERIFY's keep == 0
+     * included) or a straddling buffer -- runs in non-DMA
+     * mode instead: its bytes move through the data port
+     * in the wait loop below, the excess drained (read) or
+     * filler-fed (write) in place.  There is no staging
+     * buffer for such transfers: every conventional-memory
+     * address belongs to the caller once an OS is
+     * resident -- the 9E000h staging this code used before
+     * 2026-12-10 for them destroyed MS-DOS 6.20's
+     * relocated IO.SYS (spec/bios/spec-1b-fdd.md,
+     * Transfers, "No staging outside the caller's
+     * buffer").  The stack-overlap guard below is the
+     * one exception: its staging serves the caller's own
+     * live stack, not a transfer the caller could have
+     * taken directly. */
+    /* The transfer-mode decision, packed into one word:
+     * this frame sits at the shallow end of the INT 1Bh
+     * stack budget (CORE-FD-SHALLOW-STACK leaves the
+     * chain two bytes of margin), so the decision's
+     * temporaries have no room of their own -- the same
+     * reason the guard decision below runs in registers
+     * and its state lives in the pending block. */
+    uint16_t mode = 0;
+#define FM_DIRECT 0x01   /* DMA straight on the caller's buffer */
+#define FM_BOUNCE 0x02   /* guard-staged through 9E000h */
+#define FM_PIO    0x04   /* data phase in non-DMA mode */
+#define FM_ISSUED 0x08   /* the FDC command was issued */
+    if ((q->keep >= size) &&
+        (((phys & 0xFFFFu) + size) <= 0x10000u))
+        mode |= FM_DIRECT;
     /* Stack-overlap guard (spec-1b-fdd.md, Transfers: "The
      * buffer may overlap the caller's own stack ... the BIOS
      * ... writes the caller's frame back after the data
@@ -368,19 +407,14 @@ static int fdc_xfer(const struct fd_xfer_req *q)
               "c" (size), "b" (q->keep)
             : "memory", "cc");
         if (i)
-            use_bounce = 1;
+            mode |= FM_BOUNCE;
     }
-    uint8_t __far *dma_buf = use_bounce
-        ? (uint8_t __far *)((uint32_t)0x9E00 << 16)
-        : q->buf;
-    phys = use_bounce ? 0x9E000UL : phys;
-
-    if (q->fdc_write && use_bounce) {
-        for (i = 0; i < size; i++)
-            dma_buf[i] = (i < q->keep) ? q->buf[i] : 0;
-    }
-
-    fd_dma_setup(phys, size, q->fdc_write);
+    phys = (mode & FM_BOUNCE) ? 0x9E000UL : phys;
+    /* A non-direct transfer the guard did not stage
+     * runs its data phase in non-DMA mode, straight on
+     * the caller's buffer (dma_buf == q->buf there). */
+    if (!(mode & (FM_DIRECT | FM_BOUNCE)))
+        mode |= FM_PIO;
 
     io.cmd[0] = q->fdc_write ? 0x45 : 0x46;
     io.cmd[1] = (uint8_t)((q->h << 2) | q->unit);
@@ -391,8 +425,14 @@ static int fdc_xfer(const struct fd_xfer_req *q)
     io.cmd[6] = q->r;       /* EOT: single-sector transfers */
     io.cmd[7] = 0x1B;     /* GPL (conventional for the class) */
     io.cmd[8] = 0xFF;     /* DTL: unused with an explicit N */
+    if (!(mode & FM_PIO)) {
+        fd_dma_setup(phys, size, q->fdc_write);
+    } else if (fdc_specify_mode(1)) {
+        return -1;
+    }
     if (fdc_cmd(io.cmd, 9))
         goto xfer_fail;
+    mode |= FM_ISSUED;
 
     /* Wait for either DMAC ch.2 Terminal Count (port 11h bit 2) or PIO data phase (NDM=1). */
     {
@@ -406,21 +446,29 @@ static int fdc_xfer(const struct fd_xfer_req *q)
             if (msr & 0x20) {
                 /* Non-DMA (PIO) execution phase.  The bytes
                  * move through the same target the DMA form
-                 * would use -- the bounce buffer when the
-                 * transfer is staged (boundary cross or the
-                 * stack-overlap guard) -- so a guarded buffer
-                 * is only ever written by the delivery step,
-                 * and the copy-back below applies uniformly. */
+                 * would use -- the caller's buffer directly,
+                 * or the bounce buffer for a guard-staged
+                 * transfer (whose SPECIFY stays in DMA mode;
+                 * this branch then serves a controller that
+                 * presents the phase by port anyway) -- so a
+                 * guarded buffer is only ever written by the
+                 * delivery step, and the copy-back below
+                 * applies uniformly. */
                 for (i = 0; i < size; i++) {
                     if (fdc_wait((uint8_t)(MSR_RQM | MSR_DIO),
                                  q->fdc_write ? MSR_RQM : (uint8_t)(MSR_RQM | MSR_DIO)))
                         goto xfer_fail;
                     if (q->fdc_write) {
-                        outb(FDC_DATA, i < q->keep ? dma_buf[i] : 0);
+                        outb(FDC_DATA, i < q->keep ? q->buf[i] : 0);
                     } else {
                         uint8_t b = inb(FDC_DATA);
-                        if (i < q->keep)
-                            dma_buf[i] = b;
+                        if (i < q->keep) {
+                            if (mode & FM_BOUNCE)
+                                ((uint8_t __far *)
+                                 ((uint32_t)0x9E00 << 16))[i] = b;
+                            else
+                                q->buf[i] = b;
+                        }
                     }
                 }
                 break;
@@ -437,7 +485,9 @@ static int fdc_xfer(const struct fd_xfer_req *q)
         return -1;
     if (io.res[0] & 0xC0)
         return -1;
-    if (!q->fdc_write && use_bounce) {
+    if (!q->fdc_write && (mode & FM_BOUNCE)) {
+        uint8_t __far *dma_buf =
+            (uint8_t __far *)((uint32_t)0x9E00 << 16);
         if (FD_PEND->bhi) {
             /* Guarded (see the decision above): deliver
              * the bytes outside the window now, and merge
@@ -469,10 +519,21 @@ static int fdc_xfer(const struct fd_xfer_req *q)
                 q->buf[i] = dma_buf[i];
         }
     }
+    /* A non-DMA transfer restores DMA mode behind it.
+     * The restore is best-effort: its failure is not the
+     * caller's error. */
+    if (mode & FM_PIO)
+        fdc_specify_mode(0);
     return 0;
 
 xfer_fail:
     outb(0x15, 0x06);   /* mask ch.2 */
+    /* Restore DMA mode only when the command never entered
+     * its execution phase; a controller wedged mid-phase is
+     * recovered by the caller's INITIALIZE, which
+     * re-specifies DMA mode itself. */
+    if ((mode & FM_PIO) && !(mode & FM_ISSUED))
+        fdc_specify_mode(0);
     return -1;
 }
 
