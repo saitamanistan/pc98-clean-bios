@@ -61,4 +61,4 @@ run = " 2.6 \n"
 [[case]]
 name = "deftype_rejects_names_longer_than_one_letter"
 source = '''10 DEFINT AA:AA=2.6:PRINT AA'''
-run = "?SN\n"
+run = "Syntax error in 10\n"

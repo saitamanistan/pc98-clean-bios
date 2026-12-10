@@ -121,9 +121,9 @@ static unsigned int error_number(void)
     return runtime_codes[err - ERR_OVERFLOW];
 }
 
-static void runtime_error_output(unsigned int line)
+static void error_output(unsigned int code, unsigned int line)
 {
-    unsigned int offset = error_number();
+    unsigned int offset = code;
     const unsigned char __far *message;
     __asm__ volatile ("lcall $0xf800, $0x401c"
                       : "+a" (offset) : : "bx", "cx", "dx", "cc", "memory");
@@ -134,6 +134,18 @@ static void runtime_error_output(unsigned int line)
         out_unum(line);
     }
     print_putc('\n');
+}
+
+static void runtime_error_output(unsigned int line)
+{
+    error_output(error_number(), line);
+}
+
+/* The command-level (direct mode) form of the same display: the
+   message text only, no line number. */
+void basic_command_error(unsigned int code)
+{
+    error_output(code, 0);
 }
 
 static unsigned char __far *statement_end(unsigned char __far *cursor)
@@ -522,7 +534,7 @@ static mbf32_t __far *variable_pointer(void) {
                         adv();
                         iv -= array_base;
                         if ((unsigned long)iv >= ap->dims[0]) {
-                            err = array_base ? ERR_SUBSCRIPT_RANGE : 1;
+                            err = ERR_SUBSCRIPT_RANGE;
                             return &vars[0].v;
                         }
                         variable_type = ap->type;
@@ -571,7 +583,7 @@ static mbf32_t __far *variable_pointer(void) {
                                  (unsigned char __far *)arrays,
                                  (mbf32_t __far *)array_cells, &array_used,
                                  11 - array_base);
-            if (!v) { err = array_base ? ERR_SUBSCRIPT_RANGE : 1; return &vars[0].v; }
+            if (!v) { err = ERR_SUBSCRIPT_RANGE; return &vars[0].v; }
             variable_type = normalized_type(type);
             if (vc && rank == 1 && lparen_off - offset < 255) {
                 struct BasicArray *ap;
@@ -641,7 +653,7 @@ static struct BasicString __far *string_array_cell(char a, char b, uint16_t name
     cell = ref(a, b, name_hash, '$', indices, rank,
                (unsigned char __far *)arrays, (mbf32_t __far *)array_cells,
                &array_used, 11 - array_base);
-    if (!cell) { err = array_base ? ERR_SUBSCRIPT_RANGE : 1; return 0; }
+    if (!cell) { err = ERR_SUBSCRIPT_RANGE; return 0; }
     return (struct BasicString __far *)cell;
 }
 
@@ -1200,7 +1212,8 @@ static struct BasicString string_atom(void) {
         adv();
         return string_function(fn);
     }
-    err = 1;
+    if (c == 0 || c == ':' || c == 0x99) err = RAISED_ERROR | 22;
+    else err = 1;
     return alloc_string(0);
 }
 
@@ -1648,7 +1661,13 @@ static mbf32_t primary(void) {
         mbf32_t __far *vp = variable_pointer();
         return read_numeric_cell(vp, variable_type);
     }
-    err = 1; return MBF32_ZERO;
+    /* An operand is required here.  If the statement text simply
+       ended (end of line, ':' or the line-end marker) the genuine
+       display is "Missing operand" (error 22); any other offending
+       token is a plain syntax error, reported via the bare err. */
+    if (c == 0 || c == ':' || c == 0x99) err = RAISED_ERROR | 22;
+    else err = 1;
+    return MBF32_ZERO;
 }
 static mbf32_t power_operand(void) {
     skip_ws();
@@ -2447,9 +2466,9 @@ static void st_print(void) {
     skip_ws();
     if (rd() == '#') {
         adv(); skip_ws();
-        if (rd() != 0x11) { out_str("?SN\n"); return; }
+        if (rd() != 0x11) { err = RAISED_ERROR | 2; return; }
         adv();
-        if (!com_open) { out_str("?SN\n"); return; }
+        if (!com_open) { err = RAISED_ERROR | 2; return; }
         print_com = 1; skip_ws();
         if (rd() == ',') { adv(); skip_ws(); }
     }
@@ -2466,7 +2485,7 @@ static void st_print(void) {
             fmt = string_value();
             if (err) return;
             skip_ws();
-            if (rd() != ';') { out_str("?SN\n"); return; }
+            if (rd() != ';') { err = RAISED_ERROR | 2; return; }
             adv();
             st_print_using(&fmt);
             if (err) { print_com = 0; return; }
@@ -2525,27 +2544,27 @@ static void st_print(void) {
 static int st_open(void) {
     int i; char name[6];
     skip_ws();
-    if (rd() != '"') { out_str("?SN\n"); return 1; }
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
     adv(); for (i=0; i<5 && rd() && rd()!='"'; i++) name[i]=(char)adv();
     name[i]=0;
     while (rd() && rd()!='"') adv();
     if (rd()!='"' || (name[0]|0x20)!='c' || (name[1]|0x20)!='o' || (name[2]|0x20)!='m' ||
-        !(name[3]==':' || (name[3]=='1' && name[4]==':'))) { out_str("?SN\n"); return 1; }
+        !(name[3]==':' || (name[3]=='1' && name[4]==':'))) { err = RAISED_ERROR | 2; return 1; }
     adv(); skip_ws();
-    if (rd()!='A' || txt[1]!=1 || txt[2]!='S') { out_str("?SN\n"); return 1; }
+    if (rd()!='A' || txt[1]!=1 || txt[2]!='S') { err = RAISED_ERROR | 2; return 1; }
     adv(); adv(); adv(); skip_ws();
-    if (rd()!='#') { out_str("?SN\n"); return 1; }
-    adv(); skip_ws(); if (rd()!=0x11) { out_str("?SN\n"); return 1; }
-    adv(); skip_ws(); if (rd()!=0 && rd()!=':') { out_str("?SN\n"); return 1; }
-    if (mdl_com_open()) { out_str("?SN\n"); return 1; }
+    if (rd()!='#') { err = RAISED_ERROR | 2; return 1; }
+    adv(); skip_ws(); if (rd()!=0x11) { err = RAISED_ERROR | 2; return 1; }
+    adv(); skip_ws(); if (rd()!=0 && rd()!=':') { err = RAISED_ERROR | 2; return 1; }
+    if (mdl_com_open()) { err = RAISED_ERROR | 2; return 1; }
     com_open=1; serial_skip_lf=0; return 0;
 }
 
 static int st_close(void) {
-    skip_ws(); if (rd()!='#') { out_str("?SN\n"); return 1; }
-    adv(); skip_ws(); if (rd()!=0x11) { out_str("?SN\n"); return 1; }
-    adv(); skip_ws(); if (rd()!=0 && rd()!=':') { out_str("?SN\n"); return 1; }
-    if (!com_open) { out_str("?SN\n"); return 1; }
+    skip_ws(); if (rd()!='#') { err = RAISED_ERROR | 2; return 1; }
+    adv(); skip_ws(); if (rd()!=0x11) { err = RAISED_ERROR | 2; return 1; }
+    adv(); skip_ws(); if (rd()!=0 && rd()!=':') { err = RAISED_ERROR | 2; return 1; }
+    if (!com_open) { err = RAISED_ERROR | 2; return 1; }
     mdl_com_close(); com_open=0; return 0;
 }
 
@@ -2574,7 +2593,7 @@ static int st_cls(void) {
         mdl_cls();
         col = 0;
     } else {
-        out_str("?SN\n"); return 1;
+        err = RAISED_ERROR | 2; return 1;
     }
     return 0;
 }
@@ -2885,7 +2904,7 @@ static int st_def_type(char type)
         if (rd() == ',') { adv(); skip_ws(); continue; }
         if (rd() == 0 || rd() == ':') { clear_caches(); return 0; }
     sn:
-        out_str("?SN\n");
+        err = RAISED_ERROR | 2;
         return 1;
     }
 }
@@ -2971,9 +2990,10 @@ const unsigned char __far *basic_prog_base(void) {
 }
 
 /* ---- control flow: GOTO / FOR / NEXT / IF ----
-   Error markers follow the existing ?SN style: ?UL for a jump to an
-   undefined line, ?NF for NEXT without a matching FOR, ?OM when the
-   fixed FOR stack overflows.  All halt the program. */
+   Legacy short-form markers remain for a few control-flow errors:
+   ?UL for a jump to an undefined line, ?NF for NEXT without a
+   matching FOR, ?OM when the fixed FOR stack overflows.  All halt
+   the program. */
 
 const unsigned char __far *cur_rec;          /* record being executed */
 static const unsigned char __far *jump_rec;  /* transfer target record */
@@ -3201,7 +3221,7 @@ static int read_jump_target(const unsigned char __far **out_rec)
     unsigned int no;
     skip_ws();
     if (rd() == 0x0E) {
-        if (!read_lineref(&no)) { out_str("?SN\n"); return 1; }
+        if (!read_lineref(&no)) { err = RAISED_ERROR | 2; return 1; }
         *out_rec = find_line(no);
     } else if (rd() == 0xF5) {
         char a, b;
@@ -3209,12 +3229,12 @@ static int read_jump_target(const unsigned char __far **out_rec)
         unsigned int len = 0;
         adv();
         if (!read_label_sig(txt, &a, &b, &h, &len)) {
-            out_str("?SN\n"); return 1;
+            err = RAISED_ERROR | 2; return 1;
         }
         txt += len;
         *out_rec = find_label_record(a, b, h);
     } else {
-        out_str("?SN\n"); return 1;
+        err = RAISED_ERROR | 2; return 1;
     }
     if (!*out_rec) return legacy_runtime_error(8, "?UL\n");
     return 0;
@@ -3317,11 +3337,11 @@ static int st_on(void) {                /* ON token already consumed */
     idx = (int)mbf32_to_i32(mbf32_add(val, MBF32_HALF));
     skip_ws();
     tok = rd();
-    if (tok != 0xA3 && tok != 0xA4) { out_str("?SN\n"); return 1; }
+    if (tok != 0xA3 && tok != 0xA4) { err = RAISED_ERROR | 2; return 1; }
     adv();
     for (;;) {
         unsigned int target;
-        if (!read_lineref(&target)) { out_str("?SN\n"); return 1; }
+        if (!read_lineref(&target)) { err = RAISED_ERROR | 2; return 1; }
         n++;
         if (n == idx) { chosen = target; found = 1; }
         skip_ws();
@@ -3350,11 +3370,11 @@ static int st_for(void) {               /* FOR token already consumed */
     if (err) return 1;
     skip_ws();
     if (rd() == 0xF1 || rd() == '=') adv();
-    else { out_str("?SN\n"); return 1; }
+    else { err = RAISED_ERROR | 2; return 1; }
     init = expr(); if (err) return 1;
     skip_ws();
     if (rd() == 0xDA) adv();            /* TO */
-    else { out_str("?SN\n"); return 1; }
+    else { err = RAISED_ERROR | 2; return 1; }
     limit = expr(); if (err) return 1;
     skip_ws();
     if (rd() == 0xD5) { adv(); step = expr(); if (err) return 1; }  /* STEP */
@@ -3543,7 +3563,7 @@ static int st_if(void) {                /* IF token already consumed */
     FAST_SKIP_WS();
     if (*txt == 0xD6) FAST_ADV();            /* THEN */
     else if (*txt == 0xA3) { FAST_ADV(); is_goto = 1; } /* GOTO */
-    else { out_str("?SN\n"); return 1; }
+    else { err = RAISED_ERROR | 2; return 1; }
     FAST_SKIP_WS();
     if (!c) {
         unsigned long loc = (unsigned long)txt;
@@ -3957,7 +3977,7 @@ static int read_opt_int_args(int *vals, int max_args)
         break;
     }
     skip_ws();
-    if (rd() && rd() != ':' && rd() != 0x99) { out_str("?SN\n"); return 1; }
+    if (rd() && rd() != ':' && rd() != 0x99) { err = RAISED_ERROR | 2; return 1; }
     return 0;
 }
 
@@ -4007,7 +4027,7 @@ static int exec_line(void) {
                 continue;
             }
             if (txt[1] >= 0x80 && txt[1] <= 0xCF) {             /* function-led */
-                out_str("?SN\n"); return 1;                     /* statement: v1 */
+                err = RAISED_ERROR | 2; return 1;                     /* statement: v1 */
             }                                                   /* scope ends */
             while (rd()) adv();
             return 0;                                            /* REM */
@@ -4082,7 +4102,7 @@ static int exec_line(void) {
             unsigned int len = 0;
             adv();
             if (!read_label_sig(txt, &a, &b, &h, &len)) {
-                out_str("?SN\n"); return 1;
+                err = RAISED_ERROR | 2; return 1;
             }
             txt += len;
             continue;
@@ -4090,7 +4110,7 @@ static int exec_line(void) {
         if (c == 0x84) { adv(); if (st_console()) return 1; continue; } /* CONSOLE */
         if (c == 0xAC) { adv(); if (st_locate()) return 1; continue; }  /* LOCATE */
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
-        out_str("?SN\n"); return 1;   /* unsupported statement in v1 */
+        err = RAISED_ERROR | 2; return 1;   /* unsupported statement in v1 */
     }
 }
 
@@ -4111,6 +4131,10 @@ static void run_records(const unsigned char __far *p) {
         if (pend_txt) { txt = pend_txt; pend_txt = 0; }
         jump_rec = 0; jump_txt = 0;
         if (exec_line()) {
+            /* A bare err is the generic parse/eval failure: report
+               it as the syntax error it is, through the standard
+               error path (message text; "in <line>" in a program). */
+            if (err == 1) err = RAISED_ERROR | 2;
             if (!has_runtime_error_message()) return;
             if (trapped_record && !error_handler) no = last_error_line;
             last_error_code = error_number();
@@ -4139,7 +4163,11 @@ int core_run_from(unsigned int line)
     const unsigned char __far *p = basic_prog_base();
     if (com_open) { mdl_com_close(); com_open = 0; }
     basic_clear_vars();
-    if (line && !(p = find_line(line))) return 1;
+    if (line && !(p = find_line(line))) {
+        err = RAISED_ERROR | 8;   /* Undefined line number */
+        runtime_error_output(0);
+        return 1;
+    }
     run_records(p);
     return err;
 }
@@ -4155,7 +4183,8 @@ int core_run(void) { return core_run_from(0); }
    tokenized by an in-ROM mirror of tools/tokenize.py (integer
    literals only: a float-form literal, or an integer above 32767 --
    both promoted to an MBF float by the reference tokenizer -- is
-   rejected with ?SN, matching the evaluator's integer-only scope).
+   rejected with a syntax error, matching the evaluator's
+   integer-only scope).
    Keyword lookup reuses the packed LIST tables in kwtab.c, searched
    in reverse; duplicate names resolve to the lowest token, as in
    tools/tokens.py, except LOAD/SAVE, whose canonical assignments
@@ -4163,10 +4192,11 @@ int core_run(void) { return core_run_from(0); }
    program area in line order (a bare number deletes it); an
    unnumbered line runs through run_records on a scratch record, so
    direct mode shares the stored program's variables and can GOTO
-   into it.  Errors return to the prompt: the ?XX forms print
-   themselves inside the handlers, and an err-flag exit (a silent
-   expression error, division by zero included) is reported as
-   ?SN here -- the two never overlap. */
+   into it.  Errors return to the prompt: raised errors print
+   through the standard error path inside run_records (the genuine
+   message text, with the executing line number in a program), and
+   a bare err-flag exit is reported as a syntax error -- the two
+   never overlap. */
 
 #define LINE_MAX 128
 char basic_linebuf[LINE_MAX + 1];
@@ -4184,7 +4214,7 @@ void basic_repl_line(void) {
         while (*s >= '0' && *s <= '9') {
             v = v * 10 + (unsigned long)(*s - '0'); s++;
         }
-        if (v > 65535UL) { out_str("?SN\n"); return; }
+        if (v > 65535UL) { error_output(2, 0); return; }
         no = (unsigned int)v; has_no = 1;
         if (*s == ' ') s++;   /* the reference tokenizer splits at the
                                  first space after the number; any
@@ -4197,7 +4227,7 @@ void basic_repl_line(void) {
                                                                 number */
     }
     blen = basic_tokenize(s, tokbuf, (int)sizeof(tokbuf));
-    if (blen < 0) { out_str("?SN\n"); return; }
+    if (blen < 0) { error_output(2, 0); return; }
     if (has_no) { basic_prog_store(no, tokbuf, blen); user_function_count = 0; clear_caches(); return; }
     k = 0;
     while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
@@ -4211,10 +4241,10 @@ void basic_repl_line(void) {
             txt = tokbuf + k + 1;
             read_lineref(&line);
             skip_ws();
-            if (rd()) { out_str("?SN\n"); return; }
+            if (rd()) { error_output(2, 0); return; }
         }
         if (core_run_from(line)) {
-            if (!has_runtime_error_message()) out_str("?SN\n");
+            if (!has_runtime_error_message()) error_output(2, 0);
         }
         return;
     }
@@ -4224,7 +4254,7 @@ void basic_repl_line(void) {
     for (k = 0; k < blen; k++) drec[4 + k] = tokbuf[k];
     drec[4 + blen] = 0; drec[5 + blen] = 0;   /* end-of-program link */
     run_records((const unsigned char __far *)basic_near_far(drec));
-    if (err && !has_runtime_error_message()) out_str("?SN\n");
+    if (err && !has_runtime_error_message()) error_output(2, 0);
 }
 
 /* The Ok prompt loop; never returns.  The program area starts

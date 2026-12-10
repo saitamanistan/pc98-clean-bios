@@ -71,6 +71,7 @@ void basic_prog_store(unsigned int number, const unsigned char *body, int length
 int basic_load(const unsigned char *tokens);
 extern char basic_linebuf[];
 void basic_repl_line(void);
+void basic_command_error(unsigned int code);
 void basic_clear_vars(void);
 void core_list(void);
 int core_run(void);

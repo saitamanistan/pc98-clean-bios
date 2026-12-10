@@ -277,7 +277,7 @@ Ok
 '''
 
 [[case]]
-name = "repl_run_missing_line_reports_subset_error"
+name = "repl_run_missing_line_reports_undefined_line"
 
 [case.cold]
 entry = 0
@@ -293,7 +293,7 @@ Copyright (C) 2026 @saitamanistan
 Ok
 10 PRINT 10
 RUN 99
-?SN
+Undefined line number
 Ok
 '''
 
@@ -318,8 +318,7 @@ Ok
 RUN
 Ok
 PRINT #1,1
-?SN
-?SN
+Syntax error
 Ok
 '''
 
@@ -378,7 +377,7 @@ Copyright (C) 2026 @saitamanistan
 65536 Bytes free
 Ok
 PRINT )
-?SN
+Syntax error
 Ok
 10 GOTO 99
 RUN
