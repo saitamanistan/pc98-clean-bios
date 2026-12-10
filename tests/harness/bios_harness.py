@@ -425,6 +425,7 @@ class IDEStub:
         self.sector_size = 512
         self.fail_data_command = False
         self.busy_data_command = False
+        self.verifies = []
 
     def write_register(self, port, value):
         if port in self.regs:
@@ -437,6 +438,24 @@ class IDEStub:
             if self.command == 0xEC and self.present and self.device == 0xA0:
                 self.pos = 0
                 self.status = 0x48  # DRDY | DRQ
+            elif self.command == 0x40 and self.present:
+                # VERIFY SECTORS: no data phase; completes
+                # at once, ERR when the range leaves the
+                # disk.  Recorded for the service tests.
+                if self.device & 0x40:
+                    vlba = (((self.device & 0x0F) << 24) |
+                            (self.regs[0x64A] << 16) |
+                            (self.regs[0x648] << 8) |
+                            self.regs[0x646])
+                else:
+                    vcyl = self.regs[0x648] | (self.regs[0x64A] << 8)
+                    vhead = self.device & 0x0F
+                    vsec = self.regs[0x646] - 1
+                    vlba = (vcyl * self.words[3] + vhead) * self.words[6] + vsec
+                vcount = self.regs[0x644] or 256
+                self.verifies.append((vlba, vcount))
+                vcap = self.words[1] * self.words[3] * self.words[6]
+                self.status = 0x40 if vlba + vcount <= vcap else 0x41
             elif self.command in (0x20, 0x30) and self.present:
                 self.transfer_write = self.command == 0x30
                 if self.device & 0x40:
@@ -2119,6 +2138,60 @@ def case_ide_format(banks):
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "one track per call filled with E5h; neighbours, caller buffer and registers untouched"
+
+
+def case_ide_verify(banks):
+    """Fixed-disk VERIFY (spec/bios/spec-1b-ide.md, VERIFY):
+    AH=01h verifies the track containing the LBA addressed
+    as (DL << 16) | CX, with one ATA VERIFY SECTORS command
+    covering the whole track; success AH=00h/CF=0; an
+    out-of-range LBA -> AH=D0h and no command; no answering
+    unit -> AH=60h.  The call surface is the DOS 3.3D
+    installer's measured allocation track walk."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
+    run_post(m)
+    problems = []
+
+    out, cf = _ide_service_call(m, 0x01, al=0x00, cx=0, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("VERIFY track 0: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17)]:
+        problems.append("verifies %r, want [(0, 17)]"
+                        % (m.ide.verifies,))
+
+    # CX inside track 2 (LBA 34..50) verifies the whole track.
+    out, cf = _ide_service_call(m, 0x01, al=0x00, cx=40, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("VERIFY track 2: AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17), (34, 17)]:
+        problems.append("verifies %r, want [(0, 17), (34, 17)]"
+                        % (m.ide.verifies,))
+
+    # Out of range (stub capacity 1505*8*17 = 204680):
+    # LBA = (DL << 16) | CX = 204680 -> AH=D0h, no command.
+    out, cf = _ide_service_call(m, 0x01, al=0x00, cx=8072, dx=0x0003)
+    if (out["AX"] >> 8, cf) != (0xD0, 1):
+        problems.append("out-of-range: AH=%02x CF=%d, want d0/1"
+                        % (out["AX"] >> 8, cf))
+    if m.ide.verifies != [(0, 17), (34, 17)]:
+        problems.append("rejected VERIFY issued a command: %r"
+                        % (m.ide.verifies,))
+
+    # No answering unit: AH=60h.
+    m2 = Machine(banks, ide_present=False, ide_rom=load_ide_rom())
+    run_post(m2)
+    out, cf = _ide_service_call(m2, 0x01, al=0x00, cx=0, dx=0x0000)
+    if (out["AX"] >> 8, cf) != (0x60, 1):
+        problems.append("absent disk: AH=%02x CF=%d, want 60/1"
+                        % (out["AX"] >> 8, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "one ATA VERIFY per call over the addressed track; range/absent forms return D0h/60h"
 
 
 def case_ide_format_errors(banks):
@@ -5696,6 +5769,7 @@ CASE_FUNCS = {
     "CORE-IDE-CHS-READ": case_ide_chs_read,
     "CORE-IDE-WRITE-ERRORS": case_ide_write_and_errors,
     "CORE-IDE-ATA-ERRORS": case_ide_ata_errors,
+    "CORE-IDE-VERIFY": case_ide_verify,
     "CORE-IDE-FORMAT": case_ide_format,
     "CORE-IDE-FORMAT-ERRORS": case_ide_format_errors,
     "CORE-IDE-IPL": case_ide_ipl,

@@ -250,6 +250,44 @@ FORMAT must reproduce at the register level.
   service's READ/WRITE report. Pinned by CORE-IDE-FORMAT
   and CORE-IDE-FORMAT-ERRORS.
 
+## VERIFY (nibble 1h)
+
+Added 2026-12-10, from a live caller trace. With FORMAT
+implemented, the DOS 3.3D installer's allocation phase
+(領域確保) still did not complete: after formatting
+part of the disk it walks the partition track by track
+issuing **AH=01h** through the fixed-disk class, and the
+walk only advances on success. The traced caller (the
+installer's own code, register- and code-level evidence
+on the emulator) loads AH=01h, AL = its stored class/unit
+byte masked to 7 bits, CX = the track LBA's low 16 bits
+with DX as the high word of a DX:CX pair it advances by
+the sectors-per-track count each step, and loops over the
+head count; on CF it leaves the walk through its error
+path. So VERIFY is part of the same allocation contract
+as FORMAT: one track per call, success AH=00h / CF=0.
+
+- **Addressing** follows this class's READ/WRITE LBA
+  form: the LBA is (DL << 16) | CX; the track verified
+  is the one containing that LBA. No caller buffer is
+  consumed.
+- **Returns.** Success AH=00h, CF=0. A unit that does
+  not answer ready → AH=60h. An out-of-range LBA
+  → AH=D0h. A device error → AH=D0h (the failure
+  form this service's READ/WRITE use on the ATA path).
+- **Evidence grade:** the function's existence and its
+  register surface are caller-measured (above) plus the
+  NP21W command inventory ("1h VERIFY — entry exists;
+  register and range behavior UNVERIFIED"). The return
+  forms are this service's own conventions, chosen to
+  match FORMAT/READ on the same path. **Genuine
+  UNVERIFIED**, including whether a CHS-form AH=81h
+  exists; only the measured AH=01h form is implemented.
+- **Implementation (this project, 2026-12-10).** VERIFY
+  issues one ATA VERIFY SECTORS command covering the
+  addressed track and reports completion. Pinned by
+  CORE-IDE-VERIFY.
+
 ## Initial fixed-disk class query contract
 
 This is a project implementation target for NP21W compatibility, not a claim

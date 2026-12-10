@@ -1110,6 +1110,16 @@
    "title": "IDE ATA ERR and stuck BSY return bounded I/O failures"
   },
   {
+   "id": "CORE-IDE-VERIFY",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (VERIFY)",
+   "title": "IDE VERIFY (AH=01h) verifies the addressed track with one ATA VERIFY SECTORS and range-checks the LBA"
+  },
+  {
    "id": "CORE-IDE-FORMAT",
    "layers": {
     "core": {
