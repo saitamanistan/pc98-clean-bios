@@ -18,7 +18,8 @@
    any drift loud: if code growth pushes the low group
    into the island, or the island out of its 32-byte
    reserve, the link fails instead of moving the island.
-   Rebalance the groups deliberately when that happens. */
+   Rebalance the groups deliberately when that happens.
+
    Offsets 4000h..4013h are reserved: the numeric gates that
    lived there moved to the bank-2 extension module
    (basic/src/num_ext.c), and the live gates keep their
