@@ -38,6 +38,16 @@ assembly remains for the bank entry, segment setup, IRET gates, and the test
 harness segment trampolines. `STATUS.md` records the current implementation
 and verification state; the specification defines expected behavior.
 
+## Demo
+
+![Mexican Hat 3D plot](examples/mexican_hat.png)
+
+Generated from [`examples/mexican_hat.bas`](examples/mexican_hat.bas) using `n86basic`:
+
+```sh
+bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --screenshot bios/basic/examples/mexican_hat.png bios/basic/examples/mexican_hat.bas
+```
+
 ## Build and test
 
 See STATUS.md for the toolchain setup, the exact build/test
