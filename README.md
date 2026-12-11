@@ -34,24 +34,29 @@ implementation is transcribed or paraphrased into this tree.
   (sources in `tests/probes/`) that issues the function calls
   and records the results; the assertions encode the spec only.
 - `src/` — the implementation, organised by bank/module.
-- `basic/` — the BASIC ROM (the clean-room N88-BASIC(86)-token-
-  compatible interpreter for the 32 KiB BASIC bank), developed
-  in-tree here. It was merged in from the former pc98-basic-rom
-  repository on 2026-12-03, with its history preserved; see
-  `basic/README.md` and `basic/STATUS.md`.
-- `tools/` — build scripts, image assembly, size and checksum
-  gates, and the interactive PC-98 BASIC runner at
-  `tools/pc98-basic/pc98_basic.py`.
+- `bios/` — BIOS/BASIC ROM assembly and harness sources (`bios/basic/`
+  holds the clean-room N88-BASIC(86)-token-compatible interpreter for
+  the 32 KiB BASIC bank).
+- `docs/` — project handoff, memory, issue, and design notes.
+- `tools/` — build scripts (`tools/dev.py`, `tools/setup-dot-tools.sh`),
+  image assembly, size and checksum gates, and the interactive PC-98
+  BASIC runner at `tools/pc98-basic/pc98_basic.py` (see
+  [`tools/README.md`](tools/README.md)).
+- `unicorn-harness/` — Unicorn-based CPU-only test and genuine-ROM
+  differential verification harness.
 - `examples/` — sample projects for users to copy and modify;
   `examples/hello-rom/` is a minimal expansion ROM in C whose
   initialisation writes HELLO WORLD to the text RAM.
+- `patches/` — patches for external verification tools/emulators.
 
 ## Tools for users
 
 To run what the build produces — a BASIC listing from the
 command line, the interactive SDL window, or the GTK input
 panel — see the user guide in
-[`tools/README.md`](tools/README.md). The short version:
+[`tools/README.md`](tools/README.md), [`tools/pc98-basic/README.md`](tools/pc98-basic/README.md),
+[`bios/basic/README.md`](bios/basic/README.md), and
+[`bios/basic/STATUS.md`](bios/basic/STATUS.md). The short version:
 
 ```sh
 make
@@ -133,6 +138,7 @@ wsl -d Ubuntu -e make                # Build all ROM images
 wsl -d Ubuntu -e make doctor         # Check tools, Python, and build outputs
 wsl -d Ubuntu -e make test           # Run the repository test matrix
 wsl -d Ubuntu -e make -C basic test  # Run the BASIC CPU and packaged-ROM tests
+wsl -d Ubuntu -e make -C tools test  # Run the repository tools tests
 ```
 
 Build outputs are under `build/`. After the font and BIOS banks have
@@ -157,6 +163,20 @@ Run dependency syncs from WSL as well.
 
 To remove build outputs, run `wsl -d Ubuntu -e make clean`.
 The `distclean` target also removes `.venv` and downloaded font archives.
+
+### Environment variables
+
+Optional environment variables recognized by `Makefile` and `tools/dev.py`
+(can also be placed in a gitignored `.env` file):
+
+| Variable | Purpose | Default / Notes |
+| --- | --- | --- |
+| `IA16_BIN` | Directory containing `ia16-elf-gcc` and `ia16-elf-objcopy` | `.tools/ia16/root/usr/bin` if present, otherwise `PATH` |
+| `IA16_LIB` | Directory containing `ia16-elf` target libraries | `.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib` if present |
+| `UV_LINK_MODE` | Link mode for `uv` package installs | Set to `copy` automatically on WSL `/mnt/<drive>` mounts |
+| `PC98_GENUINE_DIR` | Path to local genuine `bios.rom` / `itf.rom` | Used by `genuine-diff` and `--oracle` verification |
+| `PC98_QEMU` | Path to `qemu-pc98` fork binary | Unset (QEMU test layers skipped) |
+| `PC98_FORK_BUNDLE` | Path to `qemu-pc98` fork bundle | Unset (QEMU test layers skipped) |
 
 ## Goal and output
 

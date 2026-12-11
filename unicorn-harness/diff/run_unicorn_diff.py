@@ -104,7 +104,8 @@ class CleanRun:
         self._sess = self._lib.gr_create(banks, writes, len(writes))
         if not self._sess:
             raise RuntimeError("unicorn_pc98_c: gr_create failed")
-        self._lib.gr_set_80col(self._sess, 1)
+        if hasattr(self._lib, "gr_set_80col"):
+            self._lib.gr_set_80col(self._sess, 1)
 
     def close(self):
         if getattr(self, "_sess", None):
