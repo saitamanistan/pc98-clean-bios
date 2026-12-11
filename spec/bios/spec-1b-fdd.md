@@ -210,7 +210,12 @@ until measured otherwise:
   source-observed). How the genuine BIOS moves such a
   sector internally is UNVERIFIED; the observable contract
   pinned here is the partial delivery above plus "no
-  memory outside the caller's buffer is written".
+  memory outside the caller's buffer is written". The
+  sole exception is the stack-overlap case of the next
+  bullet: a direct transfer whose delivery would land on
+  the caller's live stack span is staged, and the span's
+  bytes are written back over the caller's frame only
+  after the data phase, as that bullet specifies.
 - **The buffer may overlap the caller's own stack.** A
   loader may read a whole track over the memory its own stack
   occupies; the call must still return through its frame:
