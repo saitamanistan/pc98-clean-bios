@@ -1147,12 +1147,8 @@ class Machine:
             return 0x02 if self.com_rx else 0x00
         if port == 0x30:
             return self.com_rx.pop(0) if self.com_rx else 0
-        if port == 0x33:
-            return self.clock.read_data()
         if port == 0x42:
             return 0x04 if self.prt_ready else 0x00
-        if port == 0x02:
-            return self.pic1_mask
         if port == 0x91:
             return self.cmt.read_data()
         if port == 0x93:
@@ -1303,12 +1299,8 @@ class Machine:
         elif port == 0x43F:
             if (value & 0xF0) == 0xE0:
                 self._set_window((value >> 1) & 7)
-        elif port == 0x20:
-            self.clock.write_ctrl(value)
         elif port == 0x40:
             self.prt_data.append(value)
-        elif port == 0x02:
-            self.pic1_mask = value
         elif port == 0x91:
             self.cmt.write_data(value)
         elif port == 0x95:
