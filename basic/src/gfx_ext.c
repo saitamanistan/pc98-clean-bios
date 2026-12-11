@@ -1690,7 +1690,7 @@ typedef int __far (*basic_kanji_gate_fn)(int, void __far *);
 static int kanji_bank_call(int service, void __far *request)
 {
     basic_kanji_gate_fn gate =
-        (basic_kanji_gate_fn)(void __far *)0xF8000000UL;
+        (basic_kanji_gate_fn)(void __far *)0xF8003000UL;
     int result;
     /* Page bank 2 into the F8000h window (port 043Fh bank
        select: value 0xE0 | bank << 1), call the module

@@ -15,7 +15,7 @@
  * and its service contract -- service 0 takes a
  * BasicKanjiRequest, service 1 a BasicDataRequest -- and
  * forwards through the bank pager (port 043Fh, interrupts
- * masked) to this module's gate at F800:0000.
+ * masked) to this module's gate at F800:3000.
  *
  * The module is stateless: everything travels by far
  * pointer in the request structs, it carries no writable
@@ -37,7 +37,7 @@
  * core.c reaches them through the resident gate
  * (basic_kanji_data_ext in basic/src/gfx_ext.c), which
  * pages bank 2 in and enters the module gate at
- * F800:0000.  The contracts are
+ * F800:3000.  The contracts are
  * spec/basic/kanji-strings.md and
  * spec/basic/statements/data.md / read.md.
  *
@@ -327,7 +327,7 @@ data_service(struct BasicDataRequest __far *r)
     }
 }
 
-/* Module gate at F800:0000 (see the file header).  A far
+/* Module gate at F800:3000 (see the file header).  A far
    function; everything it calls is module-local and near. */
 int __far __attribute__((section(".text.gate"), used))
 basic_kanji_data_gate(int service, void __far *request)

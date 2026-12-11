@@ -122,7 +122,8 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
         # resident gate's pager enters it; the cold image
         # written next still owns F800:4000 on, exactly as
         # in the paged ROM layout.
-        uc.mem_write(0xF8000, open(KANJI_EXT_BANK, "rb").read())
+        uc.mem_write(0xF8000 + 0x3000,
+                     open(KANJI_EXT_BANK, "rb").read())
     if os.path.exists(NUM_EXT_BANK):
         # The bank-2 numeric module: the flat model pre-maps it
         # in the F8000h window, where mdl_bank_call enters it;
@@ -292,7 +293,8 @@ def run_cold(bank, syms, cfg):
     gfx.attach(uc, attach_io=True)
     uc.mem_write(0xE8000, bank)
     if os.path.exists(KANJI_EXT_BANK):
-        uc.mem_write(0xF8000, open(KANJI_EXT_BANK, "rb").read())
+        uc.mem_write(0xF8000 + 0x3000,
+                     open(KANJI_EXT_BANK, "rb").read())
     if os.path.exists(NUM_EXT_BANK):
         uc.mem_write(0xF8000, open(NUM_EXT_BANK, "rb").read())
     with open(COLD_BANK, "rb") as cold:

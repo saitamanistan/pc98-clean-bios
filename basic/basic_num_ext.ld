@@ -12,9 +12,11 @@
    image -- exactly as in the bank-7 cold image, whose link
    discarded the same cell -- so it is discarded here too
    and the writes land where they always did.
-   The image must stay below 4000h: the BASIC harness's flat
-   model pre-maps this bank at F8000h and the cold image at
-   F800:4000 over it, mirroring the paged layout. */
+   The image must stay below 3000h: bank 2 is shared with
+   the kanji / DATA extension module at offset 3000h (and
+   the BASIC harness's flat model pre-maps this bank at
+   F8000h with the cold image at F800:4000 over it,
+   mirroring the paged layout). */
 ENTRY(basic_num_gate)
 SECTIONS {
   . = 0x0000;
@@ -29,7 +31,7 @@ SECTIONS {
   .data : { *(.data) *(.data.*) }
   __rom_end = .;
   ASSERT(basic_num_gate == 0, "numeric gate moved from F800:0000")
-  ASSERT(__rom_end <= 0x4000, "numeric module reaches into the cold image's flat-map slot (4000h)")
+  ASSERT(__rom_end <= 0x3000, "numeric module reaches into the kanji / DATA module at 3000h")
   ASSERT(SIZEOF(.rodata) == 0 && SIZEOF(.data) == 0,
          "numeric module must be stateless and literal-free (no .rodata/.data)")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.bss) *(COMMON) }
