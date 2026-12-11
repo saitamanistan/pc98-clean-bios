@@ -2996,14 +2996,15 @@ def case_int1b_caller_stack(banks):
 
 
 
-def _fdx(m, ah, al=0x90, bx=1024, cx=0x0300, dx=0x0001, es=0x3000):
+def _fdx(m, ah, al=0x90, bx=1024, cx=0x0300, dx=0x0001, es=0x3000,
+         bp=0):
     """One INT 1Bh call with explicit registers; returns
     (AH, CF, exit register dict)."""
     out = _call_int(m, 0x1B, {UC_X86_REG_AX: (ah << 8) | al,
                               UC_X86_REG_BX: bx,
                               UC_X86_REG_CX: cx,
                               UC_X86_REG_DX: dx,
-                              UC_X86_REG_BP: 0,
+                              UC_X86_REG_BP: bp,
                               UC_X86_REG_DS: 0x0000,
                               UC_X86_REG_ES: es})
     cf = m.uc.reg_read(UC_X86_REG_EFLAGS) & 1
@@ -3165,6 +3166,114 @@ def case_fd_resultpub(banks):
     return "pass", "DISK_RESULT: result bytes at +0..+6 of the " \
         "unit slot per call, +7 and other slots untouched, " \
         "no publication without a result phase"
+
+
+def case_fd_bounce(banks):
+    """spec-1b-fdd.md, Transfers ("No staging outside the
+    caller's buffer"): with the harness's DMAC model
+    (the bench where the DMA data phase is real), a
+    partial READ, a partial WRITE, a VERIFY and a
+    64 KiB-straddling READ deliver byte-correct data and
+    leave the former staging span 9E000h-9E3FFh byte-exact;
+    a whole, boundary-contained READ still moves by DMA.
+
+    Bench notes: the FDC stub and the DMAC are reset
+    between legs, the FD class segments in the
+    04B0h table are re-driven to the values POST published
+    (the harness IPL spray can clobber them; see
+    CORE-FD-RESULTPUB's bench notes), and every leg opens
+    with INITIALIZE so the controller's DMA/ND mode is
+    known.
+    The sentinel span is the address the pre-2026-12-10 code
+    staged through: MS-DOS 6.20's relocated IO.SYS lives
+    there, which is the defect this case pins."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    sector = bytes(range(256)) * 4
+    media = {"n": 3, "sectors": {(0, 0, 1): sector}}
+    m = Machine(banks, media=media)
+    run_post(m)
+    sentinel = bytes(((i * 7 + 0x3C) & 0xFF) for i in range(1024))
+    problems = []
+
+    def legs_reset():
+        m.fdc.reset()
+        m.dmac.reset()
+        for cls in (9, 7, 3, 1):
+            m.uc.mem_write(0x04B0 + 2 * cls,
+                           struct.pack("<H", 0xF800))
+        m.uc.mem_write(0x9E000, sentinel)
+        got, cf, _ = _fdx(m, 0x03)   # INITIALIZE: SPECIFY, DMA mode
+        if got != 0 or cf != 0:
+            problems.append("INITIALIZE: AH=%02x CF=%d, want 00/0"
+                            % (got, cf))
+
+    def check_sentinel(tag):
+        if bytes(m.uc.mem_read(0x9E000, 1024)) != sentinel:
+            problems.append("%s: 9E000h-9E3FFh staging span written"
+                            % tag)
+
+    # Leg A: partial READ (the DOS media-check form D6h):
+    # 512 of a 1024-byte sector delivered, the span untouched.
+    legs_reset()
+    got, cf, _ = _fdx(m, 0xD6, bx=512)
+    if got != 0 or cf != 0:
+        problems.append("leg A: AH=%02x CF=%d, want 00/0" % (got, cf))
+    if bytes(m.uc.mem_read(0x30000, 512)) != sector[:512]:
+        problems.append("leg A: delivered bytes differ from the "
+                        "sector head")
+    check_sentinel("leg A (partial READ)")
+
+    # Leg B: partial WRITE: the sector takes the caller's 512
+    # bytes plus a zero tail; the span untouched.
+    legs_reset()
+    wdata = bytes(((i * 5 + 0x21) & 0xFF) for i in range(512))
+    m.uc.mem_write(0x30000, wdata)
+    got, cf, _ = _fdx(m, 0x15, bx=512)
+    if got != 0 or cf != 0:
+        problems.append("leg B: AH=%02x CF=%d, want 00/0" % (got, cf))
+    if m.fdc.media["sectors"][(0, 0, 1)] != wdata + bytes(512):
+        problems.append("leg B: written sector is not caller data "
+                        "+ zero tail")
+    check_sentinel("leg B (partial WRITE)")
+    m.fdc.media["sectors"][(0, 0, 1)] = sector
+
+    # Leg C: a READ whose buffer straddles a 64 KiB boundary
+    # (1024 bytes at physical 1FE00h-201FFh): delivered whole,
+    # across the boundary; the span untouched.
+    legs_reset()
+    got, cf, _ = _fdx(m, 0xD6, bx=1024, es=0x1F00, bp=0x0E00)
+    if got != 0 or cf != 0:
+        problems.append("leg C: AH=%02x CF=%d, want 00/0" % (got, cf))
+    if bytes(m.uc.mem_read(0x1FE00, 1024)) != sector:
+        problems.append("leg C: straddling delivery differs from "
+                        "the sector")
+    check_sentinel("leg C (straddling READ)")
+
+    # Leg D: a whole, boundary-contained READ still moves by
+    # DMA, byte-correct; the span untouched.
+    legs_reset()
+    got, cf, _ = _fdx(m, 0xD6, bx=1024)
+    if got != 0 or cf != 0:
+        problems.append("leg D: AH=%02x CF=%d, want 00/0" % (got, cf))
+    if bytes(m.uc.mem_read(0x30000, 1024)) != sector:
+        problems.append("leg D: DMA delivery differs from the sector")
+    check_sentinel("leg D (direct READ)")
+
+    # Leg E: VERIFY (no caller buffer at all): succeeds and
+    # stages nothing anywhere.
+    legs_reset()
+    got, cf, _ = _fdx(m, 0x11, bx=1024)
+    if got != 0 or cf != 0:
+        problems.append("leg E: AH=%02x CF=%d, want 00/0" % (got, cf))
+    check_sentinel("leg E (VERIFY)")
+
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "partial/straddling/VERIFY transfers deliver " \
+        "byte-correct data with 9E000h-9E3FFh untouched; direct " \
+        "READ still moves by DMA"
 
 
 def case_fd_badcmd(banks):
@@ -3654,11 +3763,14 @@ def case_fd_dma_read(banks):
     base - transferred, current address = base +
     transferred).  Leg 1 is a direct buffer at 3000:0000.
     Leg 2's buffer (3F00:0C01, physical 3FC01h) ends one
-    byte past a 64 KiB boundary, where the handler stages
-    through its bounce buffer at 9E000h: the DMAC must be
-    found programmed at the bounce address, the sector
-    must land there, and the handler's copy-back must
-    deliver it to the caller.
+    byte past a 64 KiB boundary: since the no-staging
+    contract (spec-1b-fdd.md, Transfers) such a transfer
+    no longer stages through 9E000h -- it runs in non-DMA
+    mode on the caller's buffer directly, so channel 2
+    must be found exactly as POST left it (never
+    programmed for this transfer), the sector must land
+    in the caller's buffer across the boundary, and the
+    former staging span must stay untouched.
     The medium is zero-filled while POST runs and the
     pattern is swapped in afterwards, the convention of
     CORE-FD-RESULTPUB (POST far-calls whatever IPL the
@@ -3710,37 +3822,39 @@ def case_fd_dma_read(banks):
         problems.append("leg 1: current-address readback = %04x, "
                         "want 0400 (base + transferred)" % adr)
 
-    # Leg 2: boundary-crossing buffer -> bounce staging.
+    # Leg 2: boundary-crossing buffer -> non-DMA mode, no
+    # staging: channel 2 is never programmed for the
+    # transfer and the 9E000h span stays untouched.
     m2 = Machine(banks, media={"n": 3,
                                "sectors": {(0, 0, 1): bytes(1024)}})
     run_post(m2)
     m2.fdc.media["sectors"][(0, 0, 1)] = pattern
     m2.uc.mem_write(0x3FC01, bytes(1024))
     m2.uc.mem_write(0x9E000, bytes(1024))
+    ch = m2.dmac.chan[2]
+    before = (ch.base_addr, ch.page, ch.base_count, ch.now_count)
     got_ah, cf = _fd_dma_call(m2, 0x06, bp=0x0C01, es=0x3F00)
     if got_ah != 0 or cf != 0:
         problems.append("leg 2: READ AH=%02x CF=%d, want 00/0"
                         % (got_ah, cf))
     ch = m2.dmac.chan[2]
-    if (ch.base_addr, ch.page) != (0xE000, 0x09):
-        problems.append("leg 2: ch2 programmed at %02x:%04x, want "
-                        "09:e000 (the bounce buffer, not the "
-                        "caller's boundary-crossing address)"
-                        % (ch.page, ch.base_addr))
-    if ch.now_count != 1024:
-        problems.append("leg 2: ch2 transferred %d bytes, want 1024"
-                        % ch.now_count)
-    if bytes(m2.uc.mem_read(0x9E000, 1024)) != pattern:
-        problems.append("leg 2: the bounce buffer does not hold "
-                        "the sector (the DMA landing is wrong)")
+    after = (ch.base_addr, ch.page, ch.base_count, ch.now_count)
+    if after != before:
+        problems.append("leg 2: ch2 state changed across the "
+                        "transfer (%r -> %r): a straddling READ "
+                        "must not program channel 2 at all"
+                        % (before, after))
+    if bytes(m2.uc.mem_read(0x9E000, 1024)) != bytes(1024):
+        problems.append("leg 2: the former staging span at "
+                        "9E000h was written")
     if bytes(m2.uc.mem_read(0x3FC01, 1024)) != pattern:
         problems.append("leg 2: the caller's buffer does not hold "
-                        "the sector after the copy-back")
+                        "the sector after the non-DMA delivery")
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "DMA READ delivers through ch2 to a direct " \
-        "buffer and to the 9E000h bounce on a boundary cross; " \
-        "channel state and readbacks follow the device rules"
+        "buffer; a boundary-crossing READ runs in non-DMA mode " \
+        "with channel 2 untouched and no staging through 9E000h"
 
 
 def case_fd_dma_write(banks):
@@ -6509,6 +6623,7 @@ CASE_FUNCS = {
     "CORE-FD-SENSE": case_fd_sense,
     "CORE-FD-READID": case_fd_readid,
     "CORE-FD-RESULTPUB": case_fd_resultpub,
+    "CORE-FD-BOUNCE": case_fd_bounce,
     "CORE-DOS-ENTRY-PACK": case_dos_entry_pack,
     "CORE-DOS-ENTRY-ENTER": case_dos_entry_enter,
     "CORE-DOS-ENTRY-THUNK": case_dos_entry_thunk,

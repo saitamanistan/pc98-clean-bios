@@ -709,6 +709,16 @@
    "title": "INT 1Bh DISK_RESULT publication: result-phase bytes ST0..N into the addressed unit's 0564h slot per call"
   },
   {
+   "id": "CORE-FD-BOUNCE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh FD data phase never stages through fixed RAM: partial READ/WRITE, VERIFY and a 64 KiB-straddling READ deliver byte-correct data and leave 9E000h-9E3FFh untouched"
+  },
+  {
    "id": "CORE-DOS-ENTRY-PACK",
    "layers": {
     "core": {
@@ -876,7 +886,7 @@
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (Transfers); the fork uPD71071 device model (hw/dma/pc98-dma.c)",
-   "title": "INT 1Bh floppy READ in DMA form moves the sector through DMAC channel 2 (direct buffer and 64 KiB-boundary bounce staging)"
+   "title": "INT 1Bh floppy READ in DMA form moves the sector through DMAC channel 2 to a direct buffer; a 64 KiB-boundary-crossing READ runs in non-DMA mode and stages nothing through 9E000h"
   },
   {
    "id": "CORE-FD-DMA-WRITE",
