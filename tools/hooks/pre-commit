@@ -1,0 +1,48 @@
+#!/bin/sh
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Pre-commit hygiene checks: secrets, forbidden files, and
+# environment-specific paths in the staged changes.
+# A hit blocks the commit; fix the content, do not bypass.
+set -u
+
+fail=0
+note() { echo "pre-commit: $1" >&2; fail=1; }
+
+# 1. Forbidden staged file names: credentials, keys, env files,
+#    and verification-only binaries (ROM dumps, disk images).
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+for f in $staged; do
+    case "$f" in
+        *.pem|*.key|*.env|.env*|*/.env*|*credentials*|*secret*|\
+        id_rsa*|id_ed25519|*.netrc|\
+        *.rom|*.d88|*.d68|*.d77|*.fdi|*.hdi|*.hdm|*.nhd|*.img|*.ima)
+            note "forbidden file staged: $f"
+            ;;
+    esac
+done
+
+diff=$(git diff --cached -U0 --no-color)
+
+# 2. Secret patterns in the added lines.
+added=$(printf '%s\n' "$diff" | grep '^+' | grep -v '^+++' || true)
+if printf '%s\n' "$added" | grep -Eq 'BEGIN [A-Z ]*PRIVATE KEY'; then
+    note "private key material in staged changes"
+fi
+if printf '%s\n' "$added" | grep -Eq 'AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}'; then
+    note "service token pattern in staged changes"
+fi
+if printf '%s\n' "$added" | grep -Eiq '(password|passwd|api[-_]?key|access[-_]?token|client[-_]?secret)[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"']{8,}["'"'"']'; then
+    note "credential-looking assignment in staged changes"
+fi
+
+# 3. Environment-specific paths in the added lines.
+if printf '%s\n' "$added" | grep -Eq '/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|C:\\Users\\'; then
+    note "machine-specific absolute path in staged changes"
+fi
+
+if [ "$fail" -ne 0 ]; then
+    echo "pre-commit: commit blocked by the hygiene checks above." >&2
+    exit 1
+fi
+exit 0

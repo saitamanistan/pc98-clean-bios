@@ -1,0 +1,604 @@
+[[case]]
+name = "hello"
+source = '''10 PRINT "HELLO, WORLD"
+20 END'''
+run = '''HELLO, WORLD
+'''
+list = '''10 PRINT "HELLO, WORLD"
+20 END
+'''
+
+[[case]]
+name = "arith_precedence"
+source = '''10 PRINT 2+3*4
+20 PRINT (2+3)*4
+30 END'''
+run = ''' 14 
+ 20 
+'''
+
+[[case]]
+name = "arith_unary"
+source = '''10 PRINT -5+2
+20 PRINT -(2+3)
+30 PRINT 4*-2
+40 END'''
+run = '''-3 
+-5 
+-8 
+'''
+
+[[case]]
+name = "var_assign"
+source = '''10 A=5
+20 B=A+2
+30 PRINT B
+40 END'''
+run = ''' 7 
+'''
+
+[[case]]
+name = "let_assignment"
+source = '''10 LET A=5
+20 PRINT A
+30 END'''
+run = ''' 5 
+'''
+
+[[case]]
+name = "swap_numeric_variables"
+source = '''10 A=12
+20 B=34
+30 SWAP A,B
+40 PRINT A
+50 PRINT B
+60 END'''
+run = ''' 34 
+ 12 
+'''
+
+[[case]]
+name = "clear_resets_numeric_variables_and_rng"
+source = '''10 A=17
+20 RANDOMIZE 7
+30 B=RND()
+40 CLEAR
+50 A=RND()
+60 PRINT B
+70 PRINT A=RND(-1)
+80 END'''
+run = ''' 0 
+-1 
+'''
+
+[[case]]
+name = "clear_accepts_size_arguments"
+source = '''10 A=42
+20 CLEAR 1000
+30 PRINT "C1:"; A
+40 A=42
+50 CLEAR , &H8000
+60 PRINT "C2:"; A
+70 END'''
+run = '''C1: 0 
+C2: 0 
+'''
+
+[[case]]
+name = "poke_and_peek_with_def_seg"
+source = '''10 DEF SEG=&H1000
+20 POKE &H100,&HFF
+30 PRINT PEEK(&H100)
+40 POKE &H100,1.6
+50 PRINT PEEK(&H100)
+60 POKE &H100,0
+70 PRINT PEEK(&H100)
+80 END'''
+run = ''' 255 
+ 2 
+ 0 
+'''
+memory = [[0x10100, 0]]
+memory_only = true
+
+[[case]]
+name = "print_separators"
+source = '''10 PRINT "A";"B"
+20 PRINT "X";
+30 PRINT "Y"
+40 END'''
+run = '''AB
+XY
+'''
+
+[[case]]
+name = "print_zone"
+source = '''10 PRINT 1,2
+20 END'''
+run = ''' 1             2 
+'''
+
+[[case]]
+name = "string_relations"
+source = '''10 PRINT "A"<"B"
+20 PRINT "B">"A"
+30 PRINT "A"="A"
+40 PRINT "A"<>"B"
+50 PRINT "B"><"A"
+60 PRINT "A"<="A"
+70 PRINT "A"=<"A"
+80 PRINT "B">="B"
+90 PRINT "B"=>"B"
+100 PRINT "A"<"A "
+110 PRINT "A ">"A"
+120 IF "A"<"B" AND 1 THEN PRINT "YES"
+130 IF "B"<"A" THEN PRINT "NO"
+140 END'''
+run = '''-1 
+-1 
+-1 
+-1 
+-1 
+-1 
+-1 
+-1 
+-1 
+-1 
+-1 
+YES
+'''
+
+[[case]]
+name = "rem_and_colon"
+source = '''10 REM IGNORE THIS: PRINT "NO"
+20 PRINT "YES": END'''
+run = '''YES
+'''
+list = '''10 REM IGNORE THIS: PRINT "NO"
+20 PRINT "YES": END
+'''
+
+[[case]]
+name = "list_for"
+source = '''10 FOR I=1 TO 5
+20 PRINT I
+30 NEXT I
+40 END'''
+list = '''10 FOR I=1 TO 5
+20 PRINT I
+30 NEXT I
+40 END
+'''
+run = ''' 1 
+ 2 
+ 3 
+ 4 
+ 5 
+'''
+
+[[case]]
+name = "list_if_goto"
+source = '''10 IF A=0 THEN 40
+20 PRINT "NO"
+30 END
+40 PRINT "YES"
+50 END'''
+list = '''10 IF A=0 THEN 40
+20 PRINT "NO"
+30 END
+40 PRINT "YES"
+50 END
+'''
+run = '''YES
+'''
+
+[[case]]
+name = "int_division"
+source = '''10 PRINT 7/2
+20 END'''
+run = ''' 3.5 
+'''
+
+[[case]]
+name = "single_arithmetic"
+source = '''10 PRINT 1.5+2.25
+20 PRINT 7/2
+30 END'''
+run = ''' 3.75 
+ 3.5 
+'''
+
+[[case]]
+name = "single_real_variable"
+source = '''10 A=1.5
+20 B=A*3
+30 PRINT B
+40 END'''
+run = ''' 4.5 
+'''
+
+[[case]]
+name = "single_power"
+source = '''10 PRINT 2^3
+20 PRINT -2^2
+30 PRINT +2
+40 END'''
+run = ''' 8 
+-4 
+ 2 
+'''
+
+[[case]]
+name = "single_math_functions"
+source = '''10 PRINT SIN(0)
+20 PRINT COS(0)
+30 PRINT SQR(4)
+40 PRINT ABS(-2)
+50 END'''
+run = ''' 0 
+ 1 
+ 2 
+ 2 
+'''
+
+[[case]]
+name = "single_math_function_edges"
+source = '''10 PRINT ATN(1)
+20 PRINT EXP(1)
+30 PRINT LOG(2.718282)
+40 PRINT FIX(-1.9)
+50 PRINT INT(-1.9)
+60 PRINT TAN(0)
+70 PRINT SGN(-4)
+80 PRINT SGN(0.001)
+90 PRINT SGN(-0.001)
+100 PRINT SQR(2)
+110 END'''
+run = ''' .785398 
+ 2.71828 
+ 1 
+-1 
+-2 
+ 0 
+-1 
+ 1 
+-1 
+ 1.41421 
+'''
+
+[[case]]
+name = "single_log_same_input_regression"
+source = '''10 PRINT LOG(1)
+20 PRINT LOG(2)
+30 PRINT LOG(2.718282)
+40 PRINT LOG(10)
+50 PRINT LOG(100)
+60 END'''
+run = ''' 0 
+ .693147 
+ 1 
+ 2.30259 
+ 4.60517 
+'''
+
+[[case]]
+name = "single_exp_same_input_regression"
+source = '''10 PRINT EXP(-1)
+20 PRINT EXP(0)
+30 PRINT EXP(1)
+40 PRINT EXP(2)
+50 PRINT EXP(5)
+60 END'''
+run = ''' .367879 
+ 1 
+ 2.71828 
+ 7.38906 
+ 148.413 
+'''
+
+[[case]]
+name = "single_power_and_sqrt_same_input_regression"
+source = '''10 PRINT 2^3
+20 PRINT 2^-3
+30 PRINT (-2)^3
+40 PRINT 2^-2
+50 PRINT 2^0.5
+60 PRINT 0^0
+70 PRINT SQR(0)
+80 PRINT SQR(4)
+90 PRINT SQR(2)
+100 END'''
+run = ''' 8 
+ .125 
+-8 
+ .25 
+ 1.41421 
+ 1 
+ 0 
+ 2 
+ 1.41421 
+'''
+
+[[case]]
+name = "numeric_conversion_functions"
+source = '''10 PRINT CINT(2.4)
+20 PRINT CSNG(2.5)
+30 PRINT CDBL(2.25)
+40 END'''
+run = ''' 2 
+ 2.5 
+ 2.25 
+'''
+
+[[case]]
+name = "cint_fraction_threshold_and_range_edges"
+source = '''10 PRINT CINT(12.49)
+20 PRINT CINT(12.5)
+30 PRINT CINT(12.51)
+40 PRINT CINT(-12.49)
+50 PRINT CINT(-12.51)
+60 PRINT CINT(32767.4)
+70 PRINT CINT(-32768.4)
+80 END'''
+run = ''' 12 
+ 13 
+ 13 
+-12 
+-13 
+ 32767 
+-32768 
+'''
+
+[[case]]
+name = "single_exponent_print"
+source = '''10 PRINT 123456789.5
+20 PRINT 0.00001
+30 END'''
+run = " 123456789.5 \n .00001 \n"
+[[case]]
+name = "list_real_literals_exact"
+source = '''10 PRINT 1.234567
+20 PRINT 0.00001
+30 PRINT 123456789012345#
+40 PRINT -0.000000000123456#'''
+list = '''10 PRINT 1.234567
+20 PRINT 1E-05
+30 PRINT 123456789012345#
+40 PRINT -.000000000123456#
+'''
+
+[[case]]
+name = "mult_table"
+source = '''10 FOR I=1 TO 3
+20 FOR J=1 TO 3
+30 PRINT I*J;
+40 NEXT J
+50 PRINT
+60 NEXT I
+70 END'''
+run = ''' 1  2  3 
+ 2  4  6 
+ 3  6  9 
+'''
+
+[[case]]
+name = "fizzbuzz_lite"
+source = '''10 FOR I=1 TO 5
+20 IF I=3 THEN PRINT "FIZZ": GOTO 50
+30 IF I=5 THEN PRINT "BUZZ": GOTO 50
+40 PRINT I
+50 NEXT I
+60 END'''
+run = ''' 1 
+ 2 
+FIZZ
+ 4 
+BUZZ
+'''
+
+
+[[case]]
+name = "integer_division_and_mod_follow_manual_examples"
+source = '''10 PRINT 10\3
+20 PRINT 23.75\5
+30 PRINT 13.3 MOD 4
+40 PRINT 25.68 MOD 6.99
+50 PRINT 6\2*2
+60 PRINT 1+9\2
+70 PRINT 7 MOD 5\2
+80 END'''
+run = ''' 3 
+ 4 
+ 1 
+ 5 
+ 1 
+ 5 
+ 1 
+'''
+
+[[case]]
+name = "numeric_relations_are_expression_values"
+source = '''10 PRINT 3>2
+20 PRINT 3=4
+30 PRINT 3<>4
+40 PRINT 3><4
+50 PRINT 3=<4
+60 PRINT 3=>3
+70 END'''
+run = '''-1 
+ 0 
+-1 
+-1 
+-1 
+-1 
+'''
+
+[[case]]
+name = "logical_operators_use_16_bit_masks"
+source = '''10 PRINT NOT 23
+20 PRINT NOT 12.34
+30 PRINT 15 AND 60
+40 PRINT 15 OR 60
+50 PRINT 15 XOR 60
+60 PRINT 17 EQV 12
+70 PRINT 28 IMP 9
+80 END'''
+run = '''-24 
+-13 
+ 12 
+ 63 
+ 51 
+-30 
+-21 
+'''
+
+[[case]]
+name = "relation_and_logical_precedence"
+source = '''10 PRINT 2+3>4 AND 4=4
+20 PRINT 1 OR 2 AND 4
+30 PRINT 0=1 OR 1=1
+40 PRINT NOT (1=1)
+50 PRINT 1 OR 2 XOR 3
+60 PRINT 1 XOR 2 IMP 3
+70 PRINT 1 IMP 2 EQV 3
+80 IF 2>1 AND 3>2 THEN PRINT "YES"
+90 END'''
+run = '''-1 
+ 1 
+-1 
+ 0 
+ 0 
+-1 
+ 2 
+YES
+'''
+
+[[case]]
+name = "print_exponent_two_digit"
+source = '''10 PRINT 3628800
+20 PRINT 30000*10000
+30 END'''
+run = ''' 3.6288E+06 
+ 3E+08 
+'''
+
+[[case]]
+name = "print_fraction_no_leading_zero"
+source = '''10 PRINT 1/3
+20 PRINT 1.5-2.25
+30 END'''
+run = ''' .333333 
+-.75 
+'''
+
+[[case]]
+name = "expression_lookahead_keeps_operator_precedence_and_statement_end"
+source = '''10 PRINT 2 ^ 3 ^ 2 ; (37 \ 3 MOD 5) + 4 * 2 ; 1 + 2 * 3 >= 7 AND 3 < 4
+20 PRINT "A" < "B" : PRINT 5 > 4 ; NOT (2 = 2)
+30 PRINT (3 + 4) * 5 : PRINT "END"
+40 END'''
+run = """ 64  10 -1\u0020
+-1\u0020
+-1  0\u0020
+ 35\u0020
+END
+"""
+
+[[case]]
+name = "expression_cursor_handles_whitespace_names_and_literal_payloads"
+source = '''10 ALPHA%=258: A%=13
+20 PRINT   - 2 ^ 2 ; + ( ALPHABET% + A% * 2 )
+30 PRINT  &H2300 + 1.5 ; ( 43 \ 2 ) MOD 4
+40 IF ALPHA% > = 258 THEN PRINT "OK"
+50 END'''
+run = """-4  26\u0020
+ 8961.5  1\u0020
+OK
+"""
+
+[[case]]
+name = "scalar_bindings_follow_clear_without_reusing_array_elements"
+source = '''10 DIM X%(2):A%=10:B%=90
+20 FOR I%=1 TO 2
+30 X%(I%)=I%*10
+40 PRINT A%;X%(I%)
+50 NEXT I%
+60 IF A%=20 THEN 110
+70 CLEAR
+80 B%=99:A%=20
+90 DIM X%(2)
+100 GOTO 20
+110 END'''
+run = " 10  10 \n 10  20 \n 20  10 \n 20  20 \n"
+
+[[case]]
+name = "scalar_lookup_keeps_names_and_types_distinct_across_clear"
+source = '''10 AL%=7:AL!=8:AZ%=9:A%=10
+20 PRINT AL%;AL!;AZ%;A%
+30 CLEAR
+40 AZ%=11:AL!=12:AL%=13
+50 PRINT AL%;AL!;AZ%;A%
+60 END'''
+run = " 7  8  9  10 \n 13  12  11  0 \n"
+
+[[case]]
+name = "integer_division_signed_quotients_and_rounding"
+source = '''10 PRINT -7\2;7\-2;-7\-2
+20 PRINT 7.5\2;7\-1.5
+30 PRINT -32768\1;-32768\-1;32767\1
+40 END'''
+run = """-3 -3  3\u0020
+ 4 -3\u0020
+-32768  32768  32767\u0020
+"""
+
+[[case]]
+name = "integer_division_rounded_zero_divisor"
+source = '''10 PRINT 7\0.49
+20 PRINT "UNREACHED"'''
+run = '''Division by Zero in 10
+'''
+
+[[case]]
+name = "integer_division_rounded_operand_overflow"
+source = '''10 PRINT 32767.5\1
+20 PRINT "UNREACHED"'''
+run = '''Overflow in 10
+'''
+
+[[case]]
+name = "expr_string_concat_plus"
+source = '''10 A$="HELLO"
+20 B$="WORLD"
+30 C$=A$+" "+B$
+40 PRINT C$
+50 END'''
+run = '''HELLO WORLD
+'''
+
+[[case]]
+name = "expr_power_left_associative"
+source = '''10 PRINT 2^3^2
+20 END'''
+run = ''' 64 
+'''
+
+[[case]]
+name = "long_var_names_and_arrays_distinct"
+source = '''10 AB1=10:AB2=20
+20 FFTLEN%=8:FFTDIR%=-1
+30 DIM FFTDATA(1),FFTSAVE(1)
+40 FFTDATA(1)=3:FFTSAVE(1)=9
+50 PRINT AB1;AB2;FFTLEN%;FFTDIR%;FFTDATA(1);FFTSAVE(1)
+60 END'''
+run = ''' 10  20  8 -1  3  9 
+'''
+
+[[case]]
+name = "console_locate_basic"
+source = '''10 CONSOLE ,,,1
+20 LOCATE 5,11
+30 PRINT POS(0)
+40 END'''
+run = ''' 5 
+'''

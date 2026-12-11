@@ -1,0 +1,4 @@
+# Genuine ROM images are local only and must never be committed.
+*
+!.gitignore
+!README.md
