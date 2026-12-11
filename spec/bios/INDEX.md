@@ -136,11 +136,11 @@ run against the baseline; result = red (expected) / green.
 | 8 | INT 19h AH=02h RS-232C | spec-19-02.md ✓ | test-19-set.c ✓ | **red** (expected) |
 | 9 | INT 19h AH=01h RS-232C | spec-19-01.md ✓ | test-19-set.c ✓ | **red** (expected) |
 | 10 | INT 1Bh AH=01h/21h/31h floppy VERIFY | spec-1b-01.md, spec-1b-21.md, spec-1b-31.md ✓ | test-1b-verify.c ✓ | **red** (expected) |
-| 11 | INT 1Ah AH=19h / AH=1Ah banked device fn | spec-1a-19.md, spec-1a-1a.md ✓ | — (device semantics UNVERIFIED) | — |
+| 11 | INT 1Ah AH=19h / AH=1Ah banked device fn | spec-1a-19.md, spec-1a-1a.md ✓ | tests/harness CORE-1A-GATES (clean suite) | — |
 | 12 | INT 19h AH=06h RS-232C | spec-19-06.md ✓ | test-19-set.c ✓ | **red** (expected) |
 | 13 | INT 18h AH=4Ah LIO graphics | spec-18-4a.md ✓ | — (parameter contract UNVERIFIED) | — |
-| 14 | INT 1Ah AH=17h (+97h) banked device fn nibble 7 | spec-1a-17.md, spec-1a-97.md ✓ | — (device semantics UNVERIFIED) | — |
-| 15 | INT 1Ah AH=F0h / AH=F1h bank aliases | spec-1a-f0.md, spec-1a-f1.md ✓ | — | — |
+| 14 | INT 1Ah AH=17h (+97h) banked device fn nibble 7 | spec-1a-17.md, spec-1a-97.md ✓ | tests/harness CORE-1A-GATES, CORE-1A-PRESENT (clean suite; the present-state protocol measured 2026-12-06) | — |
+| 15 | INT 1Ah AH=F0h / AH=F1h bank aliases | spec-1a-f0.md, spec-1a-f1.md ✓ | tests/harness CORE-PRT-INIT, CORE-PRT-WRITE (clean suite) | — |
 | 16 | INT 19h AH=05h RS-232C | spec-19-05.md ✓ | test-19-set.c ✓ | **red** (expected) |
 | 17 | INT 1Bh AH=52h diagnostic READ (+02h form) | spec-1b-52.md ✓ | test-1b-verify.c ✓ | **red** (expected) |
 | FDD | INT 1Bh floppy class: SENSE, READ ID, transfers, FORMAT, MODE SET, unit map, error returns | spec-1b-fdd.md ✓ (Ref-observed, UNVERIFIED vs genuine) | tests/harness CORE-FD-* | all pass |
@@ -179,9 +179,14 @@ rather than implied by the pair list.
 | spec-1f-cd.md (CF-contract item) + spec-1f-90.md (AH=90h block move) | CORE-INT1F-NOOP / -DISPATCH / -MOVE-* | **pass** (implemented 2026-12-09 on bios/int1f-move: real INT 1Fh handler, CF=0 dispatch + AH=90h move) |
 | spec-18-4a.md | CORE-GFX-MODE | **pass** (settled state contract; also part of the graphics group below) |
 | spec-1a-cmt.md (cassette group) | CORE-CMT-OPEN / -RECV / -XMIT / -LOAD (+ -LOAD-TRUNC, -LOAD-BIG) | **pass** (project assignments, original generation) |
-| spec-1a-17.md, spec-1a-97.md | — | no test: the nibble-7 device semantics are UNVERIFIED (which device, its parameters, outputs and side effects — the sheets' UNVERIFIED sections). A device-absent assertion becomes writable once an implementer confirms which installed-device state the test machine presents |
-| spec-1a-19.md, spec-1a-1a.md | — | no test: the nibble-9 / nibble-A device semantics are UNVERIFIED (census phase-3 §4) |
-| spec-1a-f0.md, spec-1a-f1.md | — | no test: only the routing is settled (the calls land on the banked nibble-0 / nibble-1 handlers); those handlers' contracts are settled in no sheet, so no assertion can be written |
+| spec-1c-00.md, spec-1c-01.md (calendar) | CORE-CAL-READ, CORE-CAL-WRITE | **pass** (measured 2026-12-05: the uPD4990A serial protocol on ports 20h/33h, the reversed 6-byte BCD block) |
+| spec-1c-02.md, spec-1c-03.md (interval timer) | CORE-TIMER-SET, CORE-TIMER-CONT, CORE-TIMER-IRQ, CORE-TIMER-NOOP | **pass** (measured 2026-12-05: count/vector stores, PIT 10 ms, IRQ0 unmask, the countdown delivery through INT 07h) |
+| spec-1a-10.md, spec-1a-11.md, spec-1a-12.md, spec-1a-30.md (printer) | CORE-PRT-INIT, CORE-PRT-WRITE, CORE-PRT-STATUS, CORE-PRT-STRING | **pass** (measured 2026-12-05) |
+| spec-1a-bank.md (dispatch, stubs, B4h) | CORE-1A-DEFAULT, CORE-1A-STUBS, CORE-1A-GATES, CORE-1A-PRESENT; CORE-1A-PNP deferred | **pass** for the dispatch/stub/gate contracts and the 2026-12-06 present-state contracts; CORE-1A-PNP deferred: AH=B4h delegates to the banked PnP module, a separate-bank item, contract UNVERIFIED without it |
+| spec-1a-17.md, spec-1a-97.md | CORE-1A-GATES, CORE-1A-PRESENT | **pass** for the full measured contract (gate on [0458h] bit 1 alone, device-absent no-op, the adapter test, the mode-set sequence and the status transform, measured 2026-12-05/06); implemented |
+| spec-1a-19.md, spec-1a-1a.md | CORE-1A-GATES, CORE-1A-PRESENT | **pass**: nibble 9 measured as the full printer-mode readout (AH = 01h | current-mode bit | [05B3h] bits 7:5 under [0458h] bit 1) and nibble A as two device writes + the printer initialize + the mode-bookkeeping clears; both implemented (measured 2026-12-05/06) |
+| spec-parallel-1284.md (the 140h IEEE 1284 block) | CORE-1A-PRESENT, CORE-POST-1284 | **pass**: the device sheet the harness stub implements; POST's bit-4 flip probe publishes [0458h] bit 1 / [05B3h] bit 7 (the genuine POST's own probe stays an inference — the from-reset rig limit) |
+| spec-1a-f0.md, spec-1a-f1.md | CORE-PRT-INIT, CORE-PRT-WRITE | **pass**: the nibble-0 / nibble-1 handlers' contracts are settled in spec-1a-10.md / spec-1a-11.md and the F0h/F1h (and 90h/91h, B1h) aliases are measured identical |
 
 Graphics group: the "no test pairs yet" note in the next
 section predates the core layer. AH=40h–49h and AH=4Ah are

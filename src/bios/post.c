@@ -49,10 +49,9 @@ __asm__(
 );
 
 /* A bare IRET, installed for the vectors the minimal set
- * deliberately does not serve (INT 1Ch/1Dh/1Fh are
- * outside the minimal set, spec/bios/minimal-boot.md
- * section 9): a caller meets a defined return, not a wild
- * jump. */
+ * deliberately does not serve (INT 1Dh/1Fh are outside
+ * the minimal set, spec/bios/minimal-boot.md section 9):
+ * a caller meets a defined return, not a wild jump. */
 __asm__(
     ".text\n"
     ".globl iret_stub\n"
@@ -628,6 +627,14 @@ void post_main(uint16_t seg)
         if (itf_bootreq != 1 && ide_present)
             ide_boot_call();
     }
+
+    /* The 1284 printer block probe runs here, after the
+     * IPL attempts, for the same reason rows 5/6 print
+     * after them (above): any extra call chain ahead of
+     * fd_try_ipl() perturbs the zero-sector spray the
+     * CORE-FD-* cases are sensitive to.  The flags are
+     * published before the BASIC hand-off either way. */
+    pp1284_probe();
 
     basic_trampoline(seg);
 }

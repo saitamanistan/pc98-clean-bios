@@ -131,13 +131,16 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
                                * 128 KiB units (spec/memory-map.md) */
 #define WA_EXTMEM_HI  0x0594  /* word: MiB above the 16 MiB line
                                * (spec/memory-map.md) */
+#define WA_DEV_FLAG1  0x0458  /* device-present flag: bit 1 (INT 1Ah bank) */
+#define WA_DEV_FLAG2  0x05B3  /* device-present flag: bit 7 (INT 1Ah bank) */
 
 /* ---- entry points (inline-asm stubs) ---- */
 extern void bios_entry(void);    /* E800:0000, the POST entry */
 extern void int18_entry(void);   /* INT 18h */
 extern void int1b_entry(void);   /* INT 1Bh */
-extern void int1a_entry(void);
-extern void int1c_entry(void);   /* INT 1Ah */
+extern void int1a_entry(void);   /* INT 1Ah */
+extern void int1c_entry(void);   /* INT 1Ch */
+extern void timer_isr_entry(void); /* INT 08h, the timer IRQ */
 extern void int19_entry(void);   /* INT 19h RS-232C */
 extern void int1f_entry(void);   /* INT 1Fh hook + AH=90h block move */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
@@ -174,6 +177,7 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- INT 1Ah cassette group (int1a.c) ---- */
 void int1a_dispatch(struct saved_regs __far *r, uint16_t seg);
+void pp1284_probe(void);
 uint16_t int1f_dispatch(struct saved_regs __far *r, uint16_t seg);
 
 /* ---- INT 1Bh router (int1b.c): asm only, no C entry ---- */

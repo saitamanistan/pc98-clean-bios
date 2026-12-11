@@ -12,8 +12,11 @@
  * int1fcopy.o; the 7700h slot is full, and the table must
  * stay in the F800h window for lgdt %cs:), followed by the
  * INT 1Ch timer section (timer.o/int08.o: the AH=02h/03h
- * services and the IRQ0 handler), which comes last so the
- * sections before it keep their addresses; F800:7700..79FF
+ * services and the IRQ0 handler), followed by the INT 1Ah
+ * 1284 mode/status services (.text.prt1284 from int1a.o,
+ * placed here because the main image is full -- the same
+ * reason the timer section lives in the tail), which come
+ * last so the sections before them keep their addresses; F800:7700..79FF
  * holds the INT 1Fh section (int1f.o/int1fcopy.o, plus
  * fd_probe_units, POST's one-shot FD probe -- POST-only code
  * kept with the tail sections; pack.py guards the BASIC cold
@@ -51,6 +54,7 @@ SECTIONS {
   .text.verbose : { *(.text.verbose) *(.rodata_verbose)
                     *(.rodata.int1f) }
   .text.timer : { *(.text.timer) *(.rodata_timer) }
+  .text.prt1284 : { *(.text.prt1284) }
   ASSERT(. <= 0x7FF0,
          "POST verbose section exceeds the F800:7A00..7FEF slot")
   ASSERT(. <= 0x7FEC,

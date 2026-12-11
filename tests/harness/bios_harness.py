@@ -29,6 +29,8 @@ what the minimal BIOS touches:
     READ ID / READ against a one-sector media store), the
     NP21W IDE task-file and 16-bit data port for IDENTIFY cases
     (deterministic identify words; no disk-write model), the
+    printer's IEEE STD 1284 block at 140h-14Eh (a stateful
+    register model, absent unless a case installs it), the
     PIC/PIT and everything else as accept-and-forget.
   - No interrupts are delivered.  A case that needs the
     keyboard ISR runs it by invoking the IVT entry directly
@@ -798,6 +800,190 @@ class IDEStub:
             self.sectors[self.transfer_lba] = b"".join(
                 struct.pack("<H", word) for word in self.transfer_words)
             self.status = 0x40
+class ClockStub:
+    """The calendar clock (uPD4990A), port level: the
+    command/data/clock/strobe composite byte on port 20h and
+    serial data in on port 33h bit 0 (the protocol measured
+    in spec/bios/spec-1c-00.md).  The bench programs a time
+    as the 6-byte block of the INT 1Ch AH=00h layout; the
+    chip serialises it second-first, LSB first per byte.  A
+    command phase is the 4 DATA bits clocked in before an
+    STB pulse (port 20h bit 3): 1 = SHIFT, 2 = TIMESET,
+    3 = TIMEREAD.  TIMESET commits the 48 shifted-in bits
+    as the new time."""
+
+    def __init__(self, time_block=None):
+        self.time = bytearray(time_block or bytes(6))
+        self.clk = 0
+        self.stream = []       # DATA bits since the last STB
+        self.mode = None       # None/read-pending/read/write
+        self.out_bits = []
+        self.out_pos = 0
+        self.in_bits = []
+
+    def _serialize(self):
+        bits = []
+        for byte in reversed(self.time):   # second first
+            for i in range(8):
+                bits.append((byte >> i) & 1)
+        return bits
+
+    def write_ctrl(self, value):
+        clk = (value >> 4) & 1
+        if value & 0x08:                   # STB pulse
+            cmd = 0
+            for i, b in enumerate(self.stream[-4:]):
+                cmd |= b << i
+            if cmd == 3:                   # TIMEREAD
+                self.out_bits = self._serialize()
+                self.mode = "read-pending"
+            elif cmd == 1:                 # SHIFT
+                if self.mode == "read-pending":
+                    self.mode = "read"
+                    self.out_pos = 0
+                else:
+                    self.mode = "write"
+                    self.in_bits = []
+            elif cmd == 2:                 # TIMESET
+                if self.mode == "write" and len(self.in_bits) >= 48:
+                    block = bytearray(6)
+                    for j in range(6):     # chip order: second first
+                        byte = 0
+                        for i in range(8):
+                            byte |= self.in_bits[j * 8 + i] << i
+                        block[5 - j] = byte
+                    self.time = block
+                self.mode = None
+            self.stream = []
+        elif clk and not self.clk:         # CLK rising edge
+            bit = (value >> 5) & 1
+            self.stream.append(bit)
+            if self.mode == "write":
+                self.in_bits.append(bit)
+            elif self.mode == "read":
+                self.out_pos += 1
+        self.clk = clk
+
+    def read_data(self):
+        if self.mode == "read" and self.out_pos < len(self.out_bits):
+            return self.out_bits[self.out_pos]
+        return 0
+
+
+
+class PP1284Stub:
+    """The printer interface's IEEE STD 1284 block (ports
+    140h-14Eh), register level (spec/bios/spec-parallel-
+    1284.md): 140h data, 141h status, 142h control, 149h
+    the mode register, 14Bh-14Eh the EPP/ECP side.  The
+    register semantics follow the NP2kai printif model:
+    the data port reads back the last written byte; the
+    status port composes the printer state (bit 7 = not
+    busy, bit 6 = nAck, bit 5 = paper end, bit 4 = select
+    while the control port's SELECTIN is set, bit 3 = no
+    error) and a status read restores the ACK line after
+    a strobe cleared it; a strobe rising edge on the
+    control port hands the data byte to the printer and
+    clears the ACK line; the mode register is a plain
+    latch whose bit 4 (1 = bidirectional/extended mode,
+    0 = simple Centronics) carries the presence test: it
+    must flip both ways under write/read-back (the
+    FreeBSD/pc98 ppc driver's probe).
+
+    present=False models a machine without the block:
+    the ports are an open bus (reads FFh, writes dropped)
+    and the bit-4 flip test fails, as on hardware without
+    the block.  The printer behind the block is
+    configurable: busy, paper_end, error and select
+    state (or raw_status, a forced status byte for
+    bit-sweep measurements), plus rx, the byte queue the
+    printer delivers
+    on the bidirectional data path (consumed by data-port
+    reads while the control port's direction bit is
+    set); bytes printed through the block accumulate in
+    tx for the cases to assert."""
+
+    def __init__(self, present=False):
+        self.present = present
+        self.data = 0xFF
+        self.control = 0x00
+        self.mode = 0x00
+        self.r14b = 0xFF
+        self.r14d = 0x00
+        self.r14e = 0x01
+        self.ack = 1
+        self.busy = False
+        self.paper_end = False
+        self.error = False
+        self.select = True
+        self.rx = bytearray()
+        self.tx = bytearray()
+        self.raw_status = None
+        self.status_script = []
+        self.status_reads = 0
+
+    def read(self, port):
+        if not self.present:
+            return 0xFF
+        if port == 0x140:
+            if (self.control & 0x20) and self.rx:
+                return self.rx.pop(0)
+            return self.data
+        if port == 0x141:
+            self.status_reads += 1
+            if self.status_script:
+                self.ack = 1
+                return self.status_script.pop(0)
+            if self.raw_status is not None:
+                self.ack = 1
+                return self.raw_status
+            val = 0x00
+            if not self.busy:
+                val |= 0x80
+            if self.ack:
+                val |= 0x40
+            if self.paper_end:
+                val |= 0x20
+            if self.select and (self.control & 0x08):
+                val |= 0x10
+            if not self.error:
+                val |= 0x08
+            self.ack = 1      # a status read restores ACK
+            return val
+        if port == 0x142:
+            return self.control
+        if port == 0x149:
+            return self.mode
+        if port == 0x14B:
+            return self.r14b
+        if port == 0x14C:
+            return 0xFF
+        if port == 0x14D:
+            return self.r14d
+        if port == 0x14E:
+            return self.r14e
+        return 0xFF           # 143h-148h, 14Ah: no register
+
+    def write(self, port, value):
+        if not self.present:
+            return
+        if port == 0x140:
+            self.data = value
+        elif port == 0x142:
+            if not (self.control & 0x01) and (value & 0x01):
+                self.tx.append(self.data)   # strobe rising edge
+                self.ack = 0
+            self.control = value
+        elif port == 0x149:
+            self.mode = value
+        elif port == 0x14B:
+            self.r14b = value
+        elif port == 0x14D:
+            self.r14d = value
+        elif port == 0x14E:
+            self.r14e = (value & 0xFC) | (self.r14e & 0x03)
+        # 141h (status) and 14Ch writes have no register
+        # effect in the printif model.
 
 
 class Machine:
@@ -873,6 +1059,11 @@ class Machine:
         self.fdc = FDStub(media, fd_drives, dma=self.dmac)
         self.cmt = CMTStub(cmt)
         self.ide = IDEStub(ide_present)
+        self.clock = ClockStub()
+        self.pp1284 = PP1284Stub()
+        self.prt_ready = True
+        self.prt_data = bytearray()
+        self.pic1_mask = 0xFF
         # CG window model (spec/bios/spec-18-14.md): the code
         # register (A1h high byte / A3h low byte), the line +
         # half register (A5h) and the pattern port (A9h),
@@ -956,6 +1147,12 @@ class Machine:
             return 0x02 if self.com_rx else 0x00
         if port == 0x30:
             return self.com_rx.pop(0) if self.com_rx else 0
+        if port == 0x33:
+            return self.clock.read_data()
+        if port == 0x42:
+            return 0x04 if self.prt_ready else 0x00
+        if port == 0x02:
+            return self.pic1_mask
         if port == 0x91:
             return self.cmt.read_data()
         if port == 0x93:
@@ -970,6 +1167,8 @@ class Machine:
             return 0xFC  # 1 MB interface selected
         if port == 0xA9:
             return self._cg_read()
+        if 0x140 <= port <= 0x14E:
+            return self.pp1284.read(port)
         if port in (0x02, 0x0A):
             # 8259 data port: a read returns the interrupt
             # mask register the model tracks (a real 8259
@@ -1104,6 +1303,12 @@ class Machine:
         elif port == 0x43F:
             if (value & 0xF0) == 0xE0:
                 self._set_window((value >> 1) & 7)
+        elif port == 0x20:
+            self.clock.write_ctrl(value)
+        elif port == 0x40:
+            self.prt_data.append(value)
+        elif port == 0x02:
+            self.pic1_mask = value
         elif port == 0x91:
             self.cmt.write_data(value)
         elif port == 0x95:
@@ -1118,6 +1323,8 @@ class Machine:
                 self.fdc.reset()
         elif port == 0xBE:
             self.fdc.mode = value
+        elif 0x140 <= port <= 0x14E:
+            self.pp1284.write(port, value)
         self.gfx.handle_port_out(port, value)
 
     def _cal_latch(self):
@@ -6295,6 +6502,74 @@ def case_int1c_read_4990(banks):
 def _case_selftest_entry(banks):
     return case_selftest()
 
+# ------------------------------------------------------------------
+# INT 1Ch calendar / interval timer (spec-1c-00.md .. spec-1c-03.md)
+# and the INT 1Ah banked module (spec-1a-10.md .. spec-1a-bank.md)
+# ------------------------------------------------------------------
+
+_CAL_BLOCK = bytes([0x91, 0xC5, 0x28, 0x23, 0x59, 0x58])
+_PRT_INIT_SEQ = [(0x37, 0x0D), (0x46, 0x82), (0x46, 0x00),
+                 (0x46, 0x01), (0x46, 0x0F), (0x37, 0x0C)]
+
+
+def _port_outs(m):
+    return [(e[1], e[2]) for e in m.port_log if e[0] == "out"]
+
+
+def case_cal_read(banks):
+    """spec-1c-00.md: AH=00h stores the 6-byte BCD block at
+    ES:BX (year, month|weekday, day, hour, minute, second)
+    and preserves every register."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    m.clock.time = bytearray(_CAL_BLOCK)
+    out = _call_int(m, 0x1C, {UC_X86_REG_AX: 0x0055,
+                              UC_X86_REG_BX: 0,
+                              UC_X86_REG_CX: 0x1234,
+                              UC_X86_REG_DX: 0x5678,
+                              UC_X86_REG_ES: 0x2000})
+    problems = []
+    got = bytes(m.uc.mem_read(0x20000, 6))
+    if got != _CAL_BLOCK:
+        problems.append("block %s, want %s"
+                        % (got.hex(), _CAL_BLOCK.hex()))
+    if (out["AX"], out["CX"], out["DX"]) != (0x0055, 0x1234, 0x5678):
+        problems.append("registers not preserved: %s" % out)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "calendar block read back in the spec layout"
+
+
+def case_cal_write(banks):
+    """spec-1c-01.md: AH=01h shifts the block into the clock
+    (second first) and TIMESET commits it; a following read
+    returns the same block."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(0x20000, _CAL_BLOCK)
+    out = _call_int(m, 0x1C, {UC_X86_REG_AX: 0x0155,
+                              UC_X86_REG_BX: 0,
+                              UC_X86_REG_CX: 0x1234,
+                              UC_X86_REG_DX: 0x5678,
+                              UC_X86_REG_ES: 0x2000})
+    problems = []
+    if bytes(m.clock.time) != _CAL_BLOCK:
+        problems.append("chip holds %s, want %s"
+                        % (bytes(m.clock.time).hex(),
+                           _CAL_BLOCK.hex()))
+    if (out["AX"], out["CX"], out["DX"]) != (0x0155, 0x1234, 0x5678):
+        problems.append("registers not preserved: %s" % out)
+    _call_int(m, 0x1C, {UC_X86_REG_AX: 0x0000,
+                        UC_X86_REG_BX: 0x0010,
+                        UC_X86_REG_ES: 0x2000})
+    if bytes(m.uc.mem_read(0x20010, 6)) != _CAL_BLOCK:
+        problems.append("read-back after write differs")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "calendar write commits; read-back matches"
+
 
 def case_timer_set(banks):
     """spec-1c-02.md: AH=02h stores CX at [058Ah] and the
@@ -6590,6 +6865,429 @@ def case_dos_entry_thunk(banks):
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "7FECh thunk: retf, registers/flags/stack preserved"
+def case_prt_init(banks):
+    """spec-1a-10.md: nibble 0 (AH=10h and the 90h/F0h
+    aliases) runs the measured initialize sequence and
+    returns AH = the final status bit 2."""
+    problems = []
+    for ah in (0x10, 0x90, 0xF0):
+        for ready, want_ah in ((True, 1), (False, 0)):
+            m, err = _census_machine(banks)
+            if err:
+                return "fail", err
+            m.prt_ready = ready
+            out = _call_int(m, 0x1A, {UC_X86_REG_AX: (ah << 8) | 0x41})
+            outs = _port_outs(m)
+            seq = [(p, v) for (p, v) in outs if p != 0x5F]
+            tag = "AH=%02xh ready=%s" % (ah, ready)
+            if seq != _PRT_INIT_SEQ:
+                problems.append("%s: sequence %s" % (tag, seq))
+            if sum(1 for (p, v) in outs if p == 0x5F) != 65536:
+                problems.append("%s: delay is %d 5Fh writes, want 65536"
+                                % (tag, sum(1 for (p, v) in outs
+                                            if p == 0x5F)))
+            if not m.port_log or m.port_log[-1] != ("in", 0x42):
+                problems.append("%s: last op is not the status read"
+                                % tag)
+            if (out["AX"] >> 8) != want_ah or (out["AX"] & 0xFF) != 0x41:
+                problems.append("%s: AX=%04x, want AH=%02x AL=41"
+                                % (tag, out["AX"], want_ah))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "initialize sequence and status return, all aliases"
+
+
+def case_prt_write(banks):
+    """spec-1a-11.md: nibble 1 (AH=11h, 91h, F1h, B1h)
+    writes AL to port 40h between the strobe pair
+    (46h=0Eh, 46h=0Fh) and returns AX=010Fh."""
+    problems = []
+    for ah in (0x11, 0x91, 0xF1, 0xB1):
+        m, err = _census_machine(banks)
+        if err:
+            return "fail", err
+        out = _call_int(m, 0x1A, {UC_X86_REG_AX: (ah << 8) | 0x41,
+                                  UC_X86_REG_BX: 0x1111,
+                                  UC_X86_REG_CX: 0x2222})
+        tag = "AH=%02xh" % ah
+        if bytes(m.prt_data) != b"A":
+            problems.append("%s: printer data %r, want b'A'"
+                            % (tag, bytes(m.prt_data)))
+        if [v for (p, v) in _port_outs(m) if p == 0x46] != [0x0E, 0x0F]:
+            problems.append("%s: strobe writes %s"
+                            % (tag, [v for (p, v) in _port_outs(m)
+                                     if p == 0x46]))
+        if out["AX"] != 0x010F:
+            problems.append("%s: AX=%04x, want 010F" % (tag, out["AX"]))
+        if (out["BX"], out["CX"]) != (0x1111, 0x2222):
+            problems.append("%s: BX/CX not preserved" % tag)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "write + strobe + return, all aliases incl. B1h"
+
+
+def case_prt_status(banks):
+    """spec-1a-12.md: nibble 2 reads port 42h once and
+    returns AH = its bit 2; AL is preserved."""
+    problems = []
+    for ready, want in ((True, 1), (False, 0)):
+        m, err = _census_machine(banks)
+        if err:
+            return "fail", err
+        m.prt_ready = ready
+        out = _call_int(m, 0x1A, {UC_X86_REG_AX: 0x1241})
+        if out["AX"] != (want << 8) | 0x41:
+            problems.append("ready=%s: AX=%04x, want %04x"
+                            % (ready, out["AX"], (want << 8) | 0x41))
+        if m.port_log != [("in", 0x42)]:
+            problems.append("ready=%s: port log %s, want one 42h read"
+                            % (ready, m.port_log))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "status sense in both states"
+
+
+def case_prt_string(banks):
+    """spec-1a-30.md: AH=30h prints exactly CX bytes from
+    ES:BX (a NUL inside the count is printed), advances BX
+    by CX, ends with CX=0, AH=00h, AL=0Fh; CX=0 prints
+    nothing and preserves AL."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(0x20000, b"A\x00B")
+    out = _call_int(m, 0x1A, {UC_X86_REG_AX: 0x3000,
+                              UC_X86_REG_BX: 0,
+                              UC_X86_REG_CX: 3,
+                              UC_X86_REG_DX: 0x5678,
+                              UC_X86_REG_ES: 0x2000})
+    problems = []
+    if bytes(m.prt_data) != b"A\x00B":
+        problems.append("printed %r, want b'A\\x00B'"
+                        % bytes(m.prt_data))
+    if (out["BX"], out["CX"]) != (3, 0):
+        problems.append("BX=%04x CX=%04x, want 3/0"
+                        % (out["BX"], out["CX"]))
+    if out["AX"] != 0x000F:
+        problems.append("AX=%04x, want 000F" % out["AX"])
+    if out["DX"] != 0x5678:
+        problems.append("DX not preserved")
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    out = _call_int(m, 0x1A, {UC_X86_REG_AX: 0x3041,
+                              UC_X86_REG_BX: 0,
+                              UC_X86_REG_CX: 0,
+                              UC_X86_REG_ES: 0x2000})
+    if bytes(m.prt_data) or out["AX"] != 0x0041:
+        problems.append("CX=0: data %r AX=%04x, want none/0041"
+                        % (bytes(m.prt_data), out["AX"]))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "counted string printed verbatim; CX=0 no-op"
+
+
+def case_1a_default(banks):
+    """spec-1a-bank.md: bit-4-clear AH values outside the
+    cassette group and 30h return at once with AH=00h and
+    no other effect."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah in (0x06, 0x07, 0x0E, 0x20, 0x40):
+        n0 = len(m.port_log)
+        out = _call_int(m, 0x1A, {UC_X86_REG_AX: (ah << 8) | 0x41,
+                                  UC_X86_REG_BX: 0x1111,
+                                  UC_X86_REG_CX: 0x2222,
+                                  UC_X86_REG_DX: 0x3333})
+        if (out["AX"], out["BX"], out["CX"], out["DX"]) != \
+                (0x0041, 0x1111, 0x2222, 0x3333):
+            problems.append("AH=%02xh: %s" % (ah, out))
+        if len(m.port_log) != n0:
+            problems.append("AH=%02xh: port traffic" % ah)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "legacy default returns AH=00h"
+
+
+def case_1a_stubs(banks):
+    """spec-1a-bank.md: nibbles 3, 4, C are stubs and
+    5, 6, E, F return AH=00h with no effect in the
+    reference (device-absent) state."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+    for ah in (0x13, 0x14, 0x15, 0x16, 0x1C, 0x1E, 0x1F):
+        n0 = len(m.port_log)
+        out = _call_int(m, 0x1A, {UC_X86_REG_AX: (ah << 8) | 0x41,
+                                  UC_X86_REG_BX: 0x1111,
+                                  UC_X86_REG_CX: 0x2222})
+        if out["AX"] != 0x0041 or out["BX"] != 0x1111 \
+                or out["CX"] != 0x2222:
+            problems.append("AH=%02xh: %s" % (ah, out))
+        if len(m.port_log) != n0:
+            problems.append("AH=%02xh: port traffic" % ah)
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "stub nibbles return AH=00h"
+
+
+def case_1a_gates(banks):
+    """spec-1a-bank.md: the device nibbles' gates and
+    returns.  Absent (both flags clear): 7, 8, 9, A, B, D
+    are AH=00h no-ops.  Nibble 9 senses both flags
+    (00/01/81h in the states set up here); D returns 06h
+    under [05B3h] bit 7; 7/8/B return AH=04h, AL=4Dh
+    under their gate -- on this harness's open bus every
+    status read is FFh and the transform of FFh is 044Dh
+    (the present-state protocol is CORE-1A-PRESENT);
+    nibble A runs its two device writes and the printer
+    initialize under [0458h] bit 1."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    problems = []
+
+    def call(ah):
+        n0 = len(m.port_log)
+        out = _call_int(m, 0x1A, {UC_X86_REG_AX: (ah << 8) | 0x41})
+        return out["AX"], len(m.port_log) - n0
+
+    for ah in (0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1D):
+        ax, nports = call(ah)
+        if ax != 0x0041 or nports:
+            problems.append("absent AH=%02xh: AX=%04x ports=%d"
+                            % (ah, ax, nports))
+    m.uc.mem_write(0x0458, bytes([0x02]))
+    ax, _ = call(0x19)
+    if ax != 0x0141:
+        problems.append("9h [0458h] only: AX=%04x, want 0141" % ax)
+    ax, _ = call(0x17)
+    if ax != 0x044D:
+        problems.append("7h present: AX=%04x, want 044D" % ax)
+    ax, _ = call(0x18)
+    if ax != 0x044D:
+        problems.append("8h present: AX=%04x, want 044D" % ax)
+    m.uc.mem_write(0x05B3, bytes([0x80]))
+    # The 7h call above recorded the full mode ([0458h]
+    # bit 2), which the 9h readout also reports; reset the
+    # cell to the state this check sets up.
+    m.uc.mem_write(0x0458, bytes([0x02]))
+    ax, _ = call(0x19)
+    if ax != 0x8141:
+        problems.append("9h both flags: AX=%04x, want 8141" % ax)
+    ax, _ = call(0x1D)
+    if ax != 0x0641:
+        problems.append("Dh present: AX=%04x, want 0641" % ax)
+    m.uc.mem_write(0x0458, bytes([0x00]))
+    ax, _ = call(0x19)
+    if ax != 0x0041:
+        problems.append("9h [05B3h] only: AX=%04x, want 0041" % ax)
+    ax, _ = call(0x1B)
+    if ax != 0x044D:
+        problems.append("Bh present: AX=%04x, want 044D" % ax)
+    # Nibble A: fresh machine, [0458h] bit 1 set.
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    m.uc.mem_write(0x0458, bytes([0x02]))
+    out = _call_int(m, 0x1A, {UC_X86_REG_AX: 0x1A41})
+    outs = _port_outs(m)
+    if outs[:2] != [(0x142, 0x04), (0x149, 0x00)]:
+        problems.append("Ah: device writes %s" % outs[:2])
+    seq = [(p, v) for (p, v) in outs if p != 0x5F][2:]
+    if seq != _PRT_INIT_SEQ:
+        problems.append("Ah: init sequence %s" % seq)
+    if out["AX"] != 0x0141:
+        problems.append("Ah: AX=%04x, want 0141" % out["AX"])
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "gates, sense returns and nibble-A sequence"
+
+def case_1a_present(banks):
+    """spec-1a-bank.md (the 2026-12-06 present-state round)
+    and spec-parallel-1284.md: with the 1284 stub present,
+    the device nibbles run the measured protocol -- the
+    conversion-adapter test, the mode-set sequences, the
+    status transform, and the work-area mode bookkeeping
+    ([0458h] bit 2 = the recorded current mode, [05B3h]
+    bit 5 = I/O mode in effect)."""
+    problems = []
+
+    def machine(f1=0, f2=0):
+        m, err = _census_machine(banks)
+        if err:
+            return None, err
+        m.pp1284.present = True
+        if f1:
+            m.uc.mem_write(0x0458, bytes([f1]))
+        if f2:
+            m.uc.mem_write(0x05B3, bytes([f2]))
+        return m, None
+
+    def call(m, ah):
+        n0 = len(m.port_log)
+        out = _call_int(m, 0x1A, {UC_X86_REG_AX: (ah << 8) | 0x41})
+        outs = [(e[1], e[2]) for e in m.port_log[n0:]
+                if e[0] == "out" and 0x140 <= e[1] <= 0x14E]
+        return out["AX"], outs
+
+    TEST = [(0x149, 0x10), (0x14E, 0x00), (0x142, 0x04),
+            (0x140, 0x7F), (0x140, 0xFF), (0x142, 0x04),
+            (0x149, 0x00)]
+    SET7 = [(0x149, 0x10), (0x14E, 0x00), (0x142, 0x04),
+            (0x142, 0x00), (0x142, 0x04)]
+
+    # Nibble 7 from the simple mode: test + set sequence.
+    m, err = machine(f1=0x02)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x17)
+    if ax != 0x05FD:
+        problems.append("7h: AX=%04x, want 05FD" % ax)
+    if outs != TEST + SET7:
+        problems.append("7h: writes %s" % (outs,))
+    if m.pp1284.mode != 0x10 or not (m.byte(0x458) & 0x04):
+        problems.append("7h: mode=%02x [0458h]=%02x"
+                        % (m.pp1284.mode, m.byte(0x458)))
+    if m.pp1284.status_reads != 3:
+        problems.append("7h: %d status reads, want 3"
+                        % m.pp1284.status_reads)
+
+    # Nibble 7 with the full mode already recorded: the
+    # short sequence (no mode-register writes).
+    m, err = machine(f1=0x06)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x17)
+    if outs != [(0x142, 0x04), (0x140, 0x7F), (0x140, 0xFF),
+                (0x14E, 0x00), (0x142, 0x04), (0x142, 0x00),
+                (0x142, 0x04)]:
+        problems.append("7h short: writes %s" % (outs,))
+    if ax != 0x05FD:
+        problems.append("7h short: AX=%04x, want 05FD" % ax)
+
+    # The adapter signature (status bit 1 follows data
+    # bit 7): AH=06h, AL preserved, mode restored.
+    m, err = machine(f1=0x02)
+    if err:
+        return "fail", err
+    m.pp1284.status_script = [0x00, 0xFF]
+    ax, _ = call(m, 0x17)
+    if ax != 0x0641 or m.pp1284.mode != 0x00:
+        problems.append("7h adapter: AX=%04x mode=%02x"
+                        % (ax, m.pp1284.mode))
+
+    # Nibble 8 from the simple mode: switch, read, restore;
+    # the recorded mode is untouched.
+    m, err = machine(f1=0x02)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x18)
+    if ax != 0x05FD:
+        problems.append("8h: AX=%04x, want 05FD" % ax)
+    if outs != TEST + [(0x149, 0x10), (0x142, 0x04),
+                       (0x142, 0x04), (0x149, 0x00)]:
+        problems.append("8h: writes %s" % (outs,))
+    if m.pp1284.mode != 0x00 or m.byte(0x458) != 0x02:
+        problems.append("8h: mode=%02x [0458h]=%02x"
+                        % (m.pp1284.mode, m.byte(0x458)))
+
+    # Nibble 8 in the full mode already: one bare read.
+    m, err = machine(f1=0x06)
+    if err:
+        return "fail", err
+    m.pp1284.mode = 0x10
+    ax, outs = call(m, 0x18)
+    if ax != 0x05FD or outs or m.pp1284.status_reads != 1:
+        problems.append("8h full: AX=%04x writes %s reads %d"
+                        % (ax, outs, m.pp1284.status_reads))
+
+    # Nibble B: the I/O-mode set (ECR 20h, [05B3h] bit 5).
+    m, err = machine(f2=0x80)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x1B)
+    if ax != 0x05FD:
+        problems.append("Bh: AX=%04x, want 05FD" % ax)
+    if outs != TEST + [(0x149, 0x10), (0x14E, 0x20),
+                       (0x142, 0x04), (0x142, 0x00), (0x142, 0x04)]:
+        problems.append("Bh: writes %s" % (outs,))
+    if m.byte(0x5B3) != 0xA0 or not (m.byte(0x458) & 0x04):
+        problems.append("Bh: [05B3h]=%02x [0458h]=%02x"
+                        % (m.byte(0x5B3), m.byte(0x458)))
+
+    # The status transform at swept points (raw status).
+    for raw, want in ((0x00, 0x05B0), (0xFF, 0x044D),
+                      (0x02, 0x03A0), (0xDF, 0x006D),
+                      (0xC8, 0x05FD)):
+        m, err = machine(f1=0x02)
+        if err:
+            return "fail", err
+        m.pp1284.raw_status = raw
+        ax, _ = call(m, 0x17)
+        if ax != want:
+            problems.append("xform %02x: AX=%04x, want %04x"
+                            % (raw, ax, want))
+
+    # Nibble 9: the full readout (both cells' high bits).
+    m, err = machine(f1=0x06, f2=0xE0)
+    if err:
+        return "fail", err
+    ax, _ = call(m, 0x19)
+    if ax != 0xE341:
+        problems.append("9h full: AX=%04x, want E341" % ax)
+    m, err = machine(f1=0x02, f2=0x20)
+    if err:
+        return "fail", err
+    ax, _ = call(m, 0x19)
+    if ax != 0x2141:
+        problems.append("9h mode bit: AX=%04x, want 2141" % ax)
+
+    # Nibble C: an equipped block answers the mode error.
+    m, err = machine(f2=0x80)
+    if err:
+        return "fail", err
+    ax, outs = call(m, 0x1C)
+    if ax != 0x0641 or outs:
+        problems.append("Ch: AX=%04x writes %s" % (ax, outs))
+
+    # Nibble A: the mode bookkeeping clears (full-mode bit
+    # and the I/O bit), the return is the initialize's.
+    m, err = machine(f1=0x06, f2=0xA0)
+    if err:
+        return "fail", err
+    ax, _ = call(m, 0x1A)
+    if ax != 0x0141 or m.byte(0x458) != 0x02 or m.byte(0x5B3) != 0x80:
+        problems.append("Ah: AX=%04x [0458h]=%02x [05B3h]=%02x"
+                        % (ax, m.byte(0x458), m.byte(0x5B3)))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "adapter test, mode sets, transform, bookkeeping"
+
+
+def case_post_1284(banks):
+    """spec-parallel-1284.md: POST probes the mode
+    register's bit 4 both ways; a present block publishes
+    [0458h] bit 1 and [05B3h] bit 7, an absent one leaves
+    both clear."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks)
+    m.pp1284.present = True
+    run_post(m)
+    if not (m.byte(0x458) & 0x02) or not (m.byte(0x5B3) & 0x80):
+        return "fail", "present: [0458h]=%02x [05B3h]=%02x, want bits set" \
+            % (m.byte(0x458), m.byte(0x5B3))
+    m = Machine(banks)
+    run_post(m)
+    if (m.byte(0x458) & 0x02) or (m.byte(0x5B3) & 0x80):
+        return "fail", "absent: [0458h]=%02x [05B3h]=%02x, want bits clear" \
+            % (m.byte(0x458), m.byte(0x5B3))
+    return "pass", "the bit-4 flip probe publishes both gate flags"
 
 
 CASE_FUNCS = {
@@ -6712,6 +7410,17 @@ CASE_FUNCS = {
     "CORE-CMT-LOAD": case_cmt_load,
     "CORE-CMT-LOAD-TRUNC": case_cmt_load_trunc,
     "CORE-CMT-LOAD-BIG": case_cmt_load_big,
+    "CORE-CAL-READ": case_cal_read,
+    "CORE-CAL-WRITE": case_cal_write,
+    "CORE-PRT-INIT": case_prt_init,
+    "CORE-PRT-WRITE": case_prt_write,
+    "CORE-PRT-STATUS": case_prt_status,
+    "CORE-PRT-STRING": case_prt_string,
+    "CORE-1A-DEFAULT": case_1a_default,
+    "CORE-1A-STUBS": case_1a_stubs,
+    "CORE-1A-GATES": case_1a_gates,
+    "CORE-1A-PRESENT": case_1a_present,
+    "CORE-POST-1284": case_post_1284,
 }
 
 
