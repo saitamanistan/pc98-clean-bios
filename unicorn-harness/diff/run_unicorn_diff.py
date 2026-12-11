@@ -54,6 +54,8 @@ def load_genuine_mod(genuine_dir: Path):
         lib.gr_text_start.argtypes = [ctypes.c_void_p]
         lib.gr_text_start.restype = ctypes.c_uint16
         lib.gr_set_80col.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        if hasattr(lib, "gr_set_window"):
+            lib.gr_set_window.argtypes = [ctypes.c_void_p, ctypes.c_int]
         gr._LIB = lib
     return gr
 
@@ -120,8 +122,10 @@ class CleanRun:
 
     def boot(self):
         self._lib.gr_boot_regs(self._sess)
+        if hasattr(self._lib, "gr_set_window"):
+            self._lib.gr_set_window(self._sess, 4)
         self._lib.gr_run_at(self._sess, 0xFFFF, 0x0000, 200000)
-        if not self.wait_screen("How many files", cap=600):
+        if not self.wait_screen("How many files", cap=5000):
             raise RuntimeError("files prompt never appeared\n" + self.screen_text())
         inject_keys(self, "\r")
         if not self.wait_screen("Ok", cap=600):
