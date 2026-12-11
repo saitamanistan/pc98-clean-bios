@@ -848,6 +848,9 @@ def main():
                     help="per-step wait timeout in seconds")
     ap.add_argument("--control-socket", default=None,
                     help="accept JSON line submissions from a local UI")
+    ap.add_argument("--headless", action=argparse.BooleanOptionalAction,
+                    default=False,
+                    help="run without opening a window (uses SDL dummy video driver)")
     args = ap.parse_args()
 
     rom_kind = args.rom or ("genuine" if args.genuine_dir else "clean")
@@ -869,7 +872,10 @@ def main():
         print("pc98-basic: %s" % exc, file=sys.stderr)
         return 1
 
-    os.environ.setdefault("SDL_VIDEO_X11_NETWM_BYPASS_COMPOSITOR", "1")
+    if args.headless:
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+    else:
+        os.environ.setdefault("SDL_VIDEO_X11_NETWM_BYPASS_COMPOSITOR", "1")
     import pygame
     pygame.init()
     scale = max(1, args.scale)

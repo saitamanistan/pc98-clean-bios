@@ -14,7 +14,7 @@ and assert the published work-area cells, the captured output and,
 for the resident-system case, the INT C6h/INT B4h call sequence
 recorded by fake in-RAM handlers (log count word at linear 40000h,
 entries from 40010h)."""
-import json, os, re, struct, sys
+import json, os, re, signal, struct, sys, threading
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _BASIC_TOOLS_DIR = os.path.join(_REPO_ROOT, "bios", "basic", "tools")
 if _BASIC_TOOLS_DIR not in sys.path:
@@ -173,10 +173,25 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
                 uc.emu_stop()
         uc.hook_add(UC_HOOK_CODE, hook)
     start, end = 0xE8000 + entry, 0xE8000 + syms["mdl_halt"]
-    if execute is None:
-        uc.emu_start(start, end, count=count)
-    else:
-        execute(uc, start, end, count)
+    interrupted = False
+    is_main = threading.current_thread() is threading.main_thread()
+    prev_sigint = None
+    if is_main:
+        def _on_sigint(_signum, _frame):
+            nonlocal interrupted
+            interrupted = True
+            uc.emu_stop()
+        prev_sigint = signal.signal(signal.SIGINT, _on_sigint)
+    try:
+        if execute is None:
+            uc.emu_start(start, end, count=count)
+        else:
+            execute(uc, start, end, count)
+    finally:
+        if is_main and prev_sigint is not None:
+            signal.signal(signal.SIGINT, prev_sigint)
+    if interrupted:
+        raise KeyboardInterrupt
     n = struct.unpack("<H", uc.mem_read(OUT_LEN, 2))[0]
     sn = struct.unpack("<H", uc.mem_read(SER_LEN, 2))[0]
     result = (uc.mem_read(OUT_BUF, n), state, uc.mem_read(SER_BUF, sn))

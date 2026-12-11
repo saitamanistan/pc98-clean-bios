@@ -3,9 +3,8 @@
 ## Agent handoff documents
 
 Before changing the project, read `HANDOVER.md` for the current verified
-state and `TASKS.md` for the prioritized work queue, then read these in order: `docs/HANDOFF.md`,
-`docs/MEMORY.md`, `docs/ISSUES.md`, and
-`docs/TODO.md`. Inspect the relevant specification and tests before editing. Keep
+state and `docs/STATUS.md` for current status, open issues, TODOs, and
+technical notes. Inspect the relevant specification and tests before editing. Keep
 handoff records current; distinguish verified results from estimates and
 open questions.
 
@@ -19,7 +18,7 @@ that is a matter of record, not something to hide or to advertise.
 A clean-room implementation of the PC-98 BIOS in C, developed
 into a complete, licence-clean firmware set for distribution as
 ROMs: the BIOS banks, the BASIC bank (developed in-tree under
-`basic/`), the character font, and the ITF/option ROMs as they
+`bios/basic/`), the character font, and the ITF/option ROMs as they
 are implemented — everything needed, so no production ROM has
 to be sourced. Both emulators load the same images as split
 files (the fork: pc98*.bin via `-L`; NP21W: *.rom), so the
@@ -108,10 +107,11 @@ BIOS and BASIC reside in the 96 KiB `E8000h–FFFFFh` region
   qemu-pc98 fork for verification) so a clean checkout builds
   and tests anywhere; machine-specific notes live outside the
   repository.
-- Build/test requirements: a `gcc-ia16` toolchain (`ia16-elf-gcc`) and **Python 3.11+ with `unicorn`** (when running on Windows where host `python` lacks `ia16-elf-gcc` or `unicorn`, run builds and Python tests inside WSL using the project `.venv`, e.g. `wsl -e bash -c ".venv/bin/python ..."` or `wsl -e bash -c "make -C basic test"`). Emulator-side verification uses the qemu-pc98 fork; BIOS probes and tests run under TCG, not the qtest accelerator (under the virtual clock the BIOS boot's floppy timing waits do not complete).
+- Build/test requirements: a `gcc-ia16` toolchain (`ia16-elf-gcc`) and **Python 3.11+ with `unicorn`** (when running on Windows where host `python` lacks `ia16-elf-gcc` or `unicorn`, run builds and Python tests inside WSL using the project `.venv`, e.g. `wsl -e bash -c ".venv/bin/python ..."` or `wsl -e bash -c "make -C bios/basic test"`). Emulator-side verification uses the qemu-pc98 fork; BIOS probes and tests run under TCG, not the qtest accelerator (under the virtual clock the BIOS boot's floppy timing waits do not complete).
 - Where to find build/test guides and runners:
   - Repository root build & BIOS test targets: [`Makefile`](Makefile) and [`README.md`](README.md)
-  - BASIC build, test suite (`make -C basic test`), and harness docs: [`basic/Makefile`](basic/Makefile), [`basic/README.md`](basic/README.md), and [`basic/tests/README.md`](basic/tests/README.md)
+  - BASIC build, test suite (`make -C bios/basic test`), and harness docs: [`bios/basic/Makefile`](bios/basic/Makefile), [`bios/basic/README.md`](bios/basic/README.md), and [`bios/basic/tests/README.md`](bios/basic/tests/README.md)
+  - Tools test suite (`make -C tools test`): [`tools/Makefile`](tools/Makefile) and [`tests/test_tools.py`](tests/test_tools.py)
   - Fast Unicorn genuine-ROM vs clean-room BASIC diff runner: [`unicorn-harness/diff/run_unicorn_diff.py`](unicorn-harness/diff/run_unicorn_diff.py) (uses `.venv/bin/python` with `unicorn` and `unicorn-harness/diff/libunicorn_pc98.so`)
 - Commits go to `main` with technical messages only, by the
   identity the owner configures. A stage commits when its tests

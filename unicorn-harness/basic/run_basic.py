@@ -5,6 +5,7 @@
 import argparse
 from pathlib import Path
 import re
+import struct
 import sys
 
 HARNESS_BASIC_DIR = Path(__file__).resolve().parent
@@ -22,6 +23,32 @@ except ModuleNotFoundError as exc:
               file=sys.stderr)
         raise SystemExit(2)
     raise
+
+
+_COUNT_SUFFIXES = {
+    "k": 1_000,
+    "m": 1_000_000,
+    "g": 1_000_000_000,
+}
+
+
+def _parse_count(value: str) -> int:
+    """Parse an integer count with optional K/M/G (case-insensitive) suffix."""
+    s = value.strip()
+    if not s:
+        raise argparse.ArgumentTypeError(f"invalid count: {value!r}")
+    mult = _COUNT_SUFFIXES.get(s[-1].lower())
+    if mult is not None:
+        num_str = s[:-1]
+        if not num_str:
+            raise argparse.ArgumentTypeError(f"invalid count: {value!r}")
+    else:
+        mult = 1
+        num_str = s
+    try:
+        return int(num_str) * mult
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid count: {value!r}") from exc
 
 
 def main(argv=None):
@@ -56,8 +83,8 @@ def main(argv=None):
              "(default: %(default)s)",
     )
     parser.add_argument(
-        "--instructions", type=int, default=4_000_000,
-        help="maximum emulated instructions (default: %(default)s)",
+        "--instructions", type=_parse_count, default=4_000_000,
+        help="maximum emulated instructions; accepts K, M, G suffixes (default: %(default)s)",
     )
     parser.add_argument(
         "--serial-output", type=Path,
@@ -84,6 +111,10 @@ def main(argv=None):
         "--font", type=Path,
         help="PC-98 CG font image for text rendering; auto-detected in "
              "--rom-dir or dist/font (required for screen composite)",
+    )
+    parser.add_argument(
+        "--headless", action=argparse.BooleanOptionalAction, default=True,
+        help="run without opening a window (default: %(default)s)",
     )
     args = parser.parse_args(argv)
 
@@ -149,11 +180,22 @@ def main(argv=None):
               "(missing harness_run)", file=sys.stderr)
         return 2
     entry = syms["harness_run"]
-    output, _, serial, *vram_capture = harness.run_case(
-        bank, syms, image, entry, count=args.instructions, keys=input_text,
-        serial_input=serial_bytes, gfx_ext_image=gfx_ext_image,
-        capture_vram=bool(args.screenshot), cold_image=cold_image,
-    )
+    live_state = {"closed": False}
+    execute = None
+    if not args.headless:
+        execute = _make_live_executor(
+            args.screenshot_view, args.font, args.rom_dir, live_state,
+        )
+
+    try:
+        output, _, serial, *vram_capture = harness.run_case(
+            bank, syms, image, entry, count=args.instructions, keys=input_text,
+            serial_input=serial_bytes, gfx_ext_image=gfx_ext_image,
+            capture_vram=bool(args.screenshot or not args.headless),
+            execute=execute, cold_image=cold_image,
+        )
+    except KeyboardInterrupt:
+        return 130
     sys.stdout.buffer.write(output)
     sys.stdout.buffer.flush()
 
@@ -164,21 +206,19 @@ def main(argv=None):
             print(f"cannot write serial output {args.serial_output}: {exc}",
                   file=sys.stderr)
             return 2
-    if args.screenshot:
+    if args.screenshot or (not args.headless and not live_state["closed"]):
         try:
             _save_screenshot(args.screenshot, args.screenshot_view,
                              vram_capture[0], vram_capture[1], args.font,
-                             args.rom_dir, output)
+                             args.rom_dir, output, headless=args.headless)
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"cannot save screenshot: {exc}", file=sys.stderr)
             return 2
     return 0
 
 
-def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
-                     text_output):
-    """Render captured PC-98 VRAM with the existing SDL renderer."""
-    import os
+def _load_renderer_deps(view, font_path, rom_dir):
+    """Load pc98_basic renderer module and optional CG font."""
     import importlib.util
 
     tool_dir = Path(__file__).resolve().parents[2] / "tools" / "pc98-basic"
@@ -198,8 +238,97 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
     if view == "screen" and font is None:
         raise ValueError("screen composite needs --font or pc98font.bin/font.rom "
                          "in --rom-dir (or dist/font/pc98font.bin)")
+    return pc98_basic, font
 
-    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+
+def _render_vram_surface(pygame, pc98_basic, font, view, snapshot,
+                         screen_mode, text_output):
+    """Render captured PC-98 VRAM and text output onto a pygame Surface."""
+    graphics_renderer = pc98_basic.Renderer(pygame, font)
+    text_region = _text_region_from_output(text_output)
+
+    class CapturedMachine:
+        def text_region(self):
+            return text_region
+
+        def plane(self, index):
+            offset = (0x8000, 0x10000, 0x18000)[index]
+            return snapshot[offset:offset + 0x8000]
+
+    machine = CapturedMachine()
+    graphics_view = "gfx200c" if screen_mode < 2 else "gfx400c"
+    surface = graphics_renderer.render_gfx(
+        machine, graphics_view, 0).copy()
+    if view == "screen":
+        text_renderer = pc98_basic.Renderer(pygame, font)
+        text_surface = text_renderer.render_text(
+            machine.text_region()).copy()
+        text_surface.set_colorkey((0, 0, 0))
+        surface.blit(text_surface, (0, 0))
+    return surface
+
+
+def _make_live_executor(view, font_path, rom_dir, live_state):
+    """Return a harness execute() callback that updates an SDL window live."""
+    import os
+    from unicorn.x86_const import UC_X86_REG_CS, UC_X86_REG_IP
+
+    pc98_basic, font = _load_renderer_deps(view, font_path, rom_dir)
+    os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+    import pygame
+
+    def execute(uc, start, end, total_count):
+        pygame.init()
+        window = pygame.display.set_mode((640, 400))
+        pygame.display.set_caption("n86basic")
+        chunk = 200_000
+        pc = start
+        remaining = total_count
+        try:
+            while remaining > 0:
+                step = min(chunk, remaining)
+                uc.emu_start(pc, end, count=step)
+                remaining -= step
+                cs = uc.reg_read(UC_X86_REG_CS)
+                ip = uc.reg_read(UC_X86_REG_IP)
+                pc = (cs << 4) + ip
+
+                n = struct.unpack("<H", uc.mem_read(harness.OUT_LEN, 2))[0]
+                text_out = uc.mem_read(harness.OUT_BUF, n)
+                snapshot = uc.mem_read(0xA0000, 0x20000)
+                screen_mode = uc.mem_read(0x30002, 1)[0]
+                surface = _render_vram_surface(
+                    pygame, pc98_basic, font, view, snapshot,
+                    screen_mode, text_out,
+                )
+                window.blit(surface, (0, 0))
+                pygame.display.flip()
+
+                for event in pygame.event.get():
+                    if event.type == pygame.QUIT or (
+                        event.type == pygame.KEYDOWN
+                        and event.key == pygame.K_ESCAPE
+                    ):
+                        live_state["closed"] = True
+                        return
+                if pc == end:
+                    return
+        finally:
+            if live_state["closed"]:
+                pygame.quit()
+
+    return execute
+
+
+def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
+                     text_output, *, headless=True):
+    """Render captured PC-98 VRAM with the existing SDL renderer."""
+    import os
+
+    pc98_basic, font = _load_renderer_deps(view, font_path, rom_dir)
+
+    if headless:
+        os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
     try:
         import pygame
@@ -210,30 +339,27 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
         raise
     pygame.init()
     try:
-        pygame.display.set_mode((1, 1))
-        graphics_renderer = pc98_basic.Renderer(pygame, font)
-
-        text_region = _text_region_from_output(text_output)
-
-        class CapturedMachine:
-            def text_region(self):
-                return text_region
-
-            def plane(self, index):
-                offset = (0x8000, 0x10000, 0x18000)[index]
-                return snapshot[offset:offset + 0x8000]
-
-        machine = CapturedMachine()
-        graphics_view = "gfx200c" if screen_mode < 2 else "gfx400c"
-        surface = graphics_renderer.render_gfx(
-            machine, graphics_view, 0).copy()
-        if view == "screen":
-            text_renderer = pc98_basic.Renderer(pygame, font)
-            text_surface = text_renderer.render_text(
-                machine.text_region()).copy()
-            text_surface.set_colorkey((0, 0, 0))
-            surface.blit(text_surface, (0, 0))
-        pygame.image.save(surface, str(path))
+        pygame.display.set_mode((1, 1) if headless else (640, 400))
+        surface = _render_vram_surface(
+            pygame, pc98_basic, font, view, snapshot,
+            screen_mode, text_output,
+        )
+        if path is not None:
+            pygame.image.save(surface, str(path))
+        if not headless:
+            window = pygame.display.set_mode(surface.get_size())
+            pygame.display.set_caption("n86basic")
+            window.blit(surface, (0, 0))
+            pygame.display.flip()
+            running = True
+            while running:
+                for event in pygame.event.get():
+                    if event.type == pygame.QUIT:
+                        running = False
+                    elif (event.type == pygame.KEYDOWN
+                          and event.key == pygame.K_ESCAPE):
+                        running = False
+                pygame.time.wait(16)
     finally:
         pygame.quit()
 

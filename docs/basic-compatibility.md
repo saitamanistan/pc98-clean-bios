@@ -7,7 +7,7 @@ Latest compatibility comparison of clean-room ROM BASIC against the genuine PC-9
 - **CPU harness (`unicorn-harness/basic/harness.py`):** **409 / 409 pass**, 0 failed (including **18 / 18** `[Boot Repl]`).
 - **Out of scope (`DRAW`, `AKCNV$`):** Both are DISK BASIC features; in ROM BASIC, the genuine ROM reports `Feature not available in <line>` in all modes ([../spec/basic/statements/draw.md](../spec/basic/statements/draw.md)).
 
-See [../basic/STATUS.md](../basic/STATUS.md) for the build and feature matrix, [../spec/basic/unicorn-regressions.md](../spec/basic/unicorn-regressions.md) for regression contracts, and [HANDOFF.md](HANDOFF.md) for broader handoff notes.
+See [../bios/basic/STATUS.md](../bios/basic/STATUS.md) for the build and feature matrix, [../spec/basic/unicorn-regressions.md](../spec/basic/unicorn-regressions.md) for regression contracts, and [STATUS.md](STATUS.md) for broader status and handoff notes.
 
 ---
 
