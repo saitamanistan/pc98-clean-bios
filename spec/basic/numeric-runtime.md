@@ -535,9 +535,7 @@ was not inventoried at all.
   dividend and never traps (`rint_divu.S`); `__clzsi2(0) = 32` by
   a table-free bit scan (`rint_clz.S`); signed div/mod run via the
   unsigned core with the remainder taking the dividend's sign
-  (`rint_divs.S`). The per-bank in-house-vs-libgcc inventory
-  exists only in `basic/tests/libgcc-inventory.md` (a test
-  document, not SPEC).
+  (`rint_divs.S`).
 
 ### Conversion and formatting implementation
 

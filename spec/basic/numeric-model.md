@@ -104,12 +104,14 @@ the manual describes exponent notation. The measured numeric-overflow output
 uses an uppercase `E` exponent marker (see [`numeric-runtime.md`](numeric-runtime.md)).
 
 The single-precision literal flush is MEASURED on the reference ROM
-(2026-12-07): literals at or below 4.0E-39 print as zero (`3E-39`,
-`4E-39`, `2.9E-39`, `3.5E-39` all print `0`), while 4.1E-39 and larger
-survive. The flush happens at tokenize time (the stored constant is the
-zero record), which is why LIST would show the flushed literal as zero.
-The exact boundary in (4.0E-39, 4.1E-39] is UNVERIFIED, as is the flush
-of double literals (`1D-17` and smaller survive as doubles).
+(2026-12-07, refined 2026-12-11): the flush happens at tokenize time
+(the stored constant is the zero record, so `LIST` shows `0!`), and
+depends on the decimal spelling / digit-exponent scaling:
+- `2.9E-39`, `3E-39`, `3.0E-39`, `3.5E-39`, `3.9E-39`, `4E-39`, and
+  4-digit `3.935E-39`–`3.940E-39` flush to `0`.
+- `3.90E-39`–`3.95E-39`, `4.0E-39`, `4.00E-39`–`4.1E-39` survive.
+- The flush of double literals (`1D-17` and smaller survive as doubles)
+  is UNVERIFIED.
 
 Two points of the number spelling are now MEASURED on the genuine ROM
 (genuine-diff rig capture, 2026-12-05):

@@ -263,9 +263,11 @@ DD/2: 41152263
 
 [[case]]
 name = "runtime_underflow_literal_flush"
-source = '''10 PRINT 3E-39
-20 END'''
-run = ''' 0 
+source = '''10 PRINT 3E-39; 3.9E-39; 4E-39
+20 PRINT 3.90E-39; 4.0E-39
+30 END'''
+run = ''' 0  0  0 
+ 3.9E-39  4E-39 
 '''
 
 [[case]]

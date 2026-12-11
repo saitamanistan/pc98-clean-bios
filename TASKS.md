@@ -34,7 +34,7 @@ Priorities follow dependencies. Recheck the SPEC and case ledger before taking a
 
 2026-12-07 checkpoint: the latest live run reports 37 matches, 7 mismatches
 and 0 runner errors out of 44. st14 (conversions) and st15 (DEF-type and
-scalar SWAP) now match. See `docs/agent/HANDOFF.md` for current evidence.
+scalar SWAP) now match. See `docs/HANDOFF.md` for current evidence.
 
 - [ ] Add executable fixtures for inventory entries without fixtures after checking ROM applicability.
 - [ ] Break broad numeric, graphics, function-boundary, and state gaps into testable requirements.

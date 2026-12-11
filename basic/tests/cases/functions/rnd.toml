@@ -24,3 +24,16 @@ run = '''-1
 -1 
 -1 
 '''
+
+[[case]]
+name = "randomize_without_argument_prompts_for_seed"
+source = '''10 RANDOMIZE
+20 A=RND(1)
+30 RANDOMIZE 7
+40 PRINT A=RND(1)
+50 END'''
+keys = "7\r"
+run = '''Random number seed (-32768 to 32767)? 7
+-1 
+'''
+memory_only = true

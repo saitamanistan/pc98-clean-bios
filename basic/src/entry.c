@@ -169,7 +169,7 @@ static uint8_t read_file_count(void)
         mdl_putc(c);
     }
     mdl_putc('\n');
-    return seen ? value : 0xff;
+    return seen ? value : 2;
 }
 
 void basic_cold_main(void)

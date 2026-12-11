@@ -31,16 +31,22 @@ def emit_spaces(out, k):
         k -= c
 
 
-def mbf_pack(frac, double):
+def mbf_pack(frac, double, mant=None):
     """Pack a non-negative Fraction as Microsoft Binary Format bytes."""
     if frac == 0:
         return bytes(8 if double else 4)
     if not double and frac < Fraction("4.1e-39"):
         # The reference ROM's tokenizer flushes tiny single literals to the
-        # zero record: 3E-39 and 4E-39 print 0, 4.1E-39 survives (measured
-        # 2026-12-07; the exact boundary in (4.0e-39, 4.1e-39] is
-        # UNVERIFIED - spec/basic/numeric-runtime.md).
-        return bytes(4)
+        # zero record non-monotonically across spellings (measured 2026-12-07
+        # / 2026-12-11): 3E-39, 3.9E-39, 4E-39, 3.935E-39..3.940E-39 flush to
+        # 0, while 3.90E-39..3.95E-39, 4.0E-39, and 4.1E-39 survive.
+        survives = False
+        if mant is not None and frac >= Fraction("3.90e-39"):
+            sig = len(mant.replace('.', '').lstrip('0'))
+            if sig == 3 or (sig == 2 and '.' in mant and frac >= Fraction("4.0e-39")):
+                survives = True
+        if not survives:
+            return bytes(4)
     e = 0
     v = frac
     while v >= 2:
@@ -218,7 +224,7 @@ def tokenize_line(text):
                 if not double and norm == "3.1415927":
                     out += bytes([0xDA, 0x0F, 0x49, 0x82])
                 else:
-                    out += mbf_pack(Fraction(norm), double)
+                    out += mbf_pack(Fraction(norm), double, mant)
                 i = j
                 continue
             int_suffix = ''

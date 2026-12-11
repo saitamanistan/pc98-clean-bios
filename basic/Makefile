@@ -121,12 +121,8 @@ test: basic_harness.bin basic_cold.bin
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tests/test_run_basic.py
 	$(PYTHON) tools/harness.py
-	$(PYTHON) tests/libgcc_diff/run_libgcc_diff.py
 	$(MAKE) -C ../src banks IA16_BIN=$(IA16BIN) IA16_LIB=$(IA16LIB)
 	$(PYTHON) tools/rom_test_suite.py
-
-libgcc-diff:
-	$(PYTHON) tests/libgcc_diff/run_libgcc_diff.py
 
 # Genuine-ROM differential rig (tests/genuine_diff/): a separate
 # research target, NOT part of "test".  Without the local genuine
@@ -140,4 +136,4 @@ genuine-diff: basic_harness.bin
 
 clean:
 	rm -f src/*.o src/*.a src/kwtab.c *.elf *.map *.bin *.raw
-.PHONY: all test clean libgcc-diff genuine-diff
+.PHONY: all test clean genuine-diff

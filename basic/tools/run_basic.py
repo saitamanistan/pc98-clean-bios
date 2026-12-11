@@ -397,6 +397,10 @@ def _resolve_rom_files(rom_dir):
             extension_image = bank6.read_bytes()
         else:
             bios_rom = find(("pc98bios.bin", "bios.rom"))
+            if bios_rom is None and rom_dir == Path(__file__).resolve().parents[1]:
+                fallback = rom_dir.parent / "build" / "banks" / "pc98bios.bin"
+                if fallback.is_file():
+                    bios_rom = fallback
             if bios_rom is None:
                 raise ValueError(
                     f"{rom_dir}: missing BASIC helper ROM "

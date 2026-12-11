@@ -97,6 +97,44 @@ Ok
 0501 = 0
 
 [[case]]
+name = "cold_noprogram_default_files"
+
+[case.cold]
+entry = 0
+keys = "\r"
+mem = [
+    [1280, 1, 32],
+    [6656, 2, 0],
+    [6672, 2, 4096],
+    [6658, 2, 8192],
+    [6660, 2, 8192],
+    [6697, 1, 0],
+    [2820, 1, 2],
+    [3234, 2, 6144],
+    [7042, 2, 32768],
+    [7040, 2, 30720],
+    [3250, 2, 30720],
+    [792, 2, "sym:c6_default"],
+    [794, 2, 36864],
+    [720, 2, "sym:int_default"],
+    [722, 2, 36864]
+]
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+'''
+
+[case.cold.seg0]
+0500 = 64
+0501 = 0
+
+[[case]]
 name = "cold_cells"
 
 [case.cold]

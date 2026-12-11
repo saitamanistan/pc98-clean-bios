@@ -7,3 +7,13 @@ source = '''10 PRINT "ABC";
 run = '''ABC 3 
  0 
 '''
+
+[[case]]
+name = "width_40_sets_pos_wrap_and_reports_column"
+source = '''10 WIDTH 40, 20
+20 PRINT "ABC"; POS(0)
+30 PRINT STRING$(42, "A"); POS(0)
+40 END'''
+run = '''ABC 3 
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 2 
+'''

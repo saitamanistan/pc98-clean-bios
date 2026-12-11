@@ -3,7 +3,7 @@
  * rint_divs.S -- signed 32-bit division and modulo.
  *
  * Part of the in-house runtime that replaces the libgcc integer
- * helpers (see tests/libgcc-inventory.md).  Compiler plumbing:
+ * helpers.  Compiler plumbing:
  * bit-exact C semantics (truncated division, remainder takes the
  * dividend's sign), via the unsigned core in rint_divu.S.
  *

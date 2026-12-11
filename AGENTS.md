@@ -3,9 +3,9 @@
 ## Agent handoff documents
 
 Before changing the project, read `HANDOVER.md` for the current verified
-state and `TASKS.md` for the prioritized work queue, then read these in order: `docs/agent/HANDOFF.md`,
-`docs/agent/MEMORY.md`, `docs/agent/ISSUES.md`, and
-`docs/agent/TODO.md`. Inspect the relevant specification and tests before editing. Keep
+state and `TASKS.md` for the prioritized work queue, then read these in order: `docs/HANDOFF.md`,
+`docs/MEMORY.md`, `docs/ISSUES.md`, and
+`docs/TODO.md`. Inspect the relevant specification and tests before editing. Keep
 handoff records current; distinguish verified results from estimates and
 open questions.
 
