@@ -591,7 +591,7 @@ static void gfx_area(struct saved_regs __far *r, uint16_t seg, uint8_t ch)
         for (i = 0; i < 8; i++)
             outb(P_G_PARAM, IMG_PTR(seg, gfx_sync400, uint8_t)[i]);
         outb(P_G_CMD, 0x47);
-        outb(P_G_PARAM, 40);
+        outb(P_G_PARAM, 80);
         outb(P_G_CMD, 0x46);
         outb(P_G_PARAM, 0x00);
         outb(P_MODE1, 0x08);

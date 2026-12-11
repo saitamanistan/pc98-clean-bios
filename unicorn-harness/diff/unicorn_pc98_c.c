@@ -48,7 +48,7 @@
 #define PLOT_ADDR 0xF491C /* F320:171C, the plot store */
 #define STOP_ADDR 0x8000  /* invoke() HLT return cell (0800:0000) */
 #define HALT_SEG 0x0800
-#define STACK_SEG 0x0900
+#define STACK_SEG 0x8000
 #define STACK_TOP 0x8000
 #define BUDGET_DEFAULT 20000000u
 
@@ -480,6 +480,7 @@ static void set_window(gr_session *s, int bank)
 {
     s->window = bank;
     uc_mem_write(s->uc, 0xF8000, s->banks[bank], BANK_SIZE);
+    uc_ctl_remove_cache(s->uc, 0xF8000, 0x100000);
 }
 
 static uint8_t port_in(gr_session *s, uint32_t port)
@@ -950,6 +951,20 @@ static uint32_t screen_text(gr_session *s, char *buf)
  * writes: records {u32 addr, u32 len, bytes[len]} terminated
  * by addr == 0xFFFFFFFF (the IVT image and the published
  * post-POST work-area cells). */
+static uint8_t s_hole_page[0x1000];
+static bool cb_unmapped(uc_engine *uc, uc_mem_type type, uint64_t addr,
+                        int size, int64_t value, void *user)
+{
+    (void)type; (void)size; (void)value; (void)user;
+    if (addr >= 0x100000ull && addr < 0x10000000ull) {
+        uint64_t page = addr & ~0xFFFull;
+        memset(s_hole_page, 0xFF, sizeof(s_hole_page));
+        uc_mem_map_ptr(uc, page, 0x1000, UC_PROT_ALL, s_hole_page);
+        return true;
+    }
+    return false;
+}
+
 void *gr_create(const uint8_t *banks, const uint8_t *writes,
                 uint32_t writes_len)
 {
@@ -991,6 +1006,8 @@ void *gr_create(const uint8_t *banks, const uint8_t *writes,
                 STOP_ADDR, STOP_ADDR);
     uc_hook_add(s->uc, &hh, UC_HOOK_CODE, (void *)cb_plot, s,
                 PLOT_ADDR, PLOT_ADDR);
+    uc_hook_add(s->uc, &hh, UC_HOOK_MEM_UNMAPPED, (void *)cb_unmapped, s,
+                0x100000ull, 0xFFFFFFFFull);
     while (p + 8 <= end) {
         uint32_t addr, len;
         memcpy(&addr, p, 4);
@@ -1015,6 +1032,11 @@ void gr_destroy(void *vs)
     free(s->plot);
     free(s->tape);
     free(s);
+}
+
+void gr_set_window(void *vs, int bank)
+{
+    set_window((gr_session *)vs, bank);
 }
 
 /* GenuineRun.boot's register setup: DS = SS = 0060h, SP = F000h. */
