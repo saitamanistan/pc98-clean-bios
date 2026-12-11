@@ -51,6 +51,10 @@ implementation is transcribed or paraphrased into this tree.
 
 ## Tools for users
 
+This project can run N88-BASIC(86) programs **standalone** using the
+included Unicorn-based `n86basic` runner — no external emulator or
+genuine ROMs are required.
+
 To run what the build produces — a BASIC listing from the
 command line, the interactive SDL window, or the GTK input
 panel — see the user guide in
@@ -61,8 +65,10 @@ panel — see the user guide in
 ```sh
 make
 printf '100\n' | bios/basic/tools/n86basic bios/basic/examples/sum_squares.bas
-bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --screenshot mexican_hat.png bios/basic/examples/mexican_hat.bas
+bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --screenshot bios/basic/examples/mexican_hat.png bios/basic/examples/mexican_hat.bas
 ```
+
+![Mexican Hat 3D plot](bios/basic/examples/mexican_hat.png)
 
 ### Building and running on Linux / WSL (Ubuntu / Debian)
 
