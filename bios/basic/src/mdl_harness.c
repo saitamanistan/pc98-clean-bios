@@ -33,8 +33,8 @@ extern int mdl_paint_fill_ext(struct mdl_paint_request __far *);
 
 void mdl_init(void)
 {
-    *(volatile uint16_t __far *)at(0x3000, 0) = 0;
-    *at(0x3000, 2) = 3;
+    *(volatile uint16_t __far *)at(0xc000, 0) = 0;
+    *at(0xc000, 2) = 3;
     resident_available = 1;
 }
 
@@ -145,7 +145,7 @@ static void display_putc(uint8_t c)
 
 void mdl_putc(int c)
 {
-    volatile uint8_t __far *mem = at(0x3000, 0);
+    volatile uint8_t __far *mem = at(0xc000, 0);
     uint16_t n = *(volatile uint16_t __far *)mem;
     mem[0x10 + n] = (uint8_t)c;
     *(volatile uint16_t __far *)mem = n + 1;
@@ -157,7 +157,7 @@ void mdl_cls(void)
     volatile uint8_t __far *chars = at(0xa000, 0);
     volatile uint8_t __far *attrs = at(0xa000, 0x2000);
     int i;
-    *(volatile uint16_t __far *)at(0x3000, 0) = 0;
+    *(volatile uint16_t __far *)at(0xc000, 0) = 0;
     for (i = 0; i < 2000; i++) {
         chars[i * 2] = 0x20;
         chars[i * 2 + 1] = 0;
@@ -219,7 +219,7 @@ int mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border)
 void mdl_gfx_set_mode(int mode, int display_switch)
 {
     (void)display_switch;
-    *at(0x3000, 2) = (uint8_t)mode;
+    *at(0xc000, 2) = (uint8_t)mode;
     /* Console output stays on the text path across all SCREEN modes
        (kanji-display.md, measured on genuine ROM). */
 }
@@ -279,7 +279,7 @@ int mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour)
 
 int mdl_getkey(void)
 {
-    volatile uint8_t __far *mem = at(0x3800, 0);
+    volatile uint8_t __far *mem = at(0xc800, 0);
     uint16_t n = *(volatile uint16_t __far *)mem;
     uint8_t c = mem[0x10 + n];
     if (!c) return 0x0d;
@@ -296,13 +296,13 @@ void mdl_get_cursor(int *x, int *y)
 int mdl_cmt_open(int rate)
 {
     (void)rate;
-    *(volatile uint16_t __far *)at(0x3a00, 0) = 0;
+    *(volatile uint16_t __far *)at(0xca00, 0) = 0;
     return 0;
 }
 
 int mdl_cmt_getc(void)
 {
-    volatile uint8_t __far *mem = at(0x3a00, 0);
+    volatile uint8_t __far *mem = at(0xca00, 0);
     uint16_t n = *(volatile uint16_t __far *)mem;
     uint16_t len = *(volatile uint16_t __far *)(mem + 2);
     if (n >= len) return -1;
@@ -314,14 +314,14 @@ void mdl_cmt_close(void) { }
 
 int mdl_com_open(void)
 {
-    *(volatile uint16_t __far *)at(0x3c00, 0) = 0;
-    *(volatile uint16_t __far *)at(0x3e00, 0) = 0;
+    *(volatile uint16_t __far *)at(0xcc00, 0) = 0;
+    *(volatile uint16_t __far *)at(0xce00, 0) = 0;
     return 0;
 }
 
 void mdl_com_putc(int c)
 {
-    volatile uint8_t __far *mem = at(0x3c00, 0);
+    volatile uint8_t __far *mem = at(0xcc00, 0);
     uint16_t n = *(volatile uint16_t __far *)mem;
     mem[0x10 + n] = (uint8_t)c;
     *(volatile uint16_t __far *)mem = n + 1;
@@ -329,7 +329,7 @@ void mdl_com_putc(int c)
 
 int mdl_com_getc(void)
 {
-    volatile uint8_t __far *mem = at(0x3e00, 0);
+    volatile uint8_t __far *mem = at(0xce00, 0);
     uint16_t n = *(volatile uint16_t __far *)mem;
     uint16_t len = *(volatile uint16_t __far *)(mem + 2);
     if (n >= len) return -1;
