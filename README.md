@@ -60,7 +60,8 @@ panel — see the user guide in
 
 ```sh
 make
-printf '100\n' | basic/tools/n86basic basic/examples/sum_squares.bas
+printf '100\n' | bios/basic/tools/n86basic bios/basic/examples/sum_squares.bas
+bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --screenshot mexican_hat.png bios/basic/examples/mexican_hat.bas
 ```
 
 ### Building and running on Linux / WSL (Ubuntu / Debian)
@@ -195,6 +196,19 @@ and NP21W takes the same images as bios.rom / itf.rom /
 font.rom. The build therefore produces one image set, shipped
 under both naming conventions, and the implementation is
 verified on both emulators.
+
+## ROM development and debugging
+
+When debugging and verifying ROM behaviour against live emulators:
+
+- **`qemu-pc98` (QMP):** Launch `qemu-pc98` under TCG with QMP enabled
+  to inspect live CPU registers, physical/guest memory, and device state,
+  send keyboard input, and capture screenshots while running BIOS/BASIC
+  probes.
+- **`NP21W` (MCP patch):** Use an MCP-patched `NP21W` build to inspect
+  live guest memory, interrupt vectors (to confirm whether project ROM
+  handlers or NP21W HLE stubs are active), BIOS work areas, and screen
+  state interactively during verification.
 
 ## Compatibility notes
 
