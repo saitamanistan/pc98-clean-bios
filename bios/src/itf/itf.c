@@ -180,6 +180,7 @@ static void itf_clear_screen(void)
 #define GDC_STAT  0x60
 #define GDC_CMD   0x62
 #define GDC_MODE1 0x68
+#define GDC_MODE2 0x6A
 
 static void gdc_cmd(uint8_t cmd)
 {
@@ -248,6 +249,7 @@ static void itf_text_init(uint16_t seg)
     outb(GDC_MODE1, 0x02);              /* GRAPHIC off */
     outb(GDC_MODE1, 0x07);              /* FONTSEL on: 8x16 glyphs */
     outb(GDC_MODE1, 0x09);              /* 200LINE on: gfx doubling */
+    outb(GDC_MODE2, 0x41);              /* TXTSHIFT on: align text plane */
     outb(GDC_MODE1, 0x0F);              /* DISP on */
     itf_clear_screen();
 }
