@@ -10,9 +10,9 @@ Summary sheet for the in-tree ROM BASIC interpreter (reflecting `merge/origin-ma
 | Bank 2 extension modules | Numeric 11,051 B · Kanji/DATA 3,638 B | `basic_num_ext.bin` (`F800:0000`) and `basic_kanji_ext.bin` (`F800:3000`) (`make -C src banks`) |
 | BIOS / Cold code (bank 7) | BIOS 32,749 B · Cold 12,170 B | 4,198 B free in bank 7 before reset vector (`make -C src banks`) |
 | ITF / IDE images | ITF 2,717 B · IDE 3,659 B | `make -C src banks` |
-| CPU harness (`tools/harness.py`) | **409 / 409 pass** | 0 failed (verified live on `merge/origin-main`) |
+| CPU harness (`unicorn-harness/basic/harness.py`) | **409 / 409 pass** | 0 failed (verified live on `merge/origin-main`) |
 | Packaged ROM (`rom_test_suite.py`) | 0 / 314 pass (branch issue) | Faults at `f800:7ff0` during ITF boot; `test_run_basic.py` (8/11) has 3 errors referencing removed `basic_gfx_ext.bin` |
-| Genuine-diff (44 programs) | **44 match / 0 diff / 0 err** | Verified live via `tools/unicorn_diff/run_unicorn_diff.py` (`24.22s`); see `../docs/basic-compatibility.md` |
+| Genuine-diff (44 programs) | **44 match / 0 diff / 0 err** | Verified live via `unicorn-harness/diff/run_unicorn_diff.py` (`24.22s`); see `../docs/basic-compatibility.md` |
 
 ## Feature Matrix
 
@@ -42,5 +42,5 @@ Summary sheet for the in-tree ROM BASIC interpreter (reflecting `merge/origin-ma
 | --- | --- | --- |
 | **Bank 7 cold gates** | `F800:4000`–`401C` | `4000`: `PRINT USING`; `4004`/`4008`: MBF64 encode/decode; `400C`: single formatter; `4014`/`401C`: error scanner & text lookup |
 | **Build targets** | `make -C basic all` / `make -C src banks` | Produces `basic.bin`, `basic_harness.bin`, `basic_cold.bin`, and `build/banks/*` (`runtime.a` + `runtime_mbf.a`) |
-| **Test runners** | `tools/harness.py`, `tools/rom_test_suite.py`, `./tools/qemu_check.sh` | Unicorn CPU harness, packaged-ROM suite, and headless QEMU QMP check |
+| **Test runners** | `unicorn-harness/basic/harness.py`, `unicorn-harness/basic/rom_test_suite.py`, `./tools/qemu_check.sh` | Unicorn CPU harness, packaged-ROM suite, and headless QEMU QMP check |
 | **Toolchain** | `.tools/ia16/` + `.venv` | `ia16-elf-gcc` 6.3.0 (LTO size flags), `binutils-ia16-elf` 2.39, Python 3.11+ (`uv`), Unicorn 2.1.4 |

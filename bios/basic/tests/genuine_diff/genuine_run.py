@@ -86,13 +86,13 @@ import subprocess
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_REPO = os.path.abspath(os.path.join(_HERE, "..", "..", ".."))
+_REPO = os.path.abspath(os.path.join(_HERE, "..", "..", "..", ".."))
 sys.path.insert(0, _HERE)
-sys.path.insert(0, os.path.join(_REPO, "tests", "harness"))
+sys.path.insert(0, os.path.join(_REPO, "unicorn-harness", "bios"))
 
 import bios_harness as bh  # noqa: E402  (only _key_bytes is used)
 
-_DEFAULT_ROM_DIR = os.path.join(_REPO, "basic", "tests", "genuine-roms")
+_DEFAULT_ROM_DIR = os.path.join(_REPO, "bios", "basic", "tests", "genuine-roms")
 ROM_DIR = os.environ.get("PC98_GENUINE_DIR") or _DEFAULT_ROM_DIR
 BIOS_ROM = os.path.join(ROM_DIR, "bios.rom")
 ITF_ROM = os.path.join(ROM_DIR, "itf.rom")

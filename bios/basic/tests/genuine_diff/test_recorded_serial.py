@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[2] / "tools" / "unicorn_diff"))
+sys.path.insert(0, str(HERE.parents[3] / "unicorn-harness" / "diff"))
 from run_unicorn_diff import run_clean_serial
 
 

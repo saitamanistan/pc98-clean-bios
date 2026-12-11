@@ -190,13 +190,15 @@ def check_build_prereqs(env: dict[str, str]) -> list[str]:
 
 
 def artifacts_ready() -> dict[str, bool]:
-    font_ok = (ROOT / "build" / "font" / "pc98font.bin").is_file()
+    font_ok = (ROOT / "dist" / "font" / "pc98font.bin").is_file()
     banks_ok = all(
-        (ROOT / "build" / "banks" / f"pc98bank{i}.bin").is_file() for i in range(8)
+        (ROOT / "dist" / "banks" / f"pc98bank{i}.bin").is_file() for i in range(8)
     )
     basic_ok = (
-        (ROOT / "basic" / "basic_harness.bin").is_file()
-        and (ROOT / "basic" / "basic_gfx_ext.bin").is_file()
+        (ROOT / "bios" / "basic" / "basic_harness.bin").is_file()
+        and (ROOT / "bios" / "basic" / "basic_cold.bin").is_file()
+        and (ROOT / "bios" / "basic" / "basic_num_ext.bin").is_file()
+        and (ROOT / "bios" / "basic" / "basic_kanji_ext.bin").is_file()
     )
     return {"font": font_ok, "banks": banks_ok, "basic": basic_ok}
 
@@ -242,9 +244,9 @@ def cmd_doctor(env: dict[str, str]) -> int:
     print("")
     print("Build artifacts:")
     arts = artifacts_ready()
-    print(f"  font image         {'OK' if arts['font'] else 'not built'} (build/font/pc98font.bin)")
-    print(f"  BIOS/BASIC banks   {'OK' if arts['banks'] else 'not built'} (build/banks/pc98bank0-7.bin)")
-    print(f"  BASIC harness ROMs {'OK' if arts['basic'] else 'not built'} (basic/basic_harness.bin, basic_gfx_ext.bin)")
+    print(f"  font image         {'OK' if arts['font'] else 'not built'} (dist/font/pc98font.bin)")
+    print(f"  BIOS/BASIC banks   {'OK' if arts['banks'] else 'not built'} (dist/banks/pc98bank0-7.bin)")
+    print(f"  BASIC harness ROMs {'OK' if arts['basic'] else 'not built'} (bios/basic/basic_harness.bin, ...)")
 
     print("")
     print("Optional verification environments:")
@@ -326,7 +328,7 @@ def cmd_setup(args: argparse.Namespace, env: dict[str, str]) -> int:
             else:
                 print(
                     "note: gcc-ia16-elf PPA is Ubuntu-specific; please install ia16-elf-gcc "
-                    "per basic/STATUS.md.",
+                    "per bios/basic/STATUS.md.",
                     file=sys.stderr,
                 )
     else:
@@ -394,19 +396,18 @@ def cmd_build(args: argparse.Namespace, env: dict[str, str]) -> int:
             return rc
 
     if "font" in targets:
-        rc = run_cmd(["make", "-C", "font"], env=env, dry_run=args.dry_run)
+        rc = run_cmd(["make", "-C", "bios/font"], env=env, dry_run=args.dry_run)
         if rc != 0:
             return rc
 
     if "banks" in targets:
-        # `src/Makefile` builds bios.bin, invokes `make -C ../basic` (which builds
-        # basic.bin, basic_harness.bin, and basic_gfx_ext.bin), and runs pack.py.
-        rc = run_cmd(["make", "-C", "src", "banks"], env=env, dry_run=args.dry_run)
+        # `bios/src/Makefile` builds bios.bin, invokes `make -C ../basic`, and runs pack.py.
+        rc = run_cmd(["make", "-C", "bios/src", "banks"], env=env, dry_run=args.dry_run)
         if rc != 0:
             return rc
     elif "basic" in targets:
         rc = run_cmd(
-            ["make", "-C", "basic", "basic_harness.bin", "basic_gfx_ext.bin"],
+            ["make", "-C", "bios/basic", "basic_harness.bin", "basic_cold.bin", "basic_kanji_ext.bin", "basic_num_ext.bin"],
             env=env,
             dry_run=args.dry_run,
         )
@@ -415,9 +416,9 @@ def cmd_build(args: argparse.Namespace, env: dict[str, str]) -> int:
 
     # Keep a single directory with every loader-ready ROM image. This also
     # runs after partial builds when both font and bank outputs are present.
-    bank_dir = ROOT / "build" / "banks"
-    font_dir = ROOT / "build" / "font"
-    rom_dir = ROOT / "build" / "roms"
+    bank_dir = ROOT / "dist" / "banks"
+    font_dir = ROOT / "dist" / "font"
+    rom_dir = ROOT / "dist" / "roms"
     required_images = [
         *(f"pc98bank{i}.bin" for i in range(8)),
         "pc98bios.bin", "pc98itf.bin", "pc98basic.bin", "pc98ide.bin", "BIOS.ROM", "ITF.ROM",
@@ -462,16 +463,16 @@ def cmd_test(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def cmd_clean(args: argparse.Namespace, env: dict[str, str]) -> int:
-    for sub in ("font", "src", "basic"):
+    for sub in ("bios/font", "bios/src", "bios/basic"):
         rc = run_cmd(["make", "-C", sub, "clean"], env=env)
         if rc != 0:
             return rc
-    banks_dir = ROOT / "build" / "banks"
+    banks_dir = ROOT / "dist" / "banks"
     if banks_dir.exists():
         print(f"==> rm -rf {banks_dir.relative_to(ROOT)}", flush=True)
         shutil.rmtree(banks_dir)
     if args.all:
-        for extra in (VENV_DIR, ROOT / "font" / "vendor", ROOT / "build"):
+        for extra in (VENV_DIR, ROOT / "bios" / "font" / "vendor", ROOT / "build", ROOT / "dist"):
             if extra.exists():
                 print(f"==> rm -rf {extra.relative_to(ROOT)}", flush=True)
                 shutil.rmtree(extra)

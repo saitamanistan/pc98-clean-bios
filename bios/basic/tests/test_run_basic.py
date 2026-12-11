@@ -12,8 +12,8 @@ from pathlib import Path
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 BASIC = Path(__file__).resolve().parents[1]
-ROOT = BASIC.parent
-RUNNER = BASIC / "tools" / "run_basic.py"
+ROOT = BASIC.parents[1]
+RUNNER = ROOT / "unicorn-harness" / "basic" / "run_basic.py"
 
 
 class RunBasicTests(unittest.TestCase):

@@ -22,9 +22,9 @@ import time
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parents[2]
-_GENUINE_DIFF_DIR = _REPO / "basic" / "tests" / "genuine_diff"
-_BASIC_DIR = _REPO / "basic"
-_RUN_BASIC = _BASIC_DIR / "tools" / "run_basic.py"
+_GENUINE_DIFF_DIR = _REPO / "bios" / "basic" / "tests" / "genuine_diff"
+_BASIC_DIR = _REPO / "bios" / "basic"
+_RUN_BASIC = _REPO / "unicorn-harness" / "basic" / "run_basic.py"
 _LOCAL_LIB = Path(__file__).resolve().parent / "libunicorn_pc98.so"
 
 
@@ -150,7 +150,7 @@ class CleanRun:
 
 
 def boot_clean(gr_mod, banks_dir: Path | None = None) -> CleanRun:
-    r = CleanRun(gr_mod, banks_dir or (_REPO / "build" / "banks"))
+    r = CleanRun(gr_mod, banks_dir or (_REPO / "dist" / "banks"))
     r.boot()
     return r
 
@@ -497,7 +497,7 @@ def save_screen_png(
         elif not isinstance(r, CleanRun) and hasattr(gr_mod, "ROM_DIR"):
             fpath = Path(gr_mod.ROM_DIR) / "font.rom"
         else:
-            fpath = _REPO / "build" / "font" / "pc98font.bin"
+            fpath = _REPO / "dist" / "font" / "pc98font.bin"
         font_data = Path(fpath).read_bytes()
         tvram = r.mem_read(0xA0000, 0x4000)
         wide = not isinstance(r, CleanRun) and (int.from_bytes(r.mem_read(0x0A74, 2), "little") & 2) == 0

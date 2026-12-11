@@ -102,7 +102,7 @@ counted as covered because its token can be listed.
 The suite proves the ROM image behaves as expected in the CPU harness for the
 listed inputs. Token/list cases are based on genuine tokenized specimens;
 other language expectations are backed by the NEC manual and differential
-measurements against the genuine PC-9821 ROM (`tools/unicorn_diff/run_unicorn_diff.py`
+measurements against the genuine PC-9821 ROM (`unicorn-harness/diff/run_unicorn_diff.py`
 passes **44 / 44** corpus cases and `genuine_diff/test_recorded_serial.py` passes
 **20 / 20** recorded transcripts; see [`../../docs/basic-compatibility.md`](../../docs/basic-compatibility.md)).
 

@@ -7,8 +7,10 @@ from pathlib import Path
 import re
 import sys
 
-TOOLS_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(TOOLS_DIR))
+HARNESS_BASIC_DIR = Path(__file__).resolve().parent
+BASIC_TOOLS_DIR = HARNESS_BASIC_DIR.parents[1] / "bios" / "basic" / "tools"
+sys.path.insert(0, str(HARNESS_BASIC_DIR))
+sys.path.insert(0, str(BASIC_TOOLS_DIR))
 
 try:
     from tokenize import tokenize
@@ -81,7 +83,7 @@ def main(argv=None):
     parser.add_argument(
         "--font", type=Path,
         help="PC-98 CG font image for text rendering; auto-detected in "
-             "--rom-dir or build/font (required for screen composite)",
+             "--rom-dir or dist/font (required for screen composite)",
     )
     args = parser.parse_args(argv)
 
@@ -187,7 +189,7 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
 
     if font_path is None:
         candidates = (rom_dir / "pc98font.bin", rom_dir / "font.rom",
-                      Path(harness.ROOT).parent / "build/font/pc98font.bin")
+                      Path(harness._REPO_ROOT) / "dist" / "font" / "pc98font.bin")
         font_path = next((candidate for candidate in candidates
                           if candidate.is_file()), None)
     font = None
@@ -195,7 +197,7 @@ def _save_screenshot(path, view, snapshot, screen_mode, font_path, rom_dir,
         font = pc98_basic.Font(Path(font_path).read_bytes())
     if view == "screen" and font is None:
         raise ValueError("screen composite needs --font or pc98font.bin/font.rom "
-                         "in --rom-dir (or build/font/pc98font.bin)")
+                         "in --rom-dir (or dist/font/pc98font.bin)")
 
     os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
@@ -397,8 +399,8 @@ def _resolve_rom_files(rom_dir):
             extension_image = bank6.read_bytes()
         else:
             bios_rom = find(("pc98bios.bin", "bios.rom"))
-            if bios_rom is None and rom_dir == Path(__file__).resolve().parents[1]:
-                fallback = rom_dir.parent / "build" / "banks" / "pc98bios.bin"
+            if bios_rom is None and rom_dir == Path(harness.ROOT):
+                fallback = Path(harness._REPO_ROOT) / "dist" / "banks" / "pc98bios.bin"
                 if fallback.is_file():
                     bios_rom = fallback
             if bios_rom is None:

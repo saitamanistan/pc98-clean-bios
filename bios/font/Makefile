@@ -27,7 +27,7 @@ UNIFONT_SHA256 = 5d591bdd0373d95762142bdf29e26935bce750d1ea2db626607f402c1bf2437
 VENDOR = vendor
 BDF_DIR = $(VENDOR)/shinonome-0.9.11/bdf
 UNIFONT_BDF = $(VENDOR)/unifont-18.0.02/unifont_jp.bdf
-OUT_DIR = ../build/font
+OUT_DIR = ../../dist/font
 IMAGE = $(OUT_DIR)/pc98font.bin
 
 all: $(IMAGE)

@@ -10,6 +10,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "bios", "basic", "tools"))
 from case_loader import load_cases
 from rom_serial_test import load_banks, run_program, serialise_source, type_line
 
@@ -56,10 +57,10 @@ def check_vram(case, machine):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--banks", default=os.path.join(ROOT, "build", "banks"))
+    ap.add_argument("--banks", default=os.path.join(ROOT, "dist", "banks"))
     ap.add_argument("--output-dir", default=os.path.join(tempfile.gettempdir(), "pc98-basic-rom-output"))
     args = ap.parse_args()
-    cases = load_cases(os.path.join(ROOT, "basic", "tests", "cases"))
+    cases = load_cases(os.path.join(ROOT, "bios", "basic", "tests", "cases"))
     banks = load_banks(args.banks)
     os.makedirs(args.output_dir, exist_ok=True)
     total = passed = skipped = 0

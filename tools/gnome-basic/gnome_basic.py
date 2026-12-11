@@ -179,16 +179,16 @@ class GnomeBasic(Gtk.Application):
 
 def main(argv=None):
     root = repo_root()
-    default_font = os.path.join(root, "build", "font", "pc98font.bin")
+    default_font = os.path.join(root, "dist", "font", "pc98font.bin")
     venv_python = os.path.join(root, ".venv", "bin", "python")
     default_emulator_python = (venv_python if os.path.isfile(venv_python)
                                else sys.executable)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--banks", default=os.path.join(root, "build", "banks"),
-                        help="built PC-98 bank set (default: build/banks)")
+    parser.add_argument("--banks", default=os.path.join(root, "dist", "banks"),
+                        help="built PC-98 bank set (default: dist/banks)")
     parser.add_argument("--font",
                         default=os.environ.get("PC98FONT", default_font),
-                        help="compact PC-98 font image (default: build/font/pc98font.bin; or PC98FONT)")
+                        help="compact PC-98 font image (default: dist/font/pc98font.bin; or PC98FONT)")
     parser.add_argument("--emulator-python",
                         default=os.environ.get("PC98_UNICORN_PYTHON",
                                                default_emulator_python),

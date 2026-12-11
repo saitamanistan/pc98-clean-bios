@@ -117,9 +117,9 @@ def screen_text(hmp):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--roms", default=os.path.join(REPO, "build", "roms"),
+    ap.add_argument("--roms", default=os.path.join(REPO, "dist", "roms"),
                     help="directory with the built ROM set (default: "
-                         "build/roms of this checkout)")
+                         "dist/roms of this checkout)")
     ap.add_argument("--qemu", default=os.environ.get(
         "QEMU_PC98_BIN",
         os.path.expanduser("~/qemu-pc98/build/qemu-system-i386")),

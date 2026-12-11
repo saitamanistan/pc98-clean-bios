@@ -73,7 +73,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pc98_gfx_hw import Pc98GfxDevice
-BANKS_DIR = os.path.join(ROOT, "build", "banks")
+BANKS_DIR = os.path.join(ROOT, "dist", "banks")
 RESULT_PHYS = 0x70000
 BUDGET = 20_000_000
 
@@ -91,7 +91,7 @@ def load_banks():
     return banks
 
 
-IDE_PATH = os.path.join(ROOT, "build", "banks", "pc98ide.bin")
+IDE_PATH = os.path.join(ROOT, "dist", "banks", "pc98ide.bin")
 
 
 def load_ide_rom():
@@ -104,7 +104,7 @@ def load_ide_rom():
     return data if len(data) == 8192 else None
 
 
-FONT_PATH = os.path.join(ROOT, "build", "font", "pc98font.bin")
+FONT_PATH = os.path.join(ROOT, "dist", "font", "pc98font.bin")
 
 
 def load_font():
@@ -1520,7 +1520,7 @@ def ivt(m, vector):
 
 def need_banks(banks):
     if banks is None:
-        return "bank image not built (build/banks missing)"
+        return "bank image not built (dist/banks missing)"
     return None
 
 
@@ -1865,7 +1865,7 @@ def _font_setup(banks):
     if err:
         return None, err
     if load_font() is None:
-        return None, "font image not built (build/font/pc98font.bin missing)"
+        return None, "font image not built (dist/font/pc98font.bin missing)"
     m = Machine(banks, media=None)
     run_post(m)
     return m, None
@@ -6280,7 +6280,7 @@ def case_ide_rom_pack(banks):
     independent 3-byte near jumps landing at 40h or later."""
     rom = load_ide_rom()
     if rom is None:
-        return "fail", "IDE ROM image not built (build/banks/pc98ide.bin)"
+        return "fail", "IDE ROM image not built (dist/banks/pc98ide.bin)"
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -6321,7 +6321,7 @@ def case_ide_rom_claim(banks):
         return "fail", err
     rom = load_ide_rom()
     if rom is None:
-        return "fail", "IDE ROM image not built (build/banks/pc98ide.bin)"
+        return "fail", "IDE ROM image not built (dist/banks/pc98ide.bin)"
     m = Machine(banks, media=None, ide_present=True, ide_rom=rom)
     run_post(m)
     problems = []
@@ -6355,7 +6355,7 @@ def case_ide_rom_firstclaim(banks):
         return "fail", err
     rom = load_ide_rom()
     if rom is None:
-        return "fail", "IDE ROM image not built (build/banks/pc98ide.bin)"
+        return "fail", "IDE ROM image not built (dist/banks/pc98ide.bin)"
     m = Machine(banks, media=None, ide_present=True, ide_rom=rom)
     m.uc.mem_write(0x04B0, struct.pack("<H", 0xC000))
     m.invoke(0xD800, 0x000C, regs={UC_X86_REG_BX: 0x04D8,
@@ -6392,7 +6392,7 @@ def case_ide_rom_nodisk(banks):
         return "fail", err
     rom = load_ide_rom()
     if rom is None:
-        return "fail", "IDE ROM image not built (build/banks/pc98ide.bin)"
+        return "fail", "IDE ROM image not built (dist/banks/pc98ide.bin)"
     m = Machine(banks, media=None, ide_present=False, ide_rom=rom)
     run_post(m)
     problems = []

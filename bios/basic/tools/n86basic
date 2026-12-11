@@ -5,7 +5,7 @@
 
 Friendly front end for the two BASIC runners:
 
-- in-tree:  basic/tools/run_basic.py (this project's BASIC in the
+- in-tree:  unicorn-harness/basic/run_basic.py (this project's BASIC in the
   Unicorn harness)
 - genuine:  basic/tests/genuine_diff/genuine_run.py (the genuine
   N88-BASIC(86) ROM image on the same stub machine)
@@ -21,8 +21,9 @@ from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
 BASIC_DIR = TOOLS_DIR.parent
-ROOT = BASIC_DIR.parent
+ROOT = BASIC_DIR.parents[1]
 GENUINE_DIR = BASIC_DIR / "tests" / "genuine_diff"
+HARNESS_BASIC_DIR = ROOT / "unicorn-harness" / "basic"
 
 USAGE = """\
 usage: n86basic [--rom] PROGRAM.bas [options]
@@ -32,7 +33,7 @@ usage: n86basic [--rom] PROGRAM.bas [options]
 Run a numbered PC-98 BASIC listing.
 
   (default)     run on this project's BASIC in the Unicorn harness
-                (basic/tools/run_basic.py)
+                (unicorn-harness/basic/run_basic.py)
   --rom         run on the genuine N88-BASIC(86) ROM instead
                 (basic/tests/genuine_diff/genuine_run.py); the genuine
                 ROM images are local-only, see
@@ -80,7 +81,7 @@ def main(argv):
         sys.path.insert(0, str(GENUINE_DIR))
         import genuine_run
         return genuine_run.main(forwarded)
-    sys.path.insert(0, str(TOOLS_DIR))
+    sys.path.insert(0, str(HARNESS_BASIC_DIR))
     import run_basic
     return run_basic.main(forwarded)
 

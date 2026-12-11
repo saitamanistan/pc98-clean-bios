@@ -1,12 +1,12 @@
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
 # pc98-basic-rom -- build with gcc-ia16 (see README/STATUS for setup).
-ifneq (,$(wildcard ../.env))
-include ../.env
+ifneq (,$(wildcard ../../.env))
+include ../../.env
 export
 endif
-IA16_DEFAULT_BIN := $(abspath $(CURDIR)/../.tools/ia16/root/usr/bin)
-IA16_DEFAULT_LIB := $(abspath $(CURDIR)/../.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib)
+IA16_DEFAULT_BIN := $(abspath $(CURDIR)/../../.tools/ia16/root/usr/bin)
+IA16_DEFAULT_LIB := $(abspath $(CURDIR)/../../.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib)
 IA16BIN  ?= $(if $(IA16_BIN),$(IA16_BIN),$(if $(wildcard $(IA16_DEFAULT_BIN)/ia16-elf-gcc),$(IA16_DEFAULT_BIN),))
 IA16LIB  ?= $(if $(IA16_LIB),$(IA16_LIB),$(if $(wildcard $(IA16_DEFAULT_LIB)),$(IA16_DEFAULT_LIB),))
 ifneq ($(IA16LIB),)
@@ -142,7 +142,7 @@ basic_harness.bin: | basic_cold.bin basic_num_ext.bin basic_kanji_ext.bin
 basic_gfx_ext.bin: basic_gfx_ext.elf
 	$(OBJCOPY) -O binary $< $@
 
-PYTHON   ?= $(abspath ../.venv/bin/python)
+PYTHON   ?= $(abspath ../../.venv/bin/python)
 GENUINE_ROM_DIR ?= tests/genuine-rom
 GENUINE_ROM_FILES := $(wildcard $(GENUINE_ROM_DIR)/bios.rom $(GENUINE_ROM_DIR)/itf.rom)
 ifneq ($(words $(GENUINE_ROM_FILES)),2)
@@ -154,9 +154,9 @@ endif
 test: basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tests/test_run_basic.py
-	$(PYTHON) tools/harness.py
+	$(PYTHON) ../../unicorn-harness/basic/harness.py
 	$(MAKE) -C ../src banks IA16_BIN=$(IA16BIN) IA16_LIB=$(IA16LIB)
-	$(PYTHON) tools/rom_test_suite.py
+	$(PYTHON) ../../unicorn-harness/basic/rom_test_suite.py
 
 # Genuine-ROM differential rig (tests/genuine_diff/): a separate
 # research target, NOT part of "test".  Without the local genuine

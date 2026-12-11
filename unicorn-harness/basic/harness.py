@@ -15,8 +15,11 @@ for the resident-system case, the INT C6h/INT B4h call sequence
 recorded by fake in-RAM handlers (log count word at linear 40000h,
 entries from 40010h)."""
 import json, os, re, struct, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-_BIOS_HARNESS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "harness"))
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_BASIC_TOOLS_DIR = os.path.join(_REPO_ROOT, "bios", "basic", "tools")
+if _BASIC_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _BASIC_TOOLS_DIR)
+_BIOS_HARNESS_DIR = os.path.join(_REPO_ROOT, "unicorn-harness", "bios")
 if _BIOS_HARNESS_DIR not in sys.path:
     sys.path.insert(0, _BIOS_HARNESS_DIR)
 from case_loader import load_cases
@@ -29,7 +32,7 @@ from unicorn.x86_const import (UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_SS,
     UC_X86_REG_DX, UC_X86_REG_SI, UC_X86_REG_DI, UC_X86_REG_BP,
     UC_X86_REG_EFLAGS)
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.join(_REPO_ROOT, "bios", "basic")
 BANK = os.path.join(ROOT, "basic_harness.bin")
 GFX_EXT = os.path.join(ROOT, "basic_gfx_ext.bin")
 COLD_BANK = os.path.join(ROOT, "basic_cold.bin")
@@ -47,7 +50,7 @@ SER_RX_PTR, SER_RX_LEN, SER_RX_BUF = 0x3E000, 0x3E002, 0x3E010
 # CG source for graphics-screen console plotting
 # (spec/basic/kanji-display.md); absent = glyphs fetch blank.
 FONT_PHYS = 0x50000
-FONT_IMAGE = os.path.join(ROOT, "..", "build", "font", "pc98font.bin")
+FONT_IMAGE = os.path.join(_REPO_ROOT, "dist", "font", "pc98font.bin")
 
 
 def frame_cmt(files):

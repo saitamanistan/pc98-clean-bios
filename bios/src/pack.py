@@ -45,10 +45,11 @@ convention of spec/itf/spec-itf.md section 9 instead.
 import os
 import sys
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-SRC = os.path.join(ROOT, "src")
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+BIOS_ROOT = os.path.join(ROOT, "bios")
+SRC = os.path.join(BIOS_ROOT, "src")
 BIOS = os.path.join(SRC, "bios")
-OUT = os.path.join(ROOT, "build", "banks")
+OUT = os.path.join(ROOT, "dist", "banks")
 BANK = 32768
 # At F800:7FF0 (FFFF0h): switch F8000h window to bank 7 (port 043Dh = 12h)
 # and far-jump to BIOS entry at F800:0000. Placed identically in bank 4 (ITF)
@@ -121,20 +122,20 @@ def main():
     if len(ide) > 0x2000:
         print("ide.bin is %d bytes; the D8000h window holds 8192" % len(ide))
         return 1
-    basic = open(os.path.join(ROOT, "basic", "basic.bin"), "rb").read()
+    basic = open(os.path.join(BIOS_ROOT, "basic", "basic.bin"), "rb").read()
     if len(basic) != 2 * BANK:
         print("basic.bin is %d bytes; banks 5-6 must be %d"
               % (len(basic), 2 * BANK))
         return 1
     KANJI_EXT_OFF = 0x3000
-    num_ext = open(os.path.join(ROOT, "basic", "basic_num_ext.bin"),
+    num_ext = open(os.path.join(BIOS_ROOT, "basic", "basic_num_ext.bin"),
                    "rb").read()
     if len(num_ext) > KANJI_EXT_OFF:
         print("basic_num_ext.bin is %d bytes; bank 2 gives it %d"
               " before the kanji / DATA module at 0x%x"
               % (len(num_ext), KANJI_EXT_OFF, KANJI_EXT_OFF))
         return 1
-    kanji_ext = open(os.path.join(ROOT, "basic",
+    kanji_ext = open(os.path.join(BIOS_ROOT, "basic",
                                   "basic_kanji_ext.bin"), "rb").read()
     if KANJI_EXT_OFF + len(kanji_ext) > BANK:
         print("basic_kanji_ext.bin is %d bytes; bank 2 holds %d"
@@ -148,7 +149,7 @@ def main():
     b6 = bytearray(basic[BANK:2 * BANK])
     b7 = bytearray(BANK)
     b7[:len(bios)] = bios
-    cold_path = os.path.join(ROOT, "basic", "basic_cold.bin")
+    cold_path = os.path.join(BIOS_ROOT, "basic", "basic_cold.bin")
     cold = open(cold_path, "rb").read()
     COLD_OFF = 0x4000
     INT1F_OFF = 0x7700

@@ -45,8 +45,8 @@ available is SKIPPED, never failed.
 
 | Layer | What runs | Where |
 |---|---|---|
-| `basic` | the in-tree BASIC harness suite, running on Unicorn | `basic/tools/harness.py`, via basic's own make target |
-| `core` | BIOS function-contract cases on a bare CPU core | `tests/harness/bios_harness.py` |
+| `basic` | the in-tree BASIC harness suite, running on Unicorn | `unicorn-harness/basic/harness.py`, via basic's own make target |
+| `core` | BIOS function-contract cases on a bare CPU core | `unicorn-harness/bios/bios_harness.py` |
 | `fork-free` | boot/integration cases (MB-*) on the qemu-pc98 fork with its bundled free BIOS (environment E3) | `tests/mb/run_mb.py` |
 | `fork-new` | the same MB cases with this repository's bank set (E4) | `tests/mb/run_mb.py` |
 | `oracle` | QEMU with a genuine ROM (E2); NP21Kai (E1) is not launched by this runner | milestone runs only, `--oracle`; never in the default run |
@@ -55,7 +55,7 @@ The `basic` and `core` layers use the **Unicorn Engine** (the
 Python binding, 16-bit mode), with the bank container and
 the devices the BIOS touches modelled as stubbed port I/O.
 It is the same approach and style as the BASIC harness
-(`basic/tools/harness.py`), so the two harnesses read as
+(`unicorn-harness/basic/harness.py`), so the two harnesses read as
 one family; function-contract cases run there in
 milliseconds, and the fork is reserved for the integration
 cases that genuinely need devices and a boot. The fork leg

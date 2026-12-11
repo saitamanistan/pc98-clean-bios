@@ -9,7 +9,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 (a `.bas` file) on this repository's clean-room N88-BASIC(86)
 
 - Execution happens on a Unicorn CPU harness
-  (`basic/tools/run_basic.py`) — the same execution environment
+  (`unicorn-harness/basic/run_basic.py`) — the same execution environment
   as the test suites, not real hardware or QEMU.
 - **Screen text** goes to standard output (PRINT output is
   obtained as text, as-is).

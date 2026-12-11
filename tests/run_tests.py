@@ -76,7 +76,7 @@ def find_unicorn_python():
 
 def run_basic_layer():
     """Return (status, detail, categories): status in pass/fail/skip."""
-    proc = subprocess.run(["make", "-C", os.path.join(ROOT, "basic"),
+    proc = subprocess.run(["make", "-C", os.path.join(ROOT, "bios", "basic"),
                            "test"], stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
@@ -121,7 +121,7 @@ def parse_basic_categories(output):
 
 
 def run_core_layer(case_ids, python, jobs=0):
-    harness = os.path.join(ROOT, "tests", "harness", "bios_harness.py")
+    harness = os.path.join(ROOT, "unicorn-harness", "bios", "bios_harness.py")
     cmd = [python, harness, "--cases", ",".join(case_ids)]
     if jobs:
         cmd += ["--jobs", str(jobs)]
@@ -262,7 +262,7 @@ def main():
                 res = run_fork_layer("e4", ids)
             else:
                 res = {cid: ("fail", "bank image not built "
-                             "(build/banks missing)") for cid in ids}
+                             "(dist/banks missing)") for cid in ids}
             actual.update({(cid, "fork-new"): res[cid] for cid in ids})
     if "oracle" in active and "oracle" not in layer_skip:
         ids = wanted("oracle")

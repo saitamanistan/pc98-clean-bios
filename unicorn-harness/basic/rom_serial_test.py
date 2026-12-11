@@ -12,6 +12,7 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools", "pc98-basic"))
+sys.path.insert(0, os.path.join(ROOT, "bios", "basic", "tools"))
 sys.path.insert(0, os.path.dirname(__file__))
 from pc98_basic import Machine, key_bytes, load_banks
 from tokenize import tokenize
@@ -93,7 +94,7 @@ def main():
     ap.add_argument("source", help="numbered BASIC source file")
     ap.add_argument("--expect", required=True, help="expected serial text file")
     ap.add_argument("--output", required=True, help="captured serial text output")
-    ap.add_argument("--banks", default=os.path.join(ROOT, "build", "banks"))
+    ap.add_argument("--banks", default=os.path.join(ROOT, "dist", "banks"))
     args = ap.parse_args()
     with open(args.source, encoding="latin-1") as f:
         source = f.read()

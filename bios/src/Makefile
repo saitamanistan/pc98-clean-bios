@@ -1,8 +1,8 @@
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# src/Makefile -- build the minimal BIOS and assemble the
-# bank container into build/banks/ (see pack.py).
+# bios/src/Makefile -- build the minimal BIOS and assemble the
+# bank container into dist/banks/ (see pack.py).
 #
 # Toolchain: gcc-ia16.  Nothing here names a machine-specific
 # path (repo AGENTS.md): the tools are taken from PATH, or

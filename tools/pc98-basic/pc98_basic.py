@@ -70,7 +70,7 @@ TEXT_CHARS = 0xA0000
 TEXT_ATTRS = 0xA2000
 GFX_PLANES = (0xA8000, 0xB0000, 0xB8000)   # B, R, G
 
-_HARNESS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tests", "harness"))
+_HARNESS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "unicorn-harness", "bios"))
 if _HARNESS_DIR not in sys.path:
     sys.path.insert(0, _HARNESS_DIR)
 from pc98_gfx_hw import Pc98GfxDevice
@@ -160,7 +160,7 @@ class Machine:
         self.font = None
         font_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
-            "..", "..", "build", "font", "pc98font.bin")
+            "..", "..", "dist", "font", "pc98font.bin")
         if os.path.exists(font_path):
             data = open(font_path, "rb").read()
             if len(data) == 0x46800:
@@ -403,7 +403,7 @@ class _CUnicornAdapter:
         import ctypes
         from pathlib import Path
         ud_dir = os.path.abspath(
-            os.path.join(os.path.dirname(__file__), "..", "unicorn_diff")
+            os.path.join(os.path.dirname(__file__), "..", "..", "unicorn-harness", "diff")
         )
         if ud_dir not in sys.path:
             sys.path.insert(0, ud_dir)
@@ -824,7 +824,7 @@ def main():
     ap = argparse.ArgumentParser(
         description="Interactive PC-98 BIOS and BASIC runner")
     ap.add_argument("--banks", default=None,
-                    help="bank set directory (default: build/banks "
+                    help="bank set directory (default: dist/banks "
                          "of this repository)")
     ap.add_argument("--rom", choices=("clean", "genuine"), default=None,
                     help="ROM set to boot: clean (default) or genuine")
@@ -832,7 +832,7 @@ def main():
                     help="directory containing genuine bios.rom/itf.rom "
                          "(implies --rom genuine)")
     ap.add_argument("--font", default=None,
-                    help="PC-98 CG font image (default: build/font/pc98font.bin; or $PC98FONT)")
+                    help="PC-98 CG font image (default: dist/font/pc98font.bin; or $PC98FONT)")
     ap.add_argument("--view", default="text", choices=list(VIEWS),
                     help="initial view (default: text)")
     ap.add_argument("--page", type=int, default=0,
@@ -856,7 +856,7 @@ def main():
     banks_dir = args.banks or os.path.join(repo_root(), "build", "banks")
     default_font = (os.path.join(genuine_dir, "font.rom")
                     if rom_kind == "genuine"
-                    else os.path.join(repo_root(), "build", "font", "pc98font.bin"))
+                    else os.path.join(repo_root(), "dist", "font", "pc98font.bin"))
     font_path = args.font or os.environ.get("PC98FONT") or default_font
     if not font_path:
         ap.error("no font: run 'make -C font', pass --font, or set PC98FONT")

@@ -67,7 +67,7 @@ Build `basic_harness.bin` and `basic_gfx_ext.bin`, then run:
 ```sh
 uv sync
 make -C basic basic_harness.bin basic_gfx_ext.bin
-printf '100\n' | .venv/bin/python basic/tools/run_basic.py basic/examples/sum_squares.bas
+printf '100\n' | .venv/bin/python unicorn-harness/basic/run_basic.py basic/examples/sum_squares.bas
 ```
 
 From a fresh shell, `basic/tools/n86basic` is the friendly entry
@@ -101,7 +101,7 @@ the example path with the listing to run.
 
 ```sh
 export PC98_GENUINE_DIR=/path/to/local/roms
-.venv/bin/python tools/unicorn_diff/run_unicorn_diff.py \
+.venv/bin/python unicorn-harness/diff/run_unicorn_diff.py \
   --genuine-dir "$PC98_GENUINE_DIR" --boot-check
 .venv/bin/python basic/tools/n86basic --rom \
   basic/tests/genuine_diff/corpus/structural/st01_for_next.bas
@@ -133,14 +133,14 @@ reads both keyboard and COM1, use `--serial-input FILE` for separate streams;
 `--serial-input -` routes standard input to COM1 only. For example:
 
 ```sh
-printf 'hello\r' | .venv/bin/python basic/tools/run_basic.py \
+printf 'hello\r' | .venv/bin/python unicorn-harness/basic/run_basic.py \
   basic/examples/serial_echo.bas
 ```
 
 Save the post-run display to a PNG with SDL's renderer:
 
 ```sh
-.venv/bin/python basic/tools/run_basic.py basic/examples/graphics_demo.bas \
+.venv/bin/python unicorn-harness/basic/run_basic.py basic/examples/graphics_demo.bas \
   --screenshot basic-screen.png
 ```
 

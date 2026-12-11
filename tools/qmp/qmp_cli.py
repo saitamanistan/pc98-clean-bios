@@ -474,7 +474,7 @@ def make_parser():
         "--rom-dir",
         default=None,
         help="directory passed as -L (pc98*.bin ROM images), e.g. "
-        "the repo's build/roms; default: QEMU's built-in search path",
+        "the repo's dist/roms; default: QEMU's built-in search path",
     )
     p_start.add_argument(
         "--floppy",

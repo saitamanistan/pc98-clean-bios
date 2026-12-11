@@ -2,9 +2,9 @@
 
 Latest compatibility comparison of clean-room ROM BASIC against the genuine PC-9821 BASIC ROM on `merge/origin-main` (`15dc453`):
 
-- **Genuine-ROM live comparison (`tools/unicorn_diff/run_unicorn_diff.py`):** **44 / 44 match**, 0 mismatch, 0 runner errors (24.22s).
+- **Genuine-ROM live comparison (`unicorn-harness/diff/run_unicorn_diff.py`):** **44 / 44 match**, 0 mismatch, 0 runner errors (24.22s).
 - **Recorded serial transcripts (`basic/tests/genuine_diff/test_recorded_serial.py`):** **20 / 20 match** (OK).
-- **CPU harness (`basic/tools/harness.py`):** **409 / 409 pass**, 0 failed (including **18 / 18** `[Boot Repl]`).
+- **CPU harness (`unicorn-harness/basic/harness.py`):** **409 / 409 pass**, 0 failed (including **18 / 18** `[Boot Repl]`).
 - **Out of scope (`DRAW`, `AKCNV$`):** Both are DISK BASIC features; in ROM BASIC, the genuine ROM reports `Feature not available in <line>` in all modes ([../spec/basic/statements/draw.md](../spec/basic/statements/draw.md)).
 
 See [../basic/STATUS.md](../basic/STATUS.md) for the build and feature matrix, [../spec/basic/unicorn-regressions.md](../spec/basic/unicorn-regressions.md) for regression contracts, and [HANDOFF.md](HANDOFF.md) for broader handoff notes.
@@ -100,5 +100,5 @@ See [../basic/STATUS.md](../basic/STATUS.md) for the build and feature matrix, [
 # Run inside WSL with .venv/bin/python and ia16-elf-gcc
 make -C basic test
 .venv/bin/python basic/tests/genuine_diff/test_recorded_serial.py
-.venv/bin/python tools/unicorn_diff/run_unicorn_diff.py --genuine-dir basic/tests/genuine-roms
+.venv/bin/python unicorn-harness/diff/run_unicorn_diff.py --genuine-dir basic/tests/genuine-roms
 ```

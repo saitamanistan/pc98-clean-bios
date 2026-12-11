@@ -69,8 +69,8 @@ IA16_BIN = os.environ.get("IA16_BIN", "")
 IA16_LIB = os.environ.get("IA16_LIB", "")
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 MB_DIR = os.path.dirname(os.path.abspath(__file__))
-BASIC_BIN = os.path.join(REPO, "basic", "basic.bin")
-BANKS_DIR = os.path.join(REPO, "build", "banks")
+BASIC_BIN = os.path.join(REPO, "bios", "basic", "basic.bin")
+BANKS_DIR = os.path.join(REPO, "dist", "banks")
 SCRATCH = os.environ.get("MB_SCRATCH") or tempfile.mkdtemp(prefix="mb-suite-")
 
 RESULT_PHYS = 0x70000

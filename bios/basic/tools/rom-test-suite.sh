@@ -2,6 +2,6 @@
 # Copyright (C) 2026 @saitamanistan
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -eu
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 PYTHON=${PC98_UNICORN_PYTHON:-python3}
-exec "$PYTHON" "$ROOT/basic/tools/rom_test_suite.py" "$@"
+exec "$PYTHON" "$ROOT/unicorn-harness/basic/rom_test_suite.py" "$@"

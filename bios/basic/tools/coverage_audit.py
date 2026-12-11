@@ -12,9 +12,9 @@ import pathlib
 import re
 import tomllib
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+ROOT = pathlib.Path(__file__).resolve().parents[3]
 INVENTORY = ROOT / "spec/basic/inventory.md"
-CASE_DIR = ROOT / "basic/tests/cases"
+CASE_DIR = ROOT / "bios/basic/tests/cases"
 EXEC_MODES = ("run", "cold", "serial", "memory")
 
 

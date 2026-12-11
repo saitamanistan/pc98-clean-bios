@@ -100,14 +100,14 @@ check cold-starts the genuine interpreter and evaluates
 
 ## run_basic.py — the runner underneath
 
-`basic/tools/run_basic.py` is the batch runner that
+`unicorn-harness/basic/run_basic.py` is the batch runner that
 `n86basic` wraps for the in-tree leg: it tokenizes the
 listing and runs it in the Unicorn harness. Call it directly
 when you want its full option list (`--rom-dir`,
 `--serial-output`, `--screenshot-view`, ...):
 
 ```sh
-.venv/bin/python basic/tools/run_basic.py --help
+.venv/bin/python unicorn-harness/basic/run_basic.py --help
 ```
 
 For everyday use, `n86basic` is the friendly entry point.

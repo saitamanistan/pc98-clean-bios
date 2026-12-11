@@ -112,7 +112,7 @@ BIOS and BASIC reside in the 96 KiB `E8000h–FFFFFh` region
 - Where to find build/test guides and runners:
   - Repository root build & BIOS test targets: [`Makefile`](Makefile) and [`README.md`](README.md)
   - BASIC build, test suite (`make -C basic test`), and harness docs: [`basic/Makefile`](basic/Makefile), [`basic/README.md`](basic/README.md), and [`basic/tests/README.md`](basic/tests/README.md)
-  - Fast Unicorn genuine-ROM vs clean-room BASIC diff runner: [`tools/unicorn_diff/run_unicorn_diff.py`](tools/unicorn_diff/run_unicorn_diff.py) (uses `.venv/bin/python` with `unicorn` and `tools/unicorn_diff/libunicorn_pc98.so`)
+  - Fast Unicorn genuine-ROM vs clean-room BASIC diff runner: [`unicorn-harness/diff/run_unicorn_diff.py`](unicorn-harness/diff/run_unicorn_diff.py) (uses `.venv/bin/python` with `unicorn` and `unicorn-harness/diff/libunicorn_pc98.so`)
 - Commits go to `main` with technical messages only, by the
   identity the owner configures. A stage commits when its tests
   are green.
