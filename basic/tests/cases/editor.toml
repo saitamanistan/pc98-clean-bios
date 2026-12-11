@@ -39,7 +39,7 @@ name = "editor_ctrl_k_return_gathers_top_row"
 [case.cold]
 entry = 0
 keys = "\rPRINT 9\u000b\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\n?SN\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\nSyntax error\nOk\n"
 
 [[case]]
 name = "editor_ctrl_x_return_gathers_whole_line"
@@ -147,7 +147,7 @@ name = "editor_up_stops_at_row_zero"
 [case.cold]
 entry = 0
 keys = "\r\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001eZ\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ\n?SN\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ\nSyntax error\nOk\n"
 screen = [[0, "ZC-98 Clean-Room BASIC  Ver 1.0"]]
 
 [[case]]
@@ -156,7 +156,7 @@ name = "editor_down_stops_at_row_23"
 [case.cold]
 entry = 0
 keys = "\r\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001fZ\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ\n?SN\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ\nSyntax error\nOk\n"
 screen = [[23, "Z"]]
 
 [[case]]
