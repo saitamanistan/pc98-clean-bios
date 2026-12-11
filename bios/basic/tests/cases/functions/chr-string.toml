@@ -1,0 +1,8 @@
+[[case]]
+name = "func_chr_ascii"
+source = '''10 PRINT CHR$(65)
+20 END'''
+run = '''A
+'''
+memory_only = true
+

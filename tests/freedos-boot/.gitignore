@@ -1,0 +1,7 @@
+failures/
+__pycache__/
+# freedos98-min.img is a generated artifact: the boot test builds it
+# locally from the FreeDOS(98) distribution image (see README.md).
+# FreeDOS is free software, but the image is kept out of git by
+# decision (2026-12-10).
+freedos98-min.img

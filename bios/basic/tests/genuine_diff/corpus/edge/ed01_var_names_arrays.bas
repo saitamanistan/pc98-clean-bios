@@ -1,0 +1,17 @@
+10 AB1 = 10 : AB2 = 20
+20 PRINT "V01:"; AB1; AB2
+30 ALPHA = 1 : ALPHB = 2
+40 PRINT "V02:"; ALPHA; ALPHB
+50 A = 1.5 : A% = 7 : A$ = "OK"
+60 PRINT "V03:"; A; A%; A$
+70 TOTAL = 42 : STEP1 = 99
+80 PRINT "V04:"; TOTAL; STEP1
+90 X(0) = 11 : X(10) = 22
+100 PRINT "A01:"; X(0); X(10)
+110 DIM S$(2)
+120 S$(0) = "ZERO" : S$(2) = "TWO"
+130 PRINT "A02:"; S$(0); S$(2)
+140 DIM M(1, 2)
+150 M(1, 2) = 123
+160 PRINT "A03:"; M(1, 2)
+170 END
