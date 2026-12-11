@@ -72,6 +72,19 @@ run = ''' 0
 '''
 
 [[case]]
+name = "clear_accepts_size_arguments"
+source = '''10 A=42
+20 CLEAR 1000
+30 PRINT "C1:"; A
+40 A=42
+50 CLEAR , &H8000
+60 PRINT "C2:"; A
+70 END'''
+run = '''C1: 0 
+C2: 0 
+'''
+
+[[case]]
 name = "poke_and_peek_with_def_seg"
 source = '''10 DEF SEG=&H1000
 20 POKE &H100,&HFF

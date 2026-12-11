@@ -6,7 +6,9 @@
   The resident front-end work-area record retains its existing layout.
 - If no resident program is registered and no tokenized BASIC program was
   handed over, BASIC asks `How many files(0-15)?`. The entered count is
-  published at work-area byte `0060:0504h` before the command prompt starts.
+  published at work-area byte `0060:0504h` before the command prompt starts;
+  pressing bare Return stores the default count `2` (measured on the
+  PC-9821 reference ROM).
 - A cold start that has a resident program or a handed-over tokenized program
   skips the files prompt and continues through that program's path.
 - A message identifying the version follows, ending in the prompt `Ok`, which

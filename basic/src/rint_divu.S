@@ -3,7 +3,7 @@
  * rint_divu.S -- unsigned 32-bit division core and wrappers.
  *
  * Part of the in-house runtime that replaces the libgcc integer
- * helpers (see tests/libgcc-inventory.md).  Compiler plumbing:
+ * helpers.  Compiler plumbing:
  * bit-exact against the requested C operation
  * (spec/basic/numeric-runtime.md).
  *

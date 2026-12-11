@@ -311,6 +311,19 @@ data_service(struct BasicDataRequest __far *r)
                 digits++;
             }
         }
+        if (digits && p < end && (*p == 'E' || *p == 'e' || *p == 'D' || *p == 'd')) {
+            const unsigned char __far *ep = p + 1;
+            int exp_digits = 0;
+            if (ep < end && (*ep == '+' || *ep == '-')) ep++;
+            while (ep < end && *ep >= '0' && *ep <= '9') {
+                ep++;
+                exp_digits++;
+            }
+            if (exp_digits > 0) {
+                fractional = 1;
+                p = ep;
+            }
+        }
         if (digits && p == end) {
             r->is_string = 0;
             if (fractional) {

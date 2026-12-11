@@ -286,7 +286,6 @@ is complete; none of it is needed to run the tools above.
 - `basic/tests/` — the BASIC regression suites and their
   cases; the genuine-ROM differential rig
   (`genuine_diff/differ.py`, a separate Makefile target
-  that `make test` never runs) and the libgcc differential
-  tests (`libgcc_diff/`) also live here.
+  that `make test` never runs) also lives here.
 - `tests/` (repository root) — the BIOS probe suites
   paired with the sheets in `spec/`.

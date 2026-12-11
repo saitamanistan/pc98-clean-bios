@@ -13,7 +13,8 @@
 - **Counting:** a two-byte Japanese character counts as two characters.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `WIDTH` entry, printed
   p. 241.
-- **ROM applicability:** manual contract; ROM measurement pending. Forms 2 and
+- **ROM applicability:** `WIDTH 40, 20` is accepted on the PC-9821 reference
+  ROM; `PRINT "ABC"; POS(0)` after `WIDTH 40, 20` prints `ABC 3`. Forms 2 and
   3 target device files, whose availability in ROM mode is UNVERIFIED.
 
 ## Tests

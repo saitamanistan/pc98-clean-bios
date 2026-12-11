@@ -69,6 +69,8 @@ typedef int (*basic_numeric_store_double_ext_fn)(
 unsigned char __far * __attribute__((used)) txt; /* current position in token stream */
 static int err;
 static int col;
+static int screen_cols = 80;
+static int screen_rows = 25;
 static mbf64_t last_expr_double;
 static mbf32_t last_expr_single;
 static int last_expr_is_double;
@@ -1411,7 +1413,7 @@ static mbf32_t numeric_function(unsigned char fn) {
     const mbf32_t m255 = 0x887F0000UL;
     if (fn == 0x34) {                  /* POS(dummy) */
         (void)expr(); function_close();
-        return mbf32_from_i32(col);
+        return mbf32_from_i32(col % screen_cols);
     }
     if (fn == 0x37) {                  /* RND */
         x = rd() == ')' ? MBF32_ONE : expr();
@@ -2587,7 +2589,7 @@ static void st_print(void) {
             adv(); target = expr_int(); function_close();
             if (err) return;
             if (target < 0) target = 0;
-            if (target >= 80) target %= 80;
+            if (target >= screen_cols) target %= screen_cols;
             while (col < target) { print_putc(' '); col++; }
             tail_sep = 0;
         } else if (rd() == '"' && try_string_relation(&compared)) {
@@ -2819,19 +2821,58 @@ static int st_randomize(void)
 {
     mbf32_t seed;
     skip_ws();
-    if (rd() == 0 || rd() == ':') { err = 1; return 1; }
-    seed = expr();
-    if (err) return 1;
-    if (mbf32_cmp(seed, 0x90800000UL) < 0 || mbf32_cmp(seed, 0x8F7FFE00UL) > 0) { err = 1; return 1; }
+    if (rd() == 0 || rd() == ':') {
+        unsigned int len;
+        out_str("Random number seed (-32768 to 32767)? ");
+        len = edit_read_line(input_text, sizeof(input_text) - 1, 1);
+        mdl_putc('\n'); col = 0;
+        if (parse_input_values(len, &seed, 1) != 0) { err = ERR_OVERFLOW; return 1; }
+    } else {
+        seed = expr();
+        if (err) return 1;
+    }
+    if (mbf32_cmp(seed, 0x90800000UL) < 0 || mbf32_cmp(seed, 0x8F7FFE00UL) > 0) { err = ERR_OVERFLOW; return 1; }
     rnd_value(1, seed);
     return 0;
 }
 
 static int st_clear(void)
 {
+    int arg = 0;
     skip_ws();
+    while (rd() != 0 && rd() != ':') {
+        if (rd() != ',') {
+            (void)expr();
+            if (err) return 1;
+        }
+        skip_ws();
+        if (rd() != ',') break;
+        if (++arg >= 4) { err = 1; return 1; }
+        adv();
+        skip_ws();
+    }
     if (rd() != 0 && rd() != ':') { err = 1; return 1; }
     basic_clear_vars();
+    return 0;
+}
+
+static int st_width(void)
+{
+    int cols, rows;
+    skip_ws();
+    cols = expr_int();
+    if (err) return 1;
+    if (cols != 40 && cols != 80) { err = ERR_ILLEGAL_FUNCTION; return 1; }
+    skip_ws();
+    if (rd() == ',') {
+        adv();
+        rows = expr_int();
+        if (err) return 1;
+        if (rows != 20 && rows != 25) { err = ERR_ILLEGAL_FUNCTION; return 1; }
+        screen_rows = rows;
+    }
+    screen_cols = cols;
+    col = 0;
     return 0;
 }
 
@@ -4162,6 +4203,7 @@ static int exec_line(void) {
         if (c == 0x88) { adv(); if (st_clear()) return 1; continue; }      /* CLEAR */
         if (c == 0xC2) { adv(); if (st_poke()) return 1; continue; }        /* POKE */
         if (c == 0xCE) { adv(); if (st_randomize()) return 1; continue; }   /* RANDOMIZE */
+        if (c == 0xDE) { adv(); if (st_width()) return 1; continue; }       /* WIDTH */
         if (c == 0x9A) { return 1; }                                       /* END */
         if (c == 0xA4) { int r; adv(); r = st_gosub(); if (r == 1) return 1; return 0; }  /* GOSUB */
         if (c == 0xB6 || c == 0xBD) { int r; adv(); r = st_on(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* ON */

@@ -4,7 +4,7 @@ Updated: 2026-12-07
 
 ## Purpose and current state
 
-This repository builds clean-room PC-98 firmware, including BIOS and ROM BASIC. `spec/` is the behavioral source of truth; work proceeds SPEC, tests, implementation, verification. Read `AGENTS.md`, this file, `TASKS.md`, then `docs/agent/HANDOFF.md`, `MEMORY.md`, `ISSUES.md`, and `TODO.md` before changing code.
+This repository builds clean-room PC-98 firmware, including BIOS and ROM BASIC. `spec/` is the behavioral source of truth; work proceeds SPEC, tests, implementation, verification. Read `AGENTS.md`, this file, `TASKS.md`, then `docs/HANDOFF.md`, `docs/MEMORY.md`, `docs/ISSUES.md`, and `docs/TODO.md` before changing code.
 
 The active task is IDE BIOS support. POST probes primary-master ATA IDENTIFY, caches geometry in `0000:05F0..05F5h`, and publishes a project-defined presence bit. The IDE class service implements INITIALIZE, SENSE, extended SENSE, 512-byte sector READ/WRITE for classes 00h/80h and unit 0, and primary-master fixed-disk IPL boot (`1FC0:0000`, `0584h=80h`, `"IPL1"` signature check). FORMAT is not implemented.
 
