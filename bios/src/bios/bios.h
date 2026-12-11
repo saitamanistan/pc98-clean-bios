@@ -1,0 +1,200 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * bios.h -- shared declarations for the minimal BIOS (M0,
+ * spec/bios/minimal-boot.md).
+ *
+ * The image is linked flat at offset 0 and always executes
+ * from segment E800h (the always-mapped window, banks 5-7).
+ * All mutable state lives in the system work area (segment
+ * 0), never in the image: the ROM is not writable.  Constant
+ * tables in the image are reached through far pointers
+ * formed from the executing code segment, so no handler
+ * depends on the caller's DS (the pattern established by
+ * src/test-rom-display/).
+ */
+#ifndef BIOS_H
+#define BIOS_H
+
+#include <stdint.h>
+
+/* BIOS version, displayed in the POST banner (post.c).
+ * This macro is the single place to bump when the
+ * version changes; the harness case CORE-POST-BANNER
+ * pins the banner text built from it. */
+#define BIOS_VERSION "0.1"
+
+/* Saved-register frame built by the interrupt entry stubs:
+ * ES lowest, AX highest (push order AX..ES).  Handlers return
+ * documented outputs by writing through the frame. */
+struct saved_regs {
+    uint16_t es, ds, bp, di, si, dx, cx, bx, ax;
+};
+
+/* ---- port I/O ----
+ * The value is moved through AL explicitly: with "a" alone,
+ * gcc-ia16 can allocate a byte constant to AH when packing
+ * constants into AX, and OUT/IN only accept AL. */
+static inline void outb(uint16_t port, uint8_t v)
+{
+    __asm__ volatile ("mov %1, %%al\n\toutb %%al, %0"
+                      :: "Nd" (port), "q" (v) : "ax");
+}
+
+static inline uint8_t inb(uint16_t port)
+{
+    uint8_t v;
+    __asm__ volatile ("inb %1, %%al\n\tmov %%al, %0"
+                      : "=q" (v) : "Nd" (port) : "ax");
+    return v;
+}
+
+static inline uint16_t inw(uint16_t port)
+{
+    uint16_t v;
+    __asm__ volatile ("inw %1, %%ax\n\tmov %%ax, %0"
+                      : "=r" (v) : "Nd" (port) : "ax");
+    return v;
+}
+
+static inline void outw(uint16_t port, uint16_t v)
+{
+    __asm__ volatile ("mov %1, %%ax\n\toutw %%ax, %0"
+                      :: "Nd" (port), "r" (v) : "ax");
+}
+
+/* ---- work-area access (segment 0) ---- */
+static inline uint8_t wa_rd8(uint16_t off)
+{
+    return ((volatile uint8_t __far *)0)[off];
+}
+
+static inline void wa_wr8(uint16_t off, uint8_t v)
+{
+    ((volatile uint8_t __far *)0)[off] = v;
+}
+
+/* The word accessors index a uint16 array by off >> 1, so
+ * they are defined for EVEN offsets only: an odd offset
+ * would silently truncate to the even cell below it.  That
+ * truncation is what kept the old [0401h] EXPMMSZ write from
+ * ever reaching its cell; odd-addressed cells (EXPMMSZ is
+ * one) must go through the byte accessors.  Every call site
+ * has been audited: all pass even offsets.  (A runtime
+ * byte-accurate branch in these inlines was tried and
+ * reverted: it perturbed the image layout enough to flip
+ * three Unicorn cases whose behaviour is layout-sensitive
+ * for reasons outside this change - the undiagnosed FD
+ * cluster.  See the branch log, 2026-12-09.) */
+static inline uint16_t wa_rd16(uint16_t off)
+{
+    return ((volatile uint16_t __far *)0)[off >> 1];
+}
+
+static inline void wa_wr16(uint16_t off, uint16_t v)
+{
+    ((volatile uint16_t __far *)0)[off >> 1] = v;
+}
+
+/* Far pointer into this image (tables) from its segment. */
+#define IMG_PTR(seg, sym, type) \
+    ((type __far *)(((uint32_t)(seg) << 16) | (uint16_t)(sym)))
+
+/* ---- work-area cells (spec/memory-map.md) ---- */
+#define WA_KB_HEAD    0x0524  /* key buffer head offset word */
+#define WA_KB_TAIL    0x0526  /* key buffer tail offset word */
+#define WA_KB_COUNT   0x0528  /* queued key count, byte */
+#define WA_KB_GROUP   0x052A  /* AH=04h group state table */
+#define WA_SHIFT_STS  0x053A  /* shift state byte (AH=02h) */
+#define WA_CRT_MODE   0x053C  /* CRT_MODE */
+#define WA_CRT_AREA   0x0548  /* CRT_W_VRAMADR: area start word */
+#define WA_CRT_CURAD  0x054A  /* cursor byte address (module state) */
+#define WA_CRT_LINES  0x053B  /* CRT_RASTER: raster lines per cell */
+#define WA_CRT_CURON  0x053E  /* cursor visible flag (module state) */
+#define WA_CRT_BLINK  0x053F  /* cursor blink flag (module state) */
+#define WA_CRT_DISPON 0x0540  /* display started flag (module state) */
+#define WA_PRXCRT     0x054C  /* PRXCRT: CRT extension state */
+#define WA_PRXDUPD    0x054D  /* PRXDUPD: drawing/mode state */
+#define WA_PRXGLS     0x054E  /* PRXGLS: pattern work (8 bytes) */
+#define WA_DISK_BOOT  0x0584  /* DISK_BOOT: 00h when no disk boot */
+#define WA_FD_STK_TOP 0x0586  /* project cell: offset in SS of the
+                               * INT 1Bh FD caller's frame top (its
+                               * SP at the interrupt); the FD transfer
+                               * path guards that frame against its
+                               * own DMA (spec-1b-fdd.md, Transfers).
+                               * Zero when no INT 1Bh call is in
+                               * flight (the POST IPL path). */
+#define WA_CA_TIM_CNT 0x058A  /* CA_TIM_CNT: the INT 1Ch interval
+                               * timer count (spec-1c-02.md) */
+#define WA_DISK_EQUIP 0x055C  /* DISK_EQUIP: fixed-disk presence bit */
+#define WA_EXPMMSZ    0x0401  /* EXPMMSZ byte: memory above 1 MiB in
+                               * 128 KiB units (spec/memory-map.md) */
+#define WA_EXTMEM_HI  0x0594  /* word: MiB above the 16 MiB line
+                               * (spec/memory-map.md) */
+#define WA_DEV_FLAG1  0x0458  /* device-present flag: bit 1 (INT 1Ah bank) */
+#define WA_DEV_FLAG2  0x05B3  /* device-present flag: bit 7 (INT 1Ah bank) */
+
+/* ---- entry points (inline-asm stubs) ---- */
+extern void bios_entry(void);    /* E800:0000, the POST entry */
+extern void int18_entry(void);   /* INT 18h */
+extern void int1b_entry(void);   /* INT 1Bh */
+extern void int1a_entry(void);   /* INT 1Ah */
+extern void int1c_entry(void);   /* INT 1Ch */
+extern void timer_isr_entry(void); /* INT 08h, the timer IRQ */
+extern void int19_entry(void);   /* INT 19h RS-232C */
+extern void int1f_entry(void);   /* INT 1Fh hook + AH=90h block move */
+extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
+extern void iret_stub(void);     /* bare IRET for unserved vectors */
+extern void int08_entry(void);   /* INT 08h, the interval-timer IRQ */
+
+/* The INT 1Ch interval-timer services (timer.c and
+ * int08.S, in the bank-7 tail section .text.timer):
+ * AH=02h arms the timer, AH=03h continues it. */
+void timer_set(struct saved_regs __far *r);
+void timer_continue_hw(void);
+
+/* ---- POST (post.c) ---- */
+void post_main(uint16_t seg);
+
+/* ---- display module (display.c) ---- */
+int  display_dispatch(struct saved_regs __far *r, uint16_t seg);
+void disp_mode_set(uint8_t al, uint16_t seg);
+void disp_vram_clear(uint8_t ch, uint8_t at);
+void disp_start(void);
+void disp_cursor_start(void);
+void disp_cursor_pos(uint16_t addr);
+
+/* ---- graphics module (graphics.c) ---- */
+int  graphics_dispatch(struct saved_regs __far *r, uint16_t seg);
+void graphics_lio_pixel(int x, int y, uint8_t colour);
+void lio_circle_entry(void);
+void lio_circle_dispatch(struct saved_regs __far *r);
+
+/* ---- keyboard module (keyboard.c) ---- */
+int  kbd_dispatch(struct saved_regs __far *r, uint16_t seg);
+void kbd_init(void);
+void kbd_isr_c(struct saved_regs __far *r, uint16_t seg);
+
+/* ---- INT 1Ah cassette group (int1a.c) ---- */
+void int1a_dispatch(struct saved_regs __far *r, uint16_t seg);
+void pp1284_probe(void);
+uint16_t int1f_dispatch(struct saved_regs __far *r, uint16_t seg);
+
+/* ---- INT 1Bh router (int1b.c): asm only, no C entry ---- */
+
+/* ---- FD class (fd.c) ---- */
+int  fd_try_ipl(void);
+void fd_probe_units(void);
+void fd_dispatch(struct saved_regs __far *r, uint16_t seg);
+void fd_entry(void);
+
+/* ---- POST screen printing (post_verbose.c) ---- */
+uint16_t post_puts_cs(uint16_t pos, const char *s);
+uint16_t post_puthex(uint16_t pos, uint16_t val, uint8_t digits);
+uint16_t post_putdec(uint16_t pos, uint32_t val);
+void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
+                        uint16_t memsw01, uint16_t memsw23,
+                        uint16_t memsw45, uint16_t memsw67);
+void post_boot_outcome(int fd_rc);
+
+#endif

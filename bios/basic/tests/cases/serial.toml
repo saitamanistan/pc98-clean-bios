@@ -1,0 +1,65 @@
+[[case]]
+name = "serial_print_text_and_number"
+source = '''10 OPEN "COM1:" AS #1
+20 PRINT #1,"VALUE=";2+3
+30 CLOSE #1
+40 END'''
+serial = "VALUE= 5 \r\n"
+run = ""
+
+
+[[case]]
+name = "serial_print_crlf_line_ends"
+source = '''10 OPEN "COM1:" AS #1
+20 PRINT #1,"VALUE=";2+3
+30 CLOSE #1
+40 END'''
+serial = "VALUE= 5 \r\n"
+run = ""
+
+
+[[case]]
+name = "serial_input_reads_numeric_value"
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,A
+30 PRINT A
+40 CLOSE #1
+50 END'''
+serial_in = "42\r\n"
+run = ''' 42 
+'''
+
+[[case]]
+name = "serial_input_reads_multiple_values"
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,A,B
+30 PRINT A
+40 PRINT B
+50 CLOSE #1
+60 END'''
+serial_in = "12,-5\r\n"
+run = ''' 12 
+-5 
+'''
+
+[[case]]
+name = "serial_input_quoted_string_with_comma"
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,A$
+30 PRINT A$
+40 CLOSE #1
+50 END'''
+serial_in = "\"one,two\"\r\n"
+run = '''one,two
+'''
+
+[[case]]
+name = "serial_line_input_preserves_commas_and_spaces"
+source = '''10 OPEN "COM1:" AS #1
+20 LINE INPUT #1,A$
+30 PRINT A$
+40 CLOSE #1
+50 END'''
+serial_in = "one, two  three\r\n"
+run = '''one, two  three
+'''

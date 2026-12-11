@@ -1,0 +1,236 @@
+# pc98-clean-bios
+
+A clean-room implementation of the PC-98 BIOS, written in C
+(gcc-ia16), with assembly used only as inline asm where the
+hardware ABI fixes the code shape (entry points, bank switching,
+interrupt prologues).
+
+Copyright (C) 2026 Kazuhiko Hotta (@saitamanistan)
+SPDX-License-Identifier: GPL-2.0-or-later
+
+## Principle
+
+The specification sheets and their paired tests are the asset;
+the implementation is a replaceable part whose job is to pass
+the tests. Anyone can verify conformance by running the tests.
+
+Clean-room discipline: reference behaviour (a production BIOS
+and established emulators) is consulted only to establish the
+specification — which functions exist, their register contracts,
+return conventions, and work-area side effects. No reference
+implementation is transcribed or paraphrased into this tree.
+
+## Layout
+
+- `spec/` — the specification tree, organised by ROM
+  component; `spec/README.md` is the map. The machine-wide
+  references (`models.md`, `io-map.md`, `memory-map.md`) sit at
+  the top; the main-BIOS sheets live in `spec/bios/`, one per
+  BIOS function or tight function group, in the priority order
+  of `spec/bios/INDEX.md`. Each sheet states the contract and
+  marks the parts that are not yet verified against reference
+  behaviour.
+- `tests/` — the paired tests. Each test boots a small probe
+  (sources in `tests/probes/`) that issues the function calls
+  and records the results; the assertions encode the spec only.
+- `src/` — the implementation, organised by bank/module.
+- `bios/` — BIOS/BASIC ROM assembly and harness sources (`bios/basic/`
+  holds the clean-room N88-BASIC(86)-token-compatible interpreter for
+  the 32 KiB BASIC bank).
+- `docs/` — project handoff, memory, issue, and design notes.
+- `tools/` — build scripts (`tools/dev.py`, `tools/setup-dot-tools.sh`),
+  image assembly, size and checksum gates, and the interactive PC-98
+  BASIC runner at `tools/pc98-basic/pc98_basic.py` (see
+  [`tools/README.md`](tools/README.md)).
+- `unicorn-harness/` — Unicorn-based CPU-only test and genuine-ROM
+  differential verification harness.
+- `examples/` — sample projects for users to copy and modify;
+  `examples/hello-rom/` is a minimal expansion ROM in C whose
+  initialisation writes HELLO WORLD to the text RAM.
+- `patches/` — patches for external verification tools/emulators.
+
+## Tools for users
+
+To run what the build produces — a BASIC listing from the
+command line, the interactive SDL window, or the GTK input
+panel — see the user guide in
+[`tools/README.md`](tools/README.md), [`tools/pc98-basic/README.md`](tools/pc98-basic/README.md),
+[`bios/basic/README.md`](bios/basic/README.md), and
+[`bios/basic/STATUS.md`](bios/basic/STATUS.md). The short version:
+
+```sh
+make
+printf '100\n' | bios/basic/tools/n86basic bios/basic/examples/sum_squares.bas
+bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --screenshot mexican_hat.png bios/basic/examples/mexican_hat.bas
+```
+
+### Building and running on Linux / WSL (Ubuntu / Debian)
+
+A unified runner (`tools/dev.py`, wrapped by the root `Makefile`) automates
+dependency installation, `.venv` setup (including `UV_LINK_MODE=copy` on
+Windows `/mnt/<drive>` mounts), font download/build, BIOS/BASIC builds, and
+testing:
+
+```sh
+make setup      # first time only: installs OS packages, gcc-ia16-elf, uv, and .venv
+make            # builds font, BIOS, BASIC, and bank images (auto-syncs .venv)
+make test       # builds if needed and runs the test matrix in parallel
+make doctor     # checks tools, Python env, and build artifacts
+make clean      # removes build artifacts (`make distclean` also clears .venv and font vendor)
+```
+
+Options for `make test` can be passed with `JOBS` and `ARGS` (for example,
+`make test JOBS=8 ARGS="--layers core"`). From Windows PowerShell, the same
+targets can be invoked directly via WSL (e.g. `wsl make` / `wsl make test`).
+
+Project-local tooling lives inside the repository, in the git-ignored
+`.tools/` area at the repository root: the user-level gcc-ia16
+extraction (`.tools/ia16/`, used when no system `ia16-elf-gcc` is
+installed) and the standalone `venv-basic` Python environment
+(`.tools/venv-basic/`, used by the genuine-diff tooling). `make setup`
+runs `tools/setup-dot-tools.sh`, which (re)creates whatever of that
+area is missing; nothing for this project needs to live in `$HOME`.
+
+- **Using local genuine BIOS ROMs from Windows** (local verification only,
+  never commit):
+  - Set `PC98_GENUINE_DIR=/mnt/<drive>/...` in the environment or a gitignored
+    `.env` file (or place `bios.rom` and `itf.rom` in
+    `basic/tests/genuine-roms/`, see
+    [`basic/tests/genuine-roms/README.md`](basic/tests/genuine-roms/README.md)).
+    This works for `basic/tools/n86basic --rom`, `make -C basic genuine-diff`,
+    and QEMU oracle runs (`make test ARGS="--oracle"` with `PC98_QEMU` set).
+- QEMU layers are skipped automatically unless `PC98_QEMU` is set. WSLg on
+  Windows 11 supports the SDL and GTK4 tools in [`tools/README.md`](tools/README.md)
+  directly.
+
+### Building from Windows PowerShell
+
+Run the build in Ubuntu on WSL. PowerShell launches the Linux versions of
+`make`, `ia16-elf-gcc`, and Python. Run `wsl --list --verbose` to see your
+installed distributions. If you need to install Ubuntu, run
+`wsl --install -d Ubuntu` in an administrator PowerShell window, then launch
+Ubuntu and create your Linux user when prompted.
+
+In PowerShell, change to the repository root (the folder containing the
+top-level `Makefile`). Replace `Ubuntu` below if your distribution is listed
+under a different name. Check that the Linux working directory points to
+your checkout and that WSL can see the Makefile.
+
+```powershell
+wsl -d Ubuntu -e pwd
+wsl -d Ubuntu -e ls Makefile
+```
+
+For a first-time setup, install GNU make and Python 3 in Ubuntu, then run
+the project's setup target. Setup installs missing tools and prepares the
+Linux Python environment. Package downloads require an internet connection,
+and `sudo` may prompt for your Linux user's password.
+
+```powershell
+wsl -d Ubuntu -e sudo apt-get update
+wsl -d Ubuntu -e sudo apt-get install -y make python3
+wsl -d Ubuntu -e make setup
+```
+
+After setup, run the command that matches what you want to do.
+
+```powershell
+wsl -d Ubuntu -e make                # Build all ROM images
+wsl -d Ubuntu -e make doctor         # Check tools, Python, and build outputs
+wsl -d Ubuntu -e make test           # Run the repository test matrix
+wsl -d Ubuntu -e make -C basic test  # Run the BASIC CPU and packaged-ROM tests
+wsl -d Ubuntu -e make -C tools test  # Run the repository tools tests
+```
+
+Build outputs are under `build/`. After the font and BIOS banks have
+been built, the loader-ready ROM images are collected in `build/roms/`;
+the source outputs remain in `build/font/` and `build/banks/`. The
+collected directory includes both emulator naming conventions and the
+individual bank images. In PowerShell, check `$LASTEXITCODE` immediately after a
+command to see its exit status. Set `PC98_QEMU` as described above to
+enable the QEMU test layers.
+
+For test arguments containing spaces, pass the command through Bash to
+preserve the quotes around the `ARGS` value.
+
+```powershell
+wsl -d Ubuntu -e bash -c 'make test JOBS=8 ARGS="--layers core"'
+```
+
+If `make` or `ia16-elf-gcc` is missing, check that you ran setup in the
+same WSL distribution. For Python or Unicorn errors, run `make doctor` in
+that distribution. The checkout's `.venv` is a Linux virtual environment.
+Run dependency syncs from WSL as well.
+
+To remove build outputs, run `wsl -d Ubuntu -e make clean`.
+The `distclean` target also removes `.venv` and downloaded font archives.
+
+### Environment variables
+
+Optional environment variables recognized by `Makefile` and `tools/dev.py`
+(can also be placed in a gitignored `.env` file):
+
+| Variable | Purpose | Default / Notes |
+| --- | --- | --- |
+| `IA16_BIN` | Directory containing `ia16-elf-gcc` and `ia16-elf-objcopy` | `.tools/ia16/root/usr/bin` if present, otherwise `PATH` |
+| `IA16_LIB` | Directory containing `ia16-elf` target libraries | `.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib` if present |
+| `UV_LINK_MODE` | Link mode for `uv` package installs | Set to `copy` automatically on WSL `/mnt/<drive>` mounts |
+| `PC98_GENUINE_DIR` | Path to local genuine `bios.rom` / `itf.rom` | Used by `genuine-diff` and `--oracle` verification |
+| `PC98_QEMU` | Path to `qemu-pc98` fork binary | Unset (QEMU test layers skipped) |
+| `PC98_FORK_BUNDLE` | Path to `qemu-pc98` fork bundle | Unset (QEMU test layers skipped) |
+
+## Goal and output
+
+The goal is a complete, licence-clean PC-98 firmware set that
+can be distributed as ROMs: everything needed lives in this
+repository — the BIOS banks, the BASIC bank (`basic/`), the
+character font, and, as they are implemented, the ITF and
+option ROMs — so that no production ROM has to be sourced to
+run it.
+
+Both emulators load the same ROM images as split files: the
+qemu-pc98 fork takes pc98bios.bin / pc98itf.bin / pc98basic.bin
+/ pc98ide.bin / pc98font.bin via `-L <dir>` (its pc98bank*.bin
+bank set is only an alternative packaging of the same bytes),
+and NP21W takes the same images as bios.rom / itf.rom /
+font.rom. The build therefore produces one image set, shipped
+under both naming conventions, and the implementation is
+verified on both emulators.
+
+## ROM development and debugging
+
+When debugging and verifying ROM behaviour against live emulators:
+
+- **`qemu-pc98` (QMP):** Launch `qemu-pc98` under TCG with QMP enabled
+  to inspect live CPU registers, physical/guest memory, and device state,
+  send keyboard input, and capture screenshots while running BIOS/BASIC
+  probes.
+- **`NP21W` (MCP patch):** Use an MCP-patched `NP21W` build to inspect
+  live guest memory, interrupt vectors (to confirm whether project ROM
+  handlers or NP21W HLE stubs are active), BIOS work areas, and screen
+  state interactively during verification.
+
+## Compatibility notes
+
+- **NEC MS-DOS and the "EPSON check".** NEC MS-DOS 3.1-3.3
+  and 5.0/5.0A carry a boot-time check (historically known as
+  the EPSON check) that verifies the machine's ROM is a
+  genuine NEC ROM. An unmodified copy - MS-DOS 3.3C is one -
+  therefore cannot boot on this BIOS: its IO.SYS deliberately
+  loops through the reset entry when the check fails. This is
+  a property of that DOS, not a defect in this BIOS, and a
+  clean-room BIOS cannot pass it. Copies whose check has been
+  disabled on the DOS side (as was commonly done with Epson's
+  SIP tool or utilities such as DISPELL) boot normally; many
+  surviving 3.3D images are already patched in this way.
+  MS-DOS 6.2 dropped the check entirely and boots unmodified.
+
+## Status
+
+M0: repository scaffolding. The specification/test pairs for
+the confirmed defect set are imported under `spec/` and
+`tests/`; the remaining coverage (functions already conforming,
+functions the reference does not provide, and the boot
+sequence) is being specified. The BASIC ROM lives under
+`basic/` and is verified by its own harness (`make -C basic
+test`, 75/75 at the time of the merge).

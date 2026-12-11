@@ -1,0 +1,6 @@
+[[case]]
+name = "gfx_draw_reports_syntax_error"
+source = '''10 DRAW "R4"
+20 END'''
+run = '''Syntax error in 10
+'''

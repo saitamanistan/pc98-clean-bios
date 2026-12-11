@@ -1,0 +1,20 @@
+[[case]]
+name = "func_val_radices_and_termination"
+source = '''10 PRINT VAL("12.5")
+20 PRINT VAL("&H10")
+30 PRINT VAL("&O17")
+40 PRINT VAL("12X")
+50 PRINT VAL("X12")
+60 PRINT VAL("1.25E2")
+70 PRINT VAL("-1.2E-1")
+80 END'''
+run = ''' 12.5 
+ 16 
+ 15 
+ 12 
+ 0 
+ 125 
+-.12 
+'''
+memory_only = true
+

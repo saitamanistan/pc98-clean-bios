@@ -1,0 +1,14 @@
+10 REM SUM OF SQUARES FROM 1 TO N; CHECK AGAINST THE CLOSED FORM
+20 INPUT "Limit";N
+30 S=0
+40 FOR I=1 TO N
+50 S=S+I*I
+60 NEXT I
+70 F=N*(N+1)*(2*N+1)/6
+80 PRINT "Loop sum of squares"
+90 PRINT S
+100 PRINT "Formula sum of squares"
+110 PRINT F
+120 PRINT "Difference (should be zero)"
+130 PRINT S-F
+140 END

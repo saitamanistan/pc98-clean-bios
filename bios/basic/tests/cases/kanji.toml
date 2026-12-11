@@ -1,0 +1,116 @@
+# Kanji cases (spec/basic/kanji-strings.md, spec/basic/kanji-display.md).
+#
+# Fixture encoding: a kanji string in a listing is a byte stream --
+# the KI code (ESC K, 1Bh 4Bh), the JIS X 0208 bytes (two 7-bit
+# bytes per character), the KO code (ESC H, 1Bh 48h). TOML basic
+# strings below write one code point per byte as \u escapes, which
+# the bench tokenizer passes through byte-exact (its ESC K .. ESC H
+# span handling is byte-oriented; verified 2026-12-05). The kanji
+# used: NIPPON = JIS 467C 4B5C, HOKKAIDO = JIS 4B4C 3324 463B,
+# GO (the character not present in the test string) = JIS 386C.
+# The fixtures originally carried the Shift_JIS forms; the
+# 2026-12-05 genuine comparison (~/qemu-pc98-notes/kanji-compare/
+# COMPARISON.md) established the genuine bracketed form as JIS,
+# and the fixtures were converted -- every expectation below is
+# unchanged (both forms are two bytes per character, and the
+# text-RAM code words derive from the JIS code).
+
+[[case]]
+name = "kanji_len_counts_bytes"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT LEN(A$)
+30 END"""
+run = """ 8 
+"""
+
+[[case]]
+name = "kanji_left_byte_cut"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT LEN(LEFT$(A$,3))
+30 END"""
+run = """ 3 
+"""
+
+[[case]]
+name = "kanji_klen_counts"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT KLEN(A$)
+30 PRINT KLEN(A$,2)
+40 PRINT KLEN(A$,5)
+50 END"""
+run = """ 4 
+ 2 
+ 2 
+"""
+
+[[case]]
+name = "kanji_kmid_past_end"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT LEN(KMID$(A$,99))
+30 END"""
+run = """ 0 
+"""
+
+[[case]]
+name = "kanji_kext_single_byte_class"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bHAB"
+20 PRINT LEN(KEXT$(A$,0))
+30 PRINT LEN(KEXT$("AB",1))
+40 END"""
+run = """ 2 
+ 0 
+"""
+
+[[case]]
+name = "kanji_kinstr_absent"
+source = """10 A$="\u001bK\u0046\u007c\u004b\u005c\u001bH"
+20 PRINT KINSTR(A$,"\u001bK\u0038\u006c\u001bH")
+30 END"""
+run = """ 0 
+"""
+
+[[case]]
+name = "kanji_data_read_bytes"
+source = """10 READ A$
+20 PRINT LEN(A$)
+30 DATA "\u001bK\u0046\u007c\u004b\u005c\u001bH"
+40 END"""
+run = """ 8 
+"""
+
+[[case]]
+name = "kanji_input_stores_raw_kana"
+# MEASURED on the genuine ROM (2026-12-08): bare ROM INPUT has no
+# kana-kanji conversion; halfwidth katakana is stored directly as
+# raw JIS X 0201 bytes (C6 AF CE DF DD for ﾆｯﾎﾟﾝ, LEN = 5).
+source = """10 INPUT A$
+20 PRINT LEN(A$);ASC(MID$(A$,1,1));ASC(MID$(A$,5,1))
+30 END"""
+keys = "\u00c6\u00af\u00ce\u00df\u00dd\r"
+run = """? \u00c6\u00af\u00ce\u00df\u00dd
+ 5  198  221 
+"""
+memory_only = true
+
+[[case]]
+name = "kanji_print_text_screen"
+# The contract (spec/basic/kanji-display.md): the PRINT writes
+# the CG code pairs into text RAM -- for HOKKAIDO the
+# first-cell words are 4C2Bh, 2413h, 3B26h
+# (word = ten << 8 | (ku - 20h)). The vram assertion checks
+# the words at cells 0/2/4 of whichever row the output lands
+# on (the packaged leg prints below its REPL banner). No run
+# field: there is no ASCII expectation.
+source = """10 PRINT "\u001bK\u004b\u004c\u0033\u0024\u0046\u003b\u001bH"
+20 END"""
+vram = { text_words = [[0, 0x4C2B], [2, 0x2413], [4, 0x3B26]] }
+
+[[case]]
+name = "kanji_print_graphics_screen"
+# The contract (spec/basic/kanji-display.md): on a graphics
+# screen (SCREEN 3), PRINT still writes the JIS code pairs
+# into text RAM (A0000h) and leaves graphics VRAM clear.
+source = """10 SCREEN 3
+20 PRINT "\u001bK\u0046\u007c\u004b\u005c\u001bH"
+30 END"""
+vram = { text_words = [[0, 0x7C26], [2, 0x5C2B]], gfx_clear = [[8, 1], [4, 2], [24, 0], [17, 4]] }

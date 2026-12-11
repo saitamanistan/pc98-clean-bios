@@ -1,0 +1,312 @@
+[[case]]
+name = "goto_forward"
+source = '''10 GOTO 40
+20 PRINT "NO"
+30 END
+40 PRINT "YES"
+50 END'''
+run = '''YES
+'''
+
+[[case]]
+name = "goto_backward_if"
+source = '''10 A=0
+20 A=A+1
+30 PRINT A
+40 IF A<3 THEN 20
+50 END'''
+run = ''' 1 
+ 2 
+ 3 
+'''
+
+[[case]]
+name = "for_step"
+source = '''10 FOR I=0 TO 10 STEP 3
+20 PRINT I
+30 NEXT I
+40 END'''
+run = ''' 0 
+ 3 
+ 6 
+ 9 
+'''
+
+[[case]]
+name = "for_negative_step"
+source = '''10 FOR I=5 TO 1 STEP -2
+20 PRINT I
+30 NEXT I
+40 END'''
+run = ''' 5 
+ 3 
+ 1 
+'''
+
+[[case]]
+name = "for_initial_outside_limit"
+source = '''10 FOR I=5 TO 1
+20 PRINT "NEVER"
+30 NEXT I
+40 PRINT I
+50 END'''
+run = """ 5\u0020
+"""
+
+[[case]]
+name = "for_skips_nested_body_and_resumes_on_same_line"
+source = '''10 FOR I=0 TO 1 STEP -1: FOR J=1 TO 2: PRINT "NEVER": NEXT J: NEXT I: PRINT I
+20 END'''
+run = """ 0\u0020
+"""
+
+[[case]]
+name = "for_fractional_step_and_next_list"
+source = '''10 S=0
+20 FOR I=1 TO 2: FOR X=0 TO 1 STEP .5: S=S+1: NEXT X,I
+30 PRINT S
+40 END'''
+run = """ 6\u0020
+"""
+
+[[case]]
+name = "for_nested"
+source = '''10 FOR I=1 TO 2
+20 FOR J=1 TO 3
+30 PRINT I*10+J
+40 NEXT J
+50 NEXT I
+60 END'''
+run = ''' 11 
+ 12 
+ 13 
+ 21 
+ 22 
+ 23 
+'''
+
+[[case]]
+name = "next_no_name"
+source = '''10 FOR I=1 TO 3
+20 PRINT I
+30 NEXT
+40 END'''
+run = ''' 1 
+ 2 
+ 3 
+'''
+
+[[case]]
+name = "for_step0_breakout"
+source = '''10 FOR I=1 TO 100 STEP 0
+20 PRINT I
+30 I=I+1
+40 IF I>3 THEN 60
+50 NEXT I
+60 PRINT "DONE"
+70 END'''
+run = ''' 1 
+ 2 
+ 3 
+DONE
+'''
+
+[[case]]
+name = "if_then_stmt_true"
+source = '''10 A=5
+20 IF A=5 THEN B=1
+30 PRINT B
+40 END'''
+run = ''' 1 
+'''
+
+[[case]]
+name = "if_then_stmt_false"
+source = '''10 A=4
+20 IF A=5 THEN B=1
+30 PRINT B
+40 END'''
+run = ''' 0 
+'''
+
+[[case]]
+name = "if_then_stmts_colon"
+source = '''10 A=5
+20 IF A=5 THEN PRINT "FIVE": B=1
+30 PRINT B
+40 END'''
+run = '''FIVE
+ 1 
+'''
+
+[[case]]
+name = "if_false_then_line"
+source = '''10 A=1
+20 IF A=0 THEN 50
+30 PRINT "NO"
+40 END
+50 PRINT "YES"
+60 END'''
+run = '''NO
+'''
+
+[[case]]
+name = "if_comparisons"
+source = '''10 A=3
+20 IF A>=3 THEN PRINT "GE"
+30 IF A<=2 THEN PRINT "LE"
+40 IF A<>3 THEN PRINT "NE"
+50 IF A>2 THEN PRINT "GT"
+60 END'''
+run = '''GE
+GT
+'''
+
+[[case]]
+name = "if_bare_condition"
+source = '''10 IF 0 THEN PRINT "NO"
+20 IF 1 THEN PRINT "YES"
+30 IF -1 THEN PRINT "NEG"
+40 END'''
+run = '''YES
+NEG
+'''
+
+[[case]]
+name = "if_else_true"
+source = '''10 IF 1 THEN PRINT "THEN" ELSE PRINT "ELSE"
+20 END'''
+run = '''THEN
+'''
+
+[[case]]
+name = "if_else_false"
+source = '''10 IF 0 THEN PRINT "THEN" ELSE PRINT "ELSE"
+20 END'''
+run = '''ELSE
+'''
+
+[[case]]
+name = "if_else_word_in_string"
+source = '''10 IF 0 THEN PRINT "ELSE is text" ELSE PRINT "BRANCH"
+20 END'''
+run = '''BRANCH
+'''
+
+[[case]]
+name = "if_else_false_colon"
+source = '''10 IF 0 THEN PRINT "THEN1":PRINT "THEN2" ELSE PRINT "ELSE1":PRINT "ELSE2"
+20 END'''
+run = '''ELSE1
+ELSE2
+'''
+
+[[case]]
+name = "if_else_false_line"
+source = '''10 IF 0 THEN 30 ELSE 40
+20 PRINT "FALLTHROUGH": END
+30 PRINT "THEN-LINE": END
+40 PRINT "ELSE-LINE": END'''
+run = '''ELSE-LINE
+'''
+
+[[case]]
+name = "if_else_nearest_nested"
+source = '''10 IF 1 THEN IF 0 THEN PRINT "INNER-THEN" ELSE PRINT "INNER-ELSE" ELSE PRINT "OUTER-ELSE"
+20 END'''
+run = '''INNER-ELSE
+'''
+
+[[case]]
+name = "if_else_nested_false_outer"
+source = '''10 IF 0 THEN IF 1 THEN PRINT "INNER-THEN" ELSE PRINT "INNER-ELSE" ELSE PRINT "OUTER-ELSE"
+20 END'''
+run = '''OUTER-ELSE
+'''
+
+[[case]]
+name = "goto_undefined"
+source = '''10 GOTO 99
+20 END'''
+run = '''?UL
+'''
+
+[[case]]
+name = "next_without_for"
+source = '''10 NEXT I
+20 END'''
+run = '''?NF
+'''
+
+[[case]]
+name = "next_wrong_name"
+source = '''10 FOR I=1 TO 3
+20 NEXT J
+30 END'''
+run = '''?NF
+'''
+
+[[case]]
+name = "for_final_value"
+source = '''10 FOR I=1 TO 3
+20 NEXT I
+30 PRINT I
+40 END'''
+run = ''' 4 
+'''
+
+
+[[case]]
+name = "for_zero_trip_skips_body"
+source = '''10 FOR K=1 TO 0
+20 PRINT "NEVER"
+30 NEXT K
+40 PRINT "DONE"
+50 END'''
+run = '''DONE
+'''
+
+[[case]]
+name = "if_string_comparison"
+source = '''10 B$="ABC"
+20 IF B$="ABC" THEN PRINT "EQ"
+30 IF B$<"ABD" THEN PRINT "LT"
+40 END'''
+run = '''EQ
+LT
+'''
+
+[[case]]
+name = "if_goto_line"
+source = '''10 X=1
+20 IF X<>0 GOTO 40
+30 PRINT "SKIP"
+40 PRINT "OK"
+50 END'''
+run = '''OK
+'''
+
+[[case]]
+name = "gosub_goto_label"
+source = '''10 GOSUB *SUBA
+20 GOTO *DONELBL
+30 *SUBA
+40 PRINT "IN_SUB"
+50 RETURN
+60 *DONELBL
+70 PRINT "DONE"
+80 END'''
+run = '''IN_SUB
+DONE
+'''
+
+[[case]]
+name = "for_integer_var_reentry_after_larger_loop"
+source = '''10 N%=5
+20 FOR I%=0 TO 10: NEXT
+30 C%=0
+40 FOR I%=0 TO N%-1: C%=C%+1: NEXT
+50 PRINT C%
+60 END'''
+run = ''' 5 
+'''

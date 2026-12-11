@@ -1,0 +1,17 @@
+[[case]]
+name = "gfx_cls_graphics_clear"
+source = '''10 PSET (10,20),5
+20 CLS 2
+30 PRINT POINT(10,20)
+40 END'''
+run = ''' 0 
+'''
+
+[[case]]
+name = "gfx_cls_both_clear"
+source = '''10 PSET (10,20),6
+20 CLS 3
+30 PRINT POINT(10,20)
+40 END'''
+run = ''' 0 
+'''
