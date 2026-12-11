@@ -17,8 +17,12 @@ The font is program data, and the clean-room discipline of
   the bitmaps. No genuine glyph is copied, traced, or
   paraphrased into the deliverable, in whole or in part.
 - Every shipped glyph comes from a public-domain source
-  (§2), from geometric generation (§5), or from original
-  drawing done for this project (§5).
+  (§2), from geometric generation (§5), from original
+  drawing done for this project (§5), or -- for the
+  machine-dependent cells whose identity is a Unicode
+  code point and which no public-domain source covers --
+  from the secondary source of §2.4 (owner decision,
+  2026-12-05).
 - Code-point coverage is the requirement; glyph *shapes*
   are not. The base font follows its own edition of the
   character set, and shape differences from the genuine ROM
@@ -60,7 +64,10 @@ licence-clean for the fork, but it is not public-domain
 material, so it does not meet this project's source rule
 for the font base. The fork's generator remains prior art
 for the *layout* (§3) and for the geometric ANK graphics
-(§5) — techniques and facts, not glyph data.
+(§5) — techniques and facts, not glyph data.  (For the
+machine-dependent cells only, the owner later approved
+Unifont as a secondary source in its own right; see
+§2.4.)
 
 ### 2.3 Provenance
 
@@ -69,6 +76,31 @@ exact source archive (name, version, and a hash) and the
 licences are written into a notice file kept with the
 build, not into the image. The image itself carries no
 provenance data; there is no header.
+
+### 2.4 Secondary source: GNU Unifont (owner decision, 2026-12-05)
+
+The base font stays Shinonome (§2.1).  For the
+machine-dependent cells of §4 — the NEC extension rows
+and the populated ANK graphics cells — whose identity
+is a Unicode code point and which no public-domain
+source covers, the project owner decided on 2026-12-05
+that the build takes the glyph from GNU Unifont: if a
+character exists in Unicode, its cell is filled from
+the Unicode font.  A cell with no Unicode character
+(unassigned in the PC-98 character set) is blank,
+never a placeholder.
+
+Unifont is dual-licensed SIL OFL 1.1 and GPL-2.0-or-
+later with the GNU font embedding exception; it is not
+public domain, which is why its use needed this
+decision.  The project takes it under GPL-2.0-or-later,
+the repository's own licence.  The build uses the
+Japanese variant (unifont_jp): its forms of the unified
+ideographs are the Japanese ones, and the identities
+being filled are the Japanese (CP932 / JIS X 0213) set.
+The exact archive, version and hash are recorded in
+the font build's NOTICE.md, like the base archive
+(§2.3).
 
 ## 3. Image layout
 
@@ -153,7 +185,8 @@ design (unassigned, boundary, reserved).
 | 0x30–0x4F | JIS level 1 kanji | base font |
 | 0x50–0x74 | JIS level 2 kanji | base font |
 | 0x75 | reserved (new JIS), unused in the genuine ROM | blank (measured, §4.4) |
-| 0x78–0x7C | NEC-selected IBM extension characters, ku 88–92 (measured, §4.4) | §5.5 |
+| 0x78 | ku 88: unassigned in the PC-98 character set; the genuine ROM area is unprogrammed (measured, §4.4) | blank |
+| 0x79–0x7C | NEC-selected IBM extension characters, ku 89–92 (measured, §4.4) | Unifont via identity map (§2.4, §5.5); ku 92 tens 79/80 unassigned — blank |
 | 0x76–0x77 | user-defined (gaiji) area | reserved, blank (§3) |
 
 (Rows 0x75–0x7C and 0x76–0x77 overlap in the table
@@ -166,9 +199,10 @@ By construction the base font cannot supply: the ANK
 graphics (0x80–0x9F, PC-98-specific), the C0 mnemonic
 symbols as this machine displays them, the populated
 ANK cells at 0xE0–0xFF (§4.1), and the NEC extension
-rows 0x29–0x2D and 0x78–0x7C (not part of JIS X 0208;
+rows 0x29–0x2D and 0x79–0x7C (not part of JIS X 0208;
 in the fork's Unifont-based image these rows are
-blank). These are covered by §5.
+blank; row 0x78 is unassigned and blank by design).
+These are covered by §5.
 
 ### 4.4 Measured genuine coverage (2026-12-04)
 
@@ -182,6 +216,14 @@ compared or copied. Counts below are non-blank cells;
   extension characters): genuine populates 475 cells
   (per row 96, 95, 95, 96, 93); the fork populates 0.
   A coverage requirement for our build (§4.2).
+  Correction (2026-12-05): row 0x78's 96 counted cells
+  are the row's uniform 0xFF fill — the erased,
+  unprogrammed state of that ROM area — not glyphs; ku
+  88 is unassigned in the PC-98 character set, and the
+  row is blank by design in our build (§4.2).  The
+  coverage requirement stands for rows 0x79–0x7C (379
+  genuine-populated cells; the 374 identified cells
+  among them are the required ones, §5.5).
 - Rows 0x29–0x2B (ku 9–11) belong to the NEC extension
   block ku 9–13, alongside ku 12 (row 0x2C) and ku 13
   (row 0x2D): genuine populates 94, 94 and 93 cells;
@@ -269,16 +311,25 @@ glyphs for 0x1C–0x1F; it also records the machine's
 conventions that VT is labelled HM and FF is labelled
 CL). Every code 0x01–0x1F is non-blank in both ANK areas.
 
-### 5.5 NEC extension rows (0x29–0x2D, 0x78–0x7C)
+### 5.5 NEC extension rows (0x29–0x2D, 0x79–0x7C)
 
 Not geometric. Where a required shape is identical to a
 glyph the base font already supplies at a JIS X 0208 code
 point, the build reuses that base glyph (a clean source);
 the remaining cells are drawn originally for this
 project. The cell inventories of rows 0x29–0x2B and
-0x78–0x7C are measured (§4.4); the row 0x2D inventory
+0x79–0x7C are measured (§4.4); the row 0x2D inventory
 itself is UNVERIFIED until the coverage audit of §7
 enumerates it (existence only).
+
+Where a cell's identity is a Unicode code point and
+neither the base font nor an original drawing covers
+it, the build takes the GNU Unifont glyph of that code
+point (§2.4, the owner's rule of 2026-12-05).  As
+built, this route fills rows 0x79–0x7C wholesale (per
+the identity map), the row 0x2D cells the reuse and
+drawing routes do not reach, the keisen ten-21 cell
+(U+2511, in the §5.2 run) and ANK FCh (U+2572).
 
 ### 5.6 Placeholders for not-yet-made glyphs
 
@@ -301,11 +352,23 @@ recognises the placeholder pattern, reports every cell
 still carrying it as unimplemented, and a finished image
 is expected to carry none in required cells.
 
+The owner's rule (2026-12-05) bounds the placeholder's
+use from the other side: a required cell whose identity
+is a known Unicode code point takes the Unicode glyph
+(§2.4) instead of waiting as a placeholder, and a cell
+with no character (unassigned) is blank by design, so
+the placeholder never goes there either.  (The
+wholesale placeholder fill of rows 0x78–0x7C predated
+the rule; row 0x78 is unassigned and has been blank
+since the rule landed.)
+
 ## 6. Build outline
 
 1. Inputs: the recorded Shinonome 16-dot BDF files
    (half-width and full-width sets) and `font8x8_basic.h`
-   (public-domain native 8x8 ASCII), per §2.3 and §5.3.
+   (public-domain native 8x8 ASCII), per §2.3 and §5.3,
+   and the recorded GNU Unifont BDF (Japanese variant),
+   per §2.4.
 2. Mapping: glyphs are taken by their JIS X 0201 /
    JIS X 0208 codes directly into the §3 layout (ANK
    areas by code, kanji area by the §3 formula).
@@ -358,10 +421,11 @@ is expected to carry none in required cells.
   fills. Settled by the §7 coverage comparison
   (existence only) at build time.
 - Clean sources for the measured NEC extension rows
-  (§4.4) and the populated ANK 0xE0–0xFF cells: their
-  inventories are measured facts now, but which cells
-  the §5.5 reuse route covers and which need original
-  drawing is a per-cell, build-stage decision.
+  (§4.4) and the populated ANK 0xE0–0xFF cells.
+  SETTLED 2026-12-05: the secondary source of §2.4
+  covers every identified cell these areas still
+  lacked.  ANK E7h alone remains open — its identity
+  is disputed, not its source.
 - Whether the base font's row 0x28 (keisen) set is
   complete; the §5.2 geometric fallback covers any gap
   the coverage audit finds.

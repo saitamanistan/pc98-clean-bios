@@ -3,8 +3,10 @@
 (c) @saitamanistan — build documentation for `build_font.py`.
 This file records where every glyph in the built image comes
 from, per the clean-room rule of spec/font/font.md section 1:
-shipped glyphs come only from public-domain sources, geometric
-generation, or original drawing.  No glyph bitmap was copied
+shipped glyphs come from public-domain sources, geometric
+generation, original drawing, or -- for the machine-dependent
+cells of spec section 2.4 -- the secondary source recorded
+below.  No glyph bitmap was copied
 from, or traced against, any existing ROM image; reference
 material was consulted for code-point coverage and identity
 only.
@@ -42,6 +44,35 @@ Makefile fetches it and verifies the hash above.
 - Coverage used: printable ASCII `0x20..0x7E` in the 8x8 ANK area
   (`0x0000..0x07FF`), bit-reversed per row from LSB-left to the
   PC-98 MSB-left convention.
+
+## Secondary source: GNU Unifont (owner decision, 2026-12-05)
+
+Approved by the project owner on 2026-12-05 as the source
+for the machine-dependent cells whose identity is a Unicode
+code point and which no public-domain source covers (spec
+section 2.4): if a character exists in Unicode, its cell is
+filled from the Unicode font.
+
+- Archive: `unifont_jp-18.0.02.bdf.gz` (the Japanese variant
+  of GNU Unifont 18.0.02; its forms of the unified
+  ideographs are the Japanese ones, matching the CP932 /
+  JIS X 0213 identities being filled)
+- Source: https://ftp.gnu.org/gnu/unifont/unifont-18.0.02/
+- SHA-256:
+  `5d591bdd0373d95762142bdf29e26935bce750d1ea2db626607f402c1bf2437a`
+- Licence: dual-licensed SIL OFL 1.1 and GPL-2.0-or-later
+  with the GNU font embedding exception.  NOT public
+  domain; the project takes it under GPL-2.0-or-later, the
+  repository's own licence.
+- Use: only the glyphs the identity tables name (rows
+  89ku..92ku, the 13ku remainder, keisen ten 21, ANK FCh).
+  16-wide glyphs are placed as-is; glyphs Unifont draws on
+  an 8-wide cell are widened by doubling each pixel column
+  for the 16-wide cells, and taken as-is for ANK FCh (that
+  area's own width is 8).
+
+Like the base archive, the file is fetched by the Makefile
+into `font/vendor/` and is not stored in this repository.
 
 ## Identity tables used for mapping
 
@@ -93,7 +124,8 @@ new one.
     silhouette in the PC-98 charts).  Placeholder until a
     primary source settles it.
   - FCh: populated in the genuine ROM (measured) but blank in
-    the PC-98 charts; identity UNIDENTIFIED.  Placeholder.
+    the PC-98 charts; identified at identity level on
+    2026-12-05 as U+2572 and filled from Unifont.
 
 ## Per-area sources in the built image
 
@@ -110,7 +142,8 @@ new one.
   original continuous shapes; E7h placeholder (disputed);
   ECh/EDh and F1h..F7h reuse the base glyph of the same
   identity, narrowed; EEh/EFh diagonal lines; F0h a
-  geometric diagonal cross; FCh placeholder.
+  geometric diagonal cross; FCh the Unifont glyph of
+  U+2572, taken as drawn (8-wide).
 - ANK 8x8 area: derived from the finished 8x16 area by
   OR-merging row pairs (spec 5.3); never an independent source.
 - Kanji rows 0x21..0x28 and 0x30..0x74: base glyphs at their
@@ -119,11 +152,12 @@ new one.
   loaders load the full JIS set.)
 - Rows 11ku/12ku keisen alignment (corrected by the identity
   investigation): the run is ten 4..79 = U+2500..U+254B in
-  order, with ten 21 SKIPPED — there is no U+2511 cell in
-  either row.  (Tables built on the naive sequence, including
-  the gist's own 12ku listing, are offset from ten 22 on.)
-  Ten 21 carries ink in the genuine ROM in both rows but is
-  unidentified: placeholder in both rows.  Row 12ku ten 1..3
+  order; the published tables skip ten 21, but the
+  2026-12-05 re-check identified the ten-21 cell itself as
+  U+2511, and it is filled from Unifont (narrowed in 11ku
+  like the rest of the run).  (Tables built on the naive
+  sequence, including the gist's own 12ku listing, are
+  offset from ten 22 on.)  Row 12ku ten 1..3
   and 80..94 are blank in the genuine ROM and are left blank;
   the audit's genuine comparison verifies the existence
   picture (existence only) on every run.
@@ -155,20 +189,21 @@ new one.
   (an original 3x5 alphabet and a geometric circle; circled
   kanji use the base kanji scaled inside the circle); the
   remaining cells — chiefly the unit-compound ligatures and
-  era names — are placeholders for now.  Ten 31 and 55..62
+  era names — are filled from Unifont (owner decision,
+  2026-12-05).  Ten 31 and 55..62
   have no assigned character in the published mapping and
   are blank in the measured genuine ROM: left blank.  (Ten
   64 is unmapped in the published table but carries ink in
   the genuine ROM, so it takes a placeholder.)
-- Rows 88ku..92ku: placeholders throughout.  88ku has no
-  published mapping at all (unidentified).  89ku..92ku are
-  fully identified by the identity investigation, but no
-  public-domain glyph source covers them: GNU Unifont covers
-  every identified cell, but Unifont is dual-licensed
-  SIL OFL 1.1 / GPL-2.0-or-later with font exception — not
-  public domain — and its use as a source is a project
-  decision that has not been taken.  Until it is, these rows
-  stay placeholders.
+- Row 88ku: blank.  The row is unassigned in the PC-98
+  character set and its genuine ROM area is unprogrammed
+  (0xFF throughout; established by the 2026-12-05
+  re-check), so there is no character to fill.
+- Rows 89ku..92ku: filled from Unifont, per the identity
+  investigation's table (font/missing-glyphs.md) and the
+  owner's decision of 2026-12-05 recorded above.  92ku
+  tens 79/80 are unassigned in the mapping and blank in
+  the genuine ROM: blank.
 - Rows 0x2E, 0x2F, 0x75: blank.  Rows 0x76..0x77 (gaiji):
   blank in the image, RAM-backed at run time (spec 3).
 

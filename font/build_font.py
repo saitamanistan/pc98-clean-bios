@@ -13,7 +13,11 @@ Implements spec/font/font.md:
   * the generation rules of section 5 (ANK graphics, keisen,
     C0 mnemonics -- original drawings and pure geometry),
   * the placeholder policy of section 5.6 for required cells
-    whose glyph is not made yet.
+    whose glyph is not made yet,
+  * glyphs for the machine-dependent cells no public-domain
+    source covers, from GNU Unifont (section 2.4, the secondary
+    source approved by the project owner on 2026-12-05;
+    provenance in NOTICE.md).
 
 Mapping-first (kaz, 2026-12-04): where a code point's identity
 is known and a glyph for that identity already exists in the
@@ -29,11 +33,13 @@ originally, generated geometrically, or left as a placeholder,
 exactly as recorded in NOTICE.md.
 
 Usage:
-    build_font.py --bdf-dir DIR --out-dir DIR
+    build_font.py --bdf-dir DIR --unifont-bdf FILE --out-dir DIR
 
 --bdf-dir holds shnmk16.bdf and shnm8x16r.bdf from the recorded
-Shinonome archive.  The build reads nothing else and fails if
-the output size is not exactly 0x46800 bytes.
+Shinonome archive; --unifont-bdf is the recorded GNU Unifont
+BDF (the Japanese variant; see NOTICE.md).  The build reads
+nothing else and fails if the output size is not exactly
+0x46800 bytes.
 """
 
 import argparse
@@ -51,6 +57,28 @@ ROW_STRIDE = 0xC00
 
 
 # ---------------------------------------------------------------- BDF input
+
+def bdf_widths(path):
+    """Map ENCODING -> BBX width for a BDF.
+
+    The Unifont input mixes 8- and 16-wide glyphs; the builder
+    needs each glyph's drawn width to convert it into the
+    ROM's fixed cells.
+    """
+    widths = {}
+    enc = None
+    with open(path, encoding="ascii", errors="replace") as f:
+        for line in f:
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0] == "ENCODING":
+                enc = int(parts[1])
+            elif parts[0] == "BBX" and enc is not None:
+                widths[enc] = int(parts[1])
+                enc = None
+    return widths
+
 
 def parse_bdf(path):
     """Parse a fixed-cell BDF.  Returns {encoding: [16 row ints]}.
@@ -124,6 +152,25 @@ def narrow16to8(rows):
             if (v >> (14 - 2 * i)) & 0x3:
                 b |= 1 << (7 - i)
         out.append(b)
+    return out
+
+
+def widen8to16(rows):
+    """Stretch an 8-wide glyph to the full 16-wide cell.
+
+    The BDF parser places an 8-wide glyph in the left half of
+    the 16-wide cell; this doubles each pixel column, the
+    inverse of narrow16to8.  Used for the Unifont glyphs that
+    are drawn on an 8-wide cell (some symbols, and the
+    box-drawing cell of keisen ten 21).
+    """
+    out = []
+    for v in rows:
+        w = 0
+        for i in range(8):
+            if v & (1 << (15 - i)):
+                w |= 0x3 << (14 - 2 * i)
+        out.append(w)
     return out
 
 
@@ -588,9 +635,14 @@ def keisen_cp(ten):
     or None where the sequence has no cell.
 
     Corrected alignment (identity investigation, 2026-12-04):
-    the run is ten 4..79 = U+2500..U+254B in order, with ten
-    21 SKIPPED -- there is no U+2511 cell in either row.
+    the run is ten 4..79 = U+2500..U+254B in order; the
+    published tables SKIP ten 21.  The 2026-12-05 re-check
+    identified the ten-21 cell itself, at identity level, as
+    U+2511 -- exactly the code point the sequence skips -- so
+    ten 21 maps there and the run is continuous.
     """
+    if ten == 21:
+        return 0x2511
     if 4 <= ten <= 20:
         return 0x2500 + (ten - 4)
     if 22 <= ten <= 79:
@@ -702,6 +754,161 @@ class Font:
         self.tally(area, source)
 
 
+# Rows 89ku..92ku (JIS rows 0x79..0x7C) -> Unicode identity
+# per cell; the list is indexed by ten - 1 and 0 means the
+# cell is unassigned (left blank).  Identities: the
+# machine-dependent character investigation of 2026-12-04
+# (CP932 cross-checked with the WHATWG index; the full table
+# is font/missing-glyphs.md).  92ku tens 79/80 are unassigned
+# in the mapping and blank in the genuine ROM: 0 here.
+KU89_92_UNICODE = {
+    0x79: [
+        0x7E8A, 0x891C, 0x9348, 0x9288, 0x84DC, 0x4FC9,
+        0x70BB, 0x6631, 0x68C8, 0x92F9, 0x66FB, 0x5F45,
+        0x4E28, 0x4EE1, 0x4EFC, 0x4F00, 0x4F03, 0x4F39,
+        0x4F56, 0x4F92, 0x4F8A, 0x4F9A, 0x4F94, 0x4FCD,
+        0x5040, 0x5022, 0x4FFF, 0x501E, 0x5046, 0x5070,
+        0x5042, 0x5094, 0x50F4, 0x50D8, 0x514A, 0x5164,
+        0x519D, 0x51BE, 0x51EC, 0x5215, 0x529C, 0x52A6,
+        0x52C0, 0x52DB, 0x5300, 0x5307, 0x5324, 0x5372,
+        0x5393, 0x53B2, 0x53DD, 0xFA0E, 0x549C, 0x548A,
+        0x54A9, 0x54FF, 0x5586, 0x5759, 0x5765, 0x57AC,
+        0x57C8, 0x57C7, 0xFA0F, 0xFA10, 0x589E, 0x58B2,
+        0x590B, 0x5953, 0x595B, 0x595D, 0x5963, 0x59A4,
+        0x59BA, 0x5B56, 0x5BC0, 0x752F, 0x5BD8, 0x5BEC,
+        0x5C1E, 0x5CA6, 0x5CBA, 0x5CF5, 0x5D27, 0x5D53,
+        0xFA11, 0x5D42, 0x5D6D, 0x5DB8, 0x5DB9, 0x5DD0,
+        0x5F21, 0x5F34, 0x5F67, 0x5FB7,
+    ],
+    0x7A: [
+        0x5FDE, 0x605D, 0x6085, 0x608A, 0x60DE, 0x60D5,
+        0x6120, 0x60F2, 0x6111, 0x6137, 0x6130, 0x6198,
+        0x6213, 0x62A6, 0x63F5, 0x6460, 0x649D, 0x64CE,
+        0x654E, 0x6600, 0x6615, 0x663B, 0x6609, 0x662E,
+        0x661E, 0x6624, 0x6665, 0x6657, 0x6659, 0xFA12,
+        0x6673, 0x6699, 0x66A0, 0x66B2, 0x66BF, 0x66FA,
+        0x670E, 0xF929, 0x6766, 0x67BB, 0x6852, 0x67C0,
+        0x6801, 0x6844, 0x68CF, 0xFA13, 0x6968, 0xFA14,
+        0x6998, 0x69E2, 0x6A30, 0x6A6B, 0x6A46, 0x6A73,
+        0x6A7E, 0x6AE2, 0x6AE4, 0x6BD6, 0x6C3F, 0x6C5C,
+        0x6C86, 0x6C6F, 0x6CDA, 0x6D04, 0x6D87, 0x6D6F,
+        0x6D96, 0x6DAC, 0x6DCF, 0x6DF8, 0x6DF2, 0x6DFC,
+        0x6E39, 0x6E5C, 0x6E27, 0x6E3C, 0x6EBF, 0x6F88,
+        0x6FB5, 0x6FF5, 0x7005, 0x7007, 0x7028, 0x7085,
+        0x70AB, 0x710F, 0x7104, 0x715C, 0x7146, 0x7147,
+        0xFA15, 0x71C1, 0x71FE, 0x72B1,
+    ],
+    0x7B: [
+        0x72BE, 0x7324, 0xFA16, 0x7377, 0x73BD, 0x73C9,
+        0x73D6, 0x73E3, 0x73D2, 0x7407, 0x73F5, 0x7426,
+        0x742A, 0x7429, 0x742E, 0x7462, 0x7489, 0x749F,
+        0x7501, 0x756F, 0x7682, 0x769C, 0x769E, 0x769B,
+        0x76A6, 0xFA17, 0x7746, 0x52AF, 0x7821, 0x784E,
+        0x7864, 0x787A, 0x7930, 0xFA18, 0xFA19, 0xFA1A,
+        0x7994, 0xFA1B, 0x799B, 0x7AD1, 0x7AE7, 0xFA1C,
+        0x7AEB, 0x7B9E, 0xFA1D, 0x7D48, 0x7D5C, 0x7DB7,
+        0x7DA0, 0x7DD6, 0x7E52, 0x7F47, 0x7FA1, 0xFA1E,
+        0x8301, 0x8362, 0x837F, 0x83C7, 0x83F6, 0x8448,
+        0x84B4, 0x8553, 0x8559, 0x856B, 0xFA1F, 0x85B0,
+        0xFA20, 0xFA21, 0x8807, 0x88F5, 0x8A12, 0x8A37,
+        0x8A79, 0x8AA7, 0x8ABE, 0x8ADF, 0xFA22, 0x8AF6,
+        0x8B53, 0x8B7F, 0x8CF0, 0x8CF4, 0x8D12, 0x8D76,
+        0xFA23, 0x8ECF, 0xFA24, 0xFA25, 0x9067, 0x90DE,
+        0xFA26, 0x9115, 0x9127, 0x91DA,
+    ],
+    0x7C: [
+        0x91D7, 0x91DE, 0x91ED, 0x91EE, 0x91E4, 0x91E5,
+        0x9206, 0x9210, 0x920A, 0x923A, 0x9240, 0x923C,
+        0x924E, 0x9259, 0x9251, 0x9239, 0x9267, 0x92A7,
+        0x9277, 0x9278, 0x92E7, 0x92D7, 0x92D9, 0x92D0,
+        0xFA27, 0x92D5, 0x92E0, 0x92D3, 0x9325, 0x9321,
+        0x92FB, 0xFA28, 0x931E, 0x92FF, 0x931D, 0x9302,
+        0x9370, 0x9357, 0x93A4, 0x93C6, 0x93DE, 0x93F8,
+        0x9431, 0x9445, 0x9448, 0x9592, 0xF9DC, 0xFA29,
+        0x969D, 0x96AF, 0x9733, 0x973B, 0x9743, 0x974D,
+        0x974F, 0x9751, 0x9755, 0x9857, 0x9865, 0xFA2A,
+        0xFA2B, 0x9927, 0xFA2C, 0x999E, 0x9A4E, 0x9AD9,
+        0x9ADC, 0x9B75, 0x9B72, 0x9B8F, 0x9BB1, 0x9BBB,
+        0x9C00, 0x9D70, 0x9D6B, 0xFA2D, 0x9E19, 0x9ED1,
+        0x0000, 0x0000, 0x2170, 0x2171, 0x2172, 0x2173,
+        0x2174, 0x2175, 0x2176, 0x2177, 0x2178, 0x2179,
+        0xFFE2, 0xFFE4, 0xFF07, 0xFF02,
+    ],
+}
+
+KU13_UNIFONT = {
+    32: 0x3349, 33: 0x3314, 34: 0x3322, 35: 0x334D,
+    36: 0x3318, 37: 0x3327, 38: 0x3303, 39: 0x3336,
+    40: 0x3351, 41: 0x3357, 42: 0x330D, 43: 0x3326,
+    44: 0x3323, 45: 0x332B, 46: 0x334A, 47: 0x333B,
+    48: 0x339C, 49: 0x339D, 50: 0x339E, 51: 0x338E,
+    52: 0x338F, 53: 0x33C4, 54: 0x33A1, 63: 0x337B,
+    64: 0x301D, 68: 0x2121, 75: 0x3232, 76: 0x3239,
+    77: 0x337E, 78: 0x337D, 79: 0x337C, 80: 0x2252,
+    84: 0x2211, 85: 0x221A, 89: 0x22BF, 90: 0x2235,
+}
+
+ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII",
+         "IX", "X"]
+
+
+def _circle16():
+    return _raster(16, lambda x, y:
+                   6.1 <= ((x - 7.5) ** 2 + (y - 7.5) ** 2) ** 0.5
+                   <= 7.9)
+
+
+def _overlay(a, b):
+    return [x | y for x, y in zip(a, b)]
+
+
+def _double_quote16(width, rising):
+    """〝/〟 drawn as two parallel diagonal strokes (spec 5.5:
+    original drawing; the published tables describe the shapes
+    as // and \\\\ forms)."""
+    if rising:
+        pred = _any(
+            lambda x, y: _dist_seg(x, y, 0.15 * width, 13,
+                                   0.45 * width, 3) <= width * 0.07,
+            lambda x, y: _dist_seg(x, y, 0.55 * width, 13,
+                                   0.85 * width, 3) <= width * 0.07)
+    else:
+        pred = _any(
+            lambda x, y: _dist_seg(x, y, 0.15 * width, 3,
+                                   0.45 * width, 13) <= width * 0.07,
+            lambda x, y: _dist_seg(x, y, 0.55 * width, 3,
+                                   0.85 * width, 13) <= width * 0.07)
+    return _raster(width, pred)
+
+
+# ------------------------------------------------------------------- build
+
+class Font:
+    def __init__(self):
+        self.img = bytearray(IMG_SIZE)
+        self.counts = {}
+
+    def tally(self, area, source):
+        self.counts[(area, source)] = \
+            self.counts.get((area, source), 0) + 1
+
+    def put_ank16(self, code, rows, area, source):
+        off = ANK16_OFF + code * 16
+        self.img[off:off + 16] = bytes(rows)
+        self.tally(area, source)
+
+    def put_kanji(self, row, cell, rows, area, source):
+        off = KANJI_OFF + (row - 0x21) * ROW_STRIDE \
+            + (cell - 0x20) * 32
+        data = bytearray()
+        for v in rows:
+            data.append((v >> 8) & 0xFF)
+        for v in rows:
+            data.append(v & 0xFF)
+        self.img[off:off + 32] = bytes(data)
+        self.tally(area, source)
+
+
 def parse_font8x8(path):
     """Parse dhepper/font8x8 font8x8_basic.h and bit-reverse LSB-left rows
     to the PC-98 MSB-left 8x8 row convention."""
@@ -724,12 +931,37 @@ def parse_font8x8(path):
     return glyphs
 
 
-def build(bdf_dir, font8x8_path=None):
+def build(bdf_dir, unifont_bdf, font8x8_path=None):
     kanji = parse_bdf(os.path.join(bdf_dir, "shnmk16.bdf"))
     hankaku = parse_bdf(os.path.join(bdf_dir, "shnm8x16r.bdf"))
     if not kanji or not hankaku:
         raise SystemExit("BDF inputs missing or empty in " + bdf_dir)
     font8x8 = parse_font8x8(font8x8_path) if font8x8_path else None
+
+    unifont = parse_bdf(unifont_bdf)
+    uwidth = bdf_widths(unifont_bdf)
+    if not unifont:
+        raise SystemExit("Unifont BDF missing or empty: "
+                         + unifont_bdf)
+    needed = {cp for tab in KU89_92_UNICODE.values()
+              for cp in tab if cp}
+    needed |= set(KU13_UNIFONT.values())
+    needed |= {0x2511, 0x2572}
+    missing = sorted(cp for cp in needed
+                     if cp not in unifont or not any(unifont[cp]))
+    if missing:
+        raise SystemExit("Unifont BDF lacks glyphs for: "
+                         + ", ".join("U+%04X" % cp
+                                     for cp in missing))
+
+    def unifont16(cp):
+        """The Unifont glyph of a code point as 16-wide rows,
+        widened from its 8-wide cell where Unifont draws the
+        glyph narrow."""
+        rows = unifont[cp]
+        if uwidth[cp] == 8:
+            return widen8to16(rows)
+        return rows
     f = Font()
     ank16 = {}                     # code -> 8-bit rows (for 8x8)
 
@@ -764,9 +996,15 @@ def build(bdf_dir, font8x8_path=None):
             ank16[code] = rows
             f.put_ank16(code, rows, "ank_e0_ff", source)
         elif code == 0xFC:
-            rows = placeholder(8)
+            # U+2572, identified at identity level on
+            # 2026-12-05 (see NOTICE.md).  Unifont draws it on
+            # an 8-wide cell -- this area's own width -- so the
+            # placed rows' high bytes are the glyph as-is.
+            if uwidth[0x2572] != 8:
+                raise SystemExit("Unifont U+2572 is not 8-wide")
+            rows = [(v >> 8) & 0xFF for v in unifont[0x2572]]
             ank16[code] = rows
-            f.put_ank16(code, rows, "ank_e0_ff", "placeholder")
+            f.put_ank16(code, rows, "ank_e0_ff", "unifont")
         else:
             f.tally("ank_e0_ff", "blank")
 
@@ -796,13 +1034,16 @@ def build(bdf_dir, font8x8_path=None):
         if cp in UNICODE_JIS28:
             keisen[cp] = (kanji[(0x28 << 8) | UNICODE_JIS28[cp]],
                           "base")
+        elif cp == 0x2511:
+            # The ten-21 cell: no JIS glyph carries this
+            # identity, so the secondary source supplies it
+            # (section 2.4) instead of the geometric route.
+            keisen[cp] = (unifont16(cp), "unifont")
         else:
             keisen[cp] = (_box_glyph(cp), "generated")
 
-    # ---- row 12ku (0x2C): fullwidth keisen, ten 4..79.  Ten
-    # 21 has no cell in the sequence, but the measured genuine
-    # ROM carries ink there; its identity is unknown, so it
-    # takes a placeholder (as in row 11ku).
+    # ---- row 12ku (0x2C): fullwidth keisen, ten 4..79 (ten
+    # 21 = U+2511 via keisen_cp, from the secondary source).
     for ten in range(4, 80):
         cp = keisen_cp(ten)
         if cp is None:
@@ -883,19 +1124,35 @@ def build(bdf_dir, font8x8_path=None):
             inner = scale_to(kanji[KU13_CIRCLED_KANJI[ten]], 10, 10)
             f.put_kanji(0x2D, cell, _overlay(circle, inner),
                         "ku13", "drawn")
+        elif ten in KU13_UNIFONT:            # secondary source
+            f.put_kanji(0x2D, cell,
+                        unifont16(KU13_UNIFONT[ten]),
+                        "ku13", "unifont")
         elif ten in KU13_UNASSIGNED:
             f.tally("ku13", "blank")
         else:
             f.put_kanji(0x2D, cell, placeholder(16),
                         "ku13", "placeholder")
 
-    # ---- rows 88ku..92ku (0x78..0x7C): placeholders (section
-    # 5.6; 88ku is unidentified, 89ku..92ku are identified but
-    # have no public-domain glyph source -- see NOTICE.md)
-    for row in range(0x78, 0x7D):
+    # ---- rows 88ku..92ku (0x78..0x7C).  88ku is unassigned
+    # in the PC-98 character set and its genuine ROM area is
+    # unprogrammed: blank, never a placeholder (the owner's
+    # rule, 2026-12-05).  Rows 89ku..92ku are the NEC-selected
+    # IBM extension characters: every identified cell takes
+    # the Unifont glyph of its recorded code point (secondary
+    # source, section 2.4); the unassigned cells (92ku tens
+    # 79/80) are blank, as in the genuine ROM.
+    for ten in range(1, 95):
+        f.tally("ku88_92", "blank")
+    for row in (0x79, 0x7A, 0x7B, 0x7C):
         for ten in range(1, 95):
-            f.put_kanji(row, ten + 0x20, placeholder(16),
-                        "ku88_92", "placeholder")
+            cp = KU89_92_UNICODE[row][ten - 1]
+            if cp == 0:
+                f.tally("ku88_92", "blank")
+                continue
+            f.put_kanji(row, ten + 0x20, unifont16(cp),
+                        "ku88_92", "unifont")
+
 
     if len(f.img) != IMG_SIZE:
         raise SystemExit("size mismatch: %d != %d"
@@ -907,9 +1164,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bdf-dir", required=True)
     ap.add_argument("--font8x8")
+    ap.add_argument("--unifont-bdf", required=True)
     ap.add_argument("--out-dir", required=True)
     args = ap.parse_args()
-    f = build(args.bdf_dir, args.font8x8)
+    f = build(args.bdf_dir, args.unifont_bdf, args.font8x8)
     os.makedirs(args.out_dir, exist_ok=True)
     for name in ("pc98font.bin", "font.rom"):
         with open(os.path.join(args.out_dir, name), "wb") as out:

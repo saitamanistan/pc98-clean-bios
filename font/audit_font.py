@@ -163,7 +163,7 @@ def main():
             if not Image.blank(img.kanji(row, cell)):
                 fail("kanji row %02Xh boundary cell %02Xh has ink"
                      % (row, cell))
-    for row in (0x2E, 0x2F, 0x75, 0x76, 0x77):
+    for row in (0x2E, 0x2F, 0x75, 0x76, 0x77, 0x78):
         for ten in range(1, 95):
             if not Image.blank(img.kanji(row, ten + 0x20)):
                 fail("kanji row %02Xh must be blank (ten %d)"
@@ -204,11 +204,11 @@ def main():
         (0x2B, [1], list(range(2, 95)), "11ku"),
         (0x2C, list(range(1, 4)) + list(range(80, 95)),
          list(range(4, 80)), "12ku"),
-        (0x78, [], list(range(1, 95)), "88ku"),
         (0x79, [], list(range(1, 95)), "89ku"),
         (0x7A, [], list(range(1, 95)), "90ku"),
         (0x7B, [], list(range(1, 95)), "91ku"),
-        (0x7C, [], list(range(1, 95)), "92ku"),
+        (0x7C, [79, 80],
+         [t for t in range(1, 95) if t not in (79, 80)], "92ku"),
     ]
     for row, blanks, reqs, label in nec_spec:
         ph = 0
