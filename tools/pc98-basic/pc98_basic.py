@@ -366,10 +366,7 @@ class Machine:
         return self.gfx.plane_bytes(idx)
 
     def write_plane(self, idx, offset, data):
-        self.uc.mem_write(GFX_PLANES[idx] + offset, data)
-        if idx < 4:
-            b = self.gfx.draw_bank & 1
-            self.gfx.gvram[b][idx][offset:offset + len(data)] = data
+        self.gfx.write_plane(idx, offset, data)
 
     def screen_text(self):
         raw = self.text_region()

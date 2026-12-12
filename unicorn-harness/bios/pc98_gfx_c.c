@@ -1,0 +1,536 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * pc98_gfx_c.c: the C fast path for the PC-98 graphics device model in
+ * pc98_gfx_hw.py (GRCG at 7Ch/7Eh, graphic GDC at A0h/A2h, the A4h/A6h
+ * bank selectors, the 68h/6Ah mode registers, and the A8h..AEh digital
+ * palette).
+ *
+ * The Python model registers UC_HOOK_INSN (IN/OUT) and, while GRCG is
+ * enabled, UC_HOOK_MEM_READ/WRITE callbacks on the VRAM; a graphics or
+ * BASIC run then pays a Python callback on every port access and every
+ * VRAM byte.  This library is a semantic mirror of that model so the
+ * harness can attach the same hooks from C: port_in/port_out and the
+ * GRCG/GDC logic below are a line-by-line port of the Python device, and
+ * the VRAM hook arming (snapshot on GRCG enable, sync back on disable)
+ * is unchanged.
+ *
+ * The library does not link libunicorn: the Python side loads the
+ * libunicorn bundled with the unicorn package with RTLD_GLOBAL first, and
+ * the uc_* symbols resolve from it.  The engine pointer comes from the
+ * Python Uc object (unicorn 2.x keeps it in Uc._uch).
+ *
+ * Lifetime: gfx_destroy() only frees this model.  It never calls into the
+ * engine, so it is safe either before or after uc_close(); the Python
+ * wrapper ties it to the Uc with weakref.finalize so the hooks can never
+ * outlive the model.
+ */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <unicorn/unicorn.h>
+#include <unicorn/x86.h>
+
+#define PLANE_SIZE 0x8000u
+#define N_PLANES 4
+
+typedef struct {
+    uc_engine *uc;
+    uint8_t gvram[2][N_PLANES][PLANE_SIZE];
+    uint8_t vram_dirty[N_PLANES];
+    uint8_t disp_bank;
+    uint8_t draw_bank;
+    uint8_t grcg_mode;
+    uint8_t grcg_tile[N_PLANES];
+    uint8_t grcg_tile_idx;
+    uint8_t mode_68;
+    uint8_t mode_6a;
+    uint8_t palette[4];
+    uint8_t gdc_cmd;
+    uint8_t gdc_params[16];
+    uint8_t gdc_param_cnt;
+    uint16_t gdc_ead;
+    uint8_t gdc_dad;
+    uint8_t gdc_mod;
+    uint16_t gdc_mask;
+    uint8_t gdc_pitch;
+    uint8_t gdc_pram[16];
+    int io_armed;
+    int n_mem_hooks;
+    uc_hook io_hooks[2];
+    uc_hook mem_hooks[4];
+} gfx_dev;
+
+static const uint32_t k_plane_base[N_PLANES] = {
+    0xA8000u, 0xB0000u, 0xB8000u, 0xE0000u
+};
+
+static int vram_addr_to_plane(uint32_t addr, int *plane, uint32_t *off)
+{
+    if (addr >= 0xA8000u && addr < 0xB0000u) {
+        *plane = 0; *off = addr - 0xA8000u; return 1;
+    }
+    if (addr >= 0xB0000u && addr < 0xB8000u) {
+        *plane = 1; *off = addr - 0xB0000u; return 1;
+    }
+    if (addr >= 0xB8000u && addr < 0xC0000u) {
+        *plane = 2; *off = addr - 0xB8000u; return 1;
+    }
+    if (addr >= 0xE0000u && addr < 0xE8000u) {
+        *plane = 3; *off = addr - 0xE0000u; return 1;
+    }
+    return 0;
+}
+
+static void sync_all_planes(gfx_dev *g)
+{
+    int p;
+    if (!g->uc)
+        return;
+    for (p = 0; p < N_PLANES; p++) {
+        uc_mem_write(g->uc, k_plane_base[p], g->gvram[g->draw_bank & 1][p],
+                     PLANE_SIZE);
+        g->vram_dirty[p] = 0;
+    }
+}
+
+static void grcg_write_byte(gfx_dev *g, uint32_t off, uint8_t cpu_val)
+{
+    int is_rmw = (g->grcg_mode & 0x40) != 0;
+    uint8_t bank = g->draw_bank & 1u;
+    int p;
+    if (off >= PLANE_SIZE)
+        return;
+    for (p = 0; p < N_PLANES; p++) {
+        uint8_t nv;
+        if (g->grcg_mode & (1u << p))
+            continue;
+        if (is_rmw) {
+            uint8_t ov = g->gvram[bank][p][off];
+            nv = (uint8_t)((ov & (uint8_t)~cpu_val) |
+                           (g->grcg_tile[p] & cpu_val));
+        } else {
+            nv = g->grcg_tile[p];
+        }
+        g->gvram[bank][p][off] = nv;
+        if (g->uc)
+            uc_mem_write(g->uc, k_plane_base[p] + off, &nv, 1);
+        g->vram_dirty[p] = 1;
+    }
+}
+
+static void cb_vram_write(uc_engine *uc, uc_mem_type type, uint64_t address,
+                          int size, int64_t value, void *user_data)
+{
+    gfx_dev *g = user_data;
+    int plane;
+    uint32_t off;
+    int i;
+    (void)uc;
+    (void)type;
+    if (!vram_addr_to_plane((uint32_t)address, &plane, &off))
+        return;
+    for (i = 0; i < size; i++) {
+        uint8_t b = (uint8_t)((uint64_t)value >> (i * 8));
+        if (off + (uint32_t)i >= PLANE_SIZE)
+            break;
+        if (g->grcg_mode & 0x80) {
+            grcg_write_byte(g, off + (uint32_t)i, b);
+        } else {
+            g->gvram[g->draw_bank & 1u][plane][off + (uint32_t)i] = b;
+            g->vram_dirty[plane] = 0;
+        }
+    }
+}
+
+static void cb_vram_read(uc_engine *uc, uc_mem_type type, uint64_t address,
+                         int size, int64_t value, void *user_data)
+{
+    gfx_dev *g = user_data;
+    int plane;
+    uint32_t off;
+    uint32_t end;
+    uint8_t bank;
+    (void)uc;
+    (void)type;
+    (void)value;
+    if (!vram_addr_to_plane((uint32_t)address, &plane, &off))
+        return;
+    if (!g->vram_dirty[plane] || !g->uc)
+        return;
+    bank = g->draw_bank & 1u;
+    end = off + (uint32_t)size;
+    if (end > PLANE_SIZE)
+        end = PLANE_SIZE;
+    if (end > off)
+        uc_mem_write(g->uc, k_plane_base[plane] + off,
+                     &g->gvram[bank][plane][off], end - off);
+}
+
+static void arm_vram_hooks(gfx_dev *g, int enable)
+{
+    int p;
+    if (!g->uc)
+        return;
+    if (enable && g->n_mem_hooks == 0) {
+        uint8_t bank = g->draw_bank & 1u;
+        for (p = 0; p < N_PLANES; p++) {
+            uc_mem_read(g->uc, k_plane_base[p], g->gvram[bank][p],
+                        PLANE_SIZE);
+            g->vram_dirty[p] = 0;
+        }
+        uc_hook_add(g->uc, &g->mem_hooks[0], UC_HOOK_MEM_WRITE,
+                    (void *)cb_vram_write, g, 0xA8000u, 0xBFFFFu);
+        uc_hook_add(g->uc, &g->mem_hooks[1], UC_HOOK_MEM_WRITE,
+                    (void *)cb_vram_write, g, 0xE0000u, 0xE7FFFu);
+        uc_hook_add(g->uc, &g->mem_hooks[2], UC_HOOK_MEM_READ,
+                    (void *)cb_vram_read, g, 0xA8000u, 0xBFFFFu);
+        uc_hook_add(g->uc, &g->mem_hooks[3], UC_HOOK_MEM_READ,
+                    (void *)cb_vram_read, g, 0xE0000u, 0xE7FFFu);
+        g->n_mem_hooks = 4;
+    } else if (!enable && g->n_mem_hooks) {
+        sync_all_planes(g);
+        for (p = 0; p < g->n_mem_hooks; p++)
+            uc_hook_del(g->uc, g->mem_hooks[p]);
+        g->n_mem_hooks = 0;
+    }
+}
+
+static int16_t se14(uint16_t v)
+{
+    v &= 0x3FFFu;
+    return (v & 0x2000u) ? (int16_t)(v | 0xC000u) : (int16_t)v;
+}
+
+static void gdc_plot_xy(gfx_dev *g, int x, int y, int pat_bit)
+{
+    uint32_t off;
+    uint8_t mask;
+    uint8_t bank;
+    if (!pat_bit || x < 0 || x >= 640 || y < 0 || y >= 400)
+        return;
+    off = (uint32_t)y * 80u + (uint32_t)(x >> 3);
+    mask = (uint8_t)(0x80u >> (x & 7));
+    if (g->grcg_mode & 0x80) {
+        grcg_write_byte(g, off, mask);
+        return;
+    }
+    bank = g->draw_bank & 1u;
+    {
+        uint8_t ov = g->gvram[bank][0][off];
+        uint8_t nv;
+        switch (g->gdc_mod & 3) {
+        case 0: case 3: nv = (uint8_t)(ov | mask); break;
+        case 1: nv = (uint8_t)(ov ^ mask); break;
+        default: nv = (uint8_t)(ov & (uint8_t)~mask); break;
+        }
+        g->gvram[bank][0][off] = nv;
+        if (g->uc)
+            uc_mem_write(g->uc, k_plane_base[0] + off, &nv, 1);
+    }
+}
+
+static void gdc_exec_figd(gfx_dev *g)
+{
+    static const int8_t dir_mx[8] = {  0,  1,  1,  0,  0, -1, -1,  0 };
+    static const int8_t dir_my[8] = {  1,  0,  0, -1, -1,  0,  0,  1 };
+    static const int8_t dir_dx[8] = {  1,  1,  1,  1, -1, -1, -1, -1 };
+    static const int8_t dir_dy[8] = {  1,  1, -1, -1, -1, -1,  1,  1 };
+    uint8_t fig = g->gdc_params[0] & 0xF8u;
+    uint8_t dir = g->gdc_params[0] & 0x07u;
+    uint32_t dc = (uint32_t)(g->gdc_params[1] | (g->gdc_params[2] << 8));
+    int16_t d  = se14((uint16_t)(g->gdc_params[3] | (g->gdc_params[4] << 8)));
+    int16_t d2 = se14((uint16_t)(g->gdc_params[5] | (g->gdc_params[6] << 8)));
+    int16_t d1 = se14((uint16_t)(g->gdc_params[7] | (g->gdc_params[8] << 8)));
+    uint32_t dm = (uint32_t)(g->gdc_params[9] | (g->gdc_params[10] << 8));
+    uint16_t pat = (uint16_t)(g->gdc_pram[8] | (g->gdc_pram[9] << 8));
+    uint32_t word_off = g->gdc_ead & 0x3FFFu;
+    int pitch = g->gdc_pitch ? (int)g->gdc_pitch : 40;
+    int x = (int)((word_off % (uint32_t)pitch) * 16u +
+                  (uint32_t)(g->gdc_dad & 0x0Fu));
+    int y = (int)(word_off / (uint32_t)pitch);
+    uint32_t i;
+
+    if ((fig & 0x38u) == 0x08u) {
+        for (i = 0; i <= dc; i++) {
+            gdc_plot_xy(g, x, y, (pat >> (i & 15)) & 1);
+            if (d < 0) {
+                x += dir_mx[dir];
+                y += dir_my[dir];
+                d = (int16_t)(d + d1);
+            } else {
+                x += dir_dx[dir];
+                y += dir_dy[dir];
+                d = (int16_t)(d + d2);
+            }
+        }
+    } else if ((fig & 0x38u) == 0x20u) {
+        for (i = 0; i <= dc; i++) {
+            if (i >= dm)
+                gdc_plot_xy(g, x, y, (pat >> (i & 15)) & 1);
+            d = (int16_t)(d + d1);
+            d1 = (int16_t)(d1 - 2);
+            if (d < 0) {
+                x += dir_dx[dir];
+                y += dir_dy[dir];
+                d = (int16_t)(d + d2);
+                d2 = (int16_t)(d2 - 2);
+            } else {
+                x += dir_mx[dir];
+                y += dir_my[dir];
+            }
+        }
+    } else if (fig == 0x00u) {
+        gdc_plot_xy(g, x, y, pat & 1);
+    }
+
+    if (x >= 0 && x < 640 && y >= 0 && y < 400) {
+        g->gdc_ead = (uint16_t)(0x4000u + (uint32_t)y * (uint32_t)pitch +
+                                (uint32_t)(x >> 4));
+        g->gdc_dad = (uint8_t)(x & 0x0Fu);
+    }
+}
+
+static void gdc_write_cmd(gfx_dev *g, uint8_t cmd)
+{
+    g->gdc_cmd = cmd;
+    g->gdc_param_cnt = 0;
+    if ((cmd & 0xFCu) == 0x20u) {
+        g->gdc_mod = cmd & 3u;
+    } else if (cmd == 0x6Cu) {
+        gdc_exec_figd(g);
+    }
+}
+
+static void gdc_write_param(gfx_dev *g, uint8_t val)
+{
+    uint8_t idx = g->gdc_param_cnt;
+    if (idx < sizeof(g->gdc_params))
+        g->gdc_params[idx] = val;
+    g->gdc_param_cnt++;
+    if (g->gdc_cmd == 0x49u) {
+        if (idx == 0)
+            g->gdc_ead = (uint16_t)((g->gdc_ead & 0xFF00u) | val);
+        else if (idx == 1)
+            g->gdc_ead = (uint16_t)((g->gdc_ead & 0x00FFu) |
+                                    ((uint16_t)val << 8));
+        else if (idx == 2)
+            g->gdc_dad = (uint8_t)((val >> 4) & 0x0Fu);
+    } else if (g->gdc_cmd == 0x4Au) {
+        if (idx == 0)
+            g->gdc_mask = (uint16_t)((g->gdc_mask & 0xFF00u) | val);
+        else if (idx == 1)
+            g->gdc_mask = (uint16_t)((g->gdc_mask & 0x00FFu) |
+                                     ((uint16_t)val << 8));
+    } else if ((g->gdc_cmd & 0xF0u) == 0x70u) {
+        g->gdc_pram[((g->gdc_cmd & 0x0Fu) + idx) & 0x0Fu] = val;
+    }
+}
+
+/* ---- hooks -------------------------------------------------- */
+static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
+{
+    uint32_t value = 0xFFFFFFFFu;
+    int handled = 0;
+    (void)uc;
+    (void)user_data;
+    if (port == 0x60 || port == 0xA0) {
+        value = 0x04; /* GDC status: FIFO empty */
+        handled = 1;
+    } else if (port == 0x62 || port == 0xA2) {
+        value = 0x00; /* GDC FIFO data: empty */
+        handled = 1;
+    }
+    if (!handled)
+        value = 0xFF;
+    return value & (size == 1 ? 0xFFu : 0xFFFFu);
+}
+
+static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
+                   void *user_data)
+{
+    gfx_dev *g = user_data;
+    uint8_t b = (uint8_t)(value & (size == 1 ? 0xFFu : 0xFFFFu));
+    (void)uc;
+    switch (port) {
+    case 0x68:
+        g->mode_68 = b;
+        break;
+    case 0x6A:
+        g->mode_6a = b;
+        break;
+    case 0x7C:
+        g->grcg_mode = b;
+        g->grcg_tile_idx = 0;
+        arm_vram_hooks(g, (b & 0x80) != 0);
+        break;
+    case 0x7E:
+        g->grcg_tile[g->grcg_tile_idx & 3u] = b;
+        g->grcg_tile_idx = (uint8_t)((g->grcg_tile_idx + 1u) & 3u);
+        break;
+    case 0xA0:
+        gdc_write_param(g, b);
+        break;
+    case 0xA2:
+        gdc_write_cmd(g, b);
+        break;
+    case 0xA4:
+        g->disp_bank = (uint8_t)(b & 1u);
+        break;
+    case 0xA6: {
+        uint8_t nb = (uint8_t)(b & 1u);
+        if (nb != g->draw_bank) {
+            g->draw_bank = nb;
+            sync_all_planes(g);
+        }
+        break;
+    }
+    case 0xA8: g->palette[0] = b; break;
+    case 0xAA: g->palette[1] = b; break;
+    case 0xAC: g->palette[2] = b; break;
+    case 0xAE: g->palette[3] = b; break;
+    default:
+        break;
+    }
+}
+
+/* ---- public API ---------------------------------------------- */
+void *gfx_create(void)
+{
+    gfx_dev *g = calloc(1, sizeof(*g));
+    if (!g)
+        return NULL;
+    g->gdc_ead = 0x4000;
+    g->gdc_mask = 0xFFFFu;
+    g->gdc_pitch = 40;
+    g->gdc_pram[8] = 0xFFu;
+    g->gdc_pram[9] = 0xFFu;
+    return g;
+}
+
+void gfx_destroy(void *vg)
+{
+    /* Hooks are owned by the engine and die with it; the model itself is
+     * freed here without touching uc (see the lifetime note above). */
+    free(vg);
+}
+
+void gfx_attach(void *vg, void *uc_engine_handle, int attach_io)
+{
+    gfx_dev *g = vg;
+    g->uc = (uc_engine *)uc_engine_handle;
+    if (attach_io && !g->io_armed) {
+        uc_hook_add(g->uc, &g->io_hooks[0], UC_HOOK_INSN, (void *)cb_in, g,
+                    1, 0, UC_X86_INS_IN);
+        uc_hook_add(g->uc, &g->io_hooks[1], UC_HOOK_INSN, (void *)cb_out, g,
+                    1, 0, UC_X86_INS_OUT);
+        g->io_armed = 1;
+    }
+}
+
+/* Direct port access for harnesses that route every port through their
+ * own dispatcher (the BIOS harness and the interactive tool). */
+int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
+{
+    (void)vg;
+    if (port == 0x60 || port == 0xA0) {
+        *value = 0x04;
+        return 1;
+    }
+    if (port == 0x62 || port == 0xA2) {
+        *value = 0x00;
+        return 1;
+    }
+    return 0;
+}
+
+int gfx_port_out(void *vg, uint32_t port, uint32_t value)
+{
+    uint8_t b = (uint8_t)value;
+    gfx_dev *g = vg;
+    switch (port) {
+    case 0x68: g->mode_68 = b; return 1;
+    case 0x6A: g->mode_6a = b; return 1;
+    case 0x7C:
+        g->grcg_mode = b;
+        g->grcg_tile_idx = 0;
+        arm_vram_hooks(g, (b & 0x80) != 0);
+        return 1;
+    case 0x7E:
+        g->grcg_tile[g->grcg_tile_idx & 3u] = b;
+        g->grcg_tile_idx = (uint8_t)((g->grcg_tile_idx + 1u) & 3u);
+        return 1;
+    case 0xA0: gdc_write_param(g, b); return 1;
+    case 0xA2: gdc_write_cmd(g, b); return 1;
+    case 0xA4: g->disp_bank = (uint8_t)(b & 1u); return 1;
+    case 0xA6: {
+        uint8_t nb = (uint8_t)(b & 1u);
+        if (nb != g->draw_bank) {
+            g->draw_bank = nb;
+            sync_all_planes(g);
+        }
+        return 1;
+    }
+    case 0xA8: g->palette[0] = b; return 1;
+    case 0xAA: g->palette[1] = b; return 1;
+    case 0xAC: g->palette[2] = b; return 1;
+    case 0xAE: g->palette[3] = b; return 1;
+    default: return 0;
+    }
+}
+
+uint32_t gfx_plane_read(void *vg, int plane, int bank, uint8_t *out,
+                        uint32_t cap)
+{
+    gfx_dev *g = vg;
+    int b;
+    uint32_t n;
+    if (plane < 0 || plane >= N_PLANES || !out)
+        return 0;
+    b = bank < 0 ? (g->disp_bank & 1) : (bank & 1);
+    n = cap < PLANE_SIZE ? cap : PLANE_SIZE;
+    if (!n)
+        return 0;
+    if (g->uc && b == (g->draw_bank & 1) && g->n_mem_hooks == 0) {
+        uc_mem_read(g->uc, k_plane_base[plane], out, n);
+    } else {
+        memcpy(out, g->gvram[b][plane], n);
+    }
+    return n;
+}
+
+void gfx_write_plane(void *vg, int plane, int bank, uint32_t off,
+                     const uint8_t *data, uint32_t len)
+{
+    gfx_dev *g = vg;
+    int b;
+    uint32_t n;
+    if (plane < 0 || plane >= N_PLANES || !data || off >= PLANE_SIZE)
+        return;
+    b = bank < 0 ? (g->draw_bank & 1) : (bank & 1);
+    n = len < PLANE_SIZE - off ? len : PLANE_SIZE - off;
+    memcpy(&g->gvram[b][plane][off], data, n);
+    if (g->uc && b == (g->draw_bank & 1))
+        uc_mem_write(g->uc, k_plane_base[plane] + off, data, n);
+}
+
+int gfx_disp_bank(void *vg) { return ((gfx_dev *)vg)->disp_bank; }
+int gfx_draw_bank(void *vg) { return ((gfx_dev *)vg)->draw_bank; }
+int gfx_grcg_mode(void *vg) { return ((gfx_dev *)vg)->grcg_mode; }
+int gfx_mode_68(void *vg) { return ((gfx_dev *)vg)->mode_68; }
+int gfx_mode_6a(void *vg) { return ((gfx_dev *)vg)->mode_6a; }
+
+void gfx_palette(void *vg, uint8_t *out)
+{
+    if (out)
+        memcpy(out, ((gfx_dev *)vg)->palette, 4);
+}
+
+int gfx_vram_dirty(void *vg, int plane)
+{
+    gfx_dev *g = vg;
+    if (plane < 0 || plane >= N_PLANES)
+        return 0;
+    return g->vram_dirty[plane] != 0;
+}
