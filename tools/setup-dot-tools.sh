@@ -36,26 +36,21 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TOOLS="$ROOT/.tools"
 mkdir -p "$TOOLS"
 
-# --- gcc-ia16 -------------------------------------------------------------
-IA16_DIR="$TOOLS/ia16"
-if [ -x "$IA16_DIR/root/usr/bin/ia16-elf-gcc" ]; then
-    echo "setup-dot-tools: ia16-elf-gcc OK ($IA16_DIR/root/usr/bin)"
-elif ls "$IA16_DIR"/debs/*.deb >/dev/null 2>&1; then
-    echo "setup-dot-tools: extracting gcc-ia16 debs into .tools/ia16/root"
-    mkdir -p "$IA16_DIR/root"
-    for deb in "$IA16_DIR"/debs/*.deb; do
-        dpkg-deb -x "$deb" "$IA16_DIR/root"
-    done
-    echo "setup-dot-tools: ia16-elf-gcc OK ($IA16_DIR/root/usr/bin)"
-elif command -v ia16-elf-gcc >/dev/null 2>&1; then
-    echo "setup-dot-tools: ia16-elf-gcc OK ($(command -v ia16-elf-gcc))"
+# --- Open Watcom V2 -------------------------------------------------------
+WATCOM_DIR="$TOOLS/watcom"
+OW_URL="https://github.com/open-watcom/open-watcom-v2/releases/download/2026-12-05-Build/ow-snapshot.tar.xz"
+if [ -x "$WATCOM_DIR/binl64/wcc" ] && [ -x "$WATCOM_DIR/binl64/wasm" ] && [ -x "$WATCOM_DIR/binl64/wlink" ]; then
+    echo "setup-dot-tools: Open Watcom V2 OK ($WATCOM_DIR/binl64)"
+elif command -v wcc >/dev/null 2>&1 && command -v wasm >/dev/null 2>&1 && command -v wlink >/dev/null 2>&1; then
+    echo "setup-dot-tools: Open Watcom V2 OK ($(command -v wcc))"
 else
-    echo "setup-dot-tools: error: no ia16-elf-gcc under .tools/ia16/root," >&2
-    echo "no .deb files under .tools/ia16/debs/ to extract, and no" >&2
-    echo "ia16-elf-gcc on PATH." >&2
-    echo "Run 'make setup' for the system-package route, or place the" >&2
-    echo "extracted toolchain at .tools/ia16/root (see basic/STATUS.md)." >&2
-    exit 1
+    echo "setup-dot-tools: downloading Open Watcom V2 (2026-12-05-Build) into .tools/watcom"
+    TMP_TAR="$TOOLS/ow-snapshot.tar.xz"
+    curl -fsSL "$OW_URL" -o "$TMP_TAR"
+    mkdir -p "$WATCOM_DIR"
+    tar -xJf "$TMP_TAR" -C "$WATCOM_DIR"
+    rm -f "$TMP_TAR"
+    echo "setup-dot-tools: Open Watcom V2 OK ($WATCOM_DIR/binl64)"
 fi
 
 # --- venv-basic ------------------------------------------------------------

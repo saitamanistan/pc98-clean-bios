@@ -6,6 +6,7 @@
 
 uint8_t mbf_overflow_flag;
 
+#ifndef MBF32_ONLY_FROM_I32
 static int mbf32_unpack(mbf32_t x, int *sign, int *exp, uint32_t *sig)
 {
     int e = (int)((x >> 24) & 0xFF);
@@ -20,6 +21,7 @@ static int mbf32_unpack(mbf32_t x, int *sign, int *exp, uint32_t *sig)
     *sig = (x & MBF32_MANT_MASK) | MBF32_IMP_BIT;
     return 1;
 }
+#endif
 
 static mbf32_t mbf32_pack(int sign, int exp, uint32_t sig)
 {
@@ -31,6 +33,7 @@ static mbf32_t mbf32_pack(int sign, int exp, uint32_t sig)
     return ((uint32_t)exp << 24) | (sign ? MBF32_SIGN_MASK : 0UL) |
            (sig & MBF32_MANT_MASK);
 }
+#ifndef MBF32_ONLY_FROM_I32
 
 static mbf32_t mbf32_addsub(mbf32_t a, mbf32_t b, int sub)
 {
@@ -191,6 +194,7 @@ int mbf32_cmp(mbf32_t a, mbf32_t b)
     if (!sa) return ma < mb ? -1 : 1;
     return ma < mb ? 1 : -1;
 }
+#endif
 
 mbf32_t mbf32_from_u32(uint32_t v)
 {
@@ -225,6 +229,7 @@ mbf32_t mbf32_from_i32(int32_t v)
     return v < 0 ? mbf32_neg(r) : r;
 }
 
+#ifndef MBF32_ONLY_FROM_I32
 uint32_t mbf32_to_u32(mbf32_t x)
 {
     int sign, exp, shift;
@@ -251,3 +256,4 @@ int32_t mbf32_to_i32(mbf32_t x)
     mag = (shift >= 0) ? (sig >> shift) : (sig << (-shift));
     return sign ? -(int32_t)mag : (int32_t)mag;
 }
+#endif

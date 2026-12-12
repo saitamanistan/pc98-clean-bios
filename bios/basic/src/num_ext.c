@@ -329,8 +329,7 @@ num_single_print(const struct BasicColdSinglePrint __far *request)
 
 /* Module gate at F800:0000 (see the file header).  A far
    function; everything it calls is module-local and near. */
-int __far __attribute__((section(".text.gate"), used))
-basic_num_gate(int service, void __far *request)
+int basic_num_gate(int service, void __far *request)
 {
     uint16_t seg = REQUEST_SEG(request);
     switch (service) {

@@ -9,12 +9,46 @@
 static uint8_t resident_available;
 extern uint8_t __paint_workspace;
 
+#ifdef __WATCOMC__
+#ifndef __attribute__
+#define __attribute__(x)
+#endif
+uint16_t current_cs(void);
+#pragma aux current_cs = "mov ax, cs" value [ax] modify exact [ax];
+void q_gfx_outb(uint16_t port, uint8_t val);
+#pragma aux q_gfx_outb = "out dx, al" parm [dx] [al] modify exact [];
+void q_outb(uint16_t port, uint8_t val);
+#pragma aux q_outb = "out dx, al" parm [dx] [al] modify exact [];
+uint8_t q_inb(uint16_t port);
+#pragma aux q_inb = "in al, dx" parm [dx] value [al] modify exact [al];
+void int18_abc(uint16_t ax, uint16_t bx, uint16_t cx);
+#pragma aux int18_abc = "int 18h" parm [ax] [bx] [cx] modify [ax bx cx];
+void int18_es_ds(uint16_t ax, uint16_t bx, uint16_t cx);
+#pragma aux int18_es_ds = "push es" "push ds" "pop es" "int 18h" "pop es" parm [ax] [bx] [cx] modify [ax bx cx];
+void int18_a(uint16_t ax);
+#pragma aux int18_a = "int 18h" parm [ax] modify [ax];
+void int18_ad(uint16_t ax, uint16_t dx);
+#pragma aux int18_ad = "int 18h" parm [ax] [dx] modify [ax dx];
+uint16_t int18_getkey(void);
+#pragma aux int18_getkey = "xor ax, ax" "int 18h" value [ax] modify exact [ax];
+uint16_t int1a_ax(uint16_t ax);
+#pragma aux int1a_ax = "int 1Ah" parm [ax] value [ax] modify [ax];
+int ow_gate_0000(int service, void __far *req);
+#pragma aux ow_gate_0000 = "db 9Ah, 00h, 00h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
+uint16_t ow_pushf_cli(void);
+#pragma aux ow_pushf_cli = "pushf" "pop ax" "cli" value [ax] modify exact [ax];
+void ow_popf(uint16_t f);
+#pragma aux ow_popf = "push ax" "popf" parm [ax] modify exact [];
+void ow_cli_hlt(void);
+#pragma aux ow_cli_hlt = "cli" "hlt_lp: hlt" "jmp hlt_lp" aborts;
+#else
 static uint16_t current_cs(void)
 {
     uint16_t cs;
     __asm__ volatile ("mov %%cs,%0" : "=r" (cs));
     return cs;
 }
+#endif
 
 int __far __attribute__((used, noinline)) paint_read_callback(int x, int y)
 { return mdl_gfx_read_pixel(x, y); }
@@ -27,18 +61,10 @@ static volatile uint16_t __far *cursor_row(void)
 static volatile uint16_t __far *cursor_col(void)
 { return FAR_AT(0x0060, 0x1f02, volatile uint16_t); }
 
-/* BIOS work fields occupy the UCW tail from offset 2Ah; reserve the
-   documented full 80-byte block so graphics calls cannot overwrite
-   the neighbouring pattern and read buffers. */
 static uint8_t gfx_ucw[0x50];
 static uint8_t gfx_pattern;
 static uint8_t gfx_read[3];
 
-/* Console display assembly state (spec/basic/kanji-display.md):
-   the KI/KO span state of the console byte stream, whether
-   SCREEN has moved the console to the graphics screen, the
-   graphics console cursor in dots, the plotting colour and
-   the AH=14h glyph buffer.  See mdl_putc. */
 static uint8_t con_esc, con_span, con_first, con_have_first;
 static uint8_t text_attr = 0xe1;
 
@@ -54,13 +80,17 @@ void mdl_gfx_set_mode(int mode, int display_switch)
     uint8_t condition = mode == 0 ? 0x80 : mode == 1 ? 0xa0 :
                         mode == 2 ? 0xe0 : 0xc0;
     cx = (uint16_t)condition << 8;
+#ifdef __WATCOMC__
+    int18_abc(ax, bx, cx);
+    ax = display_switch < 2 ? 0x4000 : 0x4100;
+    int18_abc(ax, bx, cx);
+#else
     __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
                       : : "cc", "memory");
     ax = display_switch < 2 ? 0x4000 : 0x4100;
     __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
                       : : "cc", "memory");
-    /* Console output stays on the text path across all SCREEN modes
-       (kanji-display.md, measured on genuine ROM). */
+#endif
 }
 
 void mdl_gfx_set_foreground(int colour)
@@ -74,15 +104,21 @@ void mdl_gfx_set_border(int colour)
     uint16_t bx = (uint16_t)(unsigned long)gfx_ucw;
     uint16_t cx = 0xb000;
     gfx_ucw[1] = (uint8_t)(colour & 7) << 4;
+#ifdef __WATCOMC__
+    int18_abc(ax, bx, cx);
+#else
     __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
                       : : "cc", "memory");
+#endif
 }
 
+#ifndef __WATCOMC__
 static inline void q_gfx_outb(uint16_t port, uint8_t val)
 {
     uint16_t v = val;
     __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
 }
+#endif
 
 void mdl_gfx_write_pixel(int x, int y, int colour)
 {
@@ -115,10 +151,14 @@ int mdl_gfx_read_pixel(int x, int y)
                 (uint16_t)(unsigned long)&gfx_read[i]);
     }
     bx = (uint16_t)(unsigned long)gfx_ucw;
+#ifdef __WATCOMC__
+    int18_es_ds(ax, bx, cx);
+#else
     __asm__ volatile ("push %%es\n\tpush %%ds\n\tpop %%es\n\t"
                       "int $0x18\n\tpop %%es"
                       : "+a" (ax), "+b" (bx), "+c" (cx)
                       : : "cc", "memory");
+#endif
     for (i = 0; i < 3; i++) if (gfx_read[i] & 0x80) colour |= 1 << i;
     return colour;
 }
@@ -156,8 +196,12 @@ static int gfx_fill_call(int (*service)(struct mdl_fill_request __far *),
 {
     struct mdl_fill_request request;
     uint16_t cs = current_cs();
+#ifdef __WATCOMC__
+    uint16_t write_off = (uint16_t)(void __near *)paint_write_callback;
+#else
     uint16_t write_off;
     __asm__ volatile ("mov $paint_write_callback,%0" : "=r" (write_off));
+#endif
     if (!resident_available) return -2;
     request.x1 = (int16_t)x1; request.y1 = (int16_t)y1;
     request.x2 = (int16_t)x2; request.y2 = (int16_t)y2;
@@ -207,13 +251,11 @@ void mdl_init(void)
     fkey_rem = 0;
     resident_available = 1;
     draw_fkey_bar();
-    /* The firmware hands the screen over with the text
-     * cursor hidden (the POST hand-off contract); the
-     * console is the consumer that wants one, so it asks
-     * for it itself with INT 18h AH=11h, as the genuine
-     * BASIC does.  mdl_init runs at cold start, ahead of
-     * both the files prompt and the Ok prompt. */
+#ifdef __WATCOMC__
+    int18_a(ax);
+#else
     __asm__ volatile ("int $0x18" : "+a" (ax) : : "cc", "memory");
+#endif
 }
 
 int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
@@ -221,9 +263,14 @@ int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
 {
     struct mdl_paint_request request;
     uint16_t cs = current_cs();
+#ifdef __WATCOMC__
+    uint16_t read_off = (uint16_t)(void __near *)paint_read_callback;
+    uint16_t write_off = (uint16_t)(void __near *)paint_write_callback;
+#else
     uint16_t read_off, write_off;
     __asm__ volatile ("mov $paint_read_callback,%0" : "=r" (read_off));
     __asm__ volatile ("mov $paint_write_callback,%0" : "=r" (write_off));
+#endif
     if (!resident_available) return -2;
     request.sx = (int16_t)sx; request.sy = (int16_t)sy;
     request.fill = (uint16_t)fill; request.border = (uint16_t)border;
@@ -280,7 +327,7 @@ static void emit_byte(uint8_t c)
 static void emit_pair(uint8_t ku, uint8_t ten)
 {
     uint16_t word = (uint16_t)(((uint16_t)ten << 8) | (uint8_t)(ku - 0x20));
-    if (ku >= 0x29 && ku <= 0x2B) {         /* half-width: one cell */
+    if (ku >= 0x29 && ku <= 0x2B) {
         text_cell(word);
         return;
     }
@@ -293,7 +340,7 @@ static void display_putc(uint8_t c)
         con_esc = 0;
         if (c == 'K') { con_span = 1; con_have_first = 0; return; }
         if (c == 'H') { con_span = 0; con_have_first = 0; return; }
-        emit_byte(0x1B);                    /* a stray ESC is a byte */
+        emit_byte(0x1B);
     } else if (c == 0x1B) {
         con_esc = 1;
         return;
@@ -305,7 +352,7 @@ static void display_putc(uint8_t c)
             return;
         }
         con_have_first = 0;
-    fkey_rem = 0;
+        fkey_rem = 0;
         emit_pair(con_first, c);
         return;
     }
@@ -316,7 +363,11 @@ static void sync_cursor(void)
 {
     uint16_t ax = 0x1300;
     uint16_t dx = (uint16_t)((*cursor_row() * 80 + *cursor_col()) * 2);
+#ifdef __WATCOMC__
+    int18_ad(ax, dx);
+#else
     __asm__ volatile ("int $0x18" : "+a" (ax), "+d" (dx) : : "cc", "memory");
+#endif
 }
 
 void mdl_putc(int c)
@@ -366,7 +417,11 @@ int mdl_getkey(void)
         fkey_rem--;
         return console_ext(2 + fkey_pos++);
     }
+#ifdef __WATCOMC__
+    ax = int18_getkey();
+#else
     __asm__ volatile ("int $0x18" : "+a" (ax) : : "cc", "memory");
+#endif
     ah = (uint8_t)(ax >> 8);
     if ((uint8_t)(ah - 0x62) < 10) {
         fkey_pos = (uint8_t)((ah - 0x62) * 6);
@@ -374,8 +429,6 @@ int mdl_getkey(void)
         return console_ext(2 + fkey_pos++);
     }
     if (!(ax & 0xff) && (uint8_t)(ah - 0x3a) < 4) {
-        /* Cursor keys: the console codes 1Eh, 1Dh, 1Ch, 1Fh for
-         * the make codes 3Ah-3Dh (up, left, right, down). */
         static const uint8_t arrow_codes[4] = { 0x1e, 0x1d, 0x1c, 0x1f };
         return arrow_codes[ah - 0x3a];
     }
@@ -385,23 +438,36 @@ int mdl_getkey(void)
 int mdl_cmt_open(int rate)
 {
     uint16_t ax = (uint8_t)rate;
+#ifdef __WATCOMC__
+    ax = int1a_ax(ax);
+#else
     __asm__ volatile ("int $0x1a" : "+a" (ax) : : "cc", "memory");
+#endif
     return (ax >> 8) & 0xff;
 }
 
 int mdl_cmt_getc(void)
 {
     uint16_t ax = 0x0100;
+#ifdef __WATCOMC__
+    ax = int1a_ax(ax);
+#else
     __asm__ volatile ("int $0x1a" : "+a" (ax) : : "cc", "memory");
+#endif
     return (ax & 0xff00) ? -1 : ax & 0xff;
 }
 
 void mdl_cmt_close(void)
 {
     uint16_t ax = 0x0400;
+#ifdef __WATCOMC__
+    (void)int1a_ax(ax);
+#else
     __asm__ volatile ("int $0x1a" : "+a" (ax) : : "cc", "memory");
+#endif
 }
 
+#ifndef __WATCOMC__
 static inline void q_outb(uint16_t port, uint8_t val)
 {
     uint16_t v = val;
@@ -414,6 +480,7 @@ static inline uint8_t q_inb(uint16_t port)
     __asm__ volatile ("inb %%dx, %%al" : "=a" (val) : "d" (port));
     return (uint8_t)val;
 }
+#endif
 
 int mdl_com_open(void)
 {
@@ -442,19 +509,24 @@ void mdl_com_close(void)
     q_outb(0x32, 0x00);
 }
 
+#ifndef __WATCOMC__
 typedef int __far (*basic_num_gate_fn)(int, void __far *);
+#endif
 
 int mdl_bank_call(int service, void __far *request)
 {
+#ifdef __WATCOMC__
+    uint16_t f = ow_pushf_cli();
+    int result;
+    q_outb(0x043f, 0xe4);
+    result = ow_gate_0000(service, request);
+    q_outb(0x043f, 0xee);
+    ow_popf(f);
+    return result;
+#else
     basic_num_gate_fn gate =
         (basic_num_gate_fn)(void __far *)0xF8000000UL;
     int result;
-    /* Page bank 2 into the F8000h window (port 043Fh bank
-       select: value 0xE0 | bank << 1), call the module gate,
-       then page bank 7 (the BIOS top bank) back.  Interrupts
-       stay masked across the call: an interrupt handler in
-       bank 7 could not run while the window shows bank 2, so
-       module services must be short and must not wait. */
     __asm__ volatile ("pushf" ::: "memory");
     __asm__ volatile ("cli" ::: "memory");
     q_outb(0x043f, 0xe4);
@@ -462,10 +534,15 @@ int mdl_bank_call(int service, void __far *request)
     q_outb(0x043f, 0xee);
     __asm__ volatile ("popf" ::: "memory");
     return result;
+#endif
 }
 
 void mdl_halt(void)
 {
+#ifdef __WATCOMC__
+    ow_cli_hlt();
+#else
     __asm__ volatile ("cli");
     for (;;) __asm__ volatile ("hlt");
+#endif
 }

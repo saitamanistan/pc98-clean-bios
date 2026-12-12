@@ -100,11 +100,19 @@ basic_cold_error_text(unsigned int code)
     }
 }
 
+#ifdef __WATCOMC__
+void cold_outb(uint16_t port, uint8_t val);
+#pragma aux cold_outb = \
+    "out dx, al" \
+    parm [dx] [al] \
+    modify exact [];
+#else
 static inline void cold_outb(uint16_t port, uint8_t val)
 {
     uint16_t v = val;
     __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
 }
+#endif
 
 static inline void cold_grcg_begin(uint8_t mode, uint8_t colour)
 {
