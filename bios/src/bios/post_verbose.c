@@ -21,17 +21,31 @@
 #include <stdint.h>
 #include "bios.h"
 
+#ifdef __WATCOMC__
+void tvram_put(uint16_t pos, uint16_t ch);
+#endif
+
 uint16_t post_puts_cs(uint16_t pos, const char *s)
 {
-    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
-    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+#ifndef __WATCOMC__
+    volatile uint16_t __far *tvram = (volatile uint16_t __far *)0xA0000000UL;
+    volatile uint16_t __far *attr  = (volatile uint16_t __far *)0xA2000000UL;
+#endif
     for (;;) {
         uint8_t c;
+#ifdef __WATCOMC__
+        c = cs_rd8(s);
+#else
         __asm__ volatile ("movb %%cs:(%%bx), %0" : "=q"(c) : "b"(s));
+#endif
         if (!c)
             break;
+#ifdef __WATCOMC__
+        tvram_put(pos, c);
+#else
         tvram[pos] = c;
         attr[pos] = 0xE1;
+#endif
         pos++;
         s++;
     }
@@ -40,12 +54,19 @@ uint16_t post_puts_cs(uint16_t pos, const char *s)
 
 uint16_t post_puthex(uint16_t pos, uint16_t val, uint8_t digits)
 {
-    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
-    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+#ifndef __WATCOMC__
+    volatile uint16_t __far *tvram = (volatile uint16_t __far *)0xA0000000UL;
+    volatile uint16_t __far *attr  = (volatile uint16_t __far *)0xA2000000UL;
+#endif
     while (digits--) {
         uint8_t n = (uint8_t)((val >> (digits * 4)) & 0xF);
-        tvram[pos] = (uint8_t)(n < 10 ? ('0' + n) : ('A' + n - 10));
+        uint8_t ch = (uint8_t)(n < 10 ? ('0' + n) : ('A' + n - 10));
+#ifdef __WATCOMC__
+        tvram_put(pos, ch);
+#else
+        tvram[pos] = ch;
         attr[pos] = 0xE1;
+#endif
         pos++;
     }
     return pos;
@@ -53,8 +74,10 @@ uint16_t post_puthex(uint16_t pos, uint16_t val, uint8_t digits)
 
 uint16_t post_putdec(uint16_t pos, uint32_t val)
 {
-    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
-    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+#ifndef __WATCOMC__
+    volatile uint16_t __far *tvram = (volatile uint16_t __far *)0xA0000000UL;
+    volatile uint16_t __far *attr  = (volatile uint16_t __far *)0xA2000000UL;
+#endif
     char digits[6];
     int n = 0;
     /* Least-significant digit first, using division only:
@@ -71,8 +94,12 @@ uint16_t post_putdec(uint16_t pos, uint32_t val)
     }
     while (n) {
         n--;
+#ifdef __WATCOMC__
+        tvram_put(pos, (uint8_t)digits[n]);
+#else
         tvram[pos] = (uint8_t)digits[n];
         attr[pos] = 0xE1;
+#endif
         pos++;
     }
     return pos;
@@ -80,13 +107,19 @@ uint16_t post_putdec(uint16_t pos, uint32_t val)
 
 static void post_blank_row(uint16_t row)
 {
-    uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
-    uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+#ifndef __WATCOMC__
+    volatile uint16_t __far *tvram = (volatile uint16_t __far *)0xA0000000UL;
+    volatile uint16_t __far *attr  = (volatile uint16_t __far *)0xA2000000UL;
+#endif
     uint16_t base = (uint16_t)(row * 80);
     uint16_t i;
     for (i = 0; i < 80; i++) {
+#ifdef __WATCOMC__
+        tvram_put((uint16_t)(base + i), 0x20);
+#else
         tvram[base + i] = 0x20;
         attr[base + i] = 0xE1;
+#endif
     }
 }
 
@@ -108,10 +141,13 @@ void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
                         uint16_t memsw01, uint16_t memsw23,
                         uint16_t memsw45, uint16_t memsw67)
 {
-    const uint16_t memsw_p[4] =
-        { memsw01, memsw23, memsw45, memsw67 };
+    uint16_t memsw_p[4];
     uint16_t pos;
     uint16_t i;
+    memsw_p[0] = memsw01;
+    memsw_p[1] = memsw23;
+    memsw_p[2] = memsw45;
+    memsw_p[3] = memsw67;
 
     /* size_memory() probes from segment 1000h (64 KiB)
      * upward, so its block count omits the first four
@@ -154,8 +190,25 @@ void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
  * file's data lives in ROM under CS, so the table reads
  * would land in low RAM.  (The literals themselves are
  * safe: post_puts_cs reads them through CS.) */
+#ifdef __WATCOMC__
+extern const char s_nr[];
+extern const char s_sp[];
+extern const char s_rc[];
+extern const char s_ri[];
+#endif
+
 static const char *fd_rc_text(int rc)
 {
+#ifdef __WATCOMC__
+    if (rc == -1)
+        return s_nr;
+    if (rc == -2)
+        return s_sp;
+    if (rc == -3)
+        return s_rc;
+    if (rc == -4)
+        return s_ri;
+#else
     if (rc == -1)
         return "NOT READY";
     if (rc == -2)
@@ -164,6 +217,7 @@ static const char *fd_rc_text(int rc)
         return "RECAL ERR";
     if (rc == -4)
         return "READ ID ERR";
+#endif
     if (rc == -5)
         return "BAD SEC SIZE";
     if (rc == -6)

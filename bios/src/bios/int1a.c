@@ -333,7 +333,11 @@ static void prt1284_mode_error(struct saved_regs __far *r)
  * fit -- the same placement timer.o uses.  Same segment,
  * near calls, no bank switch: the dispatch stays resident
  * as spec-1a-bank.md's implementation note requires. */
+#ifdef __WATCOMC__
+#pragma code_seg("CODE_TAIL", "CODE_TL")
+#else
 __attribute__((section(".text.prt1284")))
+#endif
 static void prt1284_mode_set(struct saved_regs __far *r,
                              uint8_t ecr)
 {
@@ -367,7 +371,9 @@ static void prt1284_mode_set(struct saved_regs __far *r,
  * full mode already, the status port reads directly;
  * otherwise the call switches, reads and restores, and
  * leaves the recorded mode untouched. */
+#ifndef __WATCOMC__
 __attribute__((section(".text.prt1284"), noinline))
+#endif
 static void prt1284_status_get(struct saved_regs __far *r)
 {
     uint8_t s;
@@ -469,6 +475,9 @@ static void bank_dispatch(struct saved_regs __far *r)
     }
 }
 
+#ifdef __WATCOMC__
+#pragma code_seg()
+#endif
 void int1a_dispatch(struct saved_regs __far *r, uint16_t seg)
 {
     uint8_t ah = (uint8_t)(r->ax >> 8);
@@ -511,6 +520,7 @@ void int1a_dispatch(struct saved_regs __far *r, uint16_t seg)
     }
 }
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl int1a_entry\n"
@@ -541,6 +551,7 @@ __asm__(
     "  pop %ax\n"
     "  iret\n"
 );
+#endif
 
 /* ---- INT 1Ch: calendar clock (uPD4990A RTC) read,
  * and the dispatch for the interval-timer services
@@ -594,6 +605,7 @@ void int1c_dispatch(struct saved_regs __far *r, uint16_t seg)
     }
 }
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl int1c_entry\n"
@@ -624,3 +636,4 @@ __asm__(
     "  pop %ax\n"
     "  iret\n"
 );
+#endif

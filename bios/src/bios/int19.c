@@ -64,6 +64,7 @@ void int19_dispatch(struct saved_regs __far *r, uint16_t seg)
     }
 }
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl int19_entry\n"
@@ -75,3 +76,4 @@ __asm__(
     "  pop %es\n  pop %ds\n  pop %bp\n  pop %di\n  pop %si\n"
     "  pop %dx\n  pop %cx\n  pop %bx\n  pop %ax\n  iret\n"
 );
+#endif

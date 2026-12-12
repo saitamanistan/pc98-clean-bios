@@ -29,6 +29,7 @@ void int18_dispatch(struct saved_regs __far *r, uint16_t img_seg)
     (void)kbd_dispatch(r, img_seg);
 }
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl int18_entry\n"
@@ -59,3 +60,4 @@ __asm__(
     "  pop %ax\n"
     "  iret\n"
 );
+#endif
