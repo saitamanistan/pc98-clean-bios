@@ -46,6 +46,7 @@
 #include <stdint.h>
 #include "bios.h"
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl int1b_entry\n"
@@ -118,3 +119,4 @@ __asm__(
     "  pop %ax\n"
     "  iret\n"
 );
+#endif

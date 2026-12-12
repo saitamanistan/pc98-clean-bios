@@ -5,6 +5,13 @@
 
 #include <stdint.h>
 
+#ifdef __WATCOMC__
+#ifndef __attribute__
+#define __attribute__(x)
+#endif
+int __builtin_clzl(uint32_t x);
+#endif
+
 typedef uint32_t mbf32_t;
 typedef uint64_t mbf64_t;
 

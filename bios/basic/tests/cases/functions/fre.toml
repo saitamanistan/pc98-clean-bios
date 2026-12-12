@@ -1,0 +1,58 @@
+[[case]]
+name = "fre_reports_program_variable_and_array_spaces"
+memory = [[0x0501, 4]]
+source = '''10 F0 = 0: F1 = 0: F2 = 0: F3 = 0
+20 F0 = FRE(0): F1 = FRE(1): F2 = FRE(2): F3 = FRE(3)
+30 PRINT (F0 > 0); (F1 > 0); (F2 = F0 + F1); (F3 > 65535)
+40 END'''
+run = '''-1 -1 -1 -1 
+'''
+
+[[case]]
+name = "fre_array_decreases_on_dim_and_reclaims_on_erase"
+memory = [[0x0501, 4]]
+source = '''10 F0 = FRE(3)
+20 DIM A(5000)
+30 F1 = FRE(3)
+40 ERASE A
+50 F2 = FRE(3)
+60 PRINT (F1 < F0); (F2 = F0)
+70 END'''
+run = '''-1 -1 
+'''
+
+[[case]]
+name = "fre_array_reclaims_on_clear"
+memory = [[0x0501, 4]]
+source = '''10 DIM A(60000)
+20 CLEAR
+30 DIM B(60000)
+40 F = FRE(3): PRINT (F > 65535)
+50 END'''
+run = '''-1 
+'''
+
+[[case]]
+name = "fre_rejects_invalid_argument"
+source = '''10 PRINT FRE(4)
+20 END'''
+run = "Illegal function call in 10\n"
+
+[[case]]
+name = "fre_middle_erase_compacts_and_preserves_neighbors"
+memory = [[0x0501, 4]]
+source = '''10 F0=FRE(3)
+20 DIM A(25000), B(25000), C(25000)
+30 FOR I=0 TO 25000 STEP 5000: A(I)=I+1: B(I)=I+2: C(I)=I+3: NEXT I
+40 ERASE B
+50 F1=FRE(3)
+60 DIM D(25000)
+70 D(25000)=999
+80 OK=-1
+90 FOR I=0 TO 25000 STEP 5000
+100 IF A(I)<>I+1 OR C(I)<>I+3 THEN OK=0
+110 NEXT I
+120 PRINT OK; D(25000); (F1 > 65535)
+130 END'''
+run = '''-1  999 -1 
+'''

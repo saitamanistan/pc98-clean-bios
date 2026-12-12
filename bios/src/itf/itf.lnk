@@ -1,0 +1,15 @@
+FORMAT RAW BIN
+OPTION NODEFAULTLIBS
+OPTION QUIET
+OPTION OFFSET=0x4000
+OPTION MAP=itf/itf.map
+NAME itf/itf.bin
+FILE itf/itf_entry.obj
+FILE itf/itf.obj
+FILE itf/itf_pci.obj
+FILE itf/extmem.obj
+ORDER
+  CLNAME CODE
+  CLNAME FAR_DATA
+  CLNAME DATA
+  CLNAME BSS

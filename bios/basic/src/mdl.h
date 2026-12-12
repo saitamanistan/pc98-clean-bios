@@ -3,6 +3,11 @@
 #ifndef MDL_H
 #define MDL_H
 #include <stdint.h>
+#ifdef __WATCOMC__
+#ifndef __attribute__
+#define __attribute__(x)
+#endif
+#endif
 struct mdl_gcircle {
     int16_t cx, cy, rx, ry;
     uint8_t colour, flags;

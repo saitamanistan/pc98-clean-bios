@@ -48,6 +48,7 @@
  * at [0406h]:[0404h].  The cold path establishes the POST
  * stack just under the work area (SS = 0, SP = 0400h) and
  * calls itf_main with the image segment as its argument. */
+#ifndef __WATCOMC__
 __asm__(
     ".section .text.entry,\"ax\"\n"
     ".globl itf_entry\n"
@@ -73,6 +74,7 @@ __asm__(
     "  hlt\n"                    /* itf_main never returns */
     ".previous\n"
 );
+#endif
 
 void itf_main(uint16_t seg);
 
@@ -83,13 +85,26 @@ void itf_main(uint16_t seg);
  * positions as row * 80 + column.  Strings live in this
  * image and are read through CS. */
 
+#ifdef __WATCOMC__
+uint8_t cs_rd8(const char *s);
+#pragma aux cs_rd8 = \
+    "mov al, cs:[bx]" \
+    parm [bx] \
+    value [al] \
+    modify exact [al];
+#endif
+
 static uint16_t itf_puts_cs(uint16_t pos, const char *s)
 {
     uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
     uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
     for (;;) {
         uint8_t c;
+#ifdef __WATCOMC__
+        c = cs_rd8(s);
+#else
         __asm__ volatile ("movb %%cs:(%%bx), %0" : "=q"(c) : "b"(s));
+#endif
         if (!c)
             break;
         tvram[pos] = c;
@@ -103,7 +118,29 @@ static uint16_t itf_puts_cs(uint16_t pos, const char *s)
 /* Divide by 10 without the 32-bit libcall this toolchain
  * does not provide here: two divw steps (the high word,
  * then remainder:low), exact for every uint32_t. */
-static uint32_t itf_div10(uint32_t v, uint16_t *rem)
+#ifdef __WATCOMC__
+uint32_t ow_div10_step(uint16_t dx_in, uint16_t ax_in);
+#pragma aux ow_div10_step = \
+    "mov cx, 10" \
+    "div cx" \
+    parm [dx] [ax] \
+    value [dx ax] \
+    modify exact [ax cx dx];
+
+static uint32_t itf_div10(uint32_t v, uint16_t __far *rem)
+{
+    uint16_t hi = (uint16_t)(v >> 16);
+    uint16_t lo = (uint16_t)v;
+    uint32_t s1 = ow_div10_step(0, hi);
+    uint16_t q1 = (uint16_t)s1;
+    uint16_t r1 = (uint16_t)(s1 >> 16);
+    uint32_t s2 = ow_div10_step(r1, lo);
+    uint16_t q2 = (uint16_t)s2;
+    *rem = (uint16_t)(s2 >> 16);
+    return ((uint32_t)q1 << 16) | q2;
+}
+#else
+static uint32_t itf_div10(uint32_t v, uint16_t __far *rem)
 {
     uint16_t hi = (uint16_t)(v >> 16);
     uint16_t lo = (uint16_t)v;
@@ -115,6 +152,7 @@ static uint32_t itf_div10(uint32_t v, uint16_t *rem)
     *rem = r2;
     return ((uint32_t)q1 << 16) | q2;
 }
+#endif
 
 static uint16_t itf_putdec(uint16_t pos, uint32_t val)
 {
@@ -413,7 +451,7 @@ static int itf_block_ok(uint32_t addr)
  * above 1 MiB and stores the at-or-below-16 MiB part in
  * *below16 (the F00000h window span included).  The count
  * display on row 2 is updated as the scan proceeds. */
-static uint32_t itf_probe_ext(uint16_t *below16)
+static uint32_t itf_probe_ext(uint16_t __far *below16)
 {
     uint32_t addr;
     uint32_t total = 0;
@@ -644,6 +682,7 @@ static void itf_boot_menu(void)
  * jump enters this project's BIOS at F800:0000.  The flip
  * cannot run from this bank, which is why the stub lives in
  * low RAM. */
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl itf_handover\n"
@@ -660,6 +699,7 @@ __asm__(
     "  ljmp $0x0000, $0x04F8\n"
     ".previous\n"
 );
+#endif
 
 extern void itf_handover(void);
 
@@ -687,7 +727,7 @@ void itf_main(uint16_t seg)
     /* The verbose screen (kaz's direction, 2026-12-09;
      * spec-itf.md section 5): one line per item as the
      * phase proceeds. */
-    itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 0.1");
+    itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 0.1.1");
     itf_puts_cs(80, "Copyright (C) 2026 @saitamanistan");
     itf_memory_check();
 

@@ -22,7 +22,7 @@
  * This macro is the single place to bump when the
  * version changes; the harness case CORE-POST-BANNER
  * pins the banner text built from it. */
-#define BIOS_VERSION "0.1"
+#define BIOS_VERSION "0.1.1"
 
 /* Saved-register frame built by the interrupt entry stubs:
  * ES lowest, AX highest (push order AX..ES).  Handlers return
@@ -35,6 +35,52 @@ struct saved_regs {
  * The value is moved through AL explicitly: with "a" alone,
  * gcc-ia16 can allocate a byte constant to AH when packing
  * constants into AX, and OUT/IN only accept AL. */
+#ifdef __WATCOMC__
+void outb(uint16_t port, uint8_t v);
+#pragma aux outb = \
+    "out dx, al" \
+    parm [dx] [al] \
+    modify exact [];
+
+uint8_t inb(uint16_t port);
+#pragma aux inb = \
+    "in al, dx" \
+    parm [dx] \
+    value [al] \
+    modify exact [al];
+
+uint16_t inw(uint16_t port);
+#pragma aux inw = \
+    "in ax, dx" \
+    parm [dx] \
+    value [ax] \
+    modify exact [ax];
+
+void outw(uint16_t port, uint16_t v);
+#pragma aux outw = \
+    "out dx, ax" \
+    parm [dx] [ax] \
+    modify exact [];
+
+uint8_t cs_rd8(const char *s);
+#pragma aux cs_rd8 = \
+    "mov al, cs:[bx]" \
+    parm [bx] \
+    value [al] \
+    modify exact [al];
+
+void ow_cli(void);
+#pragma aux ow_cli = "cli" modify exact [];
+
+void ow_sti(void);
+#pragma aux ow_sti = "sti" modify exact [];
+
+void ow_hlt(void);
+#pragma aux ow_hlt = "hlt" modify exact [];
+
+void ow_sti_hlt(void);
+#pragma aux ow_sti_hlt = "sti" "hlt" modify exact [];
+#else
 static inline void outb(uint16_t port, uint8_t v)
 {
     __asm__ volatile ("mov %1, %%al\n\toutb %%al, %0"
@@ -62,8 +108,15 @@ static inline void outw(uint16_t port, uint16_t v)
     __asm__ volatile ("mov %1, %%ax\n\toutw %%ax, %0"
                       :: "Nd" (port), "r" (v) : "ax");
 }
+#endif
 
 /* ---- work-area access (segment 0) ---- */
+#if defined(__WATCOMC__) && defined(BIOS_EXTERN_WA)
+uint8_t wa_rd8(uint16_t off);
+void wa_wr8(uint16_t off, uint8_t v);
+uint16_t wa_rd16(uint16_t off);
+void wa_wr16(uint16_t off, uint16_t v);
+#else
 static inline uint8_t wa_rd8(uint16_t off)
 {
     return ((volatile uint8_t __far *)0)[off];
@@ -74,18 +127,6 @@ static inline void wa_wr8(uint16_t off, uint8_t v)
     ((volatile uint8_t __far *)0)[off] = v;
 }
 
-/* The word accessors index a uint16 array by off >> 1, so
- * they are defined for EVEN offsets only: an odd offset
- * would silently truncate to the even cell below it.  That
- * truncation is what kept the old [0401h] EXPMMSZ write from
- * ever reaching its cell; odd-addressed cells (EXPMMSZ is
- * one) must go through the byte accessors.  Every call site
- * has been audited: all pass even offsets.  (A runtime
- * byte-accurate branch in these inlines was tried and
- * reverted: it perturbed the image layout enough to flip
- * three Unicorn cases whose behaviour is layout-sensitive
- * for reasons outside this change - the undiagnosed FD
- * cluster.  See the branch log, 2026-12-09.) */
 static inline uint16_t wa_rd16(uint16_t off)
 {
     return ((volatile uint16_t __far *)0)[off >> 1];
@@ -95,10 +136,16 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 {
     ((volatile uint16_t __far *)0)[off >> 1] = v;
 }
+#endif
 
 /* Far pointer into this image (tables) from its segment. */
+#ifdef __WATCOMC__
+#define IMG_PTR(seg, sym, type) \
+    ((type __far *)(((__segment)(seg)) :> ((void __near *)(sym))))
+#else
 #define IMG_PTR(seg, sym, type) \
     ((type __far *)(((uint32_t)(seg) << 16) | (uint16_t)(sym)))
+#endif
 
 /* ---- work-area cells (spec/memory-map.md) ---- */
 #define WA_KB_HEAD    0x0524  /* key buffer head offset word */
@@ -152,6 +199,7 @@ extern void int08_entry(void);   /* INT 08h, the interval-timer IRQ */
  * AH=02h arms the timer, AH=03h continues it. */
 void timer_set(struct saved_regs __far *r);
 void timer_continue_hw(void);
+void timer_arm_freerun(void);
 
 /* ---- POST (post.c) ---- */
 void post_main(uint16_t seg);

@@ -85,7 +85,8 @@ implemented:
   clean-room font.
 - Startup free-memory banner: genuine N-88 BASIC(86) v2.0 reports
   `641372 Bytes free` (after `How many files(0-15)? 3`); current clean-room
-  BASIC reports `65536 Bytes free`.
+  BASIC computes and reports the sum of program, variable/string, and
+  array-heap free bytes (e.g. `520176 Bytes free` on a 640 KB machine).
 - ROLL UP / ROLL DOWN scrolling, and pausing/resuming output (keys, units of
   movement, behaviour at the edges). One rig attempt gave inconsistent
   results; see the UNVERIFIED section of `editor.md`.

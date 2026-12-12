@@ -223,6 +223,7 @@ eoi:
 }
 
 /* The ISR entry stub: the interrupt ABI fixes its shape. */
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl kbd_isr_entry\n"
@@ -253,6 +254,7 @@ __asm__(
     "  pop %ax\n"
     "  iret\n"
 );
+#endif
 
 /* ---- INT 18h handlers ---- */
 
@@ -264,12 +266,23 @@ static void h_read_wait(struct saved_regs __far *r)
      * between the count check and the HLT is taken as an
      * interrupt first, and its EOI wakes the halt. */
     for (;;) {
+#ifdef __WATCOMC__
+        ow_cli();
+        if (wa_rd8(WA_KB_COUNT) != 0)
+            break;
+        ow_sti_hlt();
+#else
         __asm__ volatile ("cli");
         if (wa_rd8(WA_KB_COUNT) != 0)
             break;
         __asm__ volatile ("sti\nhlt");
+#endif
     }
+#ifdef __WATCOMC__
+    ow_sti();
+#else
     __asm__ volatile ("sti");
+#endif
     kbd_take(&ascii, &make, 1);
     r->ax = (uint16_t)(((uint16_t)make << 8) | ascii);
 }

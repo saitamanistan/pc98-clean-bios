@@ -342,8 +342,7 @@ data_service(struct BasicDataRequest __far *r)
 
 /* Module gate at F800:3000 (see the file header).  A far
    function; everything it calls is module-local and near. */
-int __far __attribute__((section(".text.gate"), used))
-basic_kanji_data_gate(int service, void __far *request)
+int basic_kanji_data_gate(int service, void __far *request)
 {
     if (service == 0)
         return kanji_service((struct BasicKanjiRequest __far *)request);
