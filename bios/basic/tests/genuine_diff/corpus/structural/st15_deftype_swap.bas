@@ -1,0 +1,8 @@
+10 DEFINT I-N
+20 DEFDBL D
+30 DEFSTR S
+40 I=2.6: N=-3.5: D=1/3#: S="ABC"
+50 PRINT "DEF1:"; I; N; D; S
+60 I!=1.25: PRINT "SUF1:"; I!
+70 A=10: B=20: SWAP A,B: PRINT "SWP1:"; A; B
+80 X$="HI": Y$="LO": SWAP X$,Y$: PRINT "SWP2:"; X$; "/"; Y$

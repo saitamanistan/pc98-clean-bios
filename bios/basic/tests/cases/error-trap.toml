@@ -1,0 +1,78 @@
+[[case]]
+name = "error_trap_resume_next_same_line"
+source = '''10 ON ERROR GOTO 100
+20 ERROR 11:PRINT ERR;ERL:PRINT 42
+30 END
+100 PRINT ERR;ERL:RESUME NEXT'''
+run = " 11  20 \n 0  20 \n 42 \n"
+
+[[case]]
+name = "error_trap_resume_retries_only_failing_statement"
+source = '''10 ON ERROR GOTO 100:N=0
+20 N=N+1:A=5\X:PRINT N;A:END
+100 X=1:RESUME'''
+run = " 1  5 \n"
+
+[[case]]
+name = "error_trap_resume_zero_retries_only_failing_statement"
+source = '''10 ON ERROR GOTO 100:N=0
+20 N=N+1:A=5\X:PRINT N;A:END
+100 X=1:RESUME 0'''
+run = " 1  5 \n"
+
+[[case]]
+name = "error_trap_resume_target"
+source = '''10 ON ERROR GOTO 100
+20 ERROR 11
+30 PRINT 42:END
+100 PRINT ERR;ERL:RESUME 30'''
+run = " 11  20 \n 42 \n"
+
+[[case]]
+name = "error_trap_disabled_inside_handler_reports_original_line"
+source = '''10 ON ERROR GOTO 100
+20 ERROR 11
+30 END
+100 ON ERROR GOTO 0'''
+run = "Division by Zero in 20\n"
+rom_screen_contains = "Division by Zero in 20"
+
+[[case]]
+name = "error_trap_handler_error_is_not_retrapped"
+source = '''10 ON ERROR GOTO 100
+20 ERROR 11
+30 END
+100 ERROR 13'''
+run = "Type mismatch in 100\n"
+rom_screen_contains = "Type mismatch in 100"
+
+[[case]]
+name = "error_trap_rejects_missing_handler_line"
+source = '''10 ON ERROR GOTO 100
+20 PRINT 42'''
+run = "Undefined line number in 10\n"
+rom_screen_contains = "Undefined line number in 10"
+
+[[case]]
+name = "resume_without_active_error"
+source = "10 RESUME NEXT"
+run = "RESUME without error in 10\n"
+rom_screen_contains = "RESUME without error in 10"
+
+[[case]]
+name = "error_trap_preserves_explicit_zero_code"
+source = '''10 ON ERROR GOTO 100
+20 ERROR 0
+30 END
+100 PRINT ERR;ERL:END'''
+run = " 0  20 \n"
+
+[[case]]
+name = "error_trap_catches_real_division_and_branch_errors"
+source = '''10 ON ERROR GOTO 100
+20 A=1/0
+30 GOTO 999
+40 NEXT I
+50 END
+100 PRINT ERR;ERL:RESUME NEXT'''
+run = " 11  20 \n 8  30 \n 1  40 \n"

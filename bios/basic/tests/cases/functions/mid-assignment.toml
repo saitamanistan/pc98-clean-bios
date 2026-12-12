@@ -1,0 +1,27 @@
+[[case]]
+name = "mid_assignment_replaces_only_existing_bytes"
+source = '''10 A$ = "ABCDE" : MID$(A$, 2) = "xy" : PRINT A$
+20 MID$(A$, 4, 9) = "WXYZ":PRINT A$
+30 MID$(A$,2,0)="X":PRINT A$
+40 END'''
+run = "AxyDE\nAxyWX\nAxyWX\n"
+
+[[case]]
+name = "mid_assignment_rejects_start_past_end"
+source = '''10 A$="A":MID$(A$,2)="X":PRINT A$
+20 END'''
+run = "Illegal function call in 10\n"
+rom_screen_contains = "Illegal function call in 10"
+
+[[case]]
+name = "mid_assignment_same_variable_copies_forward"
+source = '''10 A$="ABCDE":MID$(A$,2,3)=A$:PRINT A$
+20 END'''
+run = "AAAAE\n"
+
+[[case]]
+name = "mid_assignment_rejects_unassigned_destination"
+source = '''10 A$="KEEP":MID$(B$,1)="X":PRINT A$
+20 END'''
+run = "Illegal function call in 10\n"
+rom_screen_contains = "Illegal function call in 10"

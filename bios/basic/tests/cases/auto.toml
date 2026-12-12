@@ -1,0 +1,248 @@
+# AUTO (direct-mode auto line numbering).  The contract is
+# spec/basic/statements/auto.md, measured on the genuine
+# N88-BASIC(86) with the genuine_diff rig (2026-12-10):
+# prompts are "<number> " for a fresh line and "<number>*" for
+# an existing one; an empty entry deletes an existing line and
+# is ?UL on a missing one; CTRL+C ends the session silently.
+
+[[case]]
+name = "auto_basic"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO\rPRINT 1\rPRINT 2\r\u0003LIST\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO
+10 PRINT 1
+20 PRINT 2
+30 LIST
+10 PRINT 1
+20 PRINT 2
+Ok
+'''
+
+[[case]]
+name = "auto_args"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO 100,20\rPRINT 1\rPRINT 2\r\u0003LIST\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO 100,20
+100 PRINT 1
+120 PRINT 2
+140 LIST
+100 PRINT 1
+120 PRINT 2
+Ok
+'''
+
+[[case]]
+name = "auto_comma_keeps_previous_increment"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO 300,25\rPRINT 1\r\u0003AUTO 500,\rPRINT 2\rPRINT 3\r\u0003LIST\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO 300,25
+300 PRINT 1
+325 AUTO 500,
+500 PRINT 2
+525 PRINT 3
+550 LIST
+300 PRINT 1
+500 PRINT 2
+525 PRINT 3
+Ok
+'''
+
+[[case]]
+name = "auto_bare_resets_increment"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO 300,25\rPRINT 1\r\u0003AUTO\rPRINT 2\rPRINT 3\r\u0003LIST\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO 300,25
+300 PRINT 1
+325 AUTO
+10 PRINT 2
+20 PRINT 3
+30 LIST
+10 PRINT 2
+20 PRINT 3
+300 PRINT 1
+Ok
+'''
+
+[[case]]
+name = "auto_omitted_start"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO ,30\rPRINT 1\rPRINT 2\r\u0003LIST\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO ,30
+10 PRINT 1
+40 PRINT 2
+70 LIST
+10 PRINT 1
+40 PRINT 2
+Ok
+'''
+
+[[case]]
+name = "auto_existing_marker_delete_replace"
+
+[case.cold]
+entry = 0
+keys = "\r10 PRINT 9\r20 PRINT 8\rAUTO\r\rPRINT 7\r\u0003LIST\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+10 PRINT 9
+20 PRINT 8
+AUTO
+10*
+20*PRINT 7
+30 LIST
+20 PRINT 7
+Ok
+'''
+
+[[case]]
+name = "auto_empty_on_missing_line_is_ul"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO\r\rPRINT 7\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO
+10 
+?UL
+PRINT 7
+ 7 
+Ok
+'''
+
+[[case]]
+name = "auto_zero_increment_fc"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO 100,0\rPRINT 7\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO 100,0
+?FC
+Ok
+PRINT 7
+ 7 
+Ok
+'''
+
+[[case]]
+name = "auto_start_too_big_sn"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO 65535\rPRINT 7\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO 65535
+?SN
+Ok
+PRINT 7
+ 7 
+Ok
+'''
+
+[[case]]
+name = "auto_overflow_ends_silently"
+
+[case.cold]
+entry = 0
+keys = "\rAUTO 65520,20\rPRINT 1\rPRINT 5\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+AUTO 65520,20
+65520 PRINT 1
+PRINT 5
+ 5 
+Ok
+'''

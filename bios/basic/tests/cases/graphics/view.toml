@@ -1,0 +1,271 @@
+[[case]]
+name = "gfx_view_function_and_lp"
+source = '''10 VIEW (10,20)-(30,40)
+20 PRINT VIEW(0)
+30 PRINT VIEW(1)
+40 PRINT VIEW(2)
+50 PRINT VIEW(3)
+60 PRINT POINT(0)
+70 PRINT POINT(1)
+80 END'''
+run = ''' 10 
+ 20 
+ 30 
+ 40 
+ 10 
+ 20 
+'''
+
+[[case]]
+name = "gfx_view_fill_border_and_clip"
+source = '''10 VIEW (10,10)-(20,20),4,3
+20 PSET (5,15),6
+30 PSET (15,15),2
+40 VIEW (0,0)-(639,399)
+50 PRINT POINT(5,15)
+60 PRINT POINT(15,15)
+70 PRINT POINT(10,15)
+80 END'''
+run = ''' 0 
+ 2 
+ 3 
+'''
+
+[[case]]
+name = "gfx_view_cls_keeps_border"
+source = '''10 VIEW (10,10)-(20,20),,3
+20 PSET (15,15),5
+30 CLS 2
+40 PRINT POINT(15,15)
+50 PRINT POINT(10,15)
+60 END'''
+run = ''' 0 
+ 3 
+'''
+
+[[case]]
+name = "gfx_view_rejects_degenerate_rectangle"
+source = '''10 VIEW (10,20)-(10,40)
+20 END'''
+run = '''?FC
+'''
+
+[[case]]
+name = "gfx_view_clips_line"
+source = '''10 VIEW (10,10)-(20,20)
+20 LINE (5,15)-(25,15),3
+30 VIEW (0,0)-(639,399)
+40 PRINT POINT(9,15)
+50 PRINT POINT(10,15)
+60 PRINT POINT(20,15)
+70 PRINT POINT(21,15)
+80 END'''
+run = ''' 0 
+ 3 
+ 3 
+ 0 
+'''
+
+[[case]]
+name = "gfx_window_maps_corners_and_queries"
+source = '''10 VIEW (10,20)-(30,40)
+20 WINDOW (100,200)-(300,400)
+30 PSET (100,200),3
+40 PSET (300,400),5
+50 PRINT WINDOW(0)
+60 PRINT WINDOW(1)
+70 PRINT WINDOW(2)
+80 PRINT WINDOW(3)
+90 PRINT POINT(10,20)
+100 PRINT POINT(30,40)
+110 END'''
+run = ''' 100 
+ 200 
+ 300 
+ 400 
+ 3 
+ 5 
+'''
+
+[[case]]
+name = "gfx_window_rejects_degenerate_bounds"
+source = '''10 WINDOW (1,2)-(1,4)
+20 END'''
+run = '''?FC
+'''
+
+[[case]]
+name = "gfx_window_scales_interior_points"
+source = '''10 VIEW (0,0)-(20,20)
+20 WINDOW (0,0)-(10,10)
+30 PSET (5,5),6
+40 PRINT POINT(10,10)
+50 END'''
+run = ''' 6 
+'''
+
+[[case]]
+name = "gfx_circle_full_circle_extremes_and_lp"
+source = '''10 CIRCLE (20,20),5,3
+20 PRINT POINT(20,15)
+30 PRINT POINT(25,20)
+40 PRINT POINT(20,25)
+50 PRINT POINT(15,20)
+60 PRINT POINT(0)
+70 PRINT POINT(1)
+80 PRINT POINT(20,20)
+90 END'''
+run = ''' 3 
+ 3 
+ 3 
+ 3 
+ 20 
+ 20 
+ 0 
+'''
+
+[[case]]
+name = "gfx_circle_quarter_arc"
+source = '''10 CIRCLE (100,100),20,3,0,1.5707963
+20 PRINT POINT(120,100)
+30 PRINT POINT(118,92)
+40 PRINT POINT(80,100)
+50 PRINT POINT(0)
+60 PRINT POINT(1)
+70 END'''
+run = ''' 3 
+ 3 
+ 0 
+ 100 
+ 100 
+'''
+
+[[case]]
+name = "gfx_circle_sector_radius_line"
+source = '''10 CIRCLE (20,20),5,3,-1.5707963,3.1415926
+20 PRINT POINT(20,17)
+30 PRINT POINT(15,20)
+40 PRINT POINT(20,22)
+50 PRINT POINT(0)
+60 PRINT POINT(1)
+70 END'''
+run = ''' 3 
+ 3 
+ 0 
+ 20 
+ 20 
+'''
+
+[[case]]
+name = "gfx_circle_aspect_ratio"
+source = '''10 CIRCLE (20,20),5,3,,,0.4
+20 PRINT POINT(25,20)
+30 PRINT POINT(20,18)
+40 PRINT POINT(20,17)
+50 END'''
+run = ''' 3 
+ 3 
+ 0 
+'''
+
+[[case]]
+name = "gfx_circle_aspect_ratio_vertical_major"
+source = '''10 CIRCLE (20,20),5,3,,,2
+20 PRINT POINT(23,20)
+30 PRINT POINT(20,25)
+40 PRINT POINT(24,20)
+50 END'''
+run = ''' 3 
+ 3 
+ 0 
+'''
+
+[[case]]
+name = "gfx_paint_fills_closed_outline"
+source = '''10 LINE (2,2)-(8,8),3,B
+20 PAINT (5,5),4,3
+30 PRINT POINT(5,5)
+40 PRINT POINT(2,2)
+50 PRINT POINT(1,1)
+60 END'''
+run = ''' 4 
+ 3 
+ 0 
+'''
+
+[[case]]
+name = "gfx_paint_start_on_border_is_unchanged"
+source = '''10 LINE (2,2)-(8,8),3,B
+20 PAINT (2,2),4,3
+30 PRINT POINT(2,2)
+40 PRINT POINT(5,5)
+50 END'''
+run = ''' 3 
+ 0 
+'''
+
+[[case]]
+name = "gfx_paint_outside_window_errors"
+source = '''10 WINDOW (0,0)-(10,10)
+20 PAINT (11,5),4,3
+30 END'''
+run = '''?FC
+'''
+
+[[case]]
+name = "gfx_circle_fills_interior_only_with_f"
+source = '''10 CIRCLE (20,20),5,3,,,,F,4
+20 PRINT POINT(20,20)
+30 PRINT POINT(25,20)
+40 PRINT POINT(27,20)
+50 END'''
+run = ''' 4 
+ 3 
+ 0 
+'''
+
+[[case]]
+name = "gfx_screen_modes_set_graphics_bounds"
+source = '''10 SCREEN 0
+20 PSET (10,199),3
+30 PRINT POINT(10,199)
+40 PRINT POINT(10,200)
+50 SCREEN 1
+60 PSET (20,199),3
+70 PRINT POINT(20,199)
+80 PRINT POINT(20,200)
+90 SCREEN 2
+100 PSET (30,399),3
+110 PRINT POINT(30,399)
+120 PRINT POINT(30,400)
+130 SCREEN 3
+140 PSET (40,399),3
+150 PRINT POINT(40,399)
+160 PRINT POINT(40,400)
+170 END'''
+run = ''' 3 
+-1 
+ 1 
+-1 
+ 1 
+-1 
+ 3 
+-1 
+'''
+
+[[case]]
+name = "gfx_screen_resets_view_window_and_lp"
+source = '''10 SCREEN 3
+20 VIEW (10,20)-(30,40)
+30 WINDOW (0,0)-(10,10)
+40 PSET (5,5),3
+50 SCREEN 0
+60 PRINT VIEW(0);VIEW(1);VIEW(2);VIEW(3)
+70 PRINT POINT(0);POINT(1)
+80 SCREEN 3
+90 PRINT VIEW(2);VIEW(3);POINT(0);POINT(1)
+100 END'''
+run = ''' 0  0  639  199 
+ 0  0 
+ 639  399  0  0 
+'''

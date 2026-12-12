@@ -1,0 +1,12 @@
+[[case]]
+name = "func_mid_bounds"
+source = '''10 PRINT MID$("ABCDE",2,2)
+20 PRINT MID$("ABCDE",4)
+30 PRINT "[";MID$("ABCDE",6);"]"
+40 END'''
+run = '''BC
+DE
+[]
+'''
+memory_only = true
+

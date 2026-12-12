@@ -1,0 +1,25 @@
+10 I1%=7: I2%=5: S1!=1.5: S2!=2.25: D1#=1.5: D2#=2.25
+20 PRINT "II+V:"; I1% + I2%
+30 PRINT "II-V:"; I1% - I2%
+40 PRINT "II*V:"; I1% * I2%
+50 PRINT "II/V:"; I1% / I2%
+60 PRINT "SS+V:"; S1! + S2!
+70 PRINT "SS-V:"; S1! - S2!
+80 PRINT "SS*V:"; S1! * S2!
+90 PRINT "SS/V:"; S1! / S2!
+100 PRINT "DD+V:"; D1# + D2#
+110 PRINT "DD-V:"; D1# - D2#
+120 PRINT "DD*V:"; D1# * D2#
+130 PRINT "DD/V:"; D1# / D2#
+140 PRINT "IS+V:"; I1% + S1!
+150 PRINT "IS-V:"; I1% - S1!
+160 PRINT "IS*V:"; I1% * S1!
+170 PRINT "IS/V:"; I1% / S1!
+180 PRINT "ID+V:"; I1% + D1#
+190 PRINT "ID-V:"; I1% - D1#
+200 PRINT "ID*V:"; I1% * D1#
+210 PRINT "ID/V:"; I1% / D1#
+220 PRINT "SD+V:"; S1! + D1#
+230 PRINT "SD-V:"; S1! - D1#
+240 PRINT "SD*V:"; S1! * D1#
+250 PRINT "SD/V:"; S1! / D1#

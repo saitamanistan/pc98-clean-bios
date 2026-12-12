@@ -1,0 +1,81 @@
+# Error display forms, measured on the genuine N88-BASIC(86) ROM
+# (genuine_diff rig, 2026-12-10): an error prints the message text
+# from the error table with no "?" prefix; direct mode prints the
+# message only, program mode appends " in <line>".  A missing
+# operand (the expression text ends where an operand is required)
+# is error 22, "Missing operand", not "Syntax error".
+
+[[case]]
+name = "errdisp_syntax_error_bad_paren"
+source = '''10 PRINT )
+20 END'''
+run = '''Syntax error in 10
+'''
+
+[[case]]
+name = "errdisp_syntax_error_goto_no_target"
+source = '''10 GOTO
+20 END'''
+run = '''Syntax error in 10
+'''
+
+[[case]]
+name = "errdisp_missing_operand_trailing_operator"
+source = '''10 PRINT 1+
+20 END'''
+run = '''Missing operand in 10
+'''
+
+[[case]]
+name = "errdisp_missing_operand_assignment"
+source = '''10 A=
+20 END'''
+run = '''Missing operand in 10
+'''
+
+[[case]]
+name = "errdisp_missing_operand_string_concat"
+source = '''10 PRINT "A"+
+20 END'''
+run = '''Missing operand in 10
+'''
+
+[[case]]
+name = "errdisp_direct_syntax_error"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT )\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+PRINT )
+Syntax error
+Ok
+'''
+
+[[case]]
+name = "errdisp_direct_missing_operand"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT 1+\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 1.0
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 1.0
+Copyright (C) 2026 @saitamanistan
+65536 Bytes free
+Ok
+PRINT 1+
+Missing operand
+Ok
+'''

@@ -1,0 +1,5 @@
+10 A=0: B=1
+20 FOR I=1 TO 20
+30 PRINT "B"; I; ":"; A
+40 C=A+B: A=B: B=C
+50 NEXT I

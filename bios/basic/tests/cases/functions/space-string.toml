@@ -1,0 +1,8 @@
+[[case]]
+name = "func_space_length"
+source = '''10 PRINT "[";SPACE$(3);"]"
+20 END'''
+run = '''[   ]
+'''
+memory_only = true
+

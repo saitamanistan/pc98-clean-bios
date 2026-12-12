@@ -1,0 +1,7 @@
+[[case]]
+name = "input_function_reads_keyboard_bytes_without_echo"
+source = '''10 PRINT INPUT$(3)
+20 END'''
+keys = "ABC"
+run = "ABC\n"
+memory_only = true

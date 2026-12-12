@@ -1,0 +1,5 @@
+10 PRINT "BIT1:"; NOT 0; NOT -1; NOT 5
+20 PRINT "BIT2:"; (12 AND 10); (12 OR 10); (12 XOR 10)
+30 PRINT "BIT3:"; (0 IMP 0); (0 IMP -1); (-1 IMP 0); (-1 EQV -1); (-1 EQV 0)
+40 PRINT "RND1:"; (2.6 AND 3.4); (-7 \ 2); (-7 MOD 3)
+50 PRINT "POW1:"; 2^3^2; (-2)^3; 0^0

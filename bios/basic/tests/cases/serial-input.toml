@@ -1,0 +1,43 @@
+[[case]]
+name = "serial_input_statement_reads_string_record"
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,D$
+30 PRINT D$
+40 CLOSE #1
+50 END'''
+serial_input = "READY\r"
+run = "READY\n"
+memory_only = true
+
+[[case]]
+name = "serial_input_statement_reads_numeric_field"
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,A
+30 PRINT A
+40 CLOSE #1
+50 END'''
+serial_input = "42\r"
+run = " 42 \n"
+memory_only = true
+
+[[case]]
+name = "serial_input_statement_skips_lf_after_cr"
+source = '''10 OPEN "COM1:" AS #1
+20 INPUT #1,D$:INPUT #1,E$
+30 PRINT D$;E$
+40 CLOSE #1
+50 END'''
+serial_input = "ONE\r\nTWO\r\n"
+run = "ONETWO\n"
+memory_only = true
+
+[[case]]
+name = "serial_input_function_returns_requested_bytes"
+source = '''10 OPEN "COM1:" AS #1
+20 D$=INPUT$(3,#1)
+30 PRINT D$
+40 CLOSE #1
+50 END'''
+serial_input = "ABC"
+run = "ABC\n"
+memory_only = true

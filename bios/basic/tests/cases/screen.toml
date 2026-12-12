@@ -1,0 +1,14 @@
+[[case]]
+name = "cls_text_default"
+source = '''10 PRINT "ERASED":CLS:PRINT "VISIBLE"
+20 END'''
+run = '''VISIBLE
+'''
+
+[[case]]
+name = "cls_text_mode1"
+source = '''10 PRINT "ERASED":CLS 1:PRINT "VISIBLE"
+20 END'''
+run = '''VISIBLE
+'''
+

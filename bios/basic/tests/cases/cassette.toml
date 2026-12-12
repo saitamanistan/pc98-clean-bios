@@ -1,0 +1,83 @@
+[[case]]
+name = "cmt_load"
+
+[case.cold]
+keys = "\rLOAD \"CAS2:test\"\rRUN\r"
+out_contains = '''LOAD "CAS2:test"
+Ok
+RUN
+OK
+Ok
+'''
+
+[[case.cold.cmt_files]]
+name = "aaaa"
+source = '''10 PRINT 1
+'''
+
+[[case.cold.cmt_files]]
+name = "test"
+source = '''10 PRINT "OK"
+'''
+
+[[case]]
+name = "cmt_load_run"
+
+[case.cold]
+keys = "\rLOAD \"CAS1:test\",R\r"
+out_contains = '''LOAD "CAS1:test",R
+OK
+Ok
+'''
+
+[[case.cold.cmt_files]]
+name = "test"
+source = '''10 PRINT "OK"
+'''
+
+[[case]]
+name = "cmt_load_trunc"
+
+[case.cold]
+keys = "\r10 PRINT 1\rLOAD \"CAS2:test\"\rLIST\r"
+cmt_raw = "d3d3d3d3d3d3d3d3d3d37465737400000a000a00c0"
+out_contains = '''10 PRINT 1
+LOAD "CAS2:test"
+?IO
+Ok
+LIST
+10 PRINT 1
+Ok
+'''
+
+[[case]]
+name = "cmt_verify_ok"
+
+[case.cold]
+keys = "\r10 PRINT 6*7\rLOAD? \"CAS2:test\"\r"
+out_contains = '''10 PRINT 6*7
+LOAD? "CAS2:test"
+Ok
+'''
+
+[[case.cold.cmt_files]]
+name = "test"
+source = '''10 PRINT 6*7
+'''
+
+[[case]]
+name = "cmt_verify_bad"
+
+[case.cold]
+keys = "\r10 PRINT 6*7\rLOAD? \"CAS2:test\"\r"
+out_contains = '''10 PRINT 6*7
+LOAD? "CAS2:test"
+Bad
+Ok
+'''
+
+[[case.cold.cmt_files]]
+name = "test"
+source = '''10 PRINT 6*8
+'''
+

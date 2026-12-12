@@ -1,0 +1,11 @@
+[[case]]
+name = "gfx_color_foreground_default"
+source = '''10 COLOR ,,,4
+20 PSET (3,3)
+30 LINE (4,3)-(6,3)
+40 PRINT POINT(3,3)
+50 PRINT POINT(5,3)
+60 END'''
+run = ''' 4 
+ 4 
+'''

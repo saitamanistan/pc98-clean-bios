@@ -1,0 +1,9 @@
+[[case]]
+name = "func_peek_uses_def_seg"
+source = '''10 DEF SEG=&H1000
+20 PRINT PEEK(&H100)
+30 END'''
+run = ''' 90 
+'''
+memory = [[0x10100, 0x5A]]
+memory_only = true

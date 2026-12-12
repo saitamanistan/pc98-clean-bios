@@ -1,0 +1,6 @@
+[[case]]
+name = "func_cos_one_precision"
+source = '''10 PRINT COS(1)
+20 END'''
+run = ''' .540302 
+'''

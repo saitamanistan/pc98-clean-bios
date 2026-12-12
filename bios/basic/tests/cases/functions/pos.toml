@@ -1,0 +1,19 @@
+[[case]]
+name = "func_pos_reports_current_output_column"
+source = '''10 PRINT "ABC";
+20 PRINT POS(0)
+30 PRINT POS(1)
+40 END'''
+run = '''ABC 3 
+ 0 
+'''
+
+[[case]]
+name = "width_40_sets_pos_wrap_and_reports_column"
+source = '''10 WIDTH 40, 20
+20 PRINT "ABC"; POS(0)
+30 PRINT STRING$(42, "A"); POS(0)
+40 END'''
+run = '''ABC 3 
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 2 
+'''

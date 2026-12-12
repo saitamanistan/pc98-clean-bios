@@ -1,0 +1,5 @@
+10 F=1
+20 FOR I=1 TO 20
+30 F=F*I
+40 PRINT "F"; I; ":"; F
+50 NEXT I

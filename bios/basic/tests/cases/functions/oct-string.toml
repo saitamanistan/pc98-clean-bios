@@ -1,0 +1,8 @@
+[[case]]
+name = "func_oct_negative_word"
+source = '''10 PRINT OCT$(-1)
+20 END'''
+run = '''177777
+'''
+memory_only = true
+

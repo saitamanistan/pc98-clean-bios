@@ -1,0 +1,10 @@
+10 X=2: G=1
+20 FOR I=1 TO 8
+30 G=(G+X/G)/2
+40 PRINT "N"; I; ":"; G
+50 NEXT I
+60 X=10: G=3
+70 FOR I=1 TO 6
+80 G=(G+X/G)/2
+90 PRINT "M"; I; ":"; G
+100 NEXT I

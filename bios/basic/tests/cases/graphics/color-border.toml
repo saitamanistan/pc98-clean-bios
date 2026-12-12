@@ -1,0 +1,6 @@
+[[case]]
+name = "gfx_color_sets_border"
+source = '''10 COLOR ,,5
+20 END'''
+run = ''''''
+port_expect = [[108, 80]]

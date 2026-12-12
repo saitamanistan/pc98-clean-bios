@@ -1,0 +1,8 @@
+[[case]]
+name = "func_hex_negative_word_length"
+source = '''10 PRINT LEN(HEX$(-1))
+20 END'''
+run = ''' 4 
+'''
+memory_only = true
+

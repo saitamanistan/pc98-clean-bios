@@ -1,0 +1,86 @@
+[[case]]
+name = "input_reads_numeric_value"
+source = '''10 INPUT A
+20 PRINT A
+30 END'''
+keys = "42\r"
+run = '''? 42
+ 42 
+'''
+memory_only = true
+
+[[case]]
+name = "input_reads_string_response"
+source = '''10 INPUT "Name";N$
+20 PRINT N$
+30 END'''
+keys = "Ada\r"
+run = "Name? Ada\nAda\n"
+memory_only = true
+
+[[case]]
+name = "input_reads_negative_integer"
+source = '''10 INPUT A
+20 PRINT A
+30 END'''
+keys = "-42\r"
+run = "? -42\n-42\u0020\n"
+memory_only = true
+
+[[case]]
+name = "input_empty_numeric_entry_is_zero"
+source = '''10 INPUT A
+20 PRINT A
+30 END'''
+keys = "\r"
+run = "?\u0020\n\u00200\u0020\n"
+memory_only = true
+
+[[case]]
+name = "input_prompt_semicolon_and_multiple_numeric_values"
+source = '''10 INPUT "Values";A,B
+20 PRINT A
+30 PRINT B
+40 END'''
+keys = "12,-5\r"
+run = "Values? 12,-5\n\u002012\u0020\n-5\u0020\n"
+memory_only = true
+
+[[case]]
+name = "input_prompt_comma_suppresses_question_mark"
+source = '''10 INPUT "Value",A
+20 PRINT A
+30 END'''
+keys = "8\r"
+run = "Value8\n\u00208\u0020\n"
+memory_only = true
+
+[[case]]
+name = "input_nonnumeric_value_reprompts_without_assignment"
+source = '''10 INPUT A
+20 PRINT A
+30 END'''
+keys = "bad\r7\r"
+run = "? bad\n?Redo from start\n? 7\n\u00207\u0020\n"
+memory_only = true
+
+[[case]]
+name = "input_wrong_value_count_reprompts_whole_entry"
+source = '''10 A=1:B=2
+20 INPUT A,B
+30 PRINT A
+40 PRINT B
+50 END'''
+keys = "9\r3,4,5\r6,7\r"
+run = "? 9\n?Redo from start\n? 3,4,5\n?Redo from start\n? 6,7\n\u00206\u0020\n\u00207\u0020\n"
+memory_only = true
+
+[[case]]
+name = "input_empty_multiple_field_assigns_zero_in_order"
+source = '''10 INPUT A,B
+20 PRINT A
+30 PRINT B
+40 END'''
+keys = ",9\r"
+run = "? ,9\n\u00200\u0020\n\u00209\u0020\n"
+memory_only = true

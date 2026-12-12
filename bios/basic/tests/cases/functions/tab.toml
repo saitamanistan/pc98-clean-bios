@@ -1,0 +1,10 @@
+[[case]]
+name = "func_tab_column_negative_and_width_wrap"
+source = '''10 PRINT "A";TAB(5);"B"
+20 PRINT TAB(-1);"C"
+30 PRINT TAB(85);"D"
+40 END'''
+run = '''A    B
+C
+     D
+'''

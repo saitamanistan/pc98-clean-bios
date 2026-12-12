@@ -1,0 +1,10 @@
+[[case]]
+name = "func_spc_print_control"
+source = '''10 PRINT "A";SPC(2);"B"
+20 PRINT "A";SPC(-1);"B"
+30 END'''
+run = '''A  B
+AB
+'''
+memory_only = true
+

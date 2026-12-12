@@ -1,0 +1,8 @@
+[[case]]
+name = "func_string_first_character"
+source = '''10 PRINT STRING$(3,"xy")
+20 END'''
+run = '''xxx
+'''
+memory_only = true
+

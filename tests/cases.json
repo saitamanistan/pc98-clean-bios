@@ -1,0 +1,1434 @@
+{
+ "cases": [
+  {
+   "id": "BASIC",
+   "layers": {
+    "basic": {
+     "expect": "pass"
+    }
+   },
+   "spec": "basic/tests/README.md",
+   "title": "In-tree BASIC harness suite"
+  },
+  {
+   "id": "CORE-SELFTEST",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/README.md",
+   "title": "Core harness self-check (synthetic ROM: loader, port hooks, bank window)"
+  },
+  {
+   "id": "CORE-POST-WA",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (POST minimum)",
+   "title": "POST publishes the work-area contract (IVT entries, key buffer state, boot byte)"
+  },
+  {
+   "id": "CORE-POST-IVT-FILL",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (POST minimum)",
+   "title": "POST completes the BIOS-range IVT (00h-1Fh): no vector left at 0000:0000, unserved vectors point at the IRET stub"
+  },
+  {
+   "id": "CORE-POST-CURSOR",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md section 3 (cursor hand-off note)",
+   "title": "POST hands over with the text cursor hidden (flag [053Eh] clear, CSRFORM DC=0); INT 18h AH=11h shows it, AH=12h hides it"
+  },
+  {
+   "id": "CORE-DISP-CLEAR",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST set)",
+   "title": "INT 18h AH=16h fills both text planes (char code, attribute E1h)"
+  },
+  {
+   "id": "CORE-KBD-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard MUST set)",
+   "title": "Keyboard make code queued at the device is returned as ASCII by INT 18h AH=00h"
+  },
+  {
+   "id": "CORE-IPL-HANDOFF",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md I-3; spec/bios/spec-fd-ipl.md; spec/bios/minimal-boot.md (boot entry contract)",
+   "title": "FD IPL hand-off on the bare core (measured entry contract, 512-byte load)"
+  },
+  {
+   "id": "MB-1",
+   "layers": {
+    "fork-free": {
+     "expect": "pass"
+    },
+    "fork-new": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-1",
+   "title": "Boot to BASIC with no disk (files prompt, Enter, banner, Ok; screen vs the baseline environment)"
+  },
+  {
+   "id": "MB-2",
+   "layers": {
+    "fork-free": {
+     "expect": "pass"
+    },
+    "fork-new": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-2",
+   "title": "Typed input echoes; print 8/2 runs and prints 4"
+  },
+  {
+   "id": "MB-3a",
+   "layers": {
+    "fork-free": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage; it supersedes the baseline-divergence red recorded earlier for the FD stage"
+    },
+    "fork-new": {
+     "expect": "pass"
+    },
+    "oracle": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-3a; spec/bios/boot-sequence.md II-A; spec/bios/spec-fd-ipl.md",
+   "title": "FD IPL hand-off state, later-generation configuration (asserted)"
+  },
+  {
+   "id": "MB-3b",
+   "layers": {
+    "fork-free": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    },
+    "fork-new": {
+     "expect": "record"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-3b; spec/bios/spec-fd-ipl.md",
+   "title": "FD IPL hand-off state, original-generation configuration (record-only)"
+  },
+  {
+   "id": "MB-4a",
+   "layers": {
+    "fork-free": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage. Open question recorded for the FD stage, not forced: in the earlier baseline run the reference environment also did not fall through within the case budget on the unformatted image; VM load vs media behaviour was not determined"
+    },
+    "fork-new": {
+     "expect": "deferred",
+     "reason": "Determined at the FD stage (2026-12-05): the fork attaches the image as format=raw, so the unformatted D88 reads back successfully (its header bytes plus zero fill) and a faithful IPL loader boots it; the genuine BIOS on the fork behaves identically (publishes [0584]=90h and never reaches the files prompt). The case cannot pass on this leg without diverging from genuine behaviour, so it stays deferred pending a medium the raw backend reports as unreadable."
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-4a; spec/bios/spec-fd-ipl.md",
+   "title": "Unreadable FD falls through to BASIC within the bounded time"
+  },
+  {
+   "id": "MB-4b",
+   "layers": {
+    "fork-free": {
+     "expect": "deferred",
+     "reason": "FD boot deferred to the FDD generation delta (kaz, 2026-12-03): the M0 target is the FDD-less original model; this case belongs to the FD stage"
+    },
+    "fork-new": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-4b; spec/bios/spec-fd-ipl.md",
+   "title": "A bootable FD suppresses the BASIC fallback"
+  },
+  {
+   "id": "MB-5",
+   "layers": {
+    "fork-free": {
+     "expect": "pass"
+    },
+    "fork-new": {
+     "expect": "pass"
+    },
+    "oracle": {
+     "expect": "record"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-5",
+   "title": "INT 18h AH=00h blocks on an empty buffer, then returns keys in FIFO order"
+  },
+  {
+   "id": "MB-6",
+   "layers": {
+    "fork-free": {
+     "expect": "pass"
+    },
+    "fork-new": {
+     "expect": "pass"
+    }
+   },
+   "spec": "tests/minimal-boot.md MB-6",
+   "title": "Text VRAM layout read-back (char at A0000+2n, attribute E1h at A2000+2n)"
+  },
+  {
+   "id": "MB-IDE-READ",
+   "layers": {
+    "fork-new": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (Runtime verification)",
+   "title": "Project POST and INT 1Bh read LBA 0 from a QEMU IDE primary master"
+  },
+  {
+   "id": "CORE-DISP-MODE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
+   "title": "INT 18h AH=0Ah stores the mode byte at [053Ch]; AH=0Bh returns it"
+  },
+  {
+   "id": "CORE-DISP-ATRSEL",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 5 (ATRSEL lifecycle); data book ch. 3 AH=0Ah mode byte",
+   "title": "INT 18h AH=0Ah programs mode register 1 from the mode byte (ATRSEL bit 2, COLUMN bit 1, KAC bit 3); POST hands the DOS text mode ATRSEL clear"
+  },
+  {
+   "id": "CORE-DISP-CURSOR",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST set)",
+   "title": "INT 18h AH=13h programs the GDC CURS command; AH=11h re-issues it"
+  },
+  {
+   "id": "CORE-DISP-START",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (display MUST/SHOULD set)",
+   "title": "INT 18h AH=0Dh issues GDC STOP; AH=0Ch issues GDC START"
+  },
+  {
+   "id": "CORE-KBD-BLOCK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard MUST set); tests/minimal-boot.md MB-5 (E5 leg)",
+   "title": "INT 18h AH=00h blocks on an empty buffer, returns the key after ISR delivery"
+  },
+  {
+   "id": "CORE-KBD-DEQUEUE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard SHOULD set)",
+   "title": "INT 18h AH=05h reports BH=0 on empty, dequeues in FIFO order with BH=1"
+  },
+  {
+   "id": "CORE-KBD-SENSE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard MUST set)",
+   "title": "Keyboard ISR maintains the [052Ah] group table: make sets, break clears, keypad codes included; AH=04h agrees"
+  },
+  {
+   "id": "CORE-KBD-SHIFT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (keyboard MUST set)",
+   "title": "[053Ah] tracks SHIFT/GRPH/KANA/CAPS/CTRL on the genuine bit map; AH=02h returns it and translation follows"
+  },
+  {
+   "id": "CORE-GFX-START",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-40.md",
+   "title": "INT 18h AH=40h graphics display start: START to A2h, PRXCRT bit 7"
+  },
+  {
+   "id": "CORE-GFX-STOP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-41.md",
+   "title": "INT 18h AH=41h graphics display stop: STOP to A2h, PRXCRT bit 7 cleared"
+  },
+  {
+   "id": "CORE-GFX-AREA",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-42.md",
+   "title": "INT 18h AH=42h display mode/area: reference port sequences, [0597h], PRXDUPD rule"
+  },
+  {
+   "id": "CORE-GFX-PALETTE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-43.md",
+   "title": "INT 18h AH=43h palette set: GBCPC repack to ports A8h-AEh"
+  },
+  {
+   "id": "CORE-GFX-BORDER",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-44.md",
+   "title": "INT 18h AH=44h border colour: GBBCC to port 6Ch"
+  },
+  {
+   "id": "CORE-GFX-DOTW",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-45.md",
+   "title": "INT 18h AH=45h dot write: plane ops, UPPER offset, raster ops, tail masking"
+  },
+  {
+   "id": "CORE-GFX-DOTR",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-46.md",
+   "title": "INT 18h AH=46h dot read: round-trip inverse of AH=45h"
+  },
+  {
+   "id": "CORE-GFX-LINE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-47.md",
+   "title": "INT 18h AH=47h line: pattern order, slope interpolation, diagonal, vertical"
+  },
+  {
+   "id": "CORE-GFX-RECT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-47.md",
+   "title": "INT 18h AH=47h rectangle: outline walk, dot count, interior empty"
+  },
+  {
+   "id": "CORE-GFX-ARC",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-48.md",
+   "title": "INT 18h AH=48h arc: octant pixel set, GBMDOT mask rule (GBDTYP 03h/04h)"
+  },
+  {
+   "id": "CORE-GFX-TEXT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-49.md",
+   "title": "INT 18h AH=49h graphic character: byte order, plain form, pattern store"
+  },
+  {
+   "id": "CORE-GFX-MODE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-4a.md",
+   "title": "INT 18h AH=4Ah drawing mode set: PRXDUPD bit 3 from CH bit 4, PRXCRT gate"
+  },
+  {
+   "id": "CORE-CMT-OPEN",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-cmt.md (project assignment)",
+   "title": "INT 1Ah AH=00h open: USART programming, rate latch (CAS1:/CAS2:), AH=04h close"
+  },
+  {
+   "id": "CORE-CMT-RECV",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-cmt.md (project assignment)",
+   "title": "INT 1Ah AH=01h receive: stream order, end-of-stream error AH=01h"
+  },
+  {
+   "id": "CORE-CMT-XMIT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-cmt.md (project assignment)",
+   "title": "INT 1Ah AH=02h transmit: bytes reach the data port, AH=00h"
+  },
+  {
+   "id": "CORE-CMT-LOAD",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/basic/cassette-load.md; spec/bios/spec-1a-cmt.md",
+   "title": "Cassette LOAD end to end: name search skips a decoy, image installed, RUN prints the result"
+  },
+  {
+   "id": "CORE-CMT-LOAD-TRUNC",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/basic/cassette-load.md (consumption and error behaviour)",
+   "title": "Truncated cassette stream: ?IO, the stored program untouched"
+  },
+  {
+   "id": "CORE-CMT-LOAD-BIG",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/basic/cassette-load.md (capacity: oversize is an error)",
+   "title": "Oversize cassette image: ?IO, nothing installed"
+  },
+  {
+   "id": "CORE-KCG-MODE",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 18h AH=1Bh is not implemented in this BIOS yet: the dispatch falls through, so CRT_MODE bit 3 never changes and port 68h is never written. Case written from spec/bios/spec-18-1b.md (test-first); flip to pass in the commit that implements the function."
+    }
+   },
+   "spec": "spec/bios/spec-18-1b.md",
+   "title": "INT 18h AH=1Bh KCG access mode: AL=0/1 switch CRT_MODE bit 3 and port 68h, AX preserved"
+  },
+  {
+   "id": "CORE-FONT-READ-ANK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=14h font read, ANK forms: DH=80h gives size 0102h and the 16 pattern bytes of the font image 8x16 glyph; DH=00h gives size 0101h and 8 pattern bytes; registers preserved"
+  },
+  {
+   "id": "CORE-FONT-READ-KANJI",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=14h font read, kanji form: DX=467Ch (JIS row 46h, cell 7Ch) gives size 0202h and the 32 pattern bytes of the font image glyph, transposed from the image split-half storage to row-interleaved order; registers preserved"
+  },
+  {
+   "id": "CORE-FONT-GAIJI",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-1a.md; spec/bios/spec-18-14.md",
+   "title": "INT 18h AH=1Ah gaiji definition: a 32-byte pattern registered for a row-76h code is returned verbatim by an AH=14h read of the same code; an AH=1Ah call with a non-gaiji row registers nothing"
+  },
+  {
+   "id": "CORE-BUZZER",
+   "layers": {
+    "core": {
+     "expect": "red",
+     "reason": "INT 18h AH=17h/18h are not implemented in this BIOS yet: the dispatch falls through, so the BSR writes to PPI control port 37h never happen. Case written from spec/bios/spec-18-17.md and spec-18-18.md (test-first); flip to pass in the commit that implements the pair."
+    }
+   },
+   "spec": "spec/bios/spec-18-17.md; spec/bios/spec-18-18.md",
+   "title": "INT 18h AH=17h/18h buzzer start/stop: BSR 06h/07h to port 37h, registers preserved"
+  },
+  {
+   "id": "CORE-DISP-AREA-MULT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-18-0f.md",
+   "title": "INT 18h AH=0Fh display area multiple: CX/BX/DH/DL published to the work-area cells"
+  },
+  {
+   "id": "CORE-RS232C-SET",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-19-00.md; spec/bios/spec-19-02.md; spec/bios/spec-19-03.md; spec/bios/spec-19-04.md; spec/bios/spec-19-05.md; spec/bios/spec-19-06.md",
+   "title": "INT 19h RS-232C set, channel closed: AH=02h-06h return AH=01h, AH=07h returns AH=00h"
+  },
+  {
+   "id": "CORE-RS232C-RECEIVE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/int19-project.md (AH=04h receive assignment)",
+   "title": "INT 19h AH=04h receives one queued COM1 byte into AL"
+  },
+  {
+   "id": "CORE-INT1F-NOOP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-cd.md",
+   "title": "INT 1Fh AH=CDh no-op contract: CF forced to 0 (probe enters with CF set)"
+  },
+  {
+   "id": "CORE-INT1F-MOVE-LOW",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h copies CX bytes between conventional-memory descriptors, CF=0, registers preserved"
+  },
+  {
+   "id": "CORE-INT1F-MOVE-EXT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h copies into extended memory (A20 released for the copy, masked on exit)"
+  },
+  {
+   "id": "CORE-INT1F-MOVE-WRAP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h with CX=0 moves 65536 bytes with 16-bit offset wrap"
+  },
+  {
+   "id": "CORE-INT1F-MOVE-LIMIT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h limit violations return CF=1 (no copy on bad offset, in-limit prefix on crossing)"
+  },
+  {
+   "id": "CORE-INT1F-SHALLOW-STACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h called on the POST hand-off stack (SS:SP=0000:0400) leaves the IVT byte-identical and runs on the handler's private stack"
+  },
+  {
+   "id": "CORE-INT1F-NESTED",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-90.md",
+   "title": "INT 1Fh AH=90h nested inside a suspended AH=90h: both moves land, the outer call's saved state and level-0 frames survive, the nested call runs on the level-1 stack"
+  },
+  {
+   "id": "CORE-INT1F-DISPATCH",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1f-cd.md",
+   "title": "INT 1Fh AH values other than 90h return as no-ops with CF forced to 0"
+  },
+  {
+   "id": "CORE-FD-VERIFY",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-01.md; spec/bios/spec-1b-21.md; spec/bios/spec-1b-31.md; spec/bios/spec-fd-ipl.md",
+   "title": "INT 1Bh floppy VERIFY forms 01h/21h/31h: AH=00h, CF=0 on readable media"
+  },
+  {
+   "id": "CORE-FD-DIAGREAD",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-52.md; spec/bios/spec-fd-ipl.md",
+   "title": "INT 1Bh floppy diagnostic READ forms 02h/52h: AH=00h, CF=0 on a known-good sector"
+  },
+  {
+   "id": "CORE-FD-SHALLOW-STACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-fd-ipl.md (The IPL's stack); spec/bios/spec-1b-01.md",
+   "title": "INT 1Bh READ on the DOS IPL's shallow stack leaves the parameter table at 0000:0200h intact"
+  },
+  {
+   "id": "CORE-INT1B-CALLER-STACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/bios-functions.md (INT 1Bh, Stack contract); spec/bios/spec-fd-ipl.md (The IPL's stack)",
+   "title": "INT 1Bh runs on the caller's stack: FD/IDE READ on the DOS IPL stack (SS:SP=0000:028Ah) and the POST hand-off stack (0000:0400) leave the IVT (incl. FreeDOS DCh/DDh) and the IPL parameter table byte-identical, with no BIOS stack in the IVT page"
+  },
+  {
+   "id": "CORE-FD-IPL-SNAPSHOT",
+   "layers": {
+    "core": {
+     "expect": "record"
+    }
+   },
+   "spec": "spec/bios/spec-fd-ipl.md; spec/bios/boot-sequence.md II-A",
+   "title": "FD IPL full entry-state snapshot (record-only, leftovers included)"
+  },
+  {
+   "id": "CORE-FD-SENSE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (SENSE)",
+   "title": "INT 1Bh floppy SENSE: AH=04h -> 01h, media-check form -> 0Dh on 2HD, BX preserved"
+  },
+  {
+   "id": "CORE-FD-READID",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (READ ID)",
+   "title": "INT 1Bh floppy READ ID returns CH=N, CL=C, DH=H, DL=R of the first ID"
+  },
+  {
+   "id": "CORE-FD-RESULTPUB",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Work-area cells, DISK_RESULT)",
+   "title": "INT 1Bh DISK_RESULT publication: result-phase bytes ST0..N into the addressed unit's 0564h slot per call"
+  },
+  {
+   "id": "CORE-FD-BOUNCE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh FD data phase never stages through fixed RAM: partial READ/WRITE, VERIFY and a 64 KiB-straddling READ deliver byte-correct data and leave 9E000h-9E3FFh untouched"
+  },
+  {
+   "id": "CORE-DOS-ENTRY-PACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-dos-fixed-entry.md",
+   "title": "DOS fixed entries, placement: bank 7 carries the re-entry prologue at 611Eh and a retf at 7FECh"
+  },
+  {
+   "id": "CORE-DOS-ENTRY-ENTER",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-dos-fixed-entry.md (contract 1)",
+   "title": "DOS fixed entry 611Eh: warm re-entry from a DOS-like state reaches bios_entry on the POST stack and hands over to BASIC"
+  },
+  {
+   "id": "CORE-DOS-ENTRY-THUNK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-dos-fixed-entry.md (contract 2)",
+   "title": "DOS fixed entry 7FECh: the INT 1Eh seat is a safe retf (registers, flags, stack preserved)"
+  },
+  {
+   "id": "CORE-FD-BADCMD",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Status bytes)",
+   "title": "INT 1Bh floppy bad command (40h) and bad parameter (20h) returns"
+  },
+  {
+   "id": "CORE-FD-STALE-N",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Status bytes; SENSE)",
+   "title": "INT 1Bh non-transfer commands ignore a stale CH size code (MS-DOS kernel-load pattern: RECALIBRATE/SENSE with CH=126 must not return AH=20h)"
+  },
+  {
+   "id": "CORE-FD-FORMAT-PARAM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (FORMAT TRACK)",
+   "title": "INT 1Bh floppy FORMAT parameter checks: short table / unsupported N -> AH=20h, CF=1"
+  },
+  {
+   "id": "CORE-FD-MODESET",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (MODE SET)",
+   "title": "INT 1Bh floppy MODE SET updates 0493h nibbles per genuine-ROM contract"
+  },
+  {
+   "id": "CORE-FD-STACK-OVERLAP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh floppy READ whose buffer covers the caller's stack returns through its frame"
+  },
+  {
+   "id": "CORE-FD-UNITMAP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Unit map)",
+   "title": "POST publishes DISK_EQUIP (055Ch) from the attached floppy drives, empty bays included"
+  },
+  {
+   "id": "CORE-FD-UNREG",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Classes)",
+   "title": "INT 1Bh unregistered class returns CF=1"
+  },
+  {
+   "id": "CORE-FD-IFACE-INIT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (The 1-MiB FDC interface)",
+   "title": "FDC interface bring-up: BEh window select and 94h reset release precede the first command"
+  },
+  {
+   "id": "CORE-FD-N1-WALK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh floppy READ on 256-byte-sector 2HD media walks 26 sectors per track"
+  },
+  {
+   "id": "CORE-FD-NOREADY",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (SENSE / Errors)",
+   "title": "INT 1Bh floppy READ and SENSE with no medium inserted return AH=60h, CF=1"
+  },
+  {
+   "id": "CORE-IPL-HANDOFF-N1",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-fd-ipl.md; spec/bios/minimal-boot.md (POST IPL load)",
+   "title": "FD IPL hand-off from a 256-byte-sector (N=1, 2DD-form) medium loads 512 bytes in whole sectors"
+  },
+  {
+   "id": "CORE-FD-FORMAT-MEDIA",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers, READ ID)",
+   "title": "FDI (77/2/8x1024) and D88 2DD (80/2/16x256) media loaded from their on-disk formats deliver recorded sectors via INT 1Bh"
+  },
+  {
+   "id": "CORE-FD-WRITE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh floppy WRITE (AH=05h) writes sector data and READ reads it back"
+  },
+  {
+   "id": "CORE-FD-DMA-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers); the fork uPD71071 device model (hw/dma/pc98-dma.c)",
+   "title": "INT 1Bh floppy READ in DMA form moves the sector through DMAC channel 2 to a direct buffer; a 64 KiB-boundary-crossing READ runs in non-DMA mode and stages nothing through 9E000h"
+  },
+  {
+   "id": "CORE-FD-DMA-WRITE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers); the fork uPD71071 device model (hw/dma/pc98-dma.c)",
+   "title": "INT 1Bh floppy WRITE in DMA form pulls the caller's bytes through DMAC channel 2 into the medium"
+  },
+  {
+   "id": "CORE-FD-FORMAT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (FORMAT TRACK)",
+   "title": "INT 1Bh floppy FORMAT (AH=0Dh) uses ES:BP ID table and DL fill byte"
+  },
+  {
+   "id": "CORE-FD-MIXED-N",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (READ ID)",
+   "title": "INT 1Bh READ ID on a mixed-sector-size disk reports per-cylinder N"
+  },
+  {
+   "id": "CORE-POST-BIOSFLAG1",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/memory-map.md (0501h BIOS_FLAG1)",
+   "title": "POST publishes 640 KiB conventional memory size in BIOS_FLAG1 (0501h)"
+  },
+  {
+   "id": "CORE-POST-EXTMEM-NONE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md II-A; spec/memory-map.md (0401h EXPMMSZ, 0594h); TASKS.md P0",
+   "title": "POST publishes EXPMMSZ=0 and [0594h]=0 with no memory above 1 MiB; banner stays MEMORY 640KB OK"
+  },
+  {
+   "id": "CORE-POST-EXTMEM-16M",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md II-A; spec/memory-map.md (0401h EXPMMSZ, 0594h); TASKS.md P0",
+   "title": "POST publishes EXPMMSZ=120 on a 16 MiB machine and the banner shows MEMORY 640KB + 15360KB OK"
+  },
+  {
+   "id": "CORE-POST-EXTMEM-32M",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md II-A; spec/memory-map.md (0401h EXPMMSZ, 0594h); spec/itf/spec-itf.md section 4; TASKS.md P0",
+   "title": "On a 32 MiB machine EXPMMSZ caps at 120 (ITF publishes, POST adopts) and [0594h]=16"
+  },
+  {
+   "id": "CORE-POST-A20-HANDOVER",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/boot-sequence.md II-A (A20 at the IPL handover); spec/itf/spec-itf.md section 4",
+   "title": "POST masks A20 (F6h=03h) after its extended-memory probe so the boot hand-off finds the gate masked; the probe still publishes EXPMMSZ=120"
+  },
+  {
+   "id": "CORE-POST-PIC-HANDOVER",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (POST, PIC contract); spec/itf/spec-itf.md section 3 step 2",
+   "title": "POST issues no PIC ICW sequence: at the hand-off the pair keeps the ITF programming (master base 08h, slave on IR7, ICW4 1Dh; slave base 10h, identity 7, ICW4 09h), the master mask is 7Dh (IRQ1 + cascade open) and the slave mask stays FFh"
+  },
+  {
+   "id": "CORE-POST-TIMER-ARM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md (POST arms the interval timer); spec/bios/spec-1c-02.md",
+   "title": "POST arms PIT ch0 free-running at the 10 ms divisor (77h=36h, 71h=00h,60h) before the hand-off, leaving IRQ0 masked and [058Ah]=0"
+  },
+  {
+   "id": "CORE-POST-INT08-EOI",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/minimal-boot.md section 2 (POST, PIC contract)",
+   "title": "INT 08h is a served vector: its handler acknowledges the master PIC (EOI, out 00h 20h) and preserves registers, instead of leaving IRQ0 in service forever via the bare IRET stub"
+  },
+  {
+   "id": "CORE-ITF-A20-RESTORE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 4 (A20)",
+   "title": "ITF opens A20 for its memory check and restores the entry gate state before the hand-over to POST"
+  },
+  {
+   "id": "CORE-ITF-PACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md sections 1 and 9",
+   "title": "Bank 4 carries the ITF at offset 4000h, its reset vector far-jumps to F800:4000, even/odd sums are 0 mod 256"
+  },
+  {
+   "id": "CORE-ITF-DISP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md sections 4 and 5",
+   "title": "At the hand-over the ITF verbose screen shows identity / CPU MODE / display (FONTSEL named) / MEMORY 640KB OK / + 15360KB OK / publication / IDE / hand-over lines, the port 68h flip-flop set (ATRSEL, FONTSEL before DISP) is written, no ROM-sum line appears, and EXPMMSZ=120 is published"
+  },
+  {
+   "id": "CORE-ITF-NOSUM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 9; kaz's direction 2026-12-09",
+   "title": "A bank 4 whose even/odd sums do not close still boots to the hand-over: the ITF has no runtime ROM-sum verification and never halts with ROM SUM ERROR"
+  },
+  {
+   "id": "CORE-ITF-MENU",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 8",
+   "title": "TAB opens the ITF boot menu; choosing 3 (IDE BOOT ONLY) publishes [04D0h]=2 and POST skips the FD IPL attempt"
+  },
+  {
+   "id": "CORE-ITF-MENU-AMBIENT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/itf/spec-itf.md section 8",
+   "title": "No keyboard input and garbage in the free-RAM span do not open the ITF boot menu: the phase hands over with [04D1h] clear and [04D0h] untouched"
+  },
+  {
+   "id": "CORE-POST-BANNER",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "kaz's direction 2026-12-09 (the POST banner identifies the clean-room BIOS)",
+   "title": "POST banner shows the product name with version (BIOS_VERSION) and the copyright line, and its cells keep clear high bytes through the BASIC cold start (the cold-start VRAM writability probe restores its test byte)"
+  },
+  {
+   "id": "CORE-FD-POS-SEEK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh SEEK/RECALIBRATE update recorded unit cylinder for non-seek transfers"
+  },
+  {
+   "id": "CORE-FD-HEAD-XOR",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Common inputs)",
+   "title": "INT 1Bh AL bit 2 (04h) XORs DH for head selection"
+  },
+  {
+   "id": "CORE-FD-MODE144",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (The 1-MiB FDC interface)",
+   "title": "INT 1Bh programs port 4BEh 1.44 MB mode for AL=3xh vs AL=9xh"
+  },
+  {
+   "id": "CORE-IDE-POST-PRESENT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (POST recognition slice)",
+   "title": "POST recognizes primary-master IDE through a complete IDENTIFY DEVICE transfer"
+  },
+  {
+   "id": "CORE-IDE-POST-ABSENT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (no-device POST path)",
+   "title": "POST does not publish an absent primary-master IDE disk"
+  },
+  {
+   "id": "CORE-IDE-SENSE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (Initial fixed-disk class query contract)",
+   "title": "IDE class INITIALIZE/SENSE reports media type and defined error results"
+  },
+  {
+   "id": "CORE-IDE-EXTSENSE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (Extended SENSE)",
+   "title": "IDE extended SENSE returns target sector size and CHS geometry"
+  },
+  {
+   "id": "CORE-IDE-LBA-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (sector READ)",
+   "title": "IDE READ copies consecutive LBA sectors to ES:BP"
+  },
+  {
+   "id": "CORE-IDE-CHS-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (sector READ)",
+   "title": "IDE CHS READ crosses from the final head into the next cylinder"
+  },
+  {
+   "id": "CORE-IDE-WRITE-ERRORS",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (sector WRITE and validation)",
+   "title": "IDE multi-sector WRITE is bounded and invalid transfers are rejected"
+  },
+  {
+   "id": "CORE-IDE-ATA-ERRORS",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (ATA status errors and bounded waits)",
+   "title": "IDE ATA ERR and stuck BSY return bounded I/O failures"
+  },
+  {
+   "id": "CORE-IDE-VERIFY",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (VERIFY)",
+   "title": "IDE VERIFY (AH=01h) verifies the addressed track with one ATA VERIFY SECTORS and range-checks the LBA"
+  },
+  {
+   "id": "CORE-IDE-FORMAT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (FORMAT)",
+   "title": "IDE FORMAT (LBA form) fills exactly the addressed track with the controller pattern E5h and consumes no caller buffer"
+  },
+  {
+   "id": "CORE-IDE-FORMAT-ERRORS",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (FORMAT error forms)",
+   "title": "IDE FORMAT rejects DL != 0, the CHS form, out-of-range LBAs and ATA errors, and formats nothing on failure"
+  },
+  {
+   "id": "CORE-IDE-IPL",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (Fixed-disk IPL boot)",
+   "title": "POST loads 1024-byte IPL1 from primary-master IDE to 1FC0:0000 and publishes 0584h=80h"
+  },
+  {
+   "id": "CORE-IDE-ROM-PACK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/option-rom/spec-ide-rom.md (image form, header and entry table)",
+   "title": "IDE ROM image: 8 KiB pc98ide.bin, AA55h+2Ah header, stub slots, four E9 entries, bank 3 carries the same image"
+  },
+  {
+   "id": "CORE-IDE-ROM-CLAIM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/option-rom/spec-ide-rom.md (Install, Initialise)",
+   "title": "POST installs the IDE ROM: classes 0/8 claimed for D800h, report cell D8h, unit 0 published, geometry cache at 05F0h"
+  },
+  {
+   "id": "CORE-IDE-ROM-FIRSTCLAIM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/option-rom/spec-ide-rom.md (Install, Initialise; first claim wins)",
+   "title": "IDE install claims only unclaimed classes: a pre-claimed class 0 is left, class 8 is claimed, the non-owner publishes no DISK_EQUIP bit"
+  },
+  {
+   "id": "CORE-IDE-ROM-NODISK",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/option-rom/spec-ide-rom.md (Install, Initialise)",
+   "title": "IDE ROM present but no disk: classes claimed, DISK_EQUIP bit stays clear, cache zeroed, SENSE returns 60h"
+  },
+  {
+   "id": "CORE-KBD-SPECIAL",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/bios-functions.md (Real-ROM runtime additions)",
+   "title": "Non-ASCII make code 3Ah (Up arrow) enqueues as AL=00h, AH=3Ah"
+  },
+  {
+   "id": "CORE-INT1C-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/bios-functions.md (Real-ROM runtime additions)",
+   "title": "INT 1Ch AH=00h writes 6 bytes to ES:BX via uPD4990A RTC read"
+  },
+  {
+   "id": "CORE-INT1C-READ-4990",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/bios-functions.md (INT 1Ch -- calendar mode contract)",
+   "title": "POST switches the calendar out of the 4993 reset format (port 22h bit 5 clear), so INT 1Ch AH=00h returns the stub device's true time unprefixed"
+  },
+  {
+   "id": "CORE-TIMER-SET",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1c-02.md",
+   "title": "INT 1Ch AH=02h set interval timer: CX to [058Ah], callback to the INT 07h vector, PIT 10 ms, IRQ0 unmasked"
+  },
+  {
+   "id": "CORE-TIMER-CONT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1c-03.md",
+   "title": "INT 1Ch AH=03h continue interval timer: divisor reload + unmask refresh, fresh and armed, no [058Ah] change"
+  },
+  {
+   "id": "CORE-TIMER-IRQ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1c-02.md",
+   "title": "INT 1Ch IRQ0 delivery: countdown, continue on non-final ticks, mask + EOI + callback through INT 07h at expiry"
+  },
+  {
+   "id": "CORE-TIMER-NOOP",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/bios-functions.md (INT 1Ch)",
+   "title": "INT 1Ch AH>=04h: immediate return, no ports, registers preserved"
+  },
+  {
+   "id": "CORE-PRT-INIT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-10.md",
+   "title": "INT 1Ah nibble 0 printer initialize (AH=10h/90h/F0h): measured port sequence, AH = final status bit 2"
+  },
+  {
+   "id": "CORE-PRT-WRITE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-11.md",
+   "title": "INT 1Ah nibble 1 printer write (AH=11h/91h/F1h/B1h): data + strobe pair, AX=010Fh"
+  },
+  {
+   "id": "CORE-PRT-STATUS",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-12.md",
+   "title": "INT 1Ah nibble 2 printer status: AH = port 42h bit 2, single read"
+  },
+  {
+   "id": "CORE-PRT-STRING",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-30.md",
+   "title": "INT 1Ah AH=30h print string: exactly CX bytes (NUL printed), BX += CX, AH=00h"
+  },
+  {
+   "id": "CORE-1A-DEFAULT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-bank.md",
+   "title": "INT 1Ah bit-4-clear default (AH=06h/07h/0Eh/20h/40h): AH=00h, no other effect"
+  },
+  {
+   "id": "CORE-1A-STUBS",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-bank.md",
+   "title": "INT 1Ah stub nibbles 3/4/C and 5/6/E/F in the reference state: AH=00h, no effect"
+  },
+  {
+   "id": "CORE-1A-GATES",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-bank.md; spec/bios/spec-1a-17.md; spec/bios/spec-1a-19.md; spec/bios/spec-1a-1a.md",
+   "title": "INT 1Ah device nibbles: absent no-ops, nibble-9 flag sense (00/01/81h), D=06h, 7/8/B returns, nibble-A device writes + printer initialize"
+  },
+  {
+   "id": "CORE-1A-PRESENT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1a-bank.md; spec/bios/spec-parallel-1284.md",
+   "title": "INT 1Ah device nibbles with the 1284 block present: adapter test, mode-set sequences, status transform, mode bookkeeping"
+  },
+  {
+   "id": "CORE-POST-1284",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-parallel-1284.md",
+   "title": "POST probes the 1284 mode register (bit-4 flip) and publishes [0458h] bit 1 / [05B3h] bit 7"
+  },
+  {
+   "id": "CORE-1A-PNP",
+   "layers": {
+    "core": {
+     "expect": "deferred",
+     "reason": "AH=B4h delegates to the banked Plug-and-Play module -- a separate-bank item; its contract is UNVERIFIED without that module (spec/bios/spec-1a-bank.md)."
+    }
+   },
+   "spec": "spec/bios/spec-1a-bank.md",
+   "title": "INT 1Ah AH=B4h Plug-and-Play delegation (deferred: banked PnP module item)"
+  }
+ ],
+ "comment": "Case registry for tests/run_tests.py. Each case is declared once, linked to its spec sheet, with a per-layer expectation: pass, red (expected to fail; the reason is part of the record and is updated in the same commit that changes the behaviour), record (values recorded, never asserted), or deferred (out of the current milestone's scope; never executed, never a failure). Layers: basic, core, fork-free (E3), fork-new (E4), oracle (E1/E2, milestone runs only). See tests/README.md."
+}

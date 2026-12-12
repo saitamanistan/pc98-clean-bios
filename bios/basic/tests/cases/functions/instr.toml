@@ -1,0 +1,6 @@
+[[case]]
+name = "instr_optional_start_and_empty_operands"
+source = '''10 PRINT INSTR("ABAB","AB");INSTR(2,"ABAB","AB")
+20 PRINT INSTR(5,"ABC","");INSTR(4,"ABC","");INSTR(1,"","");INSTR("","A")
+30 END'''
+run = " 1  3 \n 5  4  0  0 \n"

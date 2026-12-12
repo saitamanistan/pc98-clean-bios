@@ -1,0 +1,9 @@
+*.o
+*.a
+*.elf
+*.map
+*.bin
+*.raw
+src/kwtab.c
+build-ipl/
+__pycache__/

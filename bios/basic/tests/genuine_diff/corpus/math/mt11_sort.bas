@@ -1,0 +1,10 @@
+10 DIM A(8)
+20 DATA 7,2,9,4,1,8,3,5
+30 FOR I=1 TO 8: READ A(I): NEXT I
+40 FOR P=1 TO 7
+50 FOR J=1 TO 8-P
+60 IF A(J)>A(J+1) THEN T=A(J): A(J)=A(J+1): A(J+1)=T
+70 NEXT J
+80 PRINT "S"; P; ":"; A(1); A(2); A(3); A(4)
+90 NEXT P
+100 PRINT "END:"; A(1); A(2); A(3); A(4); A(5); A(6); A(7); A(8)

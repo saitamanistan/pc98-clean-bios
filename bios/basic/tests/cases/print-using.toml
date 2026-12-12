@@ -1,0 +1,109 @@
+[[case]]
+name = "print_using_numeric_right_justify_and_round"
+source = '''10 PRINT USING "###.##"; 12.345; -1.2
+20 END'''
+run = " 12.35 -1.20\n"
+
+[[case]]
+name = "print_using_overflow_marker"
+source = '''10 PRINT USING "###.##"; 1234.5
+20 END'''
+run = "%1234.50\n"
+
+[[case]]
+name = "print_using_floating_dollar"
+source = '''10 PRINT USING "$$##.##"; 12.34
+20 END'''
+run = "$$12.34\n"
+
+[[case]]
+name = "print_using_asterisk_fill"
+source = '''10 PRINT USING "**##.##"; 12.34
+20 END'''
+run = "**12.34\n"
+
+[[case]]
+name = "print_using_leading_plus_sign"
+source = '''10 PRINT USING "+###"; 5; -5
+20 END'''
+run = "  +5  -5\n"
+
+[[case]]
+name = "print_using_trailing_minus_sign"
+source = '''10 PRINT USING "###-"; 5; -5
+20 END'''
+run = "  5   5-\n"
+
+[[case]]
+name = "print_using_comma_groups_survive_overflow"
+source = '''10 PRINT USING "#,###"; 12345
+20 END'''
+run = "%12,345\n"
+
+[[case]]
+name = "print_using_exponent_form"
+source = '''10 PRINT USING "##.##^^^^"; 12.345
+20 END'''
+run = " 1.23E+01\n"
+
+[[case]]
+name = "print_using_first_character_field"
+source = '''10 PRINT USING "!"; "ABC"
+20 END'''
+run = "A\n"
+
+[[case]]
+name = "print_using_at_whole_string_field"
+source = '''10 PRINT USING "@"; "ABCDEF"
+20 END'''
+run = "ABCDEF\n"
+
+[[case]]
+name = "print_using_literals_between_fields"
+source = '''10 PRINT USING "!|\   \|&"; "ABC"; "HELLO"; "XYZ"
+20 END'''
+run = "A|\\   \\|&H|\\   \\|&X|\\   \\|&\n"
+
+[[case]]
+name = "print_using_pattern_repeats_per_expression"
+source = '''10 PRINT USING "!&"; "ABC"; "DEF"; "GHI"
+20 END'''
+run = "A&D&G&\n"
+
+[[case]]
+name = "print_using_leading_zero_units_digit"
+source = '''10 PRINT USING "#.##"; 0.5
+20 END'''
+run = "0.50\n"
+
+[[case]]
+name = "print_using_negative_rounding_away_from_zero"
+source = '''10 PRINT USING "###.##"; -0.005
+20 END'''
+run = " -0.01\n"
+
+[[case]]
+name = "print_using_backslash_numeric_field"
+source = '''10 PRINT USING "\\"; 5
+20 END'''
+run = "\\5\n"
+
+[[case]]
+name = "print_using_backslash_field_rejects_string"
+source = '''10 PRINT USING "\\"; "ABC"
+20 END'''
+run = "Type mismatch in 10\n"
+rom_screen_contains = "Type mismatch in 10"
+
+[[case]]
+name = "print_using_format_without_field_reports_error"
+source = '''10 PRINT USING "&"; "ABC"
+20 END'''
+run = "Illegal function call in 10\n"
+rom_screen_contains = "Illegal function call in 10"
+
+[[case]]
+name = "print_using_underscore_literal_escape"
+source = '''10 PRINT USING "_#.#"; 1.5
+20 END'''
+run = "#%1.5\n"

@@ -1,0 +1,17 @@
+10 S = 0 : FOR I = 5 TO 1 STEP -2 : S = S + I : NEXT I
+20 PRINT "L01:"; S; I
+30 S = 0 : FOR X = 0 TO 1 STEP .5 : S = S + 1 : NEXT X
+40 PRINT "L02:"; S
+50 C = 0 : FOR I = 1 TO 5 : C = C + 1 : I = I + 1 : NEXT I
+60 PRINT "L03:"; C; I
+70 S = 0 : FOR I = 1 TO 2 : FOR J = 1 TO 2 : S = S + I * 10 + J : NEXT J, I
+80 PRINT "L04:"; S
+90 K = 0 : WHILE K < 0 : K = K + 1 : WEND
+100 PRINT "L05:"; K
+110 FOR X = 0 TO 3
+120 ON X GOTO 140, 150
+130 PRINT "ON0:"; X : GOTO 160
+140 PRINT "ON1:"; X : GOTO 160
+150 PRINT "ON2:"; X
+160 NEXT X
+170 END

@@ -1,0 +1,5 @@
+10 OPTION BASE 1
+20 DIM D(3)
+30 D(1)=11: D(3)=33
+40 PRINT "B01:"; D(1); D(3)
+50 PRINT "B02:"; D(2)

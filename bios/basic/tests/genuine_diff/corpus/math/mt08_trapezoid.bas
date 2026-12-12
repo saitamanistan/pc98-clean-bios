@@ -1,0 +1,9 @@
+10 FOR K=1 TO 4
+20 N=2^(K+1)
+30 H=1/N: S=0
+40 FOR I=1 TO N-1
+50 X=I*H: S=S+X*X
+60 NEXT I
+70 T=H*(S+0.5)
+80 PRINT "T"; N; ":"; T
+90 NEXT K

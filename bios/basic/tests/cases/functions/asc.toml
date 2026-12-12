@@ -1,0 +1,8 @@
+[[case]]
+name = "func_asc_first_character"
+source = '''10 PRINT ASC("ABC")
+20 END'''
+run = ''' 65 
+'''
+memory_only = true
+

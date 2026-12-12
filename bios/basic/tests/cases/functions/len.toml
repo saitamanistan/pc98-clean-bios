@@ -1,0 +1,8 @@
+[[case]]
+name = "func_len_counts_bytes"
+source = '''10 PRINT LEN("A B")
+20 END'''
+run = ''' 3 
+'''
+memory_only = true
+

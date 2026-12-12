@@ -1,0 +1,267 @@
+# Numeric accuracy cases — spec/basic/numeric-accuracy.md
+# Expectations are the genuine ROM's printed output, MEASURED on the
+# genuine differential rig on 2026-12-07/08 (byte-level probes behind
+# the SPEC claims are the 2026-12-07 probe set). Cases use
+# subtraction/amplification and comparison forms so that one-ulp
+# differences are visible at PRINT precision (6 significant digits
+# for single, 16 for double on the genuine ROM).
+
+[[case]]
+name = "accuracy_trig_single_values"
+source = '''10 PRINT "T1"
+20 PRINT SIN(1!)
+30 PRINT COS(1!)
+40 PRINT TAN(1!)
+50 PRINT ATN(1!)
+60 PRINT SIN(.5!)
+70 PRINT COS(.5!)
+80 PRINT TAN(.5!)
+90 PRINT ATN(.5!)
+100 PRINT SIN(2!)
+110 PRINT ATN(2!)
+120 PRINT ATN(10!)
+130 END'''
+run = '''T1
+ .841471 
+ .540302 
+ 1.55741 
+ .785398 
+ .479425 
+ .877582 
+ .546302 
+ .463648 
+ .909297 
+ 1.10715 
+ 1.47113 
+'''
+
+[[case]]
+name = "accuracy_sin_near_pi_fold"
+source = '''10 PRINT "T2"
+20 PRINT SIN(3.1415927!)
+30 PRINT SIN(-3.1415927!)
+40 A!=VAL("3.1415927")
+50 PRINT SIN(A!)
+60 END'''
+run = '''T2
+ 1.87254E-07 
+-1.87254E-07 
+ 0 
+'''
+
+[[case]]
+name = "accuracy_trig_double_args_use_single_core"
+source = '''10 PRINT "T3"
+20 R#=SIN(1#)
+30 PRINT R#
+40 R#=SIN(1.0000000001#)
+50 PRINT R#
+60 R#=ATN(2#)
+70 PRINT R#
+80 END'''
+run = '''T3
+ .8414708971977234 
+ .8414708971977234 
+ 1.107148766517639 
+'''
+
+[[case]]
+name = "accuracy_trig_double_arg_prints_single"
+source = '''10 PRINT SIN(1#);COS(1#);TAN(1#);ATN(1#)
+20 END'''
+run = ''' .841471  .540302  1.55741  .785398 
+'''
+
+[[case]]
+name = "accuracy_fft_norm_sqr_and_pow2_ulp"
+source = '''10 X = CVS(CHR$(&HB0)+CHR$(&H41)+CHR$(&HF6)+CHR$(&H81))
+20 M = X * X : P = X ^ 2 : S = SQR(M)
+30 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(P),I%,1)));":"; : NEXT : PRINT
+40 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(S),I%,1)));":"; : NEXT : PRINT
+50 END'''
+run = '''50:E2:6C:82:
+B1:41:76:81:
+'''
+
+[[case]]
+name = "accuracy_exp_anchors_and_overflow_threshold"
+source = '''10 A = EXP(0) : B = EXP(1) : C = EXP(-1) : D = EXP(CVS(CHR$(&H33)+CHR$(&H0F)+CHR$(&H30)+CHR$(&H87)))
+20 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(A),I%,1)));":"; : NEXT : PRINT
+30 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(B),I%,1)));":"; : NEXT : PRINT
+40 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(C),I%,1)));":"; : NEXT : PRINT
+50 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(D),I%,1)));":"; : NEXT : PRINT
+60 ON ERROR GOTO 90
+70 E = EXP(CVS(CHR$(&H34)+CHR$(&H0F)+CHR$(&H30)+CHR$(&H87)))
+80 PRINT "NOERR" : END
+90 PRINT "ERR=";ERR
+100 RESUME NEXT'''
+run = '''0:0:0:81:
+54:F8:2D:82:
+B2:5A:3C:7F:
+A8:FF:7F:FF:
+ERR= 6 
+NOERR
+'''
+
+[[case]]
+name = "accuracy_add_ties_away_and_sticky"
+source = '''10 PRINT "R1"
+20 H!=1!/16777216!
+30 R!=1!+H!
+40 PRINT (R!-1!)*16777216!
+50 R!=-1!-H!
+60 PRINT (R!+1!)*16777216!
+70 M!=4096!
+80 M!=M!*M!/2!
+90 B!=(M!+1!)/M!/(M!*2!)
+100 R!=1!+B!
+110 PRINT (R!-1!)*16777216!
+120 B!=(M!-1!)/M!/(M!*2!)
+130 R!=1!+B!
+140 PRINT (R!-1!)*16777216!
+150 END'''
+run = '''R1
+ 2 
+-2 
+ 2 
+ 0 
+'''
+
+[[case]]
+name = "accuracy_mul_tie_and_div_nearest"
+source = '''10 PRINT "R2"
+20 M!=4096!
+30 M!=M!*M!/2!
+40 S!=3!/2!
+50 A!=1!+3!/M!
+60 R!=A!*S!
+70 PRINT (R!-S!)*16777216!
+80 A!=-A!
+90 R!=A!*S!
+100 PRINT (R!+S!)*16777216!
+110 PRINT (1!/3!)*3!
+120 END'''
+run = '''R2
+ 10 
+-10 
+ 1 
+'''
+
+[[case]]
+name = "accuracy_double_add_tie"
+source = '''10 PRINT "R3"
+20 H#=1#/72057594037927936#
+30 R#=1#+H#
+40 PRINT (R#-1#)*72057594037927936#
+50 END'''
+run = '''R3
+ 2 
+'''
+
+[[case]]
+name = "accuracy_literal_pi_one_ulp_low"
+source = '''10 PRINT "L1"
+20 A!=VAL("3.1415927")
+30 B!=VAL("3.1415925")
+40 PRINT A!=B!
+50 C!=3.1415927!
+60 PRINT C!=B!
+70 PRINT C!=A!
+80 END'''
+run = '''L1
+ 0 
+-1 
+ 0 
+'''
+
+[[case]]
+name = "accuracy_division_flushes_before_floor"
+source = '''10 PRINT "U1"
+20 A!=1!/1024!
+30 B!=A!*A!
+40 A!=B!*B!
+50 A!=A!*A!
+60 A!=A!*B!
+70 C!=1!/1024!
+80 C!=C!*C!
+90 D!=1!/256!
+100 C!=C!*D!
+110 M!=A!*C!
+120 PRINT M!
+130 PRINT M!/1!
+140 PRINT M!*1!
+150 PRINT M!/2!
+160 END'''
+run = '''U1
+ 2.93874E-39 
+ 0 
+ 2.93874E-39 
+ 0 
+'''
+
+[[case]]
+name = "accuracy_floor_reached_by_add_sub_mul"
+source = '''10 PRINT "U2"
+20 A!=1!/1024!
+30 B!=A!*A!
+40 A!=B!*B!
+50 A!=A!*A!
+60 A!=A!*B!
+70 C!=1!/1024!
+80 C!=C!*C!
+90 D!=1!/256!
+100 C!=C!*D!
+110 M!=A!*C!
+120 F!=B!*(1!/128!)
+130 C!=A!*F!
+140 PRINT C!-M!
+150 PRINT M!+M!
+160 PRINT M!*0.5!
+170 END'''
+run = '''U2
+ 2.93874E-39 
+ 5.87747E-39 
+ 0 
+'''
+
+[[case]]
+name = "mbf_int_to_single_conversion_tie"
+source = '''10 PRINT "R4"
+20 A!=16777217
+30 B!=16777216
+40 PRINT A!-B!
+50 A!=-16777217
+60 PRINT A!+B!
+70 END'''
+run = '''R4
+ 2 
+-2 
+'''
+
+[[case]]
+name = "mbf_double_overflow_is_error"
+source = '''10 PRINT "M1"
+20 PRINT VAL("1D38")
+30 ON ERROR GOTO 100
+40 R#=VAL("1D38")*10
+50 PRINT "CONT"
+60 END
+100 PRINT "TRAP";ERR;ERL
+110 END'''
+run = '''M1
+ 1D+38 
+TRAP 6  40 
+'''
+
+[[case]]
+name = "mbf_double_floor_flushes"
+source = '''10 PRINT "M2"
+20 PRINT 1D-39
+30 PRINT 5D-39
+40 PRINT 1D-38
+50 END'''
+run = '''M2
+ 0 
+ 5D-39 
+ 1D-38 
+'''

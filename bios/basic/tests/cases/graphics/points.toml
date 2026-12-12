@@ -1,0 +1,33 @@
+[[case]]
+name = "gfx_pset_point_readback"
+source = '''10 PSET (10,20),3
+20 PRINT POINT(10,20)
+30 PRINT POINT(0)
+40 PRINT POINT(1)
+50 END'''
+run = ''' 3 
+ 10 
+ 20 
+'''
+
+[[case]]
+name = "gfx_point_statement_step"
+source = '''10 POINT (10,20)
+20 POINT STEP (3,-4)
+30 PRINT POINT(0)
+40 PRINT POINT(1)
+50 PRINT POINT(10,20)
+60 END'''
+run = ''' 13 
+ 16 
+ 0 
+'''
+
+[[case]]
+name = "gfx_preset_clears_pixel"
+source = '''10 PSET (7,8),5
+20 PRESET (7,8)
+30 PRINT POINT(7,8)
+40 END'''
+run = ''' 0 
+'''
