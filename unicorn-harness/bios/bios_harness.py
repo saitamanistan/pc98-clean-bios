@@ -1042,7 +1042,8 @@ class Machine:
     def __init__(self, banks, media=None, verbose=False,
                  cmt=None, fd_drives=(0,), ide_present=False,
                  ext_mib=0, ide_rom=None, gdc_vsync=False,
-                 gdc_vsync_period=200):
+                 gdc_vsync_period=200, timer_irq=False,
+                 timer_cpu_hz=8_000_000):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -1052,6 +1053,23 @@ class Machine:
         # 03h = mask, and reads return the strap pattern
         # with bit 0 set while the gate is masked.
         self.a20_open = False
+        # Periodic interval timer model (PIT channel 0 at
+        # 77h/71h and the master PIC's IRQ0).  The harness has no
+        # wall clock, so time is counted in emulated instructions:
+        # a tick is due every timer_cpu_hz * divisor / 2457600
+        # instructions (the PIT input is 2.4576 MHz).  The timer
+        # is opt-in so the function-contract cases keep their
+        # direct-invocation semantics.
+        self.timer_irq = bool(timer_irq)
+        self.timer_cpu_hz = max(1, int(timer_cpu_hz))
+        self.timer_ticks = 0
+        self.pit_divisor = 0x10000
+        self.pit_access = 3
+        self.pit_latch = None
+        self.pit_elapsed = 0
+        self.irq0_in_service = False
+        self.irq0_pending = False
+        self._timer_suspend = False
         # 8259 pair model (ports 00h/02h master, 08h/0Ah
         # slave): a command-port write with bit 4 set is
         # ICW1; the next three data-port writes are ICW2,
@@ -1365,9 +1383,31 @@ class Machine:
 
     def port_out(self, port, value, size=1):
         self.port_log.append(("out", port, value))
+        if port == 0x77:
+            # 8253 control: channel/access/mode.  The BIOS's POST
+            # arm is 36h: channel 0, LSB+MSB, mode 3.
+            self.pit_access = (value >> 4) & 3
+            self.pit_latch = None
+        elif port == 0x71:
+            if self.pit_access == 1:
+                self.pit_divisor = value or 0x10000
+            elif self.pit_access == 2:
+                self.pit_divisor = (value << 8) or 0x10000
+            else:
+                if self.pit_latch is None:
+                    self.pit_latch = value
+                else:
+                    self.pit_divisor = ((self.pit_latch | (value << 8))
+                                        or 0x10000)
+                    self.pit_latch = None
         if port in (0x00, 0x08):
             if value & 0x10:    # ICW1: ICW2/3/4 follow
                 self.pic[port + 2]["stage"] = 1
+            elif port == 0x00 and value & 0x20:
+                # OCW2 end-of-interrupt.  Only IRQ0 uses the
+                # in-service state in this model.
+                if not (value & 0x40) or (value & 0x07) == 0:
+                    self.irq0_in_service = False
         elif port in (0x02, 0x0A):
             pic = self.pic[port]
             if pic["stage"] == 1:
@@ -1536,14 +1576,76 @@ class Machine:
                 self.stopped = "magic"
                 uc.emu_stop()
 
+    def _timer_interval(self):
+        return max(1, (self.timer_cpu_hz * self.pit_divisor) // 2457600)
+
+    def _timer_advance(self, count):
+        if not self.timer_irq or self._timer_suspend:
+            return
+        self.pit_elapsed += count
+        interval = self._timer_interval()
+        while self.pit_elapsed >= interval:
+            self.pit_elapsed -= interval
+            self.irq0_pending = True
+        self._try_irq0()
+
+    def _try_irq0(self):
+        if (not self.timer_irq or self._timer_suspend
+                or not self.irq0_pending or self.irq0_in_service):
+            return
+        mask = self.pic[0x02]["mask"]
+        if mask is None or (mask & 0x01):
+            return
+        uc = self.uc
+        if not (uc.reg_read(UC_X86_REG_EFLAGS) & 0x200):
+            return
+        off, seg = struct.unpack("<HH", uc.mem_read(4 * 0x08, 4))
+        if off == 0 and seg == 0:
+            return
+        ss = uc.reg_read(UC_X86_REG_SS)
+        sp = uc.reg_read(UC_X86_REG_SP)
+
+        def push(v):
+            nonlocal sp
+            sp = (sp - 2) & 0xFFFF
+            uc.mem_write(ss * 16 + sp, struct.pack("<H", v & 0xFFFF))
+
+        push(uc.reg_read(UC_X86_REG_EFLAGS))
+        push(uc.reg_read(UC_X86_REG_CS))
+        push(uc.reg_read(UC_X86_REG_IP))
+        uc.reg_write(UC_X86_REG_SP, sp)
+        uc.reg_write(UC_X86_REG_EFLAGS,
+                     uc.reg_read(UC_X86_REG_EFLAGS) & ~0x300)
+        uc.reg_write(UC_X86_REG_CS, seg)
+        uc.reg_write(UC_X86_REG_IP, off)
+        self.irq0_in_service = True
+        self.irq0_pending = False
+        self.timer_ticks += 1
+
     def run(self, cs, ip, budget=BUDGET):
         uc = self.uc
         uc.reg_write(UC_X86_REG_CS, cs)
         uc.reg_write(UC_X86_REG_IP, ip)
-        try:
-            uc.emu_start(cs * 16 + ip, 0, count=budget)
-        except Exception:
-            pass  # HLT and friends: the assertions decide
+        if not self.timer_irq or self._timer_suspend:
+            try:
+                uc.emu_start(cs * 16 + ip, 0, count=budget)
+            except Exception:
+                pass  # HLT and friends: the assertions decide
+            return
+        remaining = budget
+        while remaining > 0:
+            chunk = min(remaining, self._timer_interval())
+            try:
+                uc.emu_start(
+                    uc.reg_read(UC_X86_REG_CS) * 16
+                    + uc.reg_read(UC_X86_REG_IP),
+                    0, count=chunk)
+            except Exception:
+                pass
+            remaining -= chunk
+            self._timer_advance(chunk)
+            if self.stopped:
+                break
 
     def invoke(self, seg, off, regs=None, budget=BUDGET):
         """Far-call seg:off as an interrupt handler would be
@@ -1560,7 +1662,12 @@ class Machine:
         for reg, val in (regs or {}).items():
             uc.reg_write(reg, val)
         self.stop_addrs = {ret_seg * 16 + ret_off}
-        self.run(seg, off, budget)
+        suspend = self._timer_suspend
+        self._timer_suspend = True
+        try:
+            self.run(seg, off, budget)
+        finally:
+            self._timer_suspend = suspend
         self.stop_addrs = set()
 
     def word(self, phys):
@@ -6817,6 +6924,45 @@ def case_timer_irq(banks):
     return "pass", "countdown, continue, mask+EOI+callback at expiry"
 
 
+def case_timer_freerun(banks):
+    """spec/bios/harness-timer.md: the PIT/PIC model delivers a
+    free-running IRQ0 to the BIOS INT 08h handler; the handler
+    EOIs, counts [058Ah] down and chains to INT 07h at expiry."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, timer_irq=True)
+    run_post(m)
+    # Callback at 0000:1000h: inc word [0300h]; iret
+    m.uc.mem_write(0x1000, bytes([0xFF, 0x06, 0x00, 0x03, 0xCF]))
+    m.uc.mem_write(0x001C, struct.pack("<HH", 0x1000, 0x0000))
+    m.uc.mem_write(0x0300, b"\x00\x00")
+    m.uc.mem_write(0x058A, struct.pack("<H", 1))
+    mask = m.pic[0x02]["mask"]
+    m.port_out(0x02, (0xFF if mask is None else mask) & 0xFE)
+    m.uc.reg_write(UC_X86_REG_DS, 0)
+    m.uc.reg_write(UC_X86_REG_ES, 0)
+    m.uc.reg_write(UC_X86_REG_SS, 0)
+    m.uc.reg_write(UC_X86_REG_SP, 0x8000)
+    m.uc.mem_write(0x2000, bytes([0xFB, 0xEB, 0xFE]))  # sti; jmp $
+    m.stopped = None
+    m.run(0, 0x2000, budget=1_000_000)
+    problems = []
+    if m.timer_ticks < 1:
+        problems.append("no IRQ0 delivered")
+    if m.word(0x0300) != 1:
+        problems.append("INT 07h callback count %04x, want 1"
+                        % m.word(0x0300))
+    if not (m.pic[0x02]["mask"] is not None
+            and m.pic[0x02]["mask"] & 1):
+        problems.append("IRQ0 not masked at expiry")
+    if (0x00, 0x20) not in _port_outs(m):
+        problems.append("BIOS handler sent no EOI")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "free-running IRQ0 -> INT 08h EOI + INT 07h callback"
+
+
 def case_timer_noop(banks):
     """spec-1c (census): AH>=04h returns at once -- no port
     traffic, no work-area change, registers preserved."""
@@ -7489,6 +7635,7 @@ CASE_FUNCS = {
     "CORE-TIMER-SET": case_timer_set,
     "CORE-TIMER-CONT": case_timer_cont,
     "CORE-TIMER-IRQ": case_timer_irq,
+    "CORE-TIMER-FREERUN": case_timer_freerun,
     "CORE-TIMER-NOOP": case_timer_noop,
     "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-POST-EXTMEM-NONE": case_post_extmem_none,

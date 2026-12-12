@@ -1319,6 +1319,16 @@
    "title": "INT 1Ch IRQ0 delivery: countdown, continue on non-final ticks, mask + EOI + callback through INT 07h at expiry"
   },
   {
+   "id": "CORE-TIMER-FREERUN",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/harness-timer.md",
+   "title": "Free-running IRQ0 through the PIT/PIC model: BIOS INT 08h EOI and INT 07h callback at expiry"
+  },
+  {
    "id": "CORE-TIMER-NOOP",
    "layers": {
     "core": {
