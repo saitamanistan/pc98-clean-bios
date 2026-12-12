@@ -48,8 +48,17 @@ image's BPB (1024-byte sectors here), so no FDI/D88 conversion is
 needed.
 
 The Unicorn test is a CPU+FDC+keyboard smoke test, not a replacement
-for the qemu-pc98 boot: A20/extended memory, IDE/HDD, SASI, and the
-periodic timer IRQ are not modelled there.
+for the qemu-pc98 boot: IDE/HDD and SASI are not modelled there, and
+no periodic timer IRQ is delivered. A20 and extended RAM are modelled
+when `Machine(ext_mib=N)` is used: the mask aliases the first 64 KiB
+above 1 MiB (the whole real-mode reach) and opening the gate restores
+real extended RAM. The full FreeDOS(98) distribution image installs
+its XMS driver with:
+
+    python3 run_freedos_boot_unicorn.py --image <fd98_2hd.img> --ext-mib 15
+
+The test then requires the driver's "bytes extended memory detected"
+line as well as the DIR listing and a fresh prompt.
 
 ### The boot fixture is built locally, not kept in git
 
