@@ -123,12 +123,27 @@ static unsigned int error_number(void)
     return runtime_codes[err - ERR_OVERFLOW];
 }
 
+#ifdef __WATCOMC__
+uint16_t ow_cold_error_text(uint16_t code);
+#pragma aux ow_cold_error_text = "db 9Ah, 1Ch, 40h, 00h, 0F8h" parm [ax] value [ax] modify [bx cx dx];
+void ow_cold_stmt_end(uint16_t addr);
+#pragma aux ow_cold_stmt_end = "db 9Ah, 14h, 40h, 00h, 0F8h" parm [ax] modify [ax bx cx dx];
+void ow_cold_ed_gate(uint16_t addr);
+#pragma aux ow_cold_ed_gate = "db 9Ah, 28h, 40h, 00h, 0F8h" parm [ax] modify [bx cx dx];
+void ow_int_a8(uint16_t ax, uint16_t bx);
+#pragma aux ow_int_a8 = "int 0A8h" parm [ax] [bx] modify [ax bx];
+#endif
+
 static void error_output(unsigned int code, unsigned int line)
 {
     unsigned int offset = code;
     const unsigned char __far *message;
+#ifdef __WATCOMC__
+    offset = ow_cold_error_text(offset);
+#else
     __asm__ volatile ("lcall $0xf800, $0x401c"
                       : "+a" (offset) : : "bx", "cx", "dx", "cc", "memory");
+#endif
     message = (const unsigned char __far *)(0xf8000000UL | offset);
     while (*message) print_putc(*message++);
     if (line) {
@@ -153,8 +168,12 @@ void basic_command_error(unsigned int code)
 static unsigned char __far *statement_end(unsigned char __far *cursor)
 {
     unsigned int address = (unsigned int)&cursor;
+#ifdef __WATCOMC__
+    ow_cold_stmt_end(address);
+#else
     __asm__ volatile ("lcall $0xf800, $0x4014"
                       : "+a" (address) : : "bx", "cx", "dx", "cc", "memory");
+#endif
     return cursor;
 }
 
@@ -445,7 +464,11 @@ static struct BasicStringVariable *find_string_var(char a, char b, int create)
    space-run-of-10 0Ah */
 extern void skip_ws(void);
 #define FAST_SKIP_WS() do { if ((unsigned char)(*txt - 1) < 0x0A) skip_ws(); } while (0)
+#ifdef __WATCOMC__
+#define FAST_ADV() (txt++)
+#else
 #define FAST_ADV() __asm__ volatile ("incw %0" : "+m"(txt) : : "cc")
+#endif
 static mbf32_t expr_single(void);
 static mbf32_t expr(void);
 static int __attribute__((noinline)) try_int_expr(long *out);
@@ -791,9 +814,13 @@ static int edit_roamed, edit_edited, edit_next_row;
 static void __attribute__((noinline)) ed_gate(struct BasicColdEditorEdit *req)
 {
     struct BasicColdEditorEdit *address = req;
+#ifdef __WATCOMC__
+    ow_cold_ed_gate((uint16_t)(uintptr_t)address);
+#else
     __asm__ volatile ("lcall $0xf800, $0x4028"
                       : "+a" (address)
                       : : "bx", "cx", "dx", "cc", "memory");
+#endif
 }
 
 static void ed_erase1(void)
@@ -2041,6 +2068,7 @@ int __attribute__((noinline, used)) try_int_atom_slow(long *out, unsigned char *
     return *next != 0xF7;
 }
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl try_int_atom\n"
@@ -2199,6 +2227,7 @@ __asm__(
     "    popw %es\n"
     "    ret\n"
 );
+#endif
 
 static int __attribute__((noinline)) try_int_mul_tail(long *out, unsigned char *next)
 {
@@ -3268,7 +3297,8 @@ static int read_lineref(unsigned int *out) {
     skip_ws();
     if (rd() != 0x0E) return 0;
     adv();
-    *out = (unsigned int)adv() | ((unsigned int)adv() << 8);
+    unsigned int lo = (unsigned int)adv();
+    *out = lo | ((unsigned int)adv() << 8);
     return 1;
 }
 
@@ -4016,8 +4046,12 @@ static int st_circle(void)
     circle.fill_colour = (unsigned char)fill_colour;
     {
         uint16_t ax = 0, bx = (uint16_t)(unsigned long)&circle;
+#ifdef __WATCOMC__
+        ow_int_a8(ax, bx);
+#else
         __asm__ volatile ("int $0xa8" : "+a" (ax), "+b" (bx)
                           : : "cc", "memory");
+#endif
     }
     gfx_update_last_point(cx, cy);
     return 0;

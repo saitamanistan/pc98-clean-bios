@@ -1,0 +1,17 @@
+FORMAT RAW BIN
+OPTION NODEFAULTLIBS
+OPTION QUIET
+OPTION OFFSET=0x3000
+OPTION MAP=basic_kanji_ext.map
+NAME basic_kanji_ext.bin
+FILE src/gate_kanji.obj
+FILE src/kanji_ext.obj
+FILE src/mbf32_k.obj
+FILE src/rt_all.obj
+ORDER
+  CLNAME CODE
+    SEGMENT CODE_GATE
+    SEGMENT _TEXT
+  CLNAME FAR_DATA
+  CLNAME DATA
+  CLNAME BSS

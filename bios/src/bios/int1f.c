@@ -53,15 +53,28 @@ extern void int1f_xcopy(uint32_t src, uint32_t dst, uint32_t n);
  * untouched) or when a limit stops the copy early (the
  * in-limit prefix moved); 0 when the whole count moved.
  * The copy runs with A20 released and leaves it masked. */
+#ifndef __WATCOMC__
 static __attribute__((section(".text.int1f"))) uint16_t int1f_move(struct saved_regs __far *r)
+#else
+static uint16_t int1f_move(struct saved_regs __far *r)
+#endif
 {
     uint8_t __far *t = (uint8_t __far *)(((uint32_t)r->es << 16) | r->bx);
+#ifdef __WATCOMC__
+    uint16_t slim = *(const uint16_t __far *)(t + 0x10);
+    uint32_t sbase = (uint32_t)(*(const uint16_t __far *)(t + 0x12)) |
+                     ((uint32_t)t[0x14] << 16);
+    uint16_t dlim = *(const uint16_t __far *)(t + 0x18);
+    uint32_t dbase = (uint32_t)(*(const uint16_t __far *)(t + 0x1A)) |
+                     ((uint32_t)t[0x1C] << 16);
+#else
     uint16_t slim = (uint16_t)(t[0x10] | (t[0x11] << 8));
     uint32_t sbase = (uint32_t)t[0x12] | ((uint32_t)t[0x13] << 8) |
                      ((uint32_t)t[0x14] << 16);
     uint16_t dlim = (uint16_t)(t[0x18] | (t[0x19] << 8));
     uint32_t dbase = (uint32_t)t[0x1A] | ((uint32_t)t[0x1B] << 8) |
                      ((uint32_t)t[0x1C] << 16);
+#endif
     uint16_t soff = r->si, doff = r->di;
     uint32_t count = r->cx ? r->cx : 65536UL;
     uint16_t cf = 0;
@@ -91,7 +104,11 @@ static __attribute__((section(".text.int1f"))) uint16_t int1f_move(struct saved_
     return cf;
 }
 
+#ifndef __WATCOMC__
 __attribute__((section(".text.int1f"))) uint16_t int1f_dispatch(struct saved_regs __far *r, uint16_t seg)
+#else
+uint16_t int1f_dispatch(struct saved_regs __far *r, uint16_t seg)
+#endif
 {
     (void)seg;
     if ((uint8_t)(r->ax >> 8) == 0x90)
@@ -103,6 +120,7 @@ __attribute__((section(".text.int1f"))) uint16_t int1f_dispatch(struct saved_reg
     return 0;
 }
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl int1f_entry\n"
@@ -112,3 +130,4 @@ __asm__(
      * for it. */
     "  jmp int1f_trampoline\n"
 );
+#endif

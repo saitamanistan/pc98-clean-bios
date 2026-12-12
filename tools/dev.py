@@ -74,26 +74,23 @@ def build_env() -> dict[str, str]:
     env = dict(os.environ)
     load_dotenv(env)
 
-    # Project-local toolchain (.tools/): default IA16_BIN / IA16_LIB to the
-    # in-repo gcc-ia16 extraction unless the environment already sets them,
-    # so a plain `make` uses the dot-directory tools (see
-    # tools/setup-dot-tools.sh).
-    ia16_root = ROOT / ".tools" / "ia16" / "root"
-    if ia16_root.is_dir():
-        env.setdefault("IA16_BIN", str(ia16_root / "usr" / "bin"))
-        ia16_lib = ia16_root / "usr" / "x86_64-linux-gnu" / "ia16-elf" / "lib"
-        if ia16_lib.is_dir():
-            env.setdefault("IA16_LIB", str(ia16_lib))
+    # Project-local toolchain (.tools/): default WATCOM_BIN / WATCOM_H to the
+    # in-repo Open Watcom V2 snapshot unless the environment already sets them.
+    watcom_root = ROOT / ".tools" / "watcom"
+    if watcom_root.is_dir():
+        env.setdefault("WATCOM", str(watcom_root))
+        env.setdefault("WATCOM_BIN", str(watcom_root / "binl64"))
+        env.setdefault("WATCOM_H", str(watcom_root / "h"))
 
     # Non-login shells (e.g. `wsl make` from Windows) often omit ~/.local/bin.
     extra_bins: list[str] = []
-    if env.get("IA16_BIN"):
-        extra_bins.append(env["IA16_BIN"])
+    if env.get("WATCOM_BIN"):
+        extra_bins.append(env["WATCOM_BIN"])
     home = Path.home()
     for candidate in (
         home / ".local" / "bin",
         home / ".cargo" / "bin",
-        ROOT / ".tools" / "ia16" / "root" / "usr" / "bin",
+        ROOT / ".tools" / "watcom" / "binl64",
     ):
         if candidate.is_dir():
             extra_bins.append(str(candidate))
@@ -183,7 +180,7 @@ def ensure_venv(env: dict[str, str], force: bool = False, dry_run: bool = False)
 
 def check_build_prereqs(env: dict[str, str]) -> list[str]:
     missing: list[str] = []
-    for tool in ("make", "ia16-elf-gcc", "ia16-elf-objcopy", "curl", "bzip2", "tar"):
+    for tool in ("make", "wcc", "wasm", "wlink", "curl", "bzip2", "tar"):
         if not which(tool, env):
             missing.append(tool)
     return missing
@@ -212,8 +209,9 @@ def cmd_doctor(env: dict[str, str]) -> int:
     print("Tools:")
     tools = [
         ("make", True),
-        ("ia16-elf-gcc", True),
-        ("ia16-elf-objcopy", True),
+        ("wcc", True),
+        ("wasm", True),
+        ("wlink", True),
         ("uv", True),
         ("curl", True),
         ("bzip2", True),

@@ -287,7 +287,9 @@ mdl_numeric_format_ext(const mbf32_t __far *value,
                        unsigned char __far *buffer)
 {
     if (mbf) return numeric_format_mbf(mbf, is_double, buffer);
-    struct BasicColdSinglePrint request = { value, buffer };
+    struct BasicColdSinglePrint request;
+    request.value = value;
+    request.buffer = buffer;
     return (unsigned int)mdl_bank_call(
         BASIC_NUM_SVC_SINGLE_PRINT,
         (void __far *)basic_near_far(&request));
@@ -1136,11 +1138,28 @@ mdl_basic_array_dim_ext(char a, char b, unsigned int count,
     return 0;
 }
 
+#ifdef __WATCOMC__
+void gfx_outb(uint16_t port, uint8_t val);
+#pragma aux gfx_outb = "out dx, al" parm [dx] [al] modify exact [];
+void com_outb(uint16_t port, uint8_t val);
+#pragma aux com_outb = "out dx, al" parm [dx] [al] modify exact [];
+uint8_t com_inb(uint16_t port);
+#pragma aux com_inb = "in al, dx" parm [dx] value [al] modify exact [ax];
+void ow_cold_gfx_draw(uint16_t ax);
+#pragma aux ow_cold_gfx_draw = "db 9Ah, 24h, 40h, 00h, 0F8h" parm [ax] modify [bx cx dx];
+uint16_t ow_pushf_cli(void);
+#pragma aux ow_pushf_cli = "pushf" "pop ax" "cli" value [ax] modify exact [ax];
+void ow_popf(uint16_t flags);
+#pragma aux ow_popf = "push ax" "popf" parm [ax] modify exact [];
+int ow_gate_3000(int service, void __far *req);
+#pragma aux ow_gate_3000 = "db 9Ah, 00h, 30h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
+#else
 static inline void gfx_outb(uint16_t port, uint8_t val)
 {
     uint16_t v = val;
     __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
 }
+#endif
 
 static inline void grcg_begin(uint8_t mode, uint8_t colour)
 {
@@ -1187,6 +1206,7 @@ mdl_console_ext(int op)
     return 0;
 }
 
+#ifndef __WATCOMC__
 static inline void com_outb(uint16_t port, uint8_t val)
 {
     __asm__ volatile ("outb %0, %1" : : "a" (val), "Nd" (port));
@@ -1198,6 +1218,7 @@ static inline uint8_t com_inb(uint16_t port)
     __asm__ volatile ("inb %1, %0" : "=a" (val) : "Nd" (port));
     return val;
 }
+#endif
 
 /* Serial line reader for LOAD "COM1:":
  * op=0: open COM1: (8251A on 30h/32h + PIT CH2), return 0 on success, -1 if not COM1:
@@ -1256,8 +1277,12 @@ mdl_gfx_draw_ext(int x1, int y1, int x2, int y2, int colour,
     req.clip_x1 = (int16_t)clip_x1; req.clip_y1 = (int16_t)clip_y1;
     req.clip_x2 = (int16_t)clip_x2; req.clip_y2 = (int16_t)clip_y2;
     ax = (uint16_t)(unsigned long)&req;
+#ifdef __WATCOMC__
+    ow_cold_gfx_draw(ax);
+#else
     __asm__ volatile ("lcall $0xf800, $0x4024"
                       : "+a" (ax) : : "bx", "cx", "dx", "cc", "memory");
+#endif
 }
 
 int __attribute__((section(".text.paint_engine"), used))
@@ -1425,7 +1450,9 @@ int __attribute__((section(".text.strcmp_entry"), used))
 mdl_basic_strrel_ext(const unsigned char __far *start,
                      unsigned int *consumed)
 {
-    const unsigned char __far *p = start, *left, *right;
+    const unsigned char __far *p = start;
+    const unsigned char __far *left;
+    const unsigned char __far *right;
     unsigned int left_len = 0, right_len = 0, i;
     int relation, order = 0;
     if (*p != '"') { *consumed = 0; return 0; }
@@ -1702,12 +1729,22 @@ static int kanji_bank_call(int service, void __far *request)
        computations over far pointers.  In the CPU
        harness flat model the port writes are inert and
        the module image is pre-mapped at F8000h. */
+#ifdef __WATCOMC__
+    {
+        uint16_t fl = ow_pushf_cli();
+        gfx_outb(0x043f, 0xe4);
+        result = ow_gate_3000(service, request);
+        gfx_outb(0x043f, 0xee);
+        ow_popf(fl);
+    }
+#else
     __asm__ volatile ("pushf" ::: "memory");
     __asm__ volatile ("cli" ::: "memory");
     gfx_outb(0x043f, 0xe4);
     result = gate(service, request);
     gfx_outb(0x043f, 0xee);
     __asm__ volatile ("popf" ::: "memory");
+#endif
     return result;
 }
 
