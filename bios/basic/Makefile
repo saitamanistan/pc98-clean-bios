@@ -5,13 +5,16 @@ ifneq (,$(wildcard ../../.env))
 include ../../.env
 export
 endif
+# `export` above exports every variable; the Watcom tools treat WCC, WASM,
+# and WLINK in the environment as extra command-line input, so keep them out.
+unexport WCC WASM WLINK
 
 WATCOM_DEFAULT := $(abspath $(CURDIR)/../../.tools/watcom)
 WATCOM_BIN ?= $(if $(wildcard $(WATCOM_DEFAULT)/binl64/wcc),$(WATCOM_DEFAULT)/binl64,)
 WATCOM_H   ?= $(if $(WATCOM_BIN),$(abspath $(WATCOM_BIN)/../h),$(if $(WATCOM),$(WATCOM)/h,))
-WCC   := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wcc
-WASM  := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wasm
-WLINK := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
+WCC_CMD   := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wcc
+WASM_CMD  := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wasm
+WLINK_CMD := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
 WCC_FLAGS := -q -za99 -0 -os -ms -zl -s -Isrc $(if $(WATCOM_H),-I$(WATCOM_H))
 
 OW_CORE_OBJS := src/entry.obj src/core.obj src/list.obj src/program.obj \
@@ -23,13 +26,13 @@ src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 	python3 tools/gen_kwtab.py $@
 
 src/%.obj: src/%.c
-	$(WCC) $(WCC_FLAGS) $< -fo=$@
+	$(WCC_CMD) $(WCC_FLAGS) $< -fo=$@
 
 src/mbf32_k.obj: src/mbf32.c src/mbf.h
-	$(WCC) $(WCC_FLAGS) -DMBF32_ONLY_FROM_I32 $< -fo=$@
+	$(WCC_CMD) $(WCC_FLAGS) -DMBF32_ONLY_FROM_I32 $< -fo=$@
 
 src/%.obj: src/%.asm
-	$(WASM) -q -0 -ms -Isrc $< -fo=$@
+	$(WASM_CMD) -q -0 -ms -Isrc $< -fo=$@
 
 src/core.obj src/list.obj src/program.obj src/entry.obj: src/basic_internal.h src/mbf.h
 src/core.obj src/cold.obj src/gfx_ext.obj: src/cold_using.h src/mbf.h
@@ -40,21 +43,21 @@ src/core.obj src/tokenizer.obj: src/tokenizer.h
 src/core.obj src/list.obj src/program.obj src/entry.obj src/mdl_harness.obj src/mdl_qemu.obj: src/mdl.h
 
 basic.bin: $(OW_CORE_OBJS) src/mdl_qemu.obj src/dgroup_pad.asm src/dgroup_end.asm src/resident_table.asm src/entry_boot.asm src/try_int_atom.asm src/rt_all.asm tools/build_ow_basic.py
-	OW_WASM=$(WASM) OW_WLINK=$(WLINK) python3 tools/build_ow_basic.py basic
+	OW_WASM=$(WASM_CMD) OW_WLINK=$(WLINK_CMD) python3 tools/build_ow_basic.py basic
 
 basic_harness.bin: $(OW_CORE_OBJS) src/mdl_harness.obj src/dgroup_pad.asm src/dgroup_end.asm src/resident_table.asm src/entry_boot.asm src/mdl_harness_entry.asm src/try_int_atom.asm src/rt_all.asm tools/build_ow_basic.py
-	OW_WASM=$(WASM) OW_WLINK=$(WLINK) python3 tools/build_ow_basic.py basic_harness
+	OW_WASM=$(WASM_CMD) OW_WLINK=$(WLINK_CMD) python3 tools/build_ow_basic.py basic_harness
 
 basic_cold.bin: src/cold_entry.obj src/cold.obj src/rt_all.obj src/dos_entry.obj cold.lnk
-	$(WLINK) @cold.lnk
-	$(WLINK) FORMAT RAW BIN OPTION NODEFAULTLIBS OPTION QUIET NAME src/dos_entry.bin FILE src/dos_entry.obj
+	$(WLINK_CMD) @cold.lnk
+	$(WLINK_CMD) FORMAT RAW BIN OPTION NODEFAULTLIBS OPTION QUIET NAME src/dos_entry.bin FILE src/dos_entry.obj
 	python3 -c 'h=open("basic_cold_head.bin","rb").read(); d=open("src/dos_entry.bin","rb").read(); assert len(h)<=0x211e; open("basic_cold.bin","wb").write(h+b"\xff"*(0x211e-len(h))+d)'
 
 basic_num_ext.bin: src/gate_num.obj src/num_ext.obj src/mbf32.obj src/mbf64.obj src/rt_all.obj num_ext.lnk
-	$(WLINK) @num_ext.lnk
+	$(WLINK_CMD) @num_ext.lnk
 
 basic_kanji_ext.bin: src/gate_kanji.obj src/kanji_ext.obj src/mbf32_k.obj src/rt_all.obj kanji_ext.lnk
-	$(WLINK) @kanji_ext.lnk
+	$(WLINK_CMD) @kanji_ext.lnk
 
 PYTHON ?= $(abspath ../../.venv/bin/python)
 
