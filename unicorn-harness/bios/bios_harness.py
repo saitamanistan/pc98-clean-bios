@@ -21,7 +21,9 @@ what the minimal BIOS touches:
     text GDC status read at 60h (FIFO empty;
     the 62h read is FIFO data and returns 00h when empty),
     graphics GDC status read at A0h (FIFO empty; the A2h
-    read is FIFO data and returns 00h when empty),
+    read is FIFO data and returns 00h when empty; the
+    optional gdc_vsync model toggles status bit 5, which a
+    DOS display delay polls),
     the 8251
     keyboard (a receive queue the case feeds), the 1 MB
     floppy interface as a small command state machine
@@ -93,13 +95,14 @@ ITF_BANNER_ROW0 = "PC-98 Clean-Room ITF  Ver " + PROJECT_VERSION
 BIOS_BANNER_ROW0 = "PC-98 Clean-Room BIOS  Ver " + PROJECT_VERSION
 
 
-def load_banks():
+def load_banks(banks_dir=None):
     banks = []
     for b in range(8):
-        path = os.path.join(BANKS_DIR, "pc98bank%d.bin" % b)
+        path = os.path.join(banks_dir or BANKS_DIR, "pc98bank%d.bin" % b)
         if not os.path.exists(path):
             return None
-        data = open(path, "rb").read()
+        with open(path, "rb") as fh:
+            data = fh.read()
         if len(data) != 32768:
             return None
         banks.append(data)
@@ -127,7 +130,8 @@ def load_font():
     source for the font-access cases; None when unbuilt."""
     if not os.path.exists(FONT_PATH):
         return None
-    data = open(FONT_PATH, "rb").read()
+    with open(FONT_PATH, "rb") as fh:
+        data = fh.read()
     return data if len(data) == 0x46800 else None
 
 
@@ -202,6 +206,39 @@ def load_d88(path):
                 break
     return {"n": 3 if first_n is None else first_n, "sectors": sectors}
 
+
+def load_raw_fd(path):
+    """Load a raw floppy image into the FDStub media dict.
+
+    The image carries a PC-98 BPB in its first sector (bytes per
+    sector at 0Bh, total sectors at 13h, sectors per track at 18h,
+    heads at 1Ah); the FAT12/FAT16 content is opaque to the FDC.
+    Sectors are laid out CHS with the head changing fastest, as the
+    PC-98 2HD format is, and each sector is stored at its
+    (cylinder, head, record) key.
+    """
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    if len(raw) < 512:
+        raise ValueError("%s is not a floppy image (too short)" % path)
+    bps = struct.unpack_from("<H", raw, 0x0B)[0]
+    spt = raw[0x18]
+    heads = struct.unpack_from("<H", raw, 0x1A)[0]
+    total = struct.unpack_from("<H", raw, 0x13)[0]
+    if bps not in (128, 256, 512, 1024) or not spt or not heads:
+        raise ValueError("%s has an unusable BPB (bps=%d spt=%d heads=%d)"
+                         % (path, bps, spt, heads))
+    if total == 0 or total * bps > len(raw):
+        total = len(raw) // bps
+    sectors = {}
+    for idx in range(total):
+        off = idx * bps
+        if off + bps > len(raw):
+            break
+        track, rec = divmod(idx, spt)
+        c, h = divmod(track, heads)
+        sectors[(c, h, rec + 1)] = raw[off:off + bps]
+    return {"n": _sector_n(bps), "sectors": sectors}
 
 
 class _DMAChannel:
@@ -1004,7 +1041,8 @@ class PP1284Stub:
 class Machine:
     def __init__(self, banks, media=None, verbose=False,
                  cmt=None, fd_drives=(0,), ide_present=False,
-                 ext_mib=0, ide_rom=None):
+                 ext_mib=0, ide_rom=None, gdc_vsync=False,
+                 gdc_vsync_period=200):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -1105,6 +1143,17 @@ class Machine:
         self.stopped = None
         self.gfx = Pc98GfxDevice()
         self.gfx.attach(uc)
+        # GDC status bit 5 (VSYNC): the static 04h status is
+        # enough for the BIOS's own display setup, but a DOS
+        # display delay polls for the bit to fall and rise.
+        # The model has no wall-clock timing, so the bit is a
+        # square wave in status reads: every gdc_vsync_period
+        # reads it flips.  Off by default, so the existing
+        # function-contract cases keep the static status.
+        self.gdc_vsync = bool(gdc_vsync)
+        self.gdc_vsync_period = max(1, int(gdc_vsync_period))
+        self.gdc_vsync_high = [False, False]
+        self.gdc_status_reads = [0, 0]
         uc.hook_add(UC_HOOK_CODE, self._code_hook)
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0, UC_X86_INS_IN)
@@ -1121,6 +1170,22 @@ class Machine:
         return True
 
     # -- ports ------------------------------------------------------
+    def _gdc_status(self, which):
+        """The uPD7220 status byte at 60h (text) / A0h (graphics).
+
+        Bit 2 (FIFO empty) is always set.  With gdc_vsync enabled,
+        bit 5 toggles every gdc_vsync_period reads of that GDC's
+        status port; the guest's polling then advances without a
+        real frame clock (see the class docstring).
+        """
+        if not self.gdc_vsync:
+            return 0x04
+        self.gdc_status_reads[which] += 1
+        if self.gdc_status_reads[which] >= self.gdc_vsync_period:
+            self.gdc_status_reads[which] = 0
+            self.gdc_vsync_high[which] = not self.gdc_vsync_high[which]
+        return 0x04 | (0x20 if self.gdc_vsync_high[which] else 0)
+
     def _set_window(self, bank):
         self.window = bank
         self.uc.mem_write(0xF8000, self.banks[bank])
@@ -1144,11 +1209,11 @@ class Machine:
         if port in (0x430, 0x432):
             return 0x01 if port == 0x430 and self.ide.present else 0x00
         if port == 0x60:
-            return 0x04  # text GDC status: FIFO empty
+            return self._gdc_status(0)  # text GDC status
         if port == 0x62:
             return 0x00  # text GDC FIFO data: empty
         if port == 0xA0:
-            return 0x04  # graphics GDC status: FIFO empty
+            return self._gdc_status(1)  # graphics GDC status
         if port == 0xA2:
             return 0x00  # graphics GDC FIFO data: empty
         if port == 0x43:
