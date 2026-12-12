@@ -27,6 +27,13 @@ clean-suite coverage audit below is the current state.
   against `main` 827e367; re-checked against the
   dispatch code, the sheets, and `tests/cases.json`.
 
+- `harness-timer.md` — the Unicorn harness's test-system model
+  for the periodic PIT/PIC IRQ0 (instruction-based virtual clock,
+  mask/EOI/in-service semantics, opt-in delivery). Not a firmware
+  contract; the firmware side is `spec-1c-02.md` and the timer
+  entries in `spec-1a-1c.md`. Its test side is
+  `CORE-TIMER-FREERUN` plus `TimerIrqTests`.
+
 - `spec-1b-ide.md` — NP21W-targeted IDE POST, query, and sector PIO contract;
   genuine BIOS behavior remains UNVERIFIED. Eight IDE cases cover POST,
   INITIALIZE/SENSE, geometry, LBA/CHS READ, WRITE, ATA errors, and invalid requests.
