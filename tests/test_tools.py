@@ -132,6 +132,22 @@ class TestVersionBump(unittest.TestCase):
         "bios/src/itf/itf.c":
             'itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 1.2.3");\n',
         "spec/itf/spec-itf.md": "PC-98 Clean-Room ITF  Ver 1.2.3\n",
+        "bios/basic/src/entry.c":
+            'static const char banner[] =\n'
+            '    "N-88 BASIC(86) compatible interpreter version 1.2.3\\n";\n'
+            'out_text("PC-98 Clean-Room BASIC  Ver 1.2.3\\n");\n',
+        "bios/basic/tests/cases/auto.toml":
+            "PC-98 Clean-Room BASIC  Ver 1.2.3\n"
+            "N-88 BASIC(86) compatible interpreter version 1.2.3\n",
+        "bios/basic/tests/cases/boot-repl.toml":
+            "PC-98 Clean-Room BASIC  Ver 1.2.3\n"
+            "N-88 BASIC(86) compatible interpreter version 1.2.3\n",
+        "bios/basic/tests/cases/editor.toml":
+            "PC-98 Clean-Room BASIC  Ver 1.2.3\n"
+            "N-88 BASIC(86) compatible interpreter version 1.2.3\n",
+        "bios/basic/tests/cases/error-display.toml":
+            "PC-98 Clean-Room BASIC  Ver 1.2.3\n"
+            "N-88 BASIC(86) compatible interpreter version 1.2.3\n",
     }
 
     def setUp(self) -> None:

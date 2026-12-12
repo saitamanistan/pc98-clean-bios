@@ -12,6 +12,8 @@ cannot drift:
   bios/src/bios/bios.h        BIOS_VERSION, shown by the POST banner
   bios/src/itf/itf.c          ITF banner literal
   spec/itf/spec-itf.md        recorded ITF banner text
+  bios/basic/src/entry.c      BASIC banner and interpreter line
+  bios/basic/tests/cases/*.toml  the same banner in the harness cases
 
 The BIOS harness reads ``VERSION`` at run time, so the expected banner
 text follows the version file with no test literal to edit.
@@ -33,16 +35,38 @@ DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 VERSION_FILE = "VERSION"
 SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
-# (relative path, regex containing a named group "v")
+# (relative path, regex containing a named group "v", exact match count)
+# An exact count pins a single literal; None allows several (banner text
+# repeated through the harness case files) and requires at least one.
 TARGETS = (
-    ("pyproject.toml", r'(?m)^version = "(?P<v>[^"]+)"'),
+    ("pyproject.toml", r'(?m)^version = "(?P<v>[^"]+)"', 1),
     ("uv.lock",
-     r'(?m)^name = "pc98-clean-bios-tools"\r?\nversion = "(?P<v>[^"]+)"'),
-    ("bios/src/bios/bios.h", r'#define BIOS_VERSION "(?P<v>[^"]+)"'),
+     r'(?m)^name = "pc98-clean-bios-tools"\r?\nversion = "(?P<v>[^"]+)"', 1),
+    ("bios/src/bios/bios.h", r'#define BIOS_VERSION "(?P<v>[^"]+)"', 1),
     ("bios/src/itf/itf.c",
-     r'PC-98 Clean-Room ITF  Ver (?P<v>\d+(?:\.\d+)+)'),
+     r'PC-98 Clean-Room ITF  Ver (?P<v>\d+(?:\.\d+)+)', 1),
     ("spec/itf/spec-itf.md",
-     r'PC-98 Clean-Room ITF  Ver (?P<v>\d+(?:\.\d+)+)'),
+     r'PC-98 Clean-Room ITF  Ver (?P<v>\d+(?:\.\d+)+)', 1),
+    ("bios/basic/src/entry.c",
+     r'interpreter version (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/src/entry.c",
+     r'Clean-Room BASIC  Ver (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/auto.toml",
+     r'interpreter version (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/auto.toml",
+     r'Clean-Room BASIC  Ver (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/boot-repl.toml",
+     r'interpreter version (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/boot-repl.toml",
+     r'Clean-Room BASIC  Ver (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/editor.toml",
+     r'interpreter version (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/editor.toml",
+     r'Clean-Room BASIC  Ver (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/error-display.toml",
+     r'interpreter version (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/error-display.toml",
+     r'Clean-Room BASIC  Ver (?P<v>\d+(?:\.\d+)+)', None),
 )
 
 
@@ -81,25 +105,31 @@ def read_version(root: Path) -> str:
 
 def sync(root: Path, version: str) -> list[str]:
     changed = []
-    for rel, pattern in TARGETS:
+    for rel, pattern, exact in TARGETS:
         path = root / rel
         try:
             text = read_text(path)
         except OSError as exc:
             raise SystemExit(f"error: cannot read {path}: {exc}") from exc
         new_text, count = substitute(text, pattern, version)
-        if count != 1:
+        if exact is None:
+            if count == 0:
+                raise SystemExit(
+                    f"error: {rel}: no version literal found")
+        elif count != exact:
             raise SystemExit(
-                f"error: {rel}: expected one version literal, found {count}")
+                f"error: {rel}: expected {exact} version literal(s), "
+                f"found {count}")
         if new_text != text:
             write_text(path, new_text)
-            changed.append(rel)
+            if rel not in changed:
+                changed.append(rel)
     return changed
 
 
 def check(root: Path, version: str) -> list[str]:
     problems = []
-    for rel, pattern in TARGETS:
+    for rel, pattern, exact in TARGETS:
         path = root / rel
         try:
             text = read_text(path)
@@ -107,11 +137,17 @@ def check(root: Path, version: str) -> list[str]:
             problems.append(f"{rel}: cannot read ({exc})")
             continue
         found = [m.group("v") for m in re.finditer(pattern, text)]
-        if len(found) != 1:
+        if exact is not None and len(found) != exact:
             problems.append(
-                f"{rel}: expected one version literal, found {len(found)}")
-        elif found[0] != version:
-            problems.append(f"{rel}: {found[0]} != {version}")
+                f"{rel}: expected {exact} version literal(s), "
+                f"found {len(found)}")
+            continue
+        if not found:
+            problems.append(f"{rel}: no version literal found")
+            continue
+        stale = sorted({value for value in found if value != version})
+        if stale:
+            problems.append(f"{rel}: {', '.join(stale)} != {version}")
     return problems
 
 
