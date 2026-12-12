@@ -31,6 +31,7 @@
 #include <stdint.h>
 #include "bios.h"
 
+#ifndef __WATCOMC__
 __asm__(
     ".section .text.entry,\"ax\"\n"
     ".globl bios_entry\n"
@@ -58,6 +59,7 @@ __asm__(
     "iret_stub:\n"
     "  iret\n"
 );
+#endif
 
 /* ---- the IDE option ROM at D800h
  * (spec/option-rom/spec-ide-rom.md) ----
@@ -74,6 +76,10 @@ __asm__(
 void ide_install_call(void);
 void ide_initialise_call(void);
 void ide_boot_call(void);
+#ifdef __WATCOMC__
+void ow_ljmp_e800(void);
+#pragma aux ow_ljmp_e800 = "db 0EAh, 00h, 00h, 00h, 0E8h" aborts;
+#else
 __asm__(
     ".text\n"
     ".globl ide_far_core\n"
@@ -118,6 +124,7 @@ __asm__(
     "  jmp ide_far_core\n"
     ".previous\n"
 );
+#endif
 
 /* Presence is the AA55h signature word at D800:0009. */
 static int ide_install_if_present(void)
@@ -334,10 +341,18 @@ static void basic_trampoline(uint16_t seg)
     for (i = 0; i < 8; i++) {
         if (bank[0x40 + i] != want[i]) {
             for (;;)
+#ifdef __WATCOMC__
+                ow_hlt();
+#else
                 __asm__ volatile ("hlt");
+#endif
         }
     }
+#ifdef __WATCOMC__
+    ow_ljmp_e800();
+#else
     __asm__ volatile ("ljmp $0xE800, $0x0000");
+#endif
     for (;;)
         ;
 }
@@ -345,8 +360,10 @@ static void basic_trampoline(uint16_t seg)
 void post_main(uint16_t seg)
 {
     uint16_t i;
-    uint16_t memsw_p[4] = { 0, 0, 0, 0 };
+    uint16_t memsw_p[4];
     int ide_present;
+    for (i = 0; i < 4; i++)
+        memsw_p[i] = 0;
 
     /* The memory-switch bytes are mirrored by the machine
      * at A3FE2h + 4n in the attribute plane (the genuine

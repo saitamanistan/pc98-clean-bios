@@ -24,6 +24,7 @@ DRAW rotation reference: *N88-BASIC(86) DRAW命令*,
 - [`product-family.md`](product-family.md) — the N88-BASIC product genealogy and which member this tree specifies.
 
 - [`language.md`](language.md) — target/evidence rules, current language subset, program flow, LIST, REPL and references.
+- [`memory-model.md`](memory-model.md) — conventional-RAM layout, 640 KB area partitioning (`FRE(0..3)`), and `gcc-ia16` far-segment addressing.
 - [`inventory.md`](inventory.md) — every reserved word with manual page and the sheet that covers it (the list of contracts still to write).
 - [`coverage.md`](coverage.md) — ROM BASIC scope counts, current case corpus, first-pass untested-word estimate, and handoff procedure for completing the behavior-level ledger. Recalculate fixture presence with [`../../basic/tools/coverage_audit.py`](../../basic/tools/coverage_audit.py).
 - [`reserved-words.md`](reserved-words.md) — reserved words transcribed from appendix E.

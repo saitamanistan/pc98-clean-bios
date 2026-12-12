@@ -1,0 +1,409 @@
+.8086
+.model small
+
+extrn post_main_            : near
+extrn int18_dispatch_       : near
+extrn int19_dispatch_       : near
+extrn int1a_dispatch_       : near
+extrn int1c_dispatch_       : near
+extrn kbd_isr_c_            : near
+extrn lio_circle_dispatch_  : near
+extrn fd_dispatch_          : near
+extrn fd_deliver_           : near
+extrn int1f_trampoline_     : near
+
+_TEXT segment word public 'CODE'
+assume cs:_TEXT
+
+public bios_entry_
+bios_entry_ proc near
+    cli
+    xor ax, ax
+    mov es, ax
+    mov ax, 0030h
+    mov ss, ax
+    mov ds, ax
+    mov sp, 0FFFEh
+    mov ax, cs
+    call post_main_
+    hlt
+bios_entry_ endp
+
+    db (18h - ($ - bios_entry_)) dup (0)
+
+public fd_entry_
+fd_entry_ proc near
+    push ds
+    mov ax, ss
+    mov ds, ax
+    mov dx, ss
+    mov ax, bp
+    mov bx, cs
+    call fd_dispatch_
+    call fd_deliver_
+    pop ds
+    retf
+fd_entry_ endp
+
+public iret_stub_
+iret_stub_ proc near
+    iret
+iret_stub_ endp
+
+public ide_far_core_
+ide_far_core_ proc near
+    push ds
+    push bx
+    push si
+    push di
+    xor cx, cx
+    mov ds, cx
+    push cs
+    mov cx, offset ide_ret_pt
+    push cx
+    mov cx, 0D800h
+    push cx
+    push ax
+    mov al, dl
+    retf
+ide_ret_pt:
+    pop di
+    pop si
+    pop bx
+    pop ds
+    ret
+ide_far_core_ endp
+
+public ide_install_call_
+ide_install_call_ proc near
+    mov ax, 000Ch
+    mov bx, 04D8h
+    xor dl, dl
+    jmp ide_far_core_
+ide_install_call_ endp
+
+public ide_initialise_call_
+ide_initialise_call_ proc near
+    mov ax, 000Fh
+    xor bx, bx
+    xor dl, dl
+    jmp ide_far_core_
+ide_initialise_call_ endp
+
+public ide_boot_call_
+ide_boot_call_ proc near
+    mov ax, 0015h
+    xor bx, bx
+    xor dl, dl
+    jmp ide_far_core_
+ide_boot_call_ endp
+
+; Shared interrupt frame wrapper:
+; Entry: SI = near target function (dx:ax = ss:bp, bx = cs)
+irq_common_dispatch:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    push ds
+    push es
+    mov bp, sp
+    mov ax, ss
+    mov ds, ax
+    mov dx, ax
+    mov ax, bp
+    mov bx, cs
+    call word ptr [bp+18]   ; wait: SI was pushed before? No, caller pushed target!
+    ; Even cleaner: caller does `call irq_stub` with target in stack? No, `push ax` etc.
+    ; Let's use: caller pushes target word, then `jmp irq_common_target`!
+irq_common_target:
+    pop es
+    pop ds
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    iret
+
+; Let's do it cleanly without touching any register before push:
+; Actually, `push <imm>` is 286+, on 8086 we can't `push imm`.
+; Instead: `call irq_trampoline` pushes return address (which points to `dw target` or is followed by nothing? No, `call` pushes 2 bytes on stack!).
+; On exit: `ret` pops nothing? No, `iret` expects IP,CS,FLAGS!
+; Look! Before `push ax..es`, stack has: [ret_to_stub] [IP] [CS] [FLAGS].
+; If stub does `call irq_trampoline; dw target`:
+; Inside `irq_trampoline`: pop SI? Wait: SI is not saved yet!
+; Save AX..ES first? No: `irq_trampoline` pops return address? No, `xchg ax, [sp]`? No!
+; Simplest 8086 trick:
+; `int18_entry_: call irq_enter; jmp int18_dispatch_` (only 6 bytes per stub!)
+; Inside `irq_enter`:
+;   pop cx? No, CX is live!
+;   Just save ALL regs, then `mov bx, [bp+18]` is the return address into stub, which is `jmp target` (3 bytes)!
+;   Even better: `call irq_enter` (3 bytes) followed by `call target; ret` (4 bytes) = 7 bytes per stub!
+;   Wait: if `irq_enter` pushes AX..ES, sets BP=SP+2? Let's trace:
+;   Caller stub:
+;     call irq_wrap
+;     jmp int18_dispatch_   (Wait: after `call target`, we return to `irq_wrap`!)
+;   YES! Look at this 8086 coroutine/wrapper pattern:
+;     int18_entry_:
+;       call irq_wrap       ; 3 bytes!
+;       ; when irq_wrap calls [return_addr]:
+;       jmp int18_dispatch_ ; 3 bytes!
+;   Inside irq_wrap:
+;     ; stack at entry: [stub_pc+3] [caller_IP] [caller_CS] [caller_FLAGS]
+;     ; We want frame [ES..AX] right above caller_IP, so we pop stub_pc+3?
+;     ; Wait: if we push AX..ES first, stub_pc+3 is at [bp+18], and caller_IP is at [bp+20] (which shifts frame by 2 bytes!).
+;     ; Frame offsets in C (`struct saved_regs` + `[22] = flags`):
+;     ; `fd_deliver_` and `int1b_entry_` expect FLAGS at `[bp+22]`.
+;     ; int18/19/1a/1c/kbd/lio NEVER access `[bp+22]`, only `struct saved_regs` at `[bp+0..17]`!
+;     ; Wait: when `irq_wrap` finishes, it pops ES..AX, and `ret 2`? No, `iret` needs [caller_IP][caller_CS][caller_FLAGS] at top of stack!
+;     ; So `irq_wrap` pops stub_pc+3 into a scratch? No scratch on 8086 without saving!
+;     ; Wait: push BX, mov bx, [sp+2] (stub_pc+3), ... still 2 extra bytes below ES..AX.
+;     ; No! Put `stub_pc+3` BELOW `AX`? That's `xchg`!
+;     ; At entry to `irq_wrap`: stack top is `stub_pc+3`.
+;     ; `push ax` -> stack: [AX] [stub_pc+3] [IP] [CS] [FLAGS]
+;     ; `mov ax, sp` -> no, `push bp; mov bp, sp; xchg ax, [bp+2]` etc.
+;     ; Or even simpler: `xchg ax, [bp+...]` takes 10 bytes once in `irq_wrap`, saving 150 bytes across 6 stubs!
+;     Let's trace `irq_wrap` carefully:
+;       At entry: [SP] = stub_ret (IP of `jmp target`).
+;       push ax          ; [SP+0]=AX, [SP+2]=stub_ret
+;       push bp          ; [SP+0]=BP, [SP+2]=AX, [SP+4]=stub_ret
+;       mov bp, sp
+;       mov ax, [bp+4]   ; ax = stub_ret
+;       xchg ax, [bp+2]  ; [bp+2] = stub_ret, ax = saved_AX
+;       mov [bp+4], ax   ; [bp+4] = saved_AX!
+;       pop bp           ; restore BP! Stack now: [saved_AX] [stub_ret] ?? Wait:
+;       No! [bp+4] is above [bp+2], so stack is: [stub_ret] [saved_AX] [IP] [CS] [FLAGS]!
+;       Look! Now saved_AX is right below IP!
+;       Wait: [bp+0]=saved_BP, [bp+2]=saved_AX, [bp+4]=stub_ret.
+;       If we put saved_AX at [bp+4] and stub_ret at [bp+2], then `pop bp` leaves [SP]=stub_ret, [SP+2]=saved_AX!
+;       No, we want saved_AX at [bp+4] and to pop stub_ret into... nothing, we want to call stub_ret!
+;       Wait: `pop bp` -> `ret` pops stub_ret and jumps to `jmp target`!
+;       WAIT A SECOND!
+;       If `stub` does:
+;         call irq_wrap
+;         jmp int18_dispatch_
+;       And `irq_wrap` does:
+;         push ax
+;         push bp
+;         mov bp, sp
+;         mov ax, [bp+4]   ; stub_ret
+;         xchg ax, [bp+2]  ; [bp+2]=stub_ret, ax=saved_AX
+;         mov [bp+4], ax   ; [bp+4]=saved_AX
+;         pop bp           ; [SP]=stub_ret, [SP+2]=saved_AX
+;         ; Wait: if we `ret` now, AX is not pushed yet? No, AX IS at [SP+2]!
+;         ; If we `ret` now, it jumps to `jmp int18_dispatch_`, and `saved_AX` is on stack!
+;         ; Wait: we haven't pushed BX..ES yet!
+;       Instead:
+;         In `irq_wrap`:
+;         push ax; push bx; push cx; push dx; push si; push di; push bp; push ds; push es
+;         mov bp, sp       ; BP -> ES..AX, [bp+18] = stub_ret, [bp+20] = IP,CS,FLAGS
+;         ; When `int18_dispatch_` returns, we want to `pop es..ax` and `iret`!
+;         ; If `[bp+18]` is `stub_ret`, `pop es..ax` leaves `stub_ret` on top of stack, so `ret` instead of `iret`? No, `iret` would pop `stub_ret`!
+;         ; Unless we REMOVE `[bp+18]`? We can't remove it after `pop ax`, UNLESS we swap `stub_ret` with `saved_AX` BEFORE pushing BX..ES, and `call` it!
+;         Look:
+;           push ax          ; [SP]=AX, [SP+2]=stub_ret
+;           push bx          ; [SP]=BX, [SP+2]=AX, [SP+4]=stub_ret
+;           mov bx, sp
+;           mov ax, ss:[bx+4] ; stub_ret
+;           xchg ax, ss:[bx+2] ; [bx+2]=stub_ret, ax=saved_AX
+;           mov ss:[bx+4], ax ; [bx+4]=saved_AX
+;           pop bx           ; [SP]=stub_ret, [SP+2]=saved_AX
+;           ; Now pop stub_ret? No, we need to push BX..ES!
+;           ; Put `ret_here` on stack? No, just `pop` into...
+;           ; Wait: `xchg ax, [sp]`? No, `[bp+18]` is `stub_ret`!
+;           ; Why not: `int18_entry_: call irq_wrap` (no `jmp` after!), and `irq_wrap` reads `stub_ret`...
+;           ; Wait: if `int18_entry_` is:
+;           ;   push ax; mov ax, offset int18_dispatch_; jmp irq_common
+;           ; Let's check size: `push ax` (1B) + `mov ax, imm16` (3B) + `jmp short/near` (2B or 3B) = **6 or 7 bytes**!
+;           ; And `irq_common`:
+;           ;   push bx; push cx; push dx; push si; push di; push bp; push ds; push es
+;           ;   mov bp, sp
+;           ;   ; Note: [bp+16] is saved_AX! Wait: `push ax` was BEFORE `mov ax, imm16`, so [bp+16] = saved_AX!
+;           ;   ; And `AX` holds `target`!
+;           ;   mov si, ax     ; SI = target!
+;           ;   mov ax, ss
+;           ;   mov ds, ax
+;           ;   mov dx, ax
+;           ;   mov ax, bp
+;           ;   mov bx, cs
+;           ;   call si
+;           ;   pop es; pop ds; pop bp; pop di; pop si; pop dx; pop cx; pop bx; pop ax; iret!
+;           ; OMG!! THAT IS SO CLEAN!!
+;           ; Zero stack shift! [bp+0..17] is EXACTLY struct saved_regs! [bp+22] is EXACTLY FLAGS!
+;           ; Every stub is just: `push ax; mov ax, offset target; jmp irq_common` = **6-7 bytes**!
+
+irq_common:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    push ds
+    push es
+    mov bp, sp
+    mov si, ax
+    mov ax, ss
+    mov ds, ax
+    mov dx, ax
+    mov ax, bp
+    mov bx, cs
+    call si
+    pop es
+    pop ds
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    iret
+
+public int18_entry_
+int18_entry_ proc near
+    push ax
+    mov ax, offset int18_dispatch_
+    jmp short irq_common
+int18_entry_ endp
+
+public int19_entry_
+int19_entry_ proc near
+    push ax
+    mov ax, offset int19_dispatch_
+    jmp short irq_common
+int19_entry_ endp
+
+public int1a_entry_
+int1a_entry_ proc near
+    push ax
+    mov ax, offset int1a_dispatch_
+    jmp short irq_common
+int1a_entry_ endp
+
+public int1c_entry_
+int1c_entry_ proc near
+    push ax
+    mov ax, offset int1c_dispatch_
+    jmp short irq_common
+int1c_entry_ endp
+
+public kbd_isr_entry_
+kbd_isr_entry_ proc near
+    push ax
+    mov ax, offset kbd_isr_c_
+    jmp short irq_common
+kbd_isr_entry_ endp
+
+public lio_circle_entry_
+lio_circle_entry_ proc near
+    push ax
+    mov ax, offset lio_circle_dispatch_
+    jmp short irq_common
+lio_circle_entry_ endp
+
+public int1b_entry_
+int1b_entry_ proc near
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    push ds
+    push es
+    mov bp, sp
+    mov bx, [bp+16]
+    xor bh, bh
+    shr bx, 1
+    shr bx, 1
+    shr bx, 1
+    and bx, 1Eh
+    push ds
+    xor ax, ax
+    mov ds, ax
+    mov ax, ds:[04B0h+bx]
+    pop ds
+    test ax, ax
+    jz int1b_unreg
+    push cs
+    mov bx, offset int1b_resume
+    push bx
+    push ax
+    mov bx, 18h
+    push bx
+    mov bx, [bp+14]
+    retf
+int1b_resume:
+    jmp short int1b_done
+int1b_unreg:
+    or word ptr [bp+22], 0001h
+int1b_done:
+    pop es
+    pop ds
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    iret
+int1b_entry_ endp
+
+public int1f_entry_
+int1f_entry_ proc near
+    jmp int1f_trampoline_
+int1f_entry_ endp
+
+; Work-area accessors (segment 0) - preserve BX, CX, ES!
+public wa_rd8_
+public wa_rd16_
+wa_rd8_:
+wa_rd16_ proc near
+    push bx
+    push es
+    mov bx, ax
+    xor ax, ax
+    mov es, ax
+    mov ax, es:[bx]
+    pop es
+    pop bx
+    ret
+wa_rd16_ endp
+
+public wa_wr8_
+wa_wr8_ proc near
+    push bx
+    push es
+    mov bx, ax
+    xor ax, ax
+    mov es, ax
+    mov es:[bx], dl
+    pop es
+    pop bx
+    ret
+wa_wr8_ endp
+
+public wa_wr16_
+wa_wr16_ proc near
+    push bx
+    push es
+    mov bx, ax
+    xor ax, ax
+    mov es, ax
+    mov es:[bx], dx
+    pop es
+    pop bx
+    ret
+wa_wr16_ endp
+
+_TEXT ends
+end

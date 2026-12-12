@@ -119,5 +119,83 @@ class TestTools(unittest.TestCase):
         fake_uc.emu_start.assert_called_once()
 
 
+class TestVersionBump(unittest.TestCase):
+    """tools/bump_version.py keeps VERSION and the derived copies in step."""
+
+    TEMPLATE = {
+        "pyproject.toml":
+            '[project]\nname = "pc98-clean-bios-tools"\nversion = "1.2.3"\n',
+        "uv.lock":
+            '[[package]]\nname = "pc98-clean-bios-tools"\n'
+            'version = "1.2.3"\nsource = { virtual = "." }\n',
+        "bios/src/bios/bios.h": '#define BIOS_VERSION "1.2.3"\n',
+        "bios/src/itf/itf.c":
+            'itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 1.2.3");\n',
+        "spec/itf/spec-itf.md": "PC-98 Clean-Room ITF  Ver 1.2.3\n",
+        "bios/basic/src/entry.c":
+            'static const char banner[] =\n'
+            '    "N-88 BASIC(86) compatible interpreter version 1.2.3\\n";\n'
+            'out_text("PC-98 Clean-Room BASIC  Ver 1.2.3\\n");\n',
+        "bios/basic/tests/cases/auto.toml":
+            "PC-98 Clean-Room BASIC  Ver 1.2.3\n"
+            "N-88 BASIC(86) compatible interpreter version 1.2.3\n",
+        "bios/basic/tests/cases/boot-repl.toml":
+            "PC-98 Clean-Room BASIC  Ver 1.2.3\n"
+            "N-88 BASIC(86) compatible interpreter version 1.2.3\n",
+        "bios/basic/tests/cases/editor.toml":
+            "PC-98 Clean-Room BASIC  Ver 1.2.3\n"
+            "N-88 BASIC(86) compatible interpreter version 1.2.3\n",
+        "bios/basic/tests/cases/error-display.toml":
+            "PC-98 Clean-Room BASIC  Ver 1.2.3\n"
+            "N-88 BASIC(86) compatible interpreter version 1.2.3\n",
+    }
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        for rel, text in self.TEMPLATE.items():
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        (self.root / "VERSION").write_text("1.2.3\n", encoding="utf-8")
+
+    def run_tool(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "tools" / "bump_version.py"),
+             "--root", str(self.root), *args],
+            capture_output=True, text=True, check=False)
+
+    def test_bump_rewrites_every_copy(self) -> None:
+        proc = self.run_tool("2.0.0")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            (self.root / "VERSION").read_text(encoding="utf-8").strip(),
+            "2.0.0")
+        for rel in self.TEMPLATE:
+            text = (self.root / rel).read_text(encoding="utf-8")
+            self.assertIn("2.0.0", text, rel)
+            self.assertNotIn("1.2.3", text, rel)
+        self.assertEqual(self.run_tool("--check").returncode, 0)
+
+    def test_check_rejects_drift(self) -> None:
+        path = self.root / "bios/src/bios/bios.h"
+        path.write_text('#define BIOS_VERSION "9.9.9"\n', encoding="utf-8")
+        proc = self.run_tool("--check")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("bios/src/bios/bios.h", proc.stderr)
+
+    def test_rejects_non_semver(self) -> None:
+        proc = self.run_tool("0.2")
+        self.assertEqual(proc.returncode, 2)
+
+    def test_repository_is_consistent(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "tools" / "bump_version.py"),
+             "--check"],
+            capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

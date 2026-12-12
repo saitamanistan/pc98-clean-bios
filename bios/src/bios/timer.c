@@ -46,7 +46,9 @@
  * neither belongs to the hand-off state.  Measured on
  * the fork (2026-12-09): the bundle shows INT 08h at
  * ~99.6/s at the DOS prompt, the unarmed set 0/s. */
+#ifndef __WATCOMC__
 __attribute__((section(".text.timer")))
+#endif
 void timer_arm_freerun(void)
 {
     outb(PORT_PIT_CTRL, 0x36);  /* ch 0, LSB+MSB, mode 3 */
@@ -54,7 +56,9 @@ void timer_arm_freerun(void)
     outb(PORT_PIT_CNT0, 0x60);  /* divisor 24576, MSB */
 }
 
+#ifndef __WATCOMC__
 __attribute__((section(".text.timer")))
+#endif
 void timer_set(struct saved_regs __far *r)
 {
     wa_wr16(WA_CA_TIM_CNT, r->cx);

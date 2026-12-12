@@ -4,6 +4,7 @@
    segment transition live in entry_boot.S; the measured boot flow is
    expressed here so the machine policy stays in C. */
 #include <stdint.h>
+#include "basic_internal.h"
 #include "mdl.h"
 
 extern unsigned int g_prog_seg;
@@ -35,14 +36,14 @@ static void segment_write16(uint16_t seg, uint16_t off, uint16_t value)
 
 static const char prompt[] = "How many files(0-15)? ";
 static const char banner[] =
-    "N-88 BASIC(86) compatible interpreter version 1.0\n"
+    "N-88 BASIC(86) compatible interpreter version 0.1.1\n"
     "Copyright (C) 2026 @saitamanistan\n";
-static const char free_text[] = "65536 Bytes free\n";
+static const char free_suffix[] = " Bytes free\n";
 static const char ok_text[] = "Ok\n";
 static const char frontend_block[] =
     "Disk version\n\0"
     "How many files(0-15)? \0"
-    "N-88 BASIC(86) compatible interpreter version 1.0\n"
+    "N-88 BASIC(86) compatible interpreter version 0.1.1\n"
     "Copyright (C) 2026 @saitamanistan\n\0"
     "Bytes free\n\0"
     "Ok\n";
@@ -52,20 +53,36 @@ static void out_text(const char *s)
     while (*s) mdl_putc((unsigned char)*s++);
 }
 
-static void out_dec16(uint16_t v)
+static void out_dec32(uint32_t v)
 {
-    char digits[5];
+    char digits[10];
     int n = 0;
     if (!v) {
         mdl_putc('0');
         return;
     }
     while (v) {
-        digits[n++] = (char)('0' + (v % 10));
-        v = (uint16_t)(v / 10);
+        digits[n++] = (char)('0' + (v % 10UL));
+        v /= 10UL;
     }
     while (n)
         mdl_putc((unsigned char)digits[--n]);
+}
+
+static void out_dec16(uint16_t v)
+{
+    out_dec32((uint32_t)v);
+}
+
+static void out_free_bytes(void)
+{
+    uint16_t prog_seg = WA16(0x1410);
+    uint16_t heap_base = (uint16_t)(prog_seg + 0x2000u);
+    uint16_t ram_end = basic_ram_end_seg();
+    uint32_t array_free = (ram_end > heap_base) ? ((uint32_t)(ram_end - heap_base) << 4) : 0UL;
+    uint32_t total = (uint32_t)WA16(0x1580) + 63488UL + array_free;
+    out_dec32(total);
+    out_text(free_suffix);
 }
 
 static void out_hex16(uint16_t v)
@@ -89,7 +106,7 @@ static void out_hex16(uint16_t v)
  * from the genuine BASIC's startup screen. */
 static void out_startup_block(uint16_t prog_seg)
 {
-    out_text("PC-98 Clean-Room BASIC  Ver 1.0\n");
+    out_text("PC-98 Clean-Room BASIC  Ver 0.1.1\n");
     out_text("START: PROG ");
     out_hex16(prog_seg);
     out_text("h  AREA ");
@@ -122,38 +139,73 @@ static void scan_segment(uint16_t image_seg)
     }
 }
 
+#ifdef __WATCOMC__
+uint8_t ow_int_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
+#pragma aux ow_int_c6 = \
+    "push bp" "xor bp, bp" "int 0C6h" "pop bp" \
+    parm [ax] [bx] [cx] [di] \
+    value [al] \
+    modify [ax bx cx dx si di];
+
+uint16_t ow_int_b4(uint16_t bp_in);
+#pragma aux ow_int_b4 = \
+    "push bp" "mov bp, ax" "int 0B4h" "mov ax, bp" "pop bp" \
+    parm [ax] \
+    value [ax] \
+    modify [ax bx cx dx si di];
+
+uint8_t ow_inb_31(void);
+#pragma aux ow_inb_31 = "in al, 31h" value [al] modify exact [ax];
+#endif
+
 static uint8_t resident_start(void)
 {
+#ifdef __WATCOMC__
+    return ow_int_c6(0, 1, 0, 0x002d);
+#else
     uint16_t ax = 0, bx = 1, cx = 0, di = 0x002d;
     __asm__ volatile ("push %%bp\n\txor %%bp, %%bp\n\tint $0xc6\n\tpop %%bp"
                       : "+a" (ax), "+b" (bx), "+c" (cx), "+D" (di)
                       : : "cc", "memory");
     return (uint8_t)ax;
+#endif
 }
 
 static void resident_load(void)
 {
+#ifdef __WATCOMC__
+    ow_int_c6(0, 1, 0, 0x002e);
+#else
     uint16_t ax = 0, bx = 1, cx = 0, di = 0x002e;
     __asm__ volatile ("push %%bp\n\txor %%bp, %%bp\n\tint $0xc6\n\tpop %%bp"
                       : "+a" (ax), "+b" (bx), "+c" (cx), "+D" (di)
                       : : "cc", "memory");
+#endif
 }
 
 static void resident_execute(void)
 {
+#ifdef __WATCOMC__
+    ow_int_c6(0, 0, 0, 0);
+#else
     uint16_t ax = 0, bx = 0, cx = 0, di = 0;
     __asm__ volatile ("push %%bp\n\txor %%bp, %%bp\n\tint $0xc6\n\tpop %%bp"
                       : "+a" (ax), "+b" (bx), "+c" (cx), "+D" (di)
                       : : "cc", "memory");
+#endif
 }
 
 static void resident_b4(void)
 {
+#ifdef __WATCOMC__
+    WA16(0x06a4) = ow_int_b4(WA16(0x06a4));
+#else
     uint16_t bp = WA16(0x06a4);
     __asm__ volatile ("push %%bp\n\tmov %0, %%bp\n\tint $0xb4\n\tmov %%bp, %0\n\tpop %%bp"
                       : "+m" (bp)
                       : : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory");
     WA16(0x06a4) = bp;
+#endif
 }
 
 static uint8_t read_file_count(void)
@@ -180,9 +232,13 @@ void basic_cold_main(void)
 
     SYS8(0x0500) |= 0x20;
     if (WA8(0x1594) == 0) {
+#ifdef __WATCOMC__
+        SYS8(0x05c0) = ow_inb_31();
+#else
         uint8_t dips;
         __asm__ volatile ("inb $0x31, %0" : "=a" (dips));
         SYS8(0x05c0) = dips;
+#endif
     }
     WA8(0x0451) &= 0x7f;
     IVT16(0x0078) = 0x000a;
@@ -278,14 +334,14 @@ void basic_cold_continue(void)
                 resident_b4();
             else {
                 out_text(banner);
-                out_text(free_text);
+                out_free_bytes();
                 out_text(ok_text);
                 mdl_halt();
             }
             resident_load();
             resident_execute();
             out_text(banner);
-            out_text(free_text);
+            out_free_bytes();
             out_text(ok_text);
             mdl_halt();
         }
@@ -299,7 +355,7 @@ void basic_cold_continue(void)
             out_text(prompt);
             WA8(0x0504) = read_file_count();
             out_text(banner);
-            out_text(free_text);
+            out_free_bytes();
             core_repl();
             mdl_halt();
         }

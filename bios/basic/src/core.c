@@ -47,10 +47,40 @@ struct BasicNumericVariable __attribute__((used)) vars[MAXVAR];
 static struct BasicArray {
     char n0, n1, type;
     uint16_t name_hash;
-    unsigned int first, count, rank, dims[MAXDIMS];
+    uint16_t base_seg;
+    uint16_t para_count;
+    uint32_t count;
+    unsigned int rank;
+    uint32_t dims[MAXDIMS];
 } arrays[MAXARRAY];
-static mbf32_t array_cells[ARRAYCELLS];
-static unsigned int array_used;
+static uint16_t array_heap_cur;
+
+static uint16_t array_heap_base(void)
+{
+    return (uint16_t)(g_prog_seg + 0x2000U);
+}
+
+static uint16_t array_heap_ensure(void)
+{
+    if (!array_heap_cur) array_heap_cur = array_heap_base();
+    return array_heap_cur;
+}
+
+static mbf32_t __far *array_elem_far(uint16_t base_seg, uint32_t elem_idx,
+                                     unsigned int stride)
+{
+    uint32_t byte_off = elem_idx * (uint32_t)(stride * 4U);
+    uint16_t seg = (uint16_t)(base_seg + (uint16_t)(byte_off >> 4));
+    uint16_t off = (uint16_t)(byte_off & 0x0FU);
+    return (mbf32_t __far *)(((uint32_t)seg << 16) | off);
+}
+
+static uint32_t basic_array_free(void)
+{
+    uint16_t cur = array_heap_ensure();
+    uint16_t end = basic_ram_end_seg();
+    return (end > cur) ? ((uint32_t)(end - cur) << 4) : 0UL;
+}
 static unsigned char option_base_set, array_base;
 static unsigned char input_text[80];
 static uint16_t def_segment;
@@ -62,7 +92,7 @@ typedef mbf32_t (*basic_numeric_op_ext_fn)(mbf32_t, mbf32_t, unsigned char);
 typedef int (*basic_numeric_eval_ext_fn)(unsigned char __far *,
     struct BasicNumericVariable __far *, mbf64_t __far *, mbf32_t __far *,
     const unsigned char __far *, unsigned int *, basic_cvd_operand_fn,
-    unsigned char __far *, mbf32_t __far *, unsigned int __far *, unsigned char);
+    unsigned char __far *, uint16_t __far *, uint16_t, unsigned char);
 typedef int (*basic_numeric_store_double_ext_fn)(
     struct BasicNumericVariable __far *, mbf32_t __far *, mbf32_t,
     const mbf64_t __far *, mbf32_t, int);
@@ -123,12 +153,27 @@ static unsigned int error_number(void)
     return runtime_codes[err - ERR_OVERFLOW];
 }
 
+#ifdef __WATCOMC__
+uint16_t ow_cold_error_text(uint16_t code);
+#pragma aux ow_cold_error_text = "db 9Ah, 1Ch, 40h, 00h, 0F8h" parm [ax] value [ax] modify [bx cx dx];
+void ow_cold_stmt_end(uint16_t addr);
+#pragma aux ow_cold_stmt_end = "db 9Ah, 14h, 40h, 00h, 0F8h" parm [ax] modify [ax bx cx dx];
+void ow_cold_ed_gate(uint16_t addr);
+#pragma aux ow_cold_ed_gate = "db 9Ah, 28h, 40h, 00h, 0F8h" parm [ax] modify [bx cx dx];
+void ow_int_a8(uint16_t ax, uint16_t bx);
+#pragma aux ow_int_a8 = "int 0A8h" parm [ax] [bx] modify [ax bx];
+#endif
+
 static void error_output(unsigned int code, unsigned int line)
 {
     unsigned int offset = code;
     const unsigned char __far *message;
+#ifdef __WATCOMC__
+    offset = ow_cold_error_text(offset);
+#else
     __asm__ volatile ("lcall $0xf800, $0x401c"
                       : "+a" (offset) : : "bx", "cx", "dx", "cc", "memory");
+#endif
     message = (const unsigned char __far *)(0xf8000000UL | offset);
     while (*message) print_putc(*message++);
     if (line) {
@@ -153,8 +198,12 @@ void basic_command_error(unsigned int code)
 static unsigned char __far *statement_end(unsigned char __far *cursor)
 {
     unsigned int address = (unsigned int)&cursor;
+#ifdef __WATCOMC__
+    ow_cold_stmt_end(address);
+#else
     __asm__ volatile ("lcall $0xf800, $0x4014"
                       : "+a" (address) : : "bx", "cx", "dx", "cc", "memory");
+#endif
     return cursor;
 }
 
@@ -193,8 +242,8 @@ typedef int (*basic_relop_ext_fn)(const unsigned char __far *,
                                         unsigned int *);
 typedef mbf32_t __far *basic_far_float_ptr;
 typedef basic_far_float_ptr (*basic_array_ref_ext_fn)(char, char, uint16_t,
-    char, unsigned int __far *, unsigned int, unsigned char __far *,
-    mbf32_t __far *, unsigned int __far *, int);
+    char, uint32_t __far *, unsigned int, unsigned char __far *,
+    uint16_t __far *, uint16_t, int);
 typedef int (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
     mbf32_t __far *, unsigned int __far *, unsigned int);
 static unsigned char string_pool[1024];
@@ -255,13 +304,24 @@ void basic_clear_vars(void)
     clear_caches();
     for (i = 0; i < MAXVAR; i++) string_vars[i].n0 = 0;
     for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
-    array_used = 0;
+    array_heap_cur = array_heap_base();
     option_base_set = array_base = 0;
     def_segment = 0;
     rnd_state = 1;
     rnd_last = MBF32_ZERO;
     string_used = 0;
     str_array_used = 0;
+}
+
+static uint32_t basic_var_free(void)
+{
+    uint32_t used = (uint32_t)string_used + (uint32_t)str_array_used;
+    int i;
+    for (i = 0; i < MAXVAR && vars[i].n0; i++)
+        used += sizeof(struct BasicNumericVariable);
+    for (i = 0; i < MAXVAR && string_vars[i].n0; i++)
+        used += 4UL + (uint32_t)string_vars[i].len;
+    return (used < 63488UL) ? (63488UL - used) : 0UL;
 }
 static void print_putc(int c) {
     if (print_com) {
@@ -445,10 +505,15 @@ static struct BasicStringVariable *find_string_var(char a, char b, int create)
    space-run-of-10 0Ah */
 extern void skip_ws(void);
 #define FAST_SKIP_WS() do { if ((unsigned char)(*txt - 1) < 0x0A) skip_ws(); } while (0)
+#ifdef __WATCOMC__
+#define FAST_ADV() (txt++)
+#else
 #define FAST_ADV() __asm__ volatile ("incw %0" : "+m"(txt) : : "cc")
+#endif
 static mbf32_t expr_single(void);
 static mbf32_t expr(void);
 static int __attribute__((noinline)) try_int_expr(long *out);
+static long __attribute__((noinline)) expr_i32(void);
 static int __attribute__((noinline)) expr_int(void);
 
 /* counted name: first char, count byte, that many chars, optional
@@ -540,7 +605,7 @@ static mbf32_t __far *variable_pointer(void) {
                             return &vars[0].v;
                         }
                         variable_type = ap->type;
-                        return &array_cells[ap->first + (unsigned int)iv * (ap->type == '#' ? 2U : 1U)];
+                        return array_elem_far(ap->base_seg, (uint32_t)iv, (ap->type == '#' ? 2U : 1U));
                     }
                 }
             }
@@ -552,22 +617,22 @@ static mbf32_t __far *variable_pointer(void) {
     skip_ws();
     if (rd() == '(') {
         uint16_t name_hash = last_name_hash;
-        unsigned int indices[MAXDIMS], rank = 0;
+        uint32_t indices[MAXDIMS];
+        unsigned int rank = 0;
         unsigned int lparen_off = (unsigned int)(unsigned long)txt;
         adv();
         for (;;) {
             long iv;
             if (try_int_expr(&iv)) {
-                if ((unsigned long)iv > 32767UL || rank == MAXDIMS) { err = 1; return &vars[0].v; }
-                indices[rank++] = (unsigned int)iv;
+                if (iv < 0 || rank == MAXDIMS) { err = 1; return &vars[0].v; }
+                indices[rank++] = (uint32_t)iv;
             } else {
                 mbf32_t sub = expr();
-                int isub = (int)mbf32_to_i32(sub);
+                int32_t isub = mbf32_to_i32(sub);
                 if (mbf32_cmp(sub, MBF32_ZERO) < 0 ||
-                    mbf32_cmp(sub, 0x8F7FFE00UL) > 0 ||
                     mbf32_cmp(sub, mbf32_from_i32(isub)) != 0 ||
                     rank == MAXDIMS) { err = 1; return &vars[0].v; }
-                indices[rank++] = (unsigned int)isub;
+                indices[rank++] = (uint32_t)isub;
             }
             skip_ws();
             if (rd() == ')') { adv(); break; }
@@ -577,13 +642,15 @@ static mbf32_t __far *variable_pointer(void) {
         {
             unsigned int i;
             for (i = 0; i < rank; i++) {
-                if (indices[i] < array_base) { err = ERR_SUBSCRIPT_RANGE; return &vars[0].v; }
-                indices[i] -= array_base;
+                if (indices[i] < (uint32_t)array_base) { err = ERR_SUBSCRIPT_RANGE; return &vars[0].v; }
+                indices[i] -= (uint32_t)array_base;
             }
+            array_heap_ensure();
             basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
             mbf32_t __far *v = ref(a, b, name_hash, normalized_type(type), indices, rank,
                                  (unsigned char __far *)arrays,
-                                 (mbf32_t __far *)array_cells, &array_used,
+                                 (uint16_t __far *)basic_near_far(&array_heap_cur),
+                                 basic_ram_end_seg(),
                                  11 - array_base);
             if (!v) { err = ERR_SUBSCRIPT_RANGE; return &vars[0].v; }
             variable_type = normalized_type(type);
@@ -639,22 +706,25 @@ static unsigned int read_serial_record(void)
 
 static struct BasicString __far *string_array_cell(char a, char b, uint16_t name_hash)
 {
-    unsigned int indices[MAXDIMS], rank = 0;
+    uint32_t indices[MAXDIMS];
+    unsigned int rank = 0;
     basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
     mbf32_t __far *cell;
     adv();
     for (;;) {
-        int iv = expr_int();
+        long iv = expr_i32();
         if (err || iv < array_base || rank == MAXDIMS) { err = ERR_SUBSCRIPT_RANGE; return 0; }
-        indices[rank++] = (unsigned int)(iv - array_base);
+        indices[rank++] = (uint32_t)(iv - array_base);
         skip_ws();
         if (rd() == ')') { adv(); break; }
         if (rd() != ',') { err = 1; return 0; }
         adv();
     }
+    array_heap_ensure();
     cell = ref(a, b, name_hash, '$', indices, rank,
-               (unsigned char __far *)arrays, (mbf32_t __far *)array_cells,
-               &array_used, 11 - array_base);
+               (unsigned char __far *)arrays,
+               (uint16_t __far *)basic_near_far(&array_heap_cur),
+               basic_ram_end_seg(), 11 - array_base);
     if (!cell) { err = ERR_SUBSCRIPT_RANGE; return 0; }
     return (struct BasicString __far *)cell;
 }
@@ -662,10 +732,11 @@ static struct BasicString __far *string_array_cell(char a, char b, uint16_t name
 static int st_dim(void)
 {
     basic_array_ref_ext_fn ref = (basic_array_ref_ext_fn)mdl_basic_array_ref_ext;
+    array_heap_ensure();
     for (;;) {
         char a, b, type;
         uint16_t name_hash;
-        unsigned int dims[MAXDIMS];
+        uint32_t dims[MAXDIMS];
         unsigned int rank = 0;
         skip_ws();
         if (!(rd() >= 'A' && rd() <= 'Z')) { err = 1; return 1; }
@@ -676,18 +747,19 @@ static int st_dim(void)
         if (rd() != '(') { err = 1; return 1; }
         adv();
         for (;;) {
-            int iv = expr_int();
+            long iv = expr_i32();
             if (err || iv < array_base || rank == MAXDIMS) { err = 1; return 1; }
-            dims[rank++] = (unsigned int)(iv - array_base) + 1U;
+            dims[rank++] = (uint32_t)(iv - array_base) + 1UL;
             skip_ws();
             if (rd() == ')') { adv(); break; }
             if (rd() != ',') { err = 1; return 1; }
             adv();
         }
         if (!ref(a, b, name_hash, array_type(type), dims, rank,
-                 (unsigned char __far *)arrays, (mbf32_t __far *)array_cells,
-                 &array_used, -1)) {
-            err = 1; return 1;
+                 (unsigned char __far *)arrays,
+                 (uint16_t __far *)basic_near_far(&array_heap_cur),
+                 basic_ram_end_seg(), -1)) {
+            err = RAISED_ERROR | 7; return 1;
         }
         skip_ws();
         if (rd() != ',') break;
@@ -701,9 +773,9 @@ static int st_erase(void)
 {
     for (;;) {
         char a, b, type, atype;
-        uint16_t name_hash;
+        uint16_t name_hash, base, paras, p;
         int slot = -1;
-        unsigned int i, first, cell_count;
+        unsigned int i;
         skip_ws();
         if (!(rd() >= 'A' && rd() <= 'Z')) { err = 1; return 1; }
         read_name(&a, &b, &type);
@@ -718,16 +790,19 @@ static int st_erase(void)
             }
         }
         if (slot < 0) { err = ERR_ILLEGAL_FUNCTION; return 1; }
-        first = arrays[slot].first;
-        cell_count = (atype == '#') ? arrays[slot].count * 2U : arrays[slot].count;
-        for (i = first; i + cell_count < array_used; i++)
-            array_cells[i] = array_cells[i + cell_count];
-        array_used -= cell_count;
+        base = arrays[slot].base_seg;
+        paras = arrays[slot].para_count;
+        for (p = base; p + paras < array_heap_cur; p++) {
+            const uint32_t __far *s = (const uint32_t __far *)((uint32_t)(p + paras) << 16);
+            uint32_t __far *d = (uint32_t __far *)((uint32_t)p << 16);
+            d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3];
+        }
+        array_heap_cur = (uint16_t)(array_heap_cur - paras);
         for (i = (unsigned int)slot; i + 1U < MAXARRAY; i++)
             arrays[i] = arrays[i + 1U];
         arrays[MAXARRAY - 1U].n0 = 0;
         for (i = 0; i < MAXARRAY && arrays[i].n0; i++) {
-            if (arrays[i].first > first) arrays[i].first -= cell_count;
+            if (arrays[i].base_seg > base) arrays[i].base_seg = (uint16_t)(arrays[i].base_seg - paras);
         }
         skip_ws();
         if (rd() != ',') break;
@@ -749,7 +824,7 @@ static int st_option(void)
     base = adv() - 0x10;
     skip_ws();
     if (rd() && rd() != ':' && rd() != 0x99) { err = 1; return 1; }
-    if (option_base_set || array_used) { err = ERR_DUPLICATE_DEFINITION; return 1; }
+    if (option_base_set || arrays[0].n0) { err = ERR_DUPLICATE_DEFINITION; return 1; }
     option_base_set = 1;
     array_base = base;
     return 0;
@@ -791,9 +866,13 @@ static int edit_roamed, edit_edited, edit_next_row;
 static void __attribute__((noinline)) ed_gate(struct BasicColdEditorEdit *req)
 {
     struct BasicColdEditorEdit *address = req;
+#ifdef __WATCOMC__
+    ow_cold_ed_gate((uint16_t)(uintptr_t)address);
+#else
     __asm__ volatile ("lcall $0xf800, $0x4028"
                       : "+a" (address)
                       : : "bx", "cx", "dx", "cc", "memory");
+#endif
 }
 
 static void ed_erase1(void)
@@ -1481,6 +1560,17 @@ static mbf32_t numeric_function(unsigned char fn) {
         err = 1;
         return MBF32_ZERO;
     }
+    if (fn == 0x42) {                  /* FRE */
+        int kind = expr_int();
+        function_close();
+        if (err) return MBF32_ZERO;
+        if (kind == 0) return mbf32_from_u32(basic_var_free());
+        if (kind == 1) return mbf32_from_u32((uint32_t)(basic_prog_cap() - basic_prog_used()));
+        if (kind == 2) return mbf32_from_u32(basic_var_free() + (uint32_t)(basic_prog_cap() - basic_prog_used()));
+        if (kind == 3) return mbf32_from_u32(basic_array_free());
+        err = ERR_ILLEGAL_FUNCTION;
+        return MBF32_ZERO;
+    }
     if (fn == 0x48) {                  /* KLEN */
         int kind = 0, value;
         s = string_value();
@@ -2041,6 +2131,7 @@ int __attribute__((noinline, used)) try_int_atom_slow(long *out, unsigned char *
     return *next != 0xF7;
 }
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl try_int_atom\n"
@@ -2199,6 +2290,7 @@ __asm__(
     "    popw %es\n"
     "    ret\n"
 );
+#endif
 
 static int __attribute__((noinline)) try_int_mul_tail(long *out, unsigned char *next)
 {
@@ -2321,11 +2413,13 @@ static mbf32_t expr(void)
         int i;
         for (i = 0; i < MAXVAR && vars[i].n0; i++) sync_int_slot(&vars[i]);
     }
+    array_heap_ensure();
     result = evaluate(txt, vars, (mbf64_t __far *)&last_expr_double,
                       (mbf32_t __far *)&last_expr_single, def_type_table,
                       &consumed, cvd_operand,
                       (unsigned char __far *)arrays,
-                      (mbf32_t __far *)array_cells, &array_used, array_base);
+                      (uint16_t __far *)basic_near_far(&array_heap_cur),
+                      basic_ram_end_seg(), array_base);
     last_expr_is_double = 0;
     if (result == -3) {
         err = ERR_OVERFLOW;
@@ -2359,11 +2453,16 @@ single:
     }
 }
 
-static int __attribute__((noinline)) expr_int(void)
+static long __attribute__((noinline)) expr_i32(void)
 {
     long iv;
-    if (try_int_expr(&iv)) return (int)iv;
-    return (int)mbf32_to_i32(expr());
+    if (try_int_expr(&iv)) return iv;
+    return mbf32_to_i32(expr());
+}
+
+static int __attribute__((noinline)) expr_int(void)
+{
+    return (int)expr_i32();
 }
 
 /* PRINT USING.  Field behaviour measured on the reference ROM
@@ -3268,7 +3367,8 @@ static int read_lineref(unsigned int *out) {
     skip_ws();
     if (rd() != 0x0E) return 0;
     adv();
-    *out = (unsigned int)adv() | ((unsigned int)adv() << 8);
+    unsigned int lo = (unsigned int)adv();
+    *out = lo | ((unsigned int)adv() << 8);
     return 1;
 }
 
@@ -4016,8 +4116,12 @@ static int st_circle(void)
     circle.fill_colour = (unsigned char)fill_colour;
     {
         uint16_t ax = 0, bx = (uint16_t)(unsigned long)&circle;
+#ifdef __WATCOMC__
+        ow_int_a8(ax, bx);
+#else
         __asm__ volatile ("int $0xa8" : "+a" (ax), "+b" (bx)
                           : : "cc", "memory");
+#endif
     }
     gfx_update_last_point(cx, cy);
     return 0;

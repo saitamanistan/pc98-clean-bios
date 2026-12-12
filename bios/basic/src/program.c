@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 @saitamanistan
    SPDX-License-Identifier: GPL-2.0-or-later */
 /* Program-area storage and cassette LOAD/LOAD? implementation. */
-#include <stdint.h>
+#include "mdl.h"
 #include "mdl.h"
 #include "basic_internal.h"
 
@@ -23,14 +23,26 @@ static unsigned int rec_no(const unsigned char __far *p) {
 
 /* Byte capacity of the program area: the cold start publishes the
    usable span, net of its reserve, in the 0060:1580 cell. */
-static unsigned int prog_cap(void) {
+unsigned int basic_prog_cap(void) {
     unsigned int cap = *(unsigned int __far *)
         (((unsigned long)0x0060 << 16) | 0x1580);
-    if (cap < 512 || cap > 0xE000) cap = 0x2000;
+    if (cap < 512) cap = 0xF7F0;
     return cap;
 }
 
-static unsigned int prog_used(void) {   /* bytes incl. the 0000h link word */
+uint16_t basic_ram_end_seg(void) {
+    uint16_t end = *(uint16_t __far *)
+        (((unsigned long)0x0060 << 16) | 0x1402);
+    if (!end) {
+        uint8_t sw = *(volatile uint8_t __far *)0x00000501UL;
+        uint8_t k = (uint8_t)(sw & 7u);
+        end = k ? (uint16_t)(0x2000u * (1u + k)) : 0x9000u;
+    }
+    if (end > 0x9000u) end = 0x9000u;
+    return end;
+}
+
+unsigned int basic_prog_used(void) {   /* bytes incl. the 0000h link word */
     const unsigned char __far *p = basic_prog_base();
     unsigned int used = 2;
     while (rec_link(p)) { used += rec_link(p); p += rec_link(p); }
@@ -54,7 +66,7 @@ void basic_prog_store(unsigned int no, const unsigned char *body, int blen) {
         if (rec_no(p) >= no) { if (rec_no(p) == no) old = rec_link(p); break; }
         p += rec_link(p);
     }
-    used = prog_used();
+    used = basic_prog_used();
     tail = used - (unsigned int)(p - base) - old;   /* bytes past the old
                                                        record, terminator
                                                        word included */
@@ -63,7 +75,7 @@ void basic_prog_store(unsigned int no, const unsigned char *body, int blen) {
         return;
     }
     newlen = (unsigned int)blen + 4;
-    if (used - old + newlen > prog_cap()) { out_str("?OM\n"); return; }
+    if (used - old + newlen > basic_prog_cap()) { out_str("?OM\n"); return; }
     if (newlen > old) {         /* open a gap: move the tail up, backwards */
         unsigned char __far *d = p + newlen;
         unsigned char __far *s = p + old;
@@ -88,12 +100,12 @@ void basic_prog_store(unsigned int no, const unsigned char *body, int blen) {
    has arrived complete, so a failed load installs nothing
    (the spec's staging contract). */
 
-#define CMT_STAGE_SEG 0x4000
-
 static unsigned char __far *cmt_stage(unsigned int off)
 {
+    uint16_t end = basic_ram_end_seg();
+    uint16_t seg = (end > 0x2000u) ? (uint16_t)(end - 0x1000u) : 0x4000u;
     return (unsigned char __far *)
-        (((unsigned long)CMT_STAGE_SEG << 16) | off);
+        (((unsigned long)seg << 16) | off);
 }
 
 /* Scan the stream to the next leader (10 x 0xD3). */
@@ -162,7 +174,7 @@ static int cmt_recv_image(unsigned int cap, unsigned int *out_n)
 static int cmt_verify_image(void)
 {
     const unsigned char __far *base = basic_prog_base();
-    unsigned int used = prog_used();
+    unsigned int used = basic_prog_used();
     unsigned int idx = 0;
     int bad = 0;
     for (;;) {
@@ -284,7 +296,7 @@ int basic_load(const unsigned char *t)
             unsigned int n = 0;
             unsigned char __far *base;
             unsigned int j;
-            if (cmt_recv_image(prog_cap(), &n)) break;
+            if (cmt_recv_image(basic_prog_cap(), &n)) break;
             base = (unsigned char __far *)basic_prog_base();
             for (j = 0; j < n; j++) base[j] = *cmt_stage(j);
             mdl_cmt_close();

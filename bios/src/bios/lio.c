@@ -153,6 +153,7 @@ void lio_circle_dispatch(struct saved_regs __far *r)
     r->ax &= 0x00ff;
 }
 
+#ifndef __WATCOMC__
 __asm__(
     ".text\n"
     ".globl lio_circle_entry\n"
@@ -167,3 +168,4 @@ __asm__(
     "  pop %dx\n  pop %cx\n  pop %bx\n  pop %ax\n"
     "  iret\n"
 );
+#endif
