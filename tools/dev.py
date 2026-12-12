@@ -26,15 +26,12 @@ APT_BASE_PACKAGES = [
     "make",
     "curl",
     "bzip2",
+    "xz-utils",
     "pkg-config",
     "python3-dev",
     "libcairo2-dev",
     "libgirepository-2.0-dev",
     "gir1.2-gtk-4.0",
-]
-APT_IA16_PACKAGES = [
-    "gcc-ia16-elf",
-    "binutils-ia16-elf",
 ]
 
 
@@ -280,15 +277,11 @@ def cmd_setup(args: argparse.Namespace, env: dict[str, str]) -> int:
 
     if is_debian_like and which("apt-get", env):
         missing_base = [p for p in APT_BASE_PACKAGES if not dpkg_installed(p, env)]
-        missing_ia16 = []
-        if not which("ia16-elf-gcc", env):
-            missing_ia16 = [p for p in APT_IA16_PACKAGES if not dpkg_installed(p, env)]
 
-        if missing_base or missing_ia16:
+        if missing_base:
             rc = run_cmd(sudo + ["apt-get", "update"], env=env, dry_run=args.dry_run)
             if rc != 0:
                 return rc
-        if missing_base:
             rc = run_cmd(
                 sudo + ["apt-get", "install", "-y"] + missing_base,
                 env=env,
@@ -296,39 +289,6 @@ def cmd_setup(args: argparse.Namespace, env: dict[str, str]) -> int:
             )
             if rc != 0:
                 return rc
-        if missing_ia16:
-            if is_ubuntu:
-                if not which("add-apt-repository", env):
-                    rc = run_cmd(
-                        sudo + ["apt-get", "install", "-y", "software-properties-common"],
-                        env=env,
-                        dry_run=args.dry_run,
-                    )
-                    if rc != 0:
-                        return rc
-                rc = run_cmd(
-                    sudo + ["add-apt-repository", "-y", "ppa:tkchia/build-ia16"],
-                    env=env,
-                    dry_run=args.dry_run,
-                )
-                if rc != 0:
-                    return rc
-                rc = run_cmd(sudo + ["apt-get", "update"], env=env, dry_run=args.dry_run)
-                if rc != 0:
-                    return rc
-                rc = run_cmd(
-                    sudo + ["apt-get", "install", "-y"] + missing_ia16,
-                    env=env,
-                    dry_run=args.dry_run,
-                )
-                if rc != 0:
-                    return rc
-            else:
-                print(
-                    "note: gcc-ia16-elf PPA is Ubuntu-specific; please install ia16-elf-gcc "
-                    "per bios/basic/STATUS.md.",
-                    file=sys.stderr,
-                )
     else:
         missing = check_build_prereqs(env)
         if missing:

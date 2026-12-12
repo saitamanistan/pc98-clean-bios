@@ -7,7 +7,7 @@ assume cs:_TEXT
 public dos_fixed_entry_
 dos_fixed_entry_:
     cli
-    xor ax, ax
+    db 31h, 0C0h        ; xor ax, ax (matches DOS fixed-entry byte signature)
     mov ds, ax
     mov es, ax
     mov ax, 0030h
