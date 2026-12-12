@@ -17,22 +17,21 @@ names its spec sheet and, per layer, an expectation:
 
 Layers:
 
-  basic   the in-tree BASIC harness suite (basic/tools/harness.py,
-          Unicorn CPU core; run through basic/'s own make target)
-  core    the BIOS bare CPU-core harness (tests/harness/,
-          Unicorn Engine, stubbed port I/O)
-  fork-free   the qemu-pc98 fork with its bundled free BIOS (E3)
-  fork-new    the qemu-pc98 fork with this repo's bank set (E4)
-  oracle  QEMU with a genuine ROM (E2); milestone runs only,
-          never part of the default run (--oracle). NP21Kai (E1)
-          is documented but is not launched by this runner.
+  basic   the in-tree BASIC harness suite (unicorn-harness/basic/
+          harness.py, Unicorn CPU core; run through basic/'s own
+          make target)
+  core    the BIOS bare CPU-core harness (unicorn-harness/bios/
+          bios_harness.py, Unicorn Engine, stubbed port I/O)
 
-A layer whose environment is missing (no fork binary, no genuine
-ROM set, no Unicorn binding) is SKIPPED, never failed.  A result
-that differs from the declared expectation - an unexpected red,
-or a case declared red that starts passing - fails the run: the
-registry is the record, and it is updated deliberately, in the
-same commit that changes the behaviour.
+The qemu-pc98 comparison layers (fork-free / fork-new / oracle) are
+not part of this runner; the standalone fork and MB scripts under
+tests/mb remain available for manual integration runs.
+
+A layer whose environment is missing (no Unicorn binding) is
+SKIPPED, never failed.  A result that differs from the declared
+expectation - an unexpected red, or a case declared red that starts
+passing - fails the run: the registry is the record, and it is
+updated deliberately, in the same commit that changes the behaviour.
 
 Exit status is 0 iff every executed case matched its expectation.
 """
@@ -47,13 +46,10 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CASES_FILE = os.path.join(ROOT, "tests", "cases.json")
-LAYERS = ["basic", "core", "fork-free", "fork-new", "oracle"]
+LAYERS = ["basic", "core"]
 LAYER_LABELS = {
     "basic": "Unicorn BASIC",
     "core": "Unicorn BIOS",
-    "fork-free": "QEMU free BIOS",
-    "fork-new": "QEMU project ROM",
-    "oracle": "QEMU genuine ROM",
 }
 
 
@@ -141,29 +137,8 @@ def run_core_layer(case_ids, python, jobs=0):
     return results
 
 
-def run_fork_layer(env, case_ids):
-    script = os.path.join(ROOT, "tests", "mb", "run_mb.py")
-    proc = subprocess.run([sys.executable, script, "--env", env,
-                           "--cases", ",".join(case_ids), "--json"],
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True)
-    results = {}
-    for line in proc.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("{"):
-            rec = json.loads(line)
-            results[rec["case"]] = (rec["status"], rec["detail"])
-    for cid in case_ids:
-        if cid not in results:
-            results[cid] = ("fail", "fork runner produced no result "
-                            "(exit %d)" % proc.returncode)
-    return results
-
-
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--oracle", action="store_true",
-                    help="also run the oracle layer (milestone runs)")
     ap.add_argument("--layers", default=None,
                     help="comma-separated subset of layers")
     ap.add_argument("-j", "--jobs", type=int, default=0,
@@ -176,27 +151,13 @@ def main():
 
     active = [l for l in LAYERS if args.layers is None
               or l in args.layers.split(",")]
-    if not args.oracle and "oracle" in active:
-        active.remove("oracle")
 
     # ---- environment availability -------------------------------------
     unicorn_python = find_unicorn_python()
-    fork_ok = bool(os.environ.get("PC98_QEMU"))
-    bundle_ok = bool(os.environ.get("PC98_FORK_BUNDLE"))
-    genuine_ok = bool(os.environ.get("PC98_GENUINE_DIR"))
-    banks_dir = os.path.join(ROOT, "build", "banks")
-    banks_present = all(os.path.exists(os.path.join(
-        banks_dir, "pc98bank%d.bin" % b)) for b in range(8))
 
     layer_skip = {}
     if "core" in active and unicorn_python is None:
         layer_skip["core"] = "no Python with the Unicorn binding found"
-    if "fork-free" in active and not (fork_ok and bundle_ok):
-        layer_skip["fork-free"] = "PC98_QEMU / PC98_FORK_BUNDLE not set"
-    if "fork-new" in active and not fork_ok:
-        layer_skip["fork-new"] = "PC98_QEMU not set"
-    if "oracle" in active and not (fork_ok and genuine_ok):
-        layer_skip["oracle"] = "PC98_QEMU / PC98_GENUINE_DIR not set"
 
     # ---- execute per layer --------------------------------------------
     actual = {}  # (case_id, layer) -> (status, detail)
@@ -250,26 +211,6 @@ def main():
         if core_ids:
             actual.update({(cid, "core"): res for cid, res in
                            _run_core(core_ids).items()})
-    if "fork-free" in active and "fork-free" not in layer_skip:
-        ids = wanted("fork-free")
-        if ids:
-            actual.update({(cid, "fork-free"): res for cid, res in
-                           run_fork_layer("e3", ids).items()})
-    if "fork-new" in active and "fork-new" not in layer_skip:
-        ids = wanted("fork-new")
-        if ids:
-            if banks_present:
-                res = run_fork_layer("e4", ids)
-            else:
-                res = {cid: ("fail", "bank image not built "
-                             "(dist/banks missing)") for cid in ids}
-            actual.update({(cid, "fork-new"): res[cid] for cid in ids})
-    if "oracle" in active and "oracle" not in layer_skip:
-        ids = wanted("oracle")
-        mb_ids = [cid for cid in ids if cid.startswith("MB-")]
-        if mb_ids:
-            res = run_fork_layer("e2", mb_ids)
-            actual.update({(cid, "oracle"): res[cid] for cid in mb_ids})
 
     # ---- matrix ---------------------------------------------------------
     print("case x test-system matrix (expectation vs actual)")
@@ -304,6 +245,11 @@ def main():
                     row += (label if layer == "basic" else "-").ljust(
                         widths[layer])
                 print(row)
+            continue
+        if not any(case.get("layers", {}).get(layer) for layer in active):
+            # Registry entries for layers this runner no longer drives
+            # (the standalone tests/mb cases) stay in cases.json for
+            # their own runner but do not produce empty matrix rows.
             continue
         row = case_labels[case["id"]].ljust(case_width)
         for layer in active:
