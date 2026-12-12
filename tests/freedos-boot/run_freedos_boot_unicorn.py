@@ -126,6 +126,9 @@ def main():
                     help="extended RAM above 1 MiB, in MiB (default: 0; "
                          "15 makes the full FreeDOS image install its XMS "
                          "driver)")
+    ap.add_argument("--timer-irq", action="store_true",
+                    help="deliver the periodic IRQ0 timer interrupt "
+                         "(default: off; the boot/DIR path does not need it)")
     args = ap.parse_args()
 
     banks = bios_harness.load_banks(args.banks)
@@ -138,6 +141,7 @@ def main():
     media = bios_harness.load_raw_fd(args.image)
     machine = bios_harness.Machine(
         banks, media=media, ext_mib=args.ext_mib,
+        timer_irq=args.timer_irq,
         gdc_vsync=True, gdc_vsync_period=args.vsync_period)
 
     budget = 2_000_000
@@ -185,6 +189,10 @@ def main():
               "instruction budget")
         print(text[-2000:])
         return 1
+    if args.timer_irq:
+        # Whether ticks are delivered depends on the guest
+        # unmasking IRQ0; the boot/DIR path itself does not.
+        print("timer: %d IRQ0 ticks" % machine.timer_ticks)
     print("PASS: FreeDOS booted to %s and DIR listed the disk "
           "(%d instructions total)" % (PROMPT, boot_used + used))
     return 0

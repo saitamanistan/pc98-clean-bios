@@ -76,6 +76,68 @@ class RawFdLoaderTests(unittest.TestCase):
             self._load(b"\x00" * 100)
 
 
+class TimerIrqTests(unittest.TestCase):
+    def _machine(self):
+        return bios_harness.Machine(
+            _banks(), timer_irq=True, timer_cpu_hz=2_457_600)
+
+    def _handler(self, m, eoi=True):
+        code = bytearray([
+            0x50,                   # push ax
+            0xFF, 0x06, 0x00, 0x03, # inc word [0300h]
+        ])
+        if eoi:
+            code += bytes([
+                0xB0, 0x20,         # mov al, 20h
+                0xE6, 0x00,         # out 00h, al
+            ])
+        code += bytes([0x58, 0xCF])  # pop ax; iret
+        m.uc.mem_write(0x1000, bytes(code))
+        m.uc.mem_write(0x20, struct.pack("<HH", 0x1000, 0x0000))
+
+    def _arm(self, m, divisor=0x10, mask=0xFE):
+        m.port_out(0x77, 0x36)
+        m.port_out(0x71, divisor & 0xFF)
+        m.port_out(0x71, (divisor >> 8) & 0xFF)
+        m.port_out(0x02, mask)
+
+    def _loop(self, m, budget=0x1000):
+        m.uc.reg_write(bios_harness.UC_X86_REG_SS, 0)
+        m.uc.reg_write(bios_harness.UC_X86_REG_SP, 0x8000)
+        m.uc.mem_write(0x2000, bytes([0xFB, 0xEB, 0xFE]))  # sti; jmp $
+        m.run(0, 0x2000, budget=budget)
+
+    def test_irq0_ticks_and_eoi(self):
+        m = self._machine()
+        self._handler(m)
+        self._arm(m)
+        self._loop(m)
+        self.assertGreater(m.timer_ticks, 0)
+        self.assertGreater(
+            struct.unpack("<H", m.uc.mem_read(0x300, 2))[0], 0)
+
+    def test_masked_irq0_stays_pending(self):
+        m = self._machine()
+        self._handler(m)
+        self._arm(m, mask=0xFF)
+        self._loop(m)
+        self.assertEqual(m.timer_ticks, 0)
+        self.assertTrue(m.irq0_pending)
+
+    def test_missing_eoi_blocks_further_ticks(self):
+        m = self._machine()
+        self._handler(m, eoi=False)
+        self._arm(m)
+        self._loop(m)
+        self.assertEqual(m.timer_ticks, 1)
+        self.assertTrue(m.irq0_in_service)
+
+    def test_pit_divisor_programming(self):
+        m = self._machine()
+        self._arm(m, divisor=0x6000)
+        self.assertEqual(m.pit_divisor, 0x6000)
+
+
 class A20WrapTests(unittest.TestCase):
     def _machine(self, ext_mib):
         return bios_harness.Machine(_banks(), ext_mib=ext_mib)

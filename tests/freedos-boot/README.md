@@ -30,6 +30,7 @@ speed and a contended bench stretches wall-clock boot times).
 ## Running the Unicorn test
 
     python3 run_freedos_boot_unicorn.py [--banks DIR] [--image IMG]
+                                        [--ext-mib N] [--timer-irq]
 
 `--banks` defaults to `dist/banks` of the checkout. The script runs
 the same floppy image on the CPU-only harness (`unicorn-harness/bios/
@@ -41,15 +42,17 @@ The harness has no wall-clock device timing, so its GDC status stub
 is static `04h` by default; FreeDOS's display delay also polls status
 bit 5 (VSYNC) and would stop at the `Press F8 ...` screen. The script
 enables the harness's `gdc_vsync` model, a square wave in status
-reads (see `Machine` in `unicorn-harness/bios/bios_harness.py`). No
-timer IRQ is delivered: this boot and `DIR` path do not need one.
+reads (see `Machine` in `unicorn-harness/bios/bios_harness.py`).
+A periodic IRQ0 model is available with `--timer-irq`; the boot and
+`DIR` path do not need it and do not unmask IRQ0, so the tick count
+may legitimately stay zero.
 The harness reads the raw image through `load_raw_fd`, using the
 image's BPB (1024-byte sectors here), so no FDI/D88 conversion is
 needed.
 
 The Unicorn test is a CPU+FDC+keyboard smoke test, not a replacement
-for the qemu-pc98 boot: IDE/HDD and SASI are not modelled there, and
-no periodic timer IRQ is delivered. A20 and extended RAM are modelled
+for the qemu-pc98 boot: IDE/HDD and SASI are not modelled there. A20
+and extended RAM are modelled
 when `Machine(ext_mib=N)` is used: the mask aliases the first 64 KiB
 above 1 MiB (the whole real-mode reach) and opening the gate restores
 real extended RAM. The full FreeDOS(98) distribution image installs
