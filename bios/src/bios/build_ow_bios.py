@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+import os
+import re
+import subprocess
+import sys
+
+DIR = "bios"
+WASM = os.environ.get("OW_WASM", "wasm")
+WLINK = os.environ.get("OW_WLINK", "wlink")
+
+OBJS = [
+    "bios_entry.obj", "post.obj", "display.obj", "keyboard.obj",
+    "int1b.obj", "graphics.obj", "lio.obj", "int1a.obj", "int19.obj",
+    "fd.obj", "fd_asm.obj", "int18.obj", "extmem.obj", "rt32.obj",
+    "int1f.obj", "int1fcopy.obj", "post_verbose.obj", "timer.obj",
+    "int08.obj", "int1e_thunk.obj",
+]
+
+def write_pad_asm(p1, p2, p3):
+    lines = [".8086", ".model small"]
+    for name, sz in [("PAD_1", p1), ("PAD_2", p2), ("PAD_3", p3)]:
+        lines.append(f"{name} segment byte public '{name}'")
+        if sz > 0:
+            lines.append(f"    db {sz} dup (0FFh)")
+        lines.append(f"{name} ends")
+    lines.append("end")
+    with open(os.path.join(DIR, "bios_pad.asm"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    subprocess.check_call([WASM, "-0", "-ms", "-q",
+                           f"{DIR}/bios_pad.asm", f"-fo={DIR}/bios_pad.obj"])
+
+def write_lnk():
+    lines = [
+        "FORMAT RAW BIN",
+        "OPTION NODEFAULTLIBS",
+        "OPTION QUIET",
+        f"OPTION MAP={DIR}/bios.map",
+        f"NAME {DIR}/bios.bin",
+    ]
+    for o in OBJS + ["bios_pad.obj"]:
+        lines.append(f"FILE {DIR}/{o}")
+    lines += [
+        "ORDER",
+        "  CLNAME CODE",
+        "    SEGMENT _TEXT",
+        "  CLNAME FAR_DATA",
+        "  CLNAME DATA",
+        "  CLNAME BSS",
+        "  CLNAME PAD_1",
+        "  CLNAME CODE_1F",
+        "  CLNAME PAD_2",
+        "  CLNAME CODE_TL",
+        "    SEGMENT CODE_TAIL",
+        "  CLNAME PAD_3",
+        "  CLNAME CODE_1E",
+    ]
+    with open(os.path.join(DIR, "bios_2pass.lnk"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+def parse_map():
+    segs = {}
+    with open(os.path.join(DIR, "bios.map")) as f:
+        for line in f:
+            m = re.match(r"^(\S+)\s+\S+\s+\S+\s+([0-9a-fA-F]{8})\s+([0-9a-fA-F]{8})", line)
+            if m:
+                name, addr, size = m.group(1), int(m.group(2), 16), int(m.group(3), 16)
+                segs.setdefault(name, []).append((addr, size))
+    return segs
+
+write_pad_asm(0, 0, 0)
+write_lnk()
+subprocess.check_call([WLINK, f"@{DIR}/bios_2pass.lnk"])
+segs = parse_map()
+
+dgroup_end = 0
+for name in ("_TEXT", "_DATA", "CONST", "CONST2"):
+    for addr, size in segs.get(name, []):
+        if addr + size > dgroup_end:
+            dgroup_end = addr + size
+
+int1f_size = sum(s for _, s in segs["CODE_INT1F"])
+tail_size = sum(s for _, s in segs["CODE_TAIL"])
+
+print(f"Pass 1: main_end=0x{dgroup_end:04x} ({dgroup_end} B), int1f=0x{int1f_size:04x} ({int1f_size} B), tail=0x{tail_size:04x} ({tail_size} B)")
+
+p1 = 0x7700 - dgroup_end
+p2 = 0x7A00 - (0x7700 + int1f_size)
+p3 = 0x7FEC - (0x7A00 + tail_size)
+assert p1 >= 0, f"main overflows 0x7700: 0x{dgroup_end:04x}"
+assert p2 >= 0, f"int1f overflows 0x7A00: 0x{0x7700+int1f_size:04x}"
+assert p3 >= 0, f"tail overflows 0x7FEC: 0x{0x7A00+tail_size:04x}"
+
+write_pad_asm(p1, p2, p3)
+subprocess.check_call([WLINK, f"@{DIR}/bios_2pass.lnk"])
+segs2 = parse_map()
+for s in ("CODE_INT1F", "CODE_TAIL", "CODE_INT1E"):
+    for addr, sz in segs2[s]:
+        print(f"Pass 2 {s}: addr=0x{addr:04x}, size=0x{sz:04x}")

@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 @saitamanistan
    SPDX-License-Identifier: GPL-2.0-or-later */
 /* Program-area storage and cassette LOAD/LOAD? implementation. */
-#include <stdint.h>
+#include "mdl.h"
 #include "mdl.h"
 #include "basic_internal.h"
 

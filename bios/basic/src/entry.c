@@ -139,38 +139,73 @@ static void scan_segment(uint16_t image_seg)
     }
 }
 
+#ifdef __WATCOMC__
+uint8_t ow_int_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
+#pragma aux ow_int_c6 = \
+    "push bp" "xor bp, bp" "int 0C6h" "pop bp" \
+    parm [ax] [bx] [cx] [di] \
+    value [al] \
+    modify [ax bx cx dx si di];
+
+uint16_t ow_int_b4(uint16_t bp_in);
+#pragma aux ow_int_b4 = \
+    "push bp" "mov bp, ax" "int 0B4h" "mov ax, bp" "pop bp" \
+    parm [ax] \
+    value [ax] \
+    modify [ax bx cx dx si di];
+
+uint8_t ow_inb_31(void);
+#pragma aux ow_inb_31 = "in al, 31h" value [al] modify exact [ax];
+#endif
+
 static uint8_t resident_start(void)
 {
+#ifdef __WATCOMC__
+    return ow_int_c6(0, 1, 0, 0x002d);
+#else
     uint16_t ax = 0, bx = 1, cx = 0, di = 0x002d;
     __asm__ volatile ("push %%bp\n\txor %%bp, %%bp\n\tint $0xc6\n\tpop %%bp"
                       : "+a" (ax), "+b" (bx), "+c" (cx), "+D" (di)
                       : : "cc", "memory");
     return (uint8_t)ax;
+#endif
 }
 
 static void resident_load(void)
 {
+#ifdef __WATCOMC__
+    ow_int_c6(0, 1, 0, 0x002e);
+#else
     uint16_t ax = 0, bx = 1, cx = 0, di = 0x002e;
     __asm__ volatile ("push %%bp\n\txor %%bp, %%bp\n\tint $0xc6\n\tpop %%bp"
                       : "+a" (ax), "+b" (bx), "+c" (cx), "+D" (di)
                       : : "cc", "memory");
+#endif
 }
 
 static void resident_execute(void)
 {
+#ifdef __WATCOMC__
+    ow_int_c6(0, 0, 0, 0);
+#else
     uint16_t ax = 0, bx = 0, cx = 0, di = 0;
     __asm__ volatile ("push %%bp\n\txor %%bp, %%bp\n\tint $0xc6\n\tpop %%bp"
                       : "+a" (ax), "+b" (bx), "+c" (cx), "+D" (di)
                       : : "cc", "memory");
+#endif
 }
 
 static void resident_b4(void)
 {
+#ifdef __WATCOMC__
+    WA16(0x06a4) = ow_int_b4(WA16(0x06a4));
+#else
     uint16_t bp = WA16(0x06a4);
     __asm__ volatile ("push %%bp\n\tmov %0, %%bp\n\tint $0xb4\n\tmov %%bp, %0\n\tpop %%bp"
                       : "+m" (bp)
                       : : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory");
     WA16(0x06a4) = bp;
+#endif
 }
 
 static uint8_t read_file_count(void)
@@ -197,9 +232,13 @@ void basic_cold_main(void)
 
     SYS8(0x0500) |= 0x20;
     if (WA8(0x1594) == 0) {
+#ifdef __WATCOMC__
+        SYS8(0x05c0) = ow_inb_31();
+#else
         uint8_t dips;
         __asm__ volatile ("inb $0x31, %0" : "=a" (dips));
         SYS8(0x05c0) = dips;
+#endif
     }
     WA8(0x0451) &= 0x7f;
     IVT16(0x0078) = 0x000a;

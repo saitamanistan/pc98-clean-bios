@@ -13,12 +13,17 @@ static volatile uint8_t __far *at(uint16_t seg, uint16_t off)
     return (volatile uint8_t __far *)(((uint32_t)seg << 16) | off);
 }
 
+#ifdef __WATCOMC__
+uint16_t current_cs(void);
+#pragma aux current_cs = "mov ax, cs" value [ax] modify exact [ax];
+#else
 static uint16_t current_cs(void)
 {
     uint16_t cs;
     __asm__ volatile ("mov %%cs,%0" : "=r" (cs));
     return cs;
 }
+#endif
 
 int __far __attribute__((used, noinline)) paint_read_callback(int x, int y)
 { return mdl_gfx_read_pixel(x, y); }
@@ -43,9 +48,14 @@ int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
 {
     struct mdl_paint_request request;
     uint16_t cs = current_cs();
+#ifdef __WATCOMC__
+    uint16_t read_off = (uint16_t)(void __near *)paint_read_callback;
+    uint16_t write_off = (uint16_t)(void __near *)paint_write_callback;
+#else
     uint16_t read_off, write_off;
     __asm__ volatile ("mov $paint_read_callback,%0" : "=r" (read_off));
     __asm__ volatile ("mov $paint_write_callback,%0" : "=r" (write_off));
+#endif
     if (!resident_available) return -2;
     request.sx = (int16_t)sx; request.sy = (int16_t)sy;
     request.fill = (uint16_t)fill; request.border = (uint16_t)border;
@@ -173,11 +183,18 @@ void mdl_set_cursor(int x, int y)
     if (y >= 0 && y < 25) con_row = y;
 }
 
+#ifdef __WATCOMC__
+void h_outb(uint16_t port, uint8_t val);
+#pragma aux h_outb = "out dx, al" parm [dx] [al] modify exact [];
+int ow_gate_0000(int service, void __far *req);
+#pragma aux ow_gate_0000 = "db 9Ah, 00h, 00h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
+#else
 static inline void h_outb(uint16_t port, uint8_t val)
 {
     uint16_t v = val;
     __asm__ volatile ("outb %%al, %%dx" : : "a" (v), "d" (port));
 }
+#endif
 
 void mdl_gfx_write_pixel(int x, int y, int colour)
 {
@@ -249,8 +266,12 @@ static int gfx_fill_call(int (*service)(struct mdl_fill_request __far *),
 {
     struct mdl_fill_request request;
     uint16_t cs = current_cs();
+#ifdef __WATCOMC__
+    uint16_t write_off = (uint16_t)(void __near *)paint_write_callback;
+#else
     uint16_t write_off;
     __asm__ volatile ("mov $paint_write_callback,%0" : "=r" (write_off));
+#endif
     if (!resident_available) return -2;
     request.x1 = (int16_t)x1; request.y1 = (int16_t)y1;
     request.x2 = (int16_t)x2; request.y2 = (int16_t)y2;
@@ -343,12 +364,16 @@ typedef int __far (*basic_num_gate_fn)(int, void __far *);
 
 int mdl_bank_call(int service, void __far *request)
 {
+#ifdef __WATCOMC__
+    return ow_gate_0000(service, request);
+#else
     /* The harness pre-maps the module image at F8000h (the
        flat model has no paging), so the gate is called
        directly; the QEMU path pages the bank in first. */
     basic_num_gate_fn gate =
         (basic_num_gate_fn)(void __far *)0xF8000000UL;
     return gate(service, request);
+#endif
 }
 
 void mdl_halt(void)
