@@ -36,14 +36,14 @@ static void segment_write16(uint16_t seg, uint16_t off, uint16_t value)
 
 static const char prompt[] = "How many files(0-15)? ";
 static const char banner[] =
-    "N-88 BASIC(86) compatible interpreter version 1.0\n"
+    "N-88 BASIC(86) compatible interpreter version 0.1.1\n"
     "Copyright (C) 2026 @saitamanistan\n";
 static const char free_suffix[] = " Bytes free\n";
 static const char ok_text[] = "Ok\n";
 static const char frontend_block[] =
     "Disk version\n\0"
     "How many files(0-15)? \0"
-    "N-88 BASIC(86) compatible interpreter version 1.0\n"
+    "N-88 BASIC(86) compatible interpreter version 0.1.1\n"
     "Copyright (C) 2026 @saitamanistan\n\0"
     "Bytes free\n\0"
     "Ok\n";
@@ -106,7 +106,7 @@ static void out_hex16(uint16_t v)
  * from the genuine BASIC's startup screen. */
 static void out_startup_block(uint16_t prog_seg)
 {
-    out_text("PC-98 Clean-Room BASIC  Ver 1.0\n");
+    out_text("PC-98 Clean-Room BASIC  Ver 0.1.1\n");
     out_text("START: PROG ");
     out_hex16(prog_seg);
     out_text("h  AREA ");

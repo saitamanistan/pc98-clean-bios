@@ -12,11 +12,11 @@ name = "auto_basic"
 entry = 0
 keys = "\rAUTO\rPRINT 1\rPRINT 2\r\u0003LIST\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -36,11 +36,11 @@ name = "auto_args"
 entry = 0
 keys = "\rAUTO 100,20\rPRINT 1\rPRINT 2\r\u0003LIST\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -60,11 +60,11 @@ name = "auto_comma_keeps_previous_increment"
 entry = 0
 keys = "\rAUTO 300,25\rPRINT 1\r\u0003AUTO 500,\rPRINT 2\rPRINT 3\r\u0003LIST\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -87,11 +87,11 @@ name = "auto_bare_resets_increment"
 entry = 0
 keys = "\rAUTO 300,25\rPRINT 1\r\u0003AUTO\rPRINT 2\rPRINT 3\r\u0003LIST\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -114,11 +114,11 @@ name = "auto_omitted_start"
 entry = 0
 keys = "\rAUTO ,30\rPRINT 1\rPRINT 2\r\u0003LIST\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -138,11 +138,11 @@ name = "auto_existing_marker_delete_replace"
 entry = 0
 keys = "\r10 PRINT 9\r20 PRINT 8\rAUTO\r\rPRINT 7\r\u0003LIST\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -163,11 +163,11 @@ name = "auto_empty_on_missing_line_is_ul"
 entry = 0
 keys = "\rAUTO\r\rPRINT 7\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -186,11 +186,11 @@ name = "auto_zero_increment_fc"
 entry = 0
 keys = "\rAUTO 100,0\rPRINT 7\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -209,11 +209,11 @@ name = "auto_start_too_big_sn"
 entry = 0
 keys = "\rAUTO 65535\rPRINT 7\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -232,11 +232,11 @@ name = "auto_overflow_ends_silently"
 entry = 0
 keys = "\rAUTO 65520,20\rPRINT 1\rPRINT 5\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
