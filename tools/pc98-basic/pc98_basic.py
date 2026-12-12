@@ -51,6 +51,7 @@ Script steps (separated by ';', '\;' is a literal semicolon):
   sleep:SEC    let the guest run for SEC seconds
 """
 import argparse
+import ctypes
 import json
 import os
 import socket
@@ -58,8 +59,8 @@ import struct
 import sys
 import time
 
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, \
-    UC_HOOK_INSN, UC_HOOK_INTR, UcError
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_PROT_ALL, \
+    UC_HOOK_CODE, UC_HOOK_INSN, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UcError
 from unicorn.x86_const import (
     UC_X86_INS_IN, UC_X86_INS_OUT,
     UC_X86_REG_CS, UC_X86_REG_IP, UC_X86_REG_SS, UC_X86_REG_SP,
@@ -142,6 +143,14 @@ class Machine:
         self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
         uc = self.uc
         uc.mem_map(0, 0x100000)
+        # Extended-memory hole model: the ITF/POST probe walks past
+        # 1 MiB, and an absent block is all any address in the hole
+        # would read back as (the harness's _mem_invalid model), so
+        # the probe terminates instead of aborting the slice on an
+        # unmapped read.
+        self.hole_pages = set()
+        self._hole_buf = ctypes.create_string_buffer(0x1000)
+        uc.hook_add(UC_HOOK_MEM_INVALID, self._mem_invalid)
         uc.mem_write(0xE8000, banks[5] + banks[6] + banks[7])
         self.window = 4
         uc.mem_write(0xF8000, banks[4])
@@ -177,6 +186,20 @@ class Machine:
                     UC_X86_INS_IN)
         uc.hook_add(UC_HOOK_INSN, self._out_hook, None, 1, 0,
                     UC_X86_INS_OUT)
+
+    def _mem_invalid(self, uc, access, address, size, value, _):
+        """Map a faulting extended-memory page onto one shared
+        scratch page, so every hole address aliases (an absent
+        block).  This is the BIOS harness's hole model; the
+        standalone tool has no extended RAM of its own."""
+        if not (0x100000 <= address < 0x10000000):
+            return False
+        page = address & ~0xFFF
+        if page not in self.hole_pages:
+            uc.mem_map_ptr(page, 0x1000, UC_PROT_ALL,
+                           ctypes.addressof(self._hole_buf))
+            self.hole_pages.add(page)
+        return True
 
     # -- bank window ----
     def _set_window(self, bank):

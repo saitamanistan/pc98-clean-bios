@@ -171,6 +171,8 @@ typedef struct {
     int plot_enabled;
     uint32_t *plot; /* (dx, cx, al) triples */
     size_t plot_len, plot_cap;
+    uint32_t *port_log; /* (port << 16) | value, every OUT */
+    size_t port_log_len, port_log_cap;
     uint64_t err_count;
     uint64_t emu_calls;
     uint8_t *tape; /* bench cassette stream; NULL = not attached */
@@ -526,8 +528,22 @@ static uint8_t port_in(gr_session *s, uint32_t port)
     }
 }
 
+static void port_log_push(gr_session *s, uint32_t port, uint32_t value)
+{
+    if (s->port_log_len == s->port_log_cap) {
+        size_t ncap = s->port_log_cap ? s->port_log_cap * 2 : 1024;
+        uint32_t *p = realloc(s->port_log, ncap * sizeof(uint32_t));
+        if (!p)
+            return;
+        s->port_log = p;
+        s->port_log_cap = ncap;
+    }
+    s->port_log[s->port_log_len++] = (port << 16) | (value & 0xFFFFu);
+}
+
 static void port_out(gr_session *s, uint32_t port, uint32_t value)
 {
+    port_log_push(s, port, value);
     switch (port) {
     case 0x43D:
         if (value == 0x02 || value == 0x12)
@@ -1030,6 +1046,7 @@ void gr_destroy(void *vs)
         return;
     uc_close(s->uc);
     free(s->plot);
+    free(s->port_log);
     free(s->tape);
     free(s);
 }
@@ -1284,6 +1301,24 @@ void gr_mem_write(void *vs, uint32_t addr, const uint8_t *bytes,
 uint64_t gr_err_count(void *vs)
 {
     return ((gr_session *)vs)->err_count;
+}
+
+/* OUT log for the BASIC regression cases' port_expect checks:
+ * one entry per OUT as (port << 16) | value. */
+uint32_t gr_port_log_count(void *vs)
+{
+    return (uint32_t)((gr_session *)vs)->port_log_len;
+}
+
+uint32_t gr_port_log_copy(void *vs, uint32_t *out, uint32_t cap)
+{
+    gr_session *s = vs;
+    uint32_t n = (uint32_t)s->port_log_len;
+    if (out && cap) {
+        uint32_t cp = n < cap ? n : cap;
+        memcpy(out, s->port_log, (size_t)cp * sizeof(uint32_t));
+    }
+    return n;
 }
 
 void gr_set_com_rx(void *vs, const uint8_t *bytes, uint32_t len)
