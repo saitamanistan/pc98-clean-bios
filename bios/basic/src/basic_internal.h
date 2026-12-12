@@ -71,6 +71,9 @@ struct BasicDrawRequest {
 };
 
 const unsigned char __far *basic_prog_base(void);
+unsigned int basic_prog_cap(void);
+unsigned int basic_prog_used(void);
+uint16_t basic_ram_end_seg(void);
 unsigned char __far *basic_near_far(void *pointer);
 void basic_prog_store(unsigned int number, const unsigned char *body, int length);
 int basic_load(const unsigned char *tokens);

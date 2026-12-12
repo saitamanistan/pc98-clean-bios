@@ -466,19 +466,23 @@ mdl_numeric_math_ext(unsigned char operation, mbf32_t left, mbf32_t right,
 struct BasicArrayMeta {
     char n0, n1, type;
     uint16_t name_hash;
-    unsigned int first, count, rank, dims[ARRAY_DIMS];
+    uint16_t base_seg;
+    uint16_t para_count;
+    uint32_t count;
+    unsigned int rank;
+    uint32_t dims[ARRAY_DIMS];
 };
 mbf32_t __far *mdl_basic_array_ref_ext(char a, char b, uint16_t name_hash,
-    char type, unsigned int __far *indices, unsigned int rank,
-    unsigned char __far *raw, mbf32_t __far *cells,
-    unsigned int __far *used, int implicit_size);
+    char type, uint32_t __far *indices, unsigned int rank,
+    unsigned char __far *raw, uint16_t __far *heap_cur,
+    uint16_t heap_end, int implicit_size);
 struct NumericParser {
     const unsigned char __far *p;
     struct BasicNumericVariable __far *variables;
     const unsigned char __far *def_types;
     unsigned char __far *arrays;
-    mbf32_t __far *array_cells;
-    unsigned int __far *array_used;
+    uint16_t __far *heap_cur;
+    uint16_t heap_end;
     unsigned char array_base;
     int found_double;
     int error;
@@ -686,7 +690,8 @@ static mbf64_t DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
         }
         if (type == '#') parser->found_double = 1;
         if (*parser->p == '(') {
-            unsigned int indices[ARRAY_DIMS], rank = 0;
+            uint32_t indices[ARRAY_DIMS];
+            unsigned int rank = 0;
             mbf32_t __far *cell;
             if (type == '$' || !parser->arrays) { parser->error = -1; return MBF64_ZERO; }
             parser->p++;
@@ -697,18 +702,18 @@ static mbf64_t DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
                 sub = numeric_expression(parser);
                 if (parser->error) return MBF64_ZERO;
                 isub = mbf64_to_i32(sub);
-                if (isub < parser->array_base || isub > 32767L || rank == ARRAY_DIMS) {
+                if (isub < parser->array_base || rank == ARRAY_DIMS) {
                     parser->error = -2;
                     return MBF64_ZERO;
                 }
-                indices[rank++] = (unsigned int)(isub - parser->array_base);
+                indices[rank++] = (uint32_t)(isub - parser->array_base);
                 numeric_skip_space(parser);
                 if (*parser->p == ')') { parser->p++; break; }
                 if (*parser->p != ',') { parser->error = -1; return MBF64_ZERO; }
                 parser->p++;
             }
             cell = mdl_basic_array_ref_ext(a, b, name_hash, type, indices, rank,
-                parser->arrays, parser->array_cells, parser->array_used,
+                parser->arrays, parser->heap_cur, parser->heap_end,
                 11 - parser->array_base);
             if (!cell) { parser->error = -2; return MBF64_ZERO; }
             if (type == '#') return *(const mbf64_t __far *)cell;
@@ -828,8 +833,8 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
     struct BasicNumericVariable __far *variables, mbf64_t __far *double_result,
     mbf32_t __far *single_result, const unsigned char __far *def_types,
     unsigned int *consumed, basic_cvd_operand_fn cvd,
-    unsigned char __far *arrays, mbf32_t __far *array_cells,
-    unsigned int __far *array_used, unsigned char array_base)
+    unsigned char __far *arrays, uint16_t __far *heap_cur,
+    uint16_t heap_end, unsigned char array_base)
 {
     struct NumericParser parser;
     mbf64_t result;
@@ -871,8 +876,8 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
     parser.variables = variables;
     parser.def_types = def_types;
     parser.arrays = arrays;
-    parser.array_cells = array_cells;
-    parser.array_used = array_used;
+    parser.heap_cur = heap_cur;
+    parser.heap_end = heap_end;
     parser.array_base = array_base;
     parser.found_double = 0;
     parser.error = 0;
@@ -1071,45 +1076,72 @@ static int array_free_slot(unsigned char __far *raw)
     return -1;
 }
 
+static mbf32_t __far *array_elem_far(uint16_t base_seg, uint32_t elem_idx,
+                                     unsigned int stride)
+{
+    uint32_t byte_off = elem_idx * (uint32_t)(stride * 4U);
+    uint16_t seg = (uint16_t)(base_seg + (uint16_t)(byte_off >> 4));
+    uint16_t off = (uint16_t)(byte_off & 0x0FU);
+    return (mbf32_t __far *)(((uint32_t)seg << 16) | off);
+}
+
+static uint16_t array_alloc_paras(uint16_t __far *heap_cur, uint16_t heap_end,
+                                  uint32_t count, unsigned int stride)
+{
+    uint32_t cells_needed, paras;
+    uint16_t seg, p;
+    if (!count || count > (0xFFFFFFFFUL - 3UL) / stride) return 0;
+    cells_needed = count * (uint32_t)stride;
+    paras = (cells_needed + 3UL) >> 2;
+    if (heap_end <= *heap_cur || paras > (uint32_t)(heap_end - *heap_cur)) return 0;
+    seg = *heap_cur;
+    *heap_cur = (uint16_t)(seg + (uint16_t)paras);
+    for (p = 0; p < (uint16_t)paras; p++) {
+        uint32_t __far *q = (uint32_t __far *)((uint32_t)(seg + p) << 16);
+        q[0] = 0; q[1] = 0; q[2] = 0; q[3] = 0;
+    }
+    return seg;
+}
+
 mbf32_t __far *__attribute__((section(".text.array_ref"), used))
 mdl_basic_array_ref_ext(char a, char b, uint16_t name_hash, char type,
-    unsigned int __far *indices, unsigned int rank,
-    unsigned char __far *raw, mbf32_t __far *cells,
-    unsigned int __far *used, int implicit_size)
+    uint32_t __far *indices, unsigned int rank,
+    unsigned char __far *raw, uint16_t __far *heap_cur,
+    uint16_t heap_end, int implicit_size)
 {
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
-    unsigned int i, n, offset = 0;
+    unsigned int i, n;
+    uint32_t offset = 0;
     unsigned int stride = (type == '#') ? 2U : 1U;
     int slot = array_slot(a, b, name_hash, type, raw);
     if (implicit_size < 0) {
-        unsigned int count = 1, cells_needed;
+        uint32_t count = 1;
+        uint16_t seg;
         if (slot >= 0 || rank == 0 || (slot = array_free_slot(raw)) < 0) return 0;
         for (i = 0; i < rank; i++) {
-            if (!indices[i] || indices[i] > ARRAY_CELLS - *used ||
-                count > (ARRAY_CELLS - *used) / indices[i]) return 0;
+            if (!indices[i] || count > 0xFFFFFFFFUL / indices[i]) return 0;
             count *= indices[i];
         }
-        if (count > (ARRAY_CELLS - *used) / stride) return 0;
-        cells_needed = count * stride;
+        seg = array_alloc_paras(heap_cur, heap_end, count, stride);
+        if (!seg) return 0;
         i = (unsigned int)slot;
         m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].name_hash = name_hash;
-        m[i].first = *used; m[i].count = count; m[i].rank = rank;
+        m[i].base_seg = seg;
+        m[i].para_count = (uint16_t)(*heap_cur - seg);
+        m[i].count = count; m[i].rank = rank;
         for (n = 0; n < rank; n++) m[i].dims[n] = indices[n];
-        for (n = 0; n < cells_needed; n++) cells[*used + n] = MBF32_ZERO;
-        *used += cells_needed;
-        return &cells[m[i].first];
+        return array_elem_far(seg, 0, stride);
     }
     if (slot < 0) {
-        unsigned int cells_needed;
-        if (!implicit_size || rank != 1 || (slot = array_free_slot(raw)) < 0 ||
-            (unsigned int)implicit_size > (ARRAY_CELLS - *used) / stride) return 0;
-        cells_needed = (unsigned int)implicit_size * stride;
+        uint16_t seg;
+        if (!implicit_size || rank != 1 || (slot = array_free_slot(raw)) < 0) return 0;
+        seg = array_alloc_paras(heap_cur, heap_end, (uint32_t)implicit_size, stride);
+        if (!seg) return 0;
         i = (unsigned int)slot;
         m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].name_hash = name_hash;
-        m[i].first = *used;
-        m[i].count = implicit_size; m[i].rank = 1; m[i].dims[0] = implicit_size;
-        for (n = 0; n < cells_needed; n++) cells[*used + n] = MBF32_ZERO;
-        *used += cells_needed;
+        m[i].base_seg = seg;
+        m[i].para_count = (uint16_t)(*heap_cur - seg);
+        m[i].count = (uint32_t)implicit_size; m[i].rank = 1; m[i].dims[0] = (uint32_t)implicit_size;
     }
     i = (unsigned int)slot;
     if (rank != m[i].rank) return 0;
@@ -1117,24 +1149,27 @@ mdl_basic_array_ref_ext(char a, char b, uint16_t name_hash, char type,
         if (indices[n] >= m[i].dims[n]) return 0;
         offset = offset * m[i].dims[n] + indices[n];
     }
-    return cells + m[i].first + offset * stride;
+    return array_elem_far(m[i].base_seg, offset, stride);
 }
 
 int __attribute__((section(".text.array_dim"), used))
 mdl_basic_array_dim_ext(char a, char b, unsigned int count,
-    unsigned char __far *raw, mbf32_t __far *cells,
-    unsigned int __far *used)
+    unsigned char __far *raw, uint16_t __far *heap_cur,
+    uint16_t heap_end)
 {
     struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
     unsigned int i;
     int slot;
-    if (array_slot(a, b, 21661U, '%', raw) >= 0 || count > ARRAY_CELLS - *used ||
+    uint16_t seg;
+    if (array_slot(a, b, 21661U, '%', raw) >= 0 ||
         (slot = array_free_slot(raw)) < 0) return -1;
+    seg = array_alloc_paras(heap_cur, heap_end, (uint32_t)count, 1U);
+    if (!seg) return -1;
     i = (unsigned int)slot;
     m[i].n0 = a; m[i].n1 = b; m[i].type = '%'; m[i].name_hash = 21661U;
-    m[i].first = *used;
-    m[i].count = count;
-    while (count--) cells[(*used)++] = MBF32_ZERO;
+    m[i].base_seg = seg;
+    m[i].para_count = (uint16_t)(*heap_cur - seg);
+    m[i].count = (uint32_t)count;
     return 0;
 }
 

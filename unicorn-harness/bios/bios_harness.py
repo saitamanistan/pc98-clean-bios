@@ -6202,7 +6202,7 @@ def case_cmt_load_big(banks):
     """An image larger than the published span is an
     error (?IO), not a truncation, and installs nothing."""
     rec = bytes([0xCD, 0x00, 0x0A, 0x00, 0xFF]) + b"A" * 199 + b"\x00"
-    payload = rec * 220 + b"\x00\x00"
+    payload = rec * 320 + b"\x00\x00"
     stream = _cmt_frame([("test", payload)])
     m, err = _boot_cmt_case(banks, stream)
     if err:

@@ -4,6 +4,7 @@
    segment transition live in entry_boot.S; the measured boot flow is
    expressed here so the machine policy stays in C. */
 #include <stdint.h>
+#include "basic_internal.h"
 #include "mdl.h"
 
 extern unsigned int g_prog_seg;
@@ -37,7 +38,7 @@ static const char prompt[] = "How many files(0-15)? ";
 static const char banner[] =
     "N-88 BASIC(86) compatible interpreter version 1.0\n"
     "Copyright (C) 2026 @saitamanistan\n";
-static const char free_text[] = "65536 Bytes free\n";
+static const char free_suffix[] = " Bytes free\n";
 static const char ok_text[] = "Ok\n";
 static const char frontend_block[] =
     "Disk version\n\0"
@@ -52,20 +53,36 @@ static void out_text(const char *s)
     while (*s) mdl_putc((unsigned char)*s++);
 }
 
-static void out_dec16(uint16_t v)
+static void out_dec32(uint32_t v)
 {
-    char digits[5];
+    char digits[10];
     int n = 0;
     if (!v) {
         mdl_putc('0');
         return;
     }
     while (v) {
-        digits[n++] = (char)('0' + (v % 10));
-        v = (uint16_t)(v / 10);
+        digits[n++] = (char)('0' + (v % 10UL));
+        v /= 10UL;
     }
     while (n)
         mdl_putc((unsigned char)digits[--n]);
+}
+
+static void out_dec16(uint16_t v)
+{
+    out_dec32((uint32_t)v);
+}
+
+static void out_free_bytes(void)
+{
+    uint16_t prog_seg = WA16(0x1410);
+    uint16_t heap_base = (uint16_t)(prog_seg + 0x2000u);
+    uint16_t ram_end = basic_ram_end_seg();
+    uint32_t array_free = (ram_end > heap_base) ? ((uint32_t)(ram_end - heap_base) << 4) : 0UL;
+    uint32_t total = (uint32_t)WA16(0x1580) + 63488UL + array_free;
+    out_dec32(total);
+    out_text(free_suffix);
 }
 
 static void out_hex16(uint16_t v)
@@ -317,14 +334,14 @@ void basic_cold_continue(void)
                 resident_b4();
             else {
                 out_text(banner);
-                out_text(free_text);
+                out_free_bytes();
                 out_text(ok_text);
                 mdl_halt();
             }
             resident_load();
             resident_execute();
             out_text(banner);
-            out_text(free_text);
+            out_free_bytes();
             out_text(ok_text);
             mdl_halt();
         }
@@ -338,7 +355,7 @@ void basic_cold_continue(void)
             out_text(prompt);
             WA8(0x0504) = read_file_count();
             out_text(banner);
-            out_text(free_text);
+            out_free_bytes();
             core_repl();
             mdl_halt();
         }

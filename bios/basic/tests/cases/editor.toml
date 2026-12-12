@@ -15,7 +15,7 @@ name = "editor_ctrl_u_deletes_typed_line"
 [case.cold]
 entry = 0
 keys = "\rPRINT 9\u0015PRINT 5\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008PRINT 5\n 5 \nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nPRINT 9\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008\u0008 \u0008PRINT 5\n 5 \nOk\n"
 
 [[case]]
 name = "editor_del_at_end_is_noop"
@@ -23,7 +23,7 @@ name = "editor_del_at_end_is_noop"
 [case.cold]
 entry = 0
 keys = "\rPRINT 12\u007f3\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 123\n 123 \nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nPRINT 123\n 123 \nOk\n"
 
 [[case]]
 name = "editor_ctrl_e_at_end_is_noop"
@@ -31,7 +31,7 @@ name = "editor_ctrl_e_at_end_is_noop"
 [case.cold]
 entry = 0
 keys = "\rPRINT 7\u0005\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 7\n 7 \nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nPRINT 7\n 7 \nOk\n"
 
 [[case]]
 name = "editor_ctrl_k_return_gathers_top_row"
@@ -39,7 +39,7 @@ name = "editor_ctrl_k_return_gathers_top_row"
 [case.cold]
 entry = 0
 keys = "\rPRINT 9\u000b\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\nSyntax error\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nPRINT 9\nSyntax error\nOk\n"
 
 [[case]]
 name = "editor_ctrl_x_return_gathers_whole_line"
@@ -47,7 +47,7 @@ name = "editor_ctrl_x_return_gathers_whole_line"
 [case.cold]
 entry = 0
 keys = "\rPRINT 9\u0018\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 9\n 9 \nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nPRINT 9\n 9 \nOk\n"
 
 [[case]]
 name = "editor_input_bs_edits_value"
@@ -77,7 +77,7 @@ name = "editor_return_on_listed_line_restores"
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"AAA\"\r20 PRINT \"BBB\"\rLIST\r\u001e\u001e\u001e\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\n"
 screen = [[12, "LISTRINT \"BBB\""]]
 
 [[case]]
@@ -86,7 +86,7 @@ name = "editor_overwrite_on_listed_line"
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"AAA\"\r20 PRINT \"BBB\"\rLIST\r\u001e\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001cX\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\nX\nLIST\n10 PRINT \"XAA\"\n20 PRINT \"BBB\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\nX\nLIST\n10 PRINT \"XAA\"\n20 PRINT \"BBB\"\nOk\n"
 
 [[case]]
 name = "editor_renumber_on_listed_line_adds"
@@ -94,7 +94,7 @@ name = "editor_renumber_on_listed_line_adds"
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"AAA\"\r20 PRINT \"BBB\"\rLIST\r\u001e\u001e25\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\n25\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\n25 PRINT \"BBB\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\nOk\n25\nLIST\n10 PRINT \"AAA\"\n20 PRINT \"BBB\"\n25 PRINT \"BBB\"\nOk\n"
 
 [[case]]
 name = "editor_bs_on_listed_line_pulls_tail"
@@ -102,7 +102,7 @@ name = "editor_bs_on_listed_line_pulls_tail"
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"ABCDE\"\rLIST\r\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u0008\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\u0008 \u0008\nLIST\n10 PRINT \"ABDE\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\u0008 \u0008\nLIST\n10 PRINT \"ABDE\"\nOk\n"
 
 [[case]]
 name = "editor_del_on_listed_line_pulls_tail"
@@ -110,7 +110,7 @@ name = "editor_del_on_listed_line_pulls_tail"
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"ABCDE\"\rLIST\r\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u007f\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\nLIST\n10 PRINT \"ABDE\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\nLIST\n10 PRINT \"ABDE\"\nOk\n"
 
 [[case]]
 name = "editor_return_over_output_row"
@@ -127,7 +127,7 @@ name = "editor_return_over_output_row"
 [case.cold]
 entry = 0
 keys = "\rPRINT 5\r\u001e\u001e\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nPRINT 5\n 5 \nOk\n\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nPRINT 5\n 5 \nOk\n\nOk\n"
 
 # BS at the start of the continuation row deletes the last
 # cell of the full row above; the tail pulls across the
@@ -139,7 +139,7 @@ name = "editor_bs_pulls_across_row_boundary"
 [case.cold]
 entry = 0
 keys = "\r10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\rLIST\r\u001e\u001e\u0008\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nLIST\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nOk\n\u0008 \u0008\nLIST\n10 PRINT \"012345678901234567890123456789012345678901234567890123456789012345678012345678\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nLIST\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nOk\n\u0008 \u0008\nLIST\n10 PRINT \"012345678901234567890123456789012345678901234567890123456789012345678012345678\"\nOk\n"
 
 [[case]]
 name = "editor_up_stops_at_row_zero"
@@ -147,7 +147,7 @@ name = "editor_up_stops_at_row_zero"
 [case.cold]
 entry = 0
 keys = "\r\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001eZ\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ\nSyntax error\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nZ\nSyntax error\nOk\n"
 screen = [[0, "ZC-98 Clean-Room BASIC  Ver 1.0"]]
 
 [[case]]
@@ -156,7 +156,7 @@ name = "editor_down_stops_at_row_23"
 [case.cold]
 entry = 0
 keys = "\r\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001fZ\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n65536 Bytes free\nOk\nZ\nSyntax error\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nZ\nSyntax error\nOk\n"
 screen = [[23, "Z"]]
 
 [[case]]
