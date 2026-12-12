@@ -106,3 +106,20 @@ drive for the in-scope cases (MB-1/MB-2/MB-6 run in that
 configuration), and the FD-boot cases (MB-3/MB-4 and
 CORE-IPL-HANDOFF) are `deferred` to the FDD generation
 delta.
+
+## Pre-push checks
+
+Before pushing changes or opening a pull request, build the ROM banks
+and run the repository-wide test matrix (covering both the `core`
+BIOS/integration layer and the `basic` harness layer):
+
+```sh
+make build
+make test
+```
+
+To run only the Unicorn-backed layers explicitly:
+
+```sh
+.venv/bin/python tests/run_tests.py --layers core,basic
+```
