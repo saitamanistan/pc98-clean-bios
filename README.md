@@ -248,6 +248,12 @@ When debugging and verifying ROM behaviour against live emulators:
   SIP tool or utilities such as DISPELL) boot normally; many
   surviving 3.3D images are already patched in this way.
   MS-DOS 6.2 dropped the check entirely and boots unmodified.
+- **FreeDOS(98).** The public FreeDOS(98) 20220123 2HD image boots to
+  FreeCom under both qemu-pc98 and the CPU-only Unicorn harness; the
+  Unicorn leg is exercised by
+  [`tests/freedos-boot/run_freedos_boot_unicorn.py`](tests/freedos-boot/run_freedos_boot_unicorn.py)
+  and covers the INT 1Bh/FDC/DMA and keyboard paths, not A20/extended
+  memory, IDE/HDD, or the periodic timer IRQ.
 
 ## Status
 
