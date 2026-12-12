@@ -1,16 +1,17 @@
 # FreeDOS boot regression test
 
-The project's in-house test suites are Unicorn-only. This directory
-holds the one exception, sanctioned because FreeDOS is free software:
-an end-to-end boot test that runs the built ROM set on the qemu-pc98
-fork, boots a real DOS, and checks that it takes keyboard input. It
-guards the regression class the unit harness cannot see — a BIOS that
-passes its harness cases but no longer boots a DOS, or boots it with
-a dead keyboard (the INT 1Bh stack defect broke exactly this path:
-FreeDOS's vectors on the interrupt vector page were overwritten per
-INT 1Bh call, and FreeCom's keys died).
+The project's in-house matrix suites are Unicorn-only. This directory
+holds the FreeDOS fixtures, sanctioned because FreeDOS is free
+software: an end-to-end boot test on the qemu-pc98 fork and a CPU-only
+counterpart on the Unicorn BIOS harness. Both boot a real DOS and
+check that it takes keyboard input. They guard the regression class
+the function-contract harness cannot see — a BIOS that passes its
+cases but no longer boots a DOS, or boots it with a dead keyboard
+(the INT 1Bh stack defect broke exactly this path: FreeDOS's vectors
+on the interrupt vector page were overwritten per INT 1Bh call, and
+FreeCom's keys died).
 
-## Running it
+## Running the qemu-pc98 test
 
     python3 run_freedos_boot.py [--roms DIR]
 
@@ -25,6 +26,30 @@ final screendump and text screen land in `failures/`. Timeouts are
 bounded (600 s to the prompt, 60 s for DIR by default; the boot
 bound is generous because under icount the guest advances at host
 speed and a contended bench stretches wall-clock boot times).
+
+## Running the Unicorn test
+
+    python3 run_freedos_boot_unicorn.py [--banks DIR] [--image IMG]
+
+`--banks` defaults to `dist/banks` of the checkout. The script runs
+the same floppy image on the CPU-only harness (`unicorn-harness/bios/
+bios_harness.py`): reset → POST → floppy IPL → `KERNEL.SYS` →
+FreeCom, then types `DIR` and requires the listing and a fresh
+prompt. It needs the Unicorn Python binding (the `.venv` has it).
+
+The harness has no wall-clock device timing, so its GDC status stub
+is static `04h` by default; FreeDOS's display delay also polls status
+bit 5 (VSYNC) and would stop at the `Press F8 ...` screen. The script
+enables the harness's `gdc_vsync` model, a square wave in status
+reads (see `Machine` in `unicorn-harness/bios/bios_harness.py`). No
+timer IRQ is delivered: this boot and `DIR` path do not need one.
+The harness reads the raw image through `load_raw_fd`, using the
+image's BPB (1024-byte sectors here), so no FDI/D88 conversion is
+needed.
+
+The Unicorn test is a CPU+FDC+keyboard smoke test, not a replacement
+for the qemu-pc98 boot: A20/extended memory, IDE/HDD, SASI, and the
+periodic timer IRQ are not modelled there.
 
 ### The boot fixture is built locally, not kept in git
 
