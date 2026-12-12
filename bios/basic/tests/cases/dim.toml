@@ -127,3 +127,71 @@ run = ''' 3 -3  1.25  16777217 R0C0 99
  77 
 '''
 
+[[case]]
+name = "dim_large_single_array_exceeds_64kb"
+memory = [[0x0501, 4]]
+source = '''10 DIM A(20000)
+20 A(0)=12: A(10000)=34: A(20000)=56
+30 PRINT A(0);A(10000);A(20000)
+40 END'''
+run = ''' 12  34  56 
+'''
+
+[[case]]
+name = "dim_exceeding_ram_reports_out_of_memory"
+memory = [[0x0501, 4]]
+source = '''10 DIM A(200000)
+20 PRINT "BAD"
+30 END'''
+run = "Out of memory in 10\n"
+
+[[case]]
+name = "dim_320kb_array_64kb_boundary_read_write_stress"
+memory = [[0x0501, 4]]
+source = '''10 DIM A(80000)
+20 FOR I=0 TO 80000 STEP 1000
+30 A(I)=I+1
+40 NEXT I
+50 FOR I=16380 TO 16388: A(I)=I*2: NEXT I
+60 FOR I=32764 TO 32772: A(I)=I*2: NEXT I
+70 FOR I=49148 TO 49156: A(I)=I*2: NEXT I
+80 FOR I=65532 TO 65540: A(I)=I*2: NEXT I
+90 OK=-1
+100 FOR I=0 TO 80000 STEP 1000
+110 IF A(I)<>I+1 THEN OK=0
+120 NEXT I
+130 FOR I=16380 TO 16388: IF A(I)<>I*2 THEN OK=0
+140 NEXT I
+150 FOR I=32764 TO 32772: IF A(I)<>I*2 THEN OK=0
+160 NEXT I
+170 FOR I=49148 TO 49156: IF A(I)<>I*2 THEN OK=0
+180 NEXT I
+190 FOR I=65532 TO 65540: IF A(I)<>I*2 THEN OK=0
+200 NEXT I
+210 PRINT OK; A(0); A(16384); A(32768); A(65536); A(80000)
+220 END'''
+run = '''-1  1  32768  65536  131072  80001 
+'''
+
+[[case]]
+name = "dim_double_array_160kb_64kb_boundary_stress"
+memory = [[0x0501, 4]]
+source = '''10 DIM D#(20000)
+20 FOR I=8188 TO 8196: D#(I)=1000000000000#+I: NEXT I
+30 FOR I=16380 TO 16388: D#(I)=2000000000000#+I: NEXT I
+40 D#(20000)=3000000000000#
+50 PRINT D#(8192); D#(16384); D#(20000)
+60 END'''
+run = ''' 1000000008192  2000000016384  3000000000000 
+'''
+
+[[case]]
+name = "dim_380kb_near_ceiling_allocation_and_rw"
+memory = [[0x0501, 4]]
+source = '''10 DIM A(95000)
+20 A(0)=111: A(47500)=222: A(95000)=333
+30 PRINT A(0); A(47500); A(95000)
+40 END'''
+run = ''' 111  222  333 
+'''
+

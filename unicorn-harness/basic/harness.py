@@ -39,17 +39,17 @@ COLD_BANK = os.path.join(ROOT, "basic_cold.bin")
 KANJI_EXT_BANK = os.path.join(ROOT, "basic_kanji_ext.bin")
 NUM_EXT_BANK = os.path.join(ROOT, "basic_num_ext.bin")
 MAPF = os.path.join(ROOT, "basic_harness.map")
-OUT_LEN, OUT_BUF = 0x30000, 0x30010
-KEY_PTR, KEY_BUF = 0x38000, 0x38010
-CMT_PTR = 0x3A000
-CMT_LEN = 0x3A002
-CMT_BUF = 0x3A010
-SER_LEN, SER_BUF = 0x3C000, 0x3C010
-SER_RX_PTR, SER_RX_LEN, SER_RX_BUF = 0x3E000, 0x3E002, 0x3E010
-# The project font image, loaded at segment 5000h as the MDL's
+OUT_LEN, OUT_BUF = 0xC0000, 0xC0010
+KEY_PTR, KEY_BUF = 0xC8000, 0xC8010
+CMT_PTR = 0xCA000
+CMT_LEN = 0xCA002
+CMT_BUF = 0xCA010
+SER_LEN, SER_BUF = 0xCC000, 0xCC010
+SER_RX_PTR, SER_RX_LEN, SER_RX_BUF = 0xCE000, 0xCE002, 0xCE010
+# The project font image, loaded at segment D000h as the MDL's
 # CG source for graphics-screen console plotting
 # (spec/basic/kanji-display.md); absent = glyphs fetch blank.
-FONT_PHYS = 0x50000
+FONT_PHYS = 0x100000
 FONT_IMAGE = os.path.join(_REPO_ROOT, "dist", "font", "pc98font.bin")
 
 
@@ -117,7 +117,7 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
              gfx_ext_image=None, capture_vram=False, execute=None,
              cold_image=None):
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
-    uc.mem_map(0, 0x100000)
+    uc.mem_map(0, 0x180000)
     uc.mem_write(0xE8000, bank)
     if os.path.exists(KANJI_EXT_BANK):
         # The bank-2 kanji / DATA module: the flat model
@@ -192,12 +192,14 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
             signal.signal(signal.SIGINT, prev_sigint)
     if interrupted:
         raise KeyboardInterrupt
+    pc = uc.reg_read(UC_X86_REG_CS) * 16 + uc.reg_read(UC_X86_REG_IP)
+    state["halted"] = (pc == end)
     n = struct.unpack("<H", uc.mem_read(OUT_LEN, 2))[0]
     sn = struct.unpack("<H", uc.mem_read(SER_LEN, 2))[0]
     result = (uc.mem_read(OUT_BUF, n), state, uc.mem_read(SER_BUF, sn))
     if capture_vram:
         result += (uc.mem_read(0xA0000, 0x20000),
-                   uc.mem_read(0x30002, 1)[0])
+                   uc.mem_read(0xC0002, 1)[0])
     return result
 
 def _intr_hook(uc, intno, _):
@@ -305,7 +307,7 @@ def run_cold(bank, syms, cfg):
     """Run the real cold start from a bank-head entry and collect the
     observable state: captured output plus the Uc for assertions."""
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
-    uc.mem_map(0, 0x100000)
+    uc.mem_map(0, 0x180000)
     uc.hook_add(UC_HOOK_INTR, _intr_hook)
     gfx = Pc98GfxDevice()
     gfx.attach(uc, attach_io=True)
