@@ -101,7 +101,8 @@ def load_banks(banks_dir=None):
         path = os.path.join(banks_dir or BANKS_DIR, "pc98bank%d.bin" % b)
         if not os.path.exists(path):
             return None
-        data = open(path, "rb").read()
+        with open(path, "rb") as fh:
+            data = fh.read()
         if len(data) != 32768:
             return None
         banks.append(data)
@@ -129,7 +130,8 @@ def load_font():
     source for the font-access cases; None when unbuilt."""
     if not os.path.exists(FONT_PATH):
         return None
-    data = open(FONT_PATH, "rb").read()
+    with open(FONT_PATH, "rb") as fh:
+        data = fh.read()
     return data if len(data) == 0x46800 else None
 
 
@@ -215,7 +217,8 @@ def load_raw_fd(path):
     PC-98 2HD format is, and each sector is stored at its
     (cylinder, head, record) key.
     """
-    raw = open(path, "rb").read()
+    with open(path, "rb") as fh:
+        raw = fh.read()
     if len(raw) < 512:
         raise ValueError("%s is not a floppy image (too short)" % path)
     bps = struct.unpack_from("<H", raw, 0x0B)[0]
