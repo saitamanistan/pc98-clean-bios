@@ -1,0 +1,12 @@
+[[case]]
+name = "func_right_bounds"
+source = '''10 PRINT RIGHT$("ABCDE",2)
+20 PRINT "[";RIGHT$("ABC",0);"]"
+30 PRINT RIGHT$("ABC",9)
+40 END'''
+run = '''DE
+[]
+ABC
+'''
+memory_only = true
+

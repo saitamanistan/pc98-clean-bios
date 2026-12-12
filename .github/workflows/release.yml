@@ -1,0 +1,99 @@
+name: Build, Test, and Release
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - develop
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up toolchain and Python environment
+        run: make setup
+
+      - name: Build ROMs and fonts
+        run: make build
+
+      - name: Run test suite
+        run: make test
+
+      - name: Package ROMs ZIP
+        run: |
+          mkdir -p release-assets
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            ZIP_NAME="pc98-clean-bios-${TAG_NAME}.zip"
+          else
+            ZIP_NAME="pc98-clean-bios-master.zip"
+          fi
+          zip -j "release-assets/${ZIP_NAME}" dist/roms/* LICENSE README.md
+          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: roms-zip
+          path: release-assets/*.zip
+
+  release:
+    needs: build-and-test
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: roms-zip
+          path: release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ZIP_FILE="$(ls release-assets/*.zip | head -n 1)"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" "${ZIP_FILE}" --clobber
+            else
+              gh release create "${TAG}" "${ZIP_FILE}" --title "${TAG}" --generate-notes
+            fi
+          else
+            TAG="master"
+            git tag -f "${TAG}" "${GITHUB_SHA}"
+            git push -f origin "refs/tags/${TAG}"
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" "${ZIP_FILE}" --clobber
+              gh release edit "${TAG}" --notes "Automated build from master (${GITHUB_SHA})."
+            else
+              gh release create "${TAG}" "${ZIP_FILE}" \
+                --prerelease \
+                --title "master (latest)" \
+                --notes "Automated build from master (${GITHUB_SHA})."
+            fi
+          fi
