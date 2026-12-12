@@ -18,7 +18,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO
 10 PRINT 1
@@ -42,7 +42,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO 100,20
 100 PRINT 1
@@ -66,7 +66,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO 300,25
 300 PRINT 1
@@ -93,7 +93,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO 300,25
 300 PRINT 1
@@ -120,7 +120,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO ,30
 10 PRINT 1
@@ -144,7 +144,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 10 PRINT 9
 20 PRINT 8
@@ -169,7 +169,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO
 10 
@@ -192,7 +192,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO 100,0
 ?FC
@@ -215,7 +215,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO 65535
 ?SN
@@ -238,7 +238,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 AUTO 65520,20
 65520 PRINT 1

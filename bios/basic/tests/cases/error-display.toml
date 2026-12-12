@@ -53,7 +53,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 PRINT )
 Syntax error
@@ -73,7 +73,7 @@ MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
 N-88 BASIC(86) compatible interpreter version 1.0
 Copyright (C) 2026 @saitamanistan
-65536 Bytes free
+94208 Bytes free
 Ok
 PRINT 1+
 Missing operand

@@ -84,7 +84,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--instructions", type=_parse_count, default=4_000_000,
-        help="maximum emulated instructions; accepts K, M, G suffixes (default: %(default)s)",
+        help="maximum emulated instructions; 0 means unlimited until END/halt; accepts K, M, G suffixes (default: %(default)s)",
     )
     parser.add_argument(
         "--serial-output", type=Path,
@@ -118,8 +118,8 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
 
-    if args.instructions <= 0:
-        parser.error("--instructions must be positive")
+    if args.instructions < 0:
+        parser.error("--instructions must be non-negative")
 
     try:
         bank_path, map_path, gfx_ext_image, cold_image = _resolve_rom_files(args.rom_dir)
@@ -186,18 +186,39 @@ def main(argv=None):
         execute = _make_live_executor(
             args.screenshot_view, args.font, args.rom_dir, live_state,
         )
+    streamed_pos = [0]
+
+    def _streaming_execute(uc, start, end, count):
+        from unicorn import UC_HOOK_MEM_WRITE
+        def _on_out(uc, access, address, size, value, _):
+            if value > streamed_pos[0]:
+                chunk = uc.mem_read(harness.OUT_BUF + streamed_pos[0], value - streamed_pos[0])
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.buffer.flush()
+                streamed_pos[0] = value
+            elif value < streamed_pos[0]:
+                streamed_pos[0] = value
+        uc.hook_add(
+            UC_HOOK_MEM_WRITE, _on_out,
+            begin=harness.OUT_LEN, end=harness.OUT_LEN + 1,
+        )
+        if execute is not None:
+            execute(uc, start, end, count)
+        else:
+            uc.emu_start(start, end, count=count)
 
     try:
-        output, _, serial, *vram_capture = harness.run_case(
+        output, state, serial, *vram_capture = harness.run_case(
             bank, syms, image, entry, count=args.instructions, keys=input_text,
             serial_input=serial_bytes, gfx_ext_image=gfx_ext_image,
             capture_vram=bool(args.screenshot or not args.headless),
-            execute=execute, cold_image=cold_image,
+            execute=_streaming_execute, cold_image=cold_image,
         )
     except KeyboardInterrupt:
         return 130
-    sys.stdout.buffer.write(output)
-    sys.stdout.buffer.flush()
+    if len(output) > streamed_pos[0]:
+        sys.stdout.buffer.write(output[streamed_pos[0]:])
+        sys.stdout.buffer.flush()
 
     if args.serial_output:
         try:
@@ -214,6 +235,13 @@ def main(argv=None):
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"cannot save screenshot: {exc}", file=sys.stderr)
             return 2
+    if args.instructions > 0 and not state.get("halted", True):
+        print(
+            f"execution stopped at --instructions limit ({args.instructions}) "
+            "before reaching END/halt",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
