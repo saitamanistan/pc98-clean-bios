@@ -11,5 +11,5 @@ All Unicorn-based emulators, CPU-level harnesses, and differential runners for P
   .venv/bin/python -m unittest unicorn-harness/bios/test_bios_harness.py \
       unicorn-harness/bios/test_pc98_gfx_hw.py
   ```
-- `basic/` — BASIC CPU-level harness (`harness.py`), batch runner (`run_basic.py`), and packaged-ROM serial runners (`rom_serial_test.py`, `rom_test_suite.py`).
+- `basic/` — BASIC CPU-level harness (`harness.py`), batch runner (`run_basic.py`), and packaged-ROM serial runners (`rom_serial_test.py`, `rom_test_suite.py`). The packaged-ROM regression suite runs its cases in parallel on the C machine from `diff/` by default (built on demand); `PC98_BASIC_MACHINE=python` forces the pure-Python model.
 - `diff/` — Fast C+Unicorn genuine-ROM vs. clean-room BASIC differential runner (`run_unicorn_diff.py`, `unicorn_pc98_c.c`, `Makefile`).

@@ -14,6 +14,25 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 BASIC = Path(__file__).resolve().parents[1]
 ROOT = BASIC.parents[1]
 RUNNER = ROOT / "unicorn-harness" / "basic" / "run_basic.py"
+# The test imports run_basic from this directory and is also run from
+# bios/basic by `make test`, so put the caller's directory on sys.path.
+if str(RUNNER.parent) not in sys.path:
+    sys.path.insert(0, str(RUNNER.parent))
+
+# The pre-Open-Watcom build produced a standalone helper bank,
+# basic_gfx_ext.bin.  The current build folds the same bytes into the
+# 64 KiB BASIC image, and the fork's bank 6 (dist/banks/pc98bank6.bin)
+# is the helper bank a --rom-dir may still carry.  The ROM-directory
+# tests below only need a helper bank to exercise _resolve_rom_files.
+HELPER_BANKS = (BASIC / "basic_gfx_ext.bin",
+                ROOT / "dist" / "banks" / "pc98bank6.bin")
+
+
+def helper_bank():
+    for path in HELPER_BANKS:
+        if path.is_file():
+            return path
+    raise unittest.SkipTest("no helper bank; run `make build` first")
 
 
 class RunBasicTests(unittest.TestCase):
@@ -82,9 +101,10 @@ class RunBasicTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             rom_dir = Path(directory) / "rom"
             rom_dir.mkdir()
-            for name in ("basic_harness.bin", "basic_gfx_ext.bin",
-                         "basic_harness.map"):
+            for name in ("basic_harness.bin", "basic_harness.map"):
                 shutil.copyfile(BASIC / name, rom_dir / name)
+            helper = helper_bank()
+            shutil.copyfile(helper, rom_dir / helper.name)
             result = self.run_program(
                 BASIC / "examples" / "sum_squares.bas", b"3\n",
                 "--rom-dir", str(rom_dir))
@@ -99,7 +119,7 @@ class RunBasicTests(unittest.TestCase):
                             rom_dir / "basic_harness.bin")
             shutil.copyfile(BASIC / "basic_harness.map",
                             rom_dir / "basic_harness.map")
-            extension = (BASIC / "basic_gfx_ext.bin").read_bytes()
+            extension = helper_bank().read_bytes()
             (rom_dir / "pc98bank6.bin").write_bytes(
                 extension.ljust(0x8000, b"\0"))
             result = self.run_program(
@@ -116,7 +136,7 @@ class RunBasicTests(unittest.TestCase):
                             rom_dir / "basic_harness.bin")
             shutil.copyfile(BASIC / "basic_harness.map",
                             rom_dir / "basic_harness.map")
-            extension = (BASIC / "basic_gfx_ext.bin").read_bytes()
+            extension = helper_bank().read_bytes()
             cold = (BASIC / "basic_cold.bin").read_bytes()
             bank7 = (bytes(0x4000) + cold).ljust(0x8000, b"\0")
             bios = bytes(0x8000) + extension.ljust(0x8000, b"\0") + bank7
@@ -175,7 +195,6 @@ class RunBasicTests(unittest.TestCase):
         self.assertEqual(result.stdout, stream + b"\n")
 
     def test_text_region_places_kanji_code_words(self):
-        sys.path.insert(0, str(BASIC / "tools"))
         import run_basic
 
         def word(region, cell):
