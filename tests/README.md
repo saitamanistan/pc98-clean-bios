@@ -47,26 +47,18 @@ available is SKIPPED, never failed.
 |---|---|---|
 | `basic` | the in-tree BASIC harness suite, running on Unicorn | `unicorn-harness/basic/harness.py`, via basic's own make target |
 | `core` | BIOS function-contract cases on a bare CPU core | `unicorn-harness/bios/bios_harness.py` |
-| `fork-free` | boot/integration cases (MB-*) on the qemu-pc98 fork with its bundled free BIOS (environment E3) | `tests/mb/run_mb.py` |
-| `fork-new` | the same MB cases with this repository's bank set (E4) | `tests/mb/run_mb.py` |
-| `oracle` | QEMU with a genuine ROM (E2); NP21Kai (E1) is not launched by this runner | milestone runs only, `--oracle`; never in the default run |
 
 The `basic` and `core` layers use the **Unicorn Engine** (the
 Python binding, 16-bit mode), with the bank container and
 the devices the BIOS touches modelled as stubbed port I/O.
 It is the same approach and style as the BASIC harness
 (`unicorn-harness/basic/harness.py`), so the two harnesses read as
-one family; function-contract cases run there in
-milliseconds, and the fork is reserved for the integration
-cases that genuinely need devices and a boot. The fork leg
-polls guest memory for its assertions and stops each VM as
-soon as its case is decided — no fixed sleeps, no
-screenshots.
+one family.
 
-The printed matrix names the execution systems directly. The two QEMU
-columns use qemu-pc98 with different BIOS sets; the optional `oracle` layer
-currently runs E2 (QEMU with a genuine ROM). NP21Kai (E1) is documented as a
-reference environment but is not launched by this runner.
+The qemu-pc98 comparison layers (`fork-free`, `fork-new`, `oracle`)
+are not part of the matrix. The standalone MB scripts under `tests/mb`
+and the boot tests under `tests/freedos-boot` remain available for
+manual integration runs.
 
 ### FreeDOS boot tests
 
@@ -95,16 +87,16 @@ AGENTS.md); the environment provides what it has:
 - `IA16_BIN`, `IA16_LIB` — the gcc-ia16 toolchain bin/lib
   directories, for building the probe IPLs (not needed when
   the toolchain is on `PATH` / needs no library path).
-- `PC98_QEMU` — the fork's `qemu-system-i386` binary
-  (fork layers).
-- `PC98_FORK_BUNDLE` — the fork build bundle directory
-  holding the bundled `pc98*.bin` files (fork-free layer).
+- `PC98_QEMU` — the fork's `qemu-system-i386` binary (standalone
+  `tests/mb` runs; not used by the matrix).
+- `PC98_FORK_BUNDLE` — the fork build bundle directory holding
+  the bundled `pc98*.bin` files (standalone `tests/mb` runs).
 - `PC98_GENUINE_DIR` — a directory holding a genuine split
-  ROM set (oracle layer; local verification material only,
+  ROM set (genuine-diff and local verification material only,
   never committed).
 - `MB_SCRATCH` — scratch directory for images and dumps
   (default: a fresh temporary directory; a tmpfs path keeps
-  the fork leg fast).
+  standalone runs fast).
 
 Run a subset with e.g. `make test ARGS="--layers core,basic"`
 or a single layer's script directly.

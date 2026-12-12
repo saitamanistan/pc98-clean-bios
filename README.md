@@ -121,11 +121,10 @@ area is missing; nothing for this project needs to live in `$HOME`.
     `.env` file (or place `bios.rom` and `itf.rom` in
     `basic/tests/genuine-roms/`, see
     [`basic/tests/genuine-roms/README.md`](basic/tests/genuine-roms/README.md)).
-    This works for `basic/tools/n86basic --rom`, `make -C basic genuine-diff`,
-    and QEMU oracle runs (`make test ARGS="--oracle"` with `PC98_QEMU` set).
-- QEMU layers are skipped automatically unless `PC98_QEMU` is set. WSLg on
-  Windows 11 supports the SDL and GTK4 tools in [`tools/README.md`](tools/README.md)
-  directly.
+    This works for `basic/tools/n86basic --rom` and
+    `make -C basic genuine-diff`.
+- WSLg on Windows 11 supports the SDL and GTK4 tools in
+  [`tools/README.md`](tools/README.md) directly.
 
 ### Building from Windows PowerShell
 
@@ -171,8 +170,7 @@ been built, the loader-ready ROM images are collected in `build/roms/`;
 the source outputs remain in `build/font/` and `build/banks/`. The
 collected directory includes both emulator naming conventions and the
 individual bank images. In PowerShell, check `$LASTEXITCODE` immediately after a
-command to see its exit status. Set `PC98_QEMU` as described above to
-enable the QEMU test layers.
+command to see its exit status.
 
 For test arguments containing spaces, pass the command through Bash to
 preserve the quotes around the `ARGS` value.
@@ -199,9 +197,7 @@ Optional environment variables recognized by `Makefile` and `tools/dev.py`
 | `IA16_BIN` | Directory containing `ia16-elf-gcc` and `ia16-elf-objcopy` | `.tools/ia16/root/usr/bin` if present, otherwise `PATH` |
 | `IA16_LIB` | Directory containing `ia16-elf` target libraries | `.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib` if present |
 | `UV_LINK_MODE` | Link mode for `uv` package installs | Set to `copy` automatically on WSL `/mnt/<drive>` mounts |
-| `PC98_GENUINE_DIR` | Path to local genuine `bios.rom` / `itf.rom` | Used by `genuine-diff` and `--oracle` verification |
-| `PC98_QEMU` | Path to `qemu-pc98` fork binary | Unset (QEMU test layers skipped) |
-| `PC98_FORK_BUNDLE` | Path to `qemu-pc98` fork bundle | Unset (QEMU test layers skipped) |
+| `PC98_GENUINE_DIR` | Path to local genuine `bios.rom` / `itf.rom` | Used by `genuine-diff` verification |
 
 ## Goal and output
 
