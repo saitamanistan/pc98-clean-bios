@@ -1084,9 +1084,26 @@ class Machine:
         self.cal_time = (0x26, 1, 4, 0x01, 0x00, 0x00, 0x00)
         self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
         uc = self.uc
-        uc.mem_map(0, 0x100000)
+        # Conventional memory is a host buffer so the A20 mask can
+        # alias it at 100000h.  Guest RAM and the alias share the
+        # bytes: the mask wraps the real-mode address space at 1 MiB,
+        # and 16-bit code can only reach up to 10FFEFh, so the first
+        # 64 KiB above 1 MiB is the whole observable wrap window.
+        self._low_buf = ctypes.create_string_buffer(0x100000)
+        uc.mem_map_ptr(0, 0x100000, UC_PROT_ALL,
+                       ctypes.addressof(self._low_buf))
+        self._ext_buf = None
+        self._ext_low_mapped = False
         if ext_mib:
-            uc.mem_map(0x100000, ext_mib * 0x100000)
+            self._ext_buf = ctypes.create_string_buffer(
+                ext_mib * 0x100000)
+            ext_base = ctypes.addressof(self._ext_buf)
+            uc.mem_map_ptr(0x110000, ext_mib * 0x100000 - 0x10000,
+                           UC_PROT_ALL, ext_base + 0x10000)
+        # A20 starts masked: 100000h-10FFFFh aliases the low bytes.
+        uc.mem_map_ptr(0x100000, 0x10000, UC_PROT_ALL,
+                       ctypes.addressof(self._low_buf))
+        self._a20_alias_mapped = True
         # Extended-memory hole model: an access above the
         # mapped RAM faults, and the invalid-access hook maps
         # the faulting page as an alias of one shared scratch
@@ -1158,6 +1175,41 @@ class Machine:
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0, UC_X86_INS_IN)
         uc.hook_add(UC_HOOK_INSN, self._out_hook, None, 1, 0, UC_X86_INS_OUT)
+
+    def _set_a20(self, enable):
+        """Drive the A20 mask, including the 1 MiB wrap alias.
+
+        While masked, 100000h-10FFFFh aliases the first 64 KiB of
+        conventional RAM (the whole real-mode reach above 1 MiB is
+        10FFEFh).  Opening the gate restores real extended RAM when
+        ext_mib is mapped; with no extended RAM the region is left
+        unmapped so the hole model reports it absent.
+        """
+        if enable == self.a20_open:
+            return
+        self.a20_open = enable
+        if enable:
+            if self._a20_alias_mapped:
+                self.uc.mem_unmap(0x100000, 0x10000)
+                self._a20_alias_mapped = False
+            if self._ext_buf is not None and not self._ext_low_mapped:
+                self.uc.mem_map_ptr(0x100000, 0x10000, UC_PROT_ALL,
+                                    ctypes.addressof(self._ext_buf))
+                self._ext_low_mapped = True
+        else:
+            if self._ext_low_mapped:
+                self.uc.mem_unmap(0x100000, 0x10000)
+                self._ext_low_mapped = False
+            # With ext_mib=0 a probe above 1 MiB maps a hole page;
+            # those pages must give way to the wrap alias.
+            for page in [p for p in self.hole_pages
+                         if 0x100000 <= p < 0x110000]:
+                self.uc.mem_unmap(page, 0x1000)
+                self.hole_pages.discard(page)
+            if not self._a20_alias_mapped:
+                self.uc.mem_map_ptr(0x100000, 0x10000, UC_PROT_ALL,
+                                    ctypes.addressof(self._low_buf))
+                self._a20_alias_mapped = True
 
     def _mem_invalid(self, uc, access, address, size, value, _ud):
         if not (0x100000 <= address < 0x10000000):
@@ -1342,12 +1394,12 @@ class Machine:
         elif port == 0x20:
             self._cal_serial_write(value)
         if port == 0xF2:
-            self.a20_open = True
+            self._set_a20(True)
         elif port == 0xF6:
             if value == 0x02:
-                self.a20_open = True
+                self._set_a20(True)
             elif value == 0x03:
-                self.a20_open = False
+                self._set_a20(False)
         if port == 0x640:
             if size == 2:
                 self.ide.write_data_word(value)

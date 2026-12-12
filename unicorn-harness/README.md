@@ -2,7 +2,7 @@
 
 All Unicorn-based emulators, CPU-level harnesses, and differential runners for PC-98 BIOS and ROM BASIC live here:
 
-- `bios/` — Bare CPU+ROM BIOS harness (`bios_harness.py`) and PC-98 graphics hardware model (`pc98_gfx_hw.py`), with unit tests in `test_bios_harness.py` and `test_pc98_gfx_hw.py`. The harness can also load raw FD images (`load_raw_fd`) and optionally model GDC VSYNC (`Machine(..., gdc_vsync=True)`); `tests/freedos-boot/run_freedos_boot_unicorn.py` uses both to boot a real FreeDOS(98) image.
+- `bios/` — Bare CPU+ROM BIOS harness (`bios_harness.py`) and PC-98 graphics hardware model (`pc98_gfx_hw.py`), with unit tests in `test_bios_harness.py` and `test_pc98_gfx_hw.py`. The harness can also load raw FD images (`load_raw_fd`), optionally model GDC VSYNC (`Machine(..., gdc_vsync=True)`), and model extended RAM with the A20 mask/wrap alias (`Machine(..., ext_mib=N)`); `tests/freedos-boot/run_freedos_boot_unicorn.py` uses these to boot a real FreeDOS(98) image (with `--ext-mib 15` the full distribution image installs its XMS driver).
 
   `pc98_gfx_hw.py` runs its IN/OUT and VRAM hooks in C (`pc98_gfx_c.c`, built as `libpc98_gfx_hw.so`) so graphics-heavy and BASIC runs do not pay a Python callback per port access or VRAM byte; the pure-Python model remains the reference and the fallback. The module builds the library on demand, or build it explicitly with `make -C unicorn-harness/bios`. Set `PC98_GFX_BACKEND=python` to force the Python model.
 
