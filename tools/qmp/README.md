@@ -46,7 +46,7 @@ Note: `query-devices` does not exist in this build; use
 - ROM images: by default QEMU's built-in firmware search path is
   used (the fork's bundle, `~/qemu-pc98/build/qemu-bundle/...`,
   which contains `pc98*.bin`). To boot the clean-room ROMs built
-  from this repository, pass `--rom-dir build/roms` (the repo root
+  from this repository, pass `--rom-dir dist/roms` (the repo root
   `make` collects the ROM set there: `pc98bios.bin`,
   `pc98basic.bin`, `pc98font.bin`, …), which becomes QEMU's `-L`.
 - Machines: `pc9821` (default) and `pc9801`.
@@ -79,11 +79,11 @@ screen, press a key, and shut down:
 
 ```sh
 cd ~/pc98-clean-bios            # or a worktree of it
-make                            # builds the ROM set into build/roms/
+make                            # builds the ROM set into dist/roms/
 Q="python3 tools/qmp/qmp_cli.py --session dos"
 
 $Q start --machine pc9821 \
-    --rom-dir build/roms \
+    --rom-dir dist/roms \
     --floppy "/mnt/hgfs/share/NEC 日本語MS-DOS 3.3D 基本機能セット/DOS33D_1.D88" \
     --hdd /tmp/pc98-hdd.img
 
@@ -129,7 +129,7 @@ $Q start --extra "-icount shift=7,align=on,sleep=on" ...
   taken from `~/run-pc98.sh` practice on VM1.
 - The fork's bundled firmware directory is a valid fallback ROM
   source; the repo's own ROMs are preferred for verification and
-  are selected explicitly with `--rom-dir build/roms`.
+  are selected explicitly with `--rom-dir dist/roms`.
 - Floppy formats are inferred from the file extension exactly as
   `~/run-pc98.sh` does (`.d88` → `d88`, `.fdi` → `fdi`,
   `.nfd` → `nfd`, anything else → `raw`).

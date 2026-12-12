@@ -1,0 +1,13 @@
+FORMAT RAW BIN
+OPTION NODEFAULTLIBS
+OPTION QUIET
+OPTION MAP=ide/ide.map
+NAME ide/ide.bin
+FILE ide/ide_entry.obj
+FILE ide/ide.obj
+FILE ide/rt32.obj
+ORDER
+  CLNAME CODE
+  CLNAME FAR_DATA
+  CLNAME DATA
+  CLNAME BSS

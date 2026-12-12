@@ -596,6 +596,19 @@ void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
  * publish [0584h] = 80h and enter the IPL with DS = 0,
  * BP = 0, IF = 1.  Any failure returns to POST with
  * [0584h] unchanged. */
+#ifdef __WATCOMC__
+void ide_jump_ipl(void);
+#pragma aux ide_jump_ipl = \
+    "cli" \
+    "xor ax, ax" \
+    "mov ds, ax" \
+    "mov es, ax" \
+    "mov bp, ax" \
+    "sti" \
+    "db 0EAh, 00h, 00h, 0C0h, 1Fh" \
+    aborts;
+#endif
+
 void ide_boot_body(void)
 {
     uint8_t __far *dst =
@@ -629,6 +642,9 @@ void ide_boot_body(void)
     }
 
     wa_wr8(WA_DISK_BOOT, 0x80);
+#ifdef __WATCOMC__
+    ide_jump_ipl();
+#else
     __asm__ volatile (
         "cli\n"
         "xor %ax, %ax\n"
@@ -637,4 +653,5 @@ void ide_boot_body(void)
         "mov %ax, %bp\n"
         "sti\n"
         "ljmp $0x1FC0, $0x0000\n");
+#endif
 }

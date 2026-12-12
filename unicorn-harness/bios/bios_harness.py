@@ -78,6 +78,21 @@ RESULT_PHYS = 0x70000
 BUDGET = 20_000_000
 
 
+def _read_project_version() -> str:
+    """Return the release version from VERSION (single source of truth)."""
+    path = os.path.join(ROOT, "VERSION")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError as exc:
+        raise RuntimeError(f"cannot read project version from {path}") from exc
+
+
+PROJECT_VERSION = _read_project_version()
+ITF_BANNER_ROW0 = "PC-98 Clean-Room ITF  Ver " + PROJECT_VERSION
+BIOS_BANNER_ROW0 = "PC-98 Clean-Room BIOS  Ver " + PROJECT_VERSION
+
+
 def load_banks():
     banks = []
     for b in range(8):
@@ -1441,27 +1456,24 @@ class Machine:
 # ---------------------------------------------------------------- cases
 
 def build_probe_ipl():
-    """Assemble tests/mb/probe-ipl.S with the gcc-ia16
-    toolchain (the same probe the fork leg boots).  Returns
-    the binary, or None when the toolchain is unavailable."""
-    src = os.path.join(ROOT, "tests", "mb", "probe-ipl.S")
+    """Assemble tests/mb/probe-ipl.asm with Open Watcom (wasm + wlink).
+    Returns the flat binary, or None when the toolchain is unavailable."""
+    src = os.path.join(ROOT, "tests", "mb", "probe-ipl.asm")
     outdir = os.path.join(ROOT, "build", "harness-probes")
     os.makedirs(outdir, exist_ok=True)
     env = dict(os.environ)
-    if os.environ.get("IA16_BIN"):
-        env["PATH"] = os.environ["IA16_BIN"] + ":" + env["PATH"]
-    if os.environ.get("IA16_LIB"):
-        env["LD_LIBRARY_PATH"] = os.environ["IA16_LIB"]
+    watcom_bin = env.get("WATCOM_BIN") or os.path.join(ROOT, ".tools", "watcom", "binl64")
+    if os.path.isdir(watcom_bin):
+        env["PATH"] = watcom_bin + ":" + env.get("PATH", "")
     with tempfile.TemporaryDirectory(dir=outdir, prefix="probe-") as tmpdir:
-        obj = os.path.join(tmpdir, "probe-ipl.o")
-        elf = os.path.join(tmpdir, "probe-ipl.elf")
+        obj = os.path.join(tmpdir, "probe-ipl.obj")
         binp = os.path.join(tmpdir, "probe-ipl.bin")
         try:
-            subprocess.run(["ia16-elf-gcc", "-march=i8086", "-c", src, "-o", obj],
+            subprocess.run(["wasm", "-q", "-0", "-mt", src, f"-fo={obj}"],
                            check=True, env=env, capture_output=True)
-            subprocess.run(["ia16-elf-ld", "-Ttext", "0x0", "-o", elf, obj],
-                           check=True, env=env, capture_output=True)
-            subprocess.run(["ia16-elf-objcopy", "-O", "binary", elf, binp],
+            subprocess.run(["wlink", "FORMAT", "RAW", "BIN",
+                            "OPTION", "NODEFAULTLIBS", "OPTION", "QUIET",
+                            "NAME", binp, "FILE", obj],
                            check=True, env=env, capture_output=True)
         except (OSError, subprocess.CalledProcessError):
             return None
@@ -4453,7 +4465,7 @@ def case_itf_disp(banks):
     if m.window != 7:
         problems.append("window never flipped to the BIOS bank")
     want_rows = {
-        0: "PC-98 Clean-Room ITF  Ver 0.1",
+        0: ITF_BANNER_ROW0,
         1: "Copyright (C) 2026 @saitamanistan",
         2: "CPU MODE  High",
         3: "DISPLAY: TEXT GDC 80X25, PRAM LOADED, FONTSEL ON, DISP ON",
@@ -4627,9 +4639,10 @@ def case_post_banner(banks):
     """kaz's direction (2026-12-09): the POST banner must
     identify this BIOS as the project's clean-room
     implementation -- the product name with its version on
-    row 0 and the copyright line on row 1.  The version
-    literal pinned here must match BIOS_VERSION in
-    src/bios/bios.h."""
+    row 0 and the copyright line on row 1.  The expected
+    text is built from VERSION, the single source of truth;
+    tools/bump_version.py keeps BIOS_VERSION in
+    src/bios/bios.h in step with it."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -4637,7 +4650,7 @@ def case_post_banner(banks):
     run_post(m)
     problems = []
     row0 = _banner_row(m, 0)
-    if row0 != "PC-98 Clean-Room BIOS  Ver 0.1":
+    if row0 != BIOS_BANNER_ROW0:
         problems.append("banner row 0 = %r, want the name + version line"
                         % row0)
     row1 = _banner_row(m, 1)
@@ -4665,7 +4678,7 @@ def case_post_banner(banks):
                             "cold start, want a clear high byte" % (i, w))
             break
     row0 = _banner_row(m, 0)
-    if row0 != "PC-98 Clean-Room BIOS  Ver 0.1":
+    if row0 != BIOS_BANNER_ROW0:
         problems.append("banner row 0 after the BASIC cold start = %r"
                         % row0)
     if problems:
@@ -6202,7 +6215,7 @@ def case_cmt_load_big(banks):
     """An image larger than the published span is an
     error (?IO), not a truncation, and installs nothing."""
     rec = bytes([0xCD, 0x00, 0x0A, 0x00, 0xFF]) + b"A" * 199 + b"\x00"
-    payload = rec * 220 + b"\x00\x00"
+    payload = rec * 320 + b"\x00\x00"
     stream = _cmt_frame([("test", payload)])
     m, err = _boot_cmt_case(banks, stream)
     if err:

@@ -19,3 +19,10 @@ np21w*
 *.rom
 *.ROM
 *.so
+*.obj
+*.exe
+*.err
+bios/basic/src/*.lnk
+bios/basic/src/rom_syms.inc
+bios/src/bios/bios_pad.asm
+bios/src/bios/bios_2pass.lnk

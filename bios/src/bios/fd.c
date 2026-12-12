@@ -46,6 +46,31 @@
 #include <stdint.h>
 #include "bios.h"
 
+#ifdef __WATCOMC__
+#define FD_WA_RD8(off) ((volatile uint8_t __far *)0)[off]
+#define FD_WA_WR8(off, v) (((volatile uint8_t __far *)0)[off] = (v))
+#undef wa_rd8
+#undef wa_wr8
+#define wa_rd8(off) FD_WA_RD8(off)
+#define wa_wr8(off, v) FD_WA_WR8(off, v)
+int fd_guard_decide(uint16_t ax_lo, uint16_t dx_hi, uint16_t cx_sz, uint16_t bx_keep);
+#pragma aux fd_guard_decide \
+    parm [ax] [dx] [cx] [bx] \
+    value [ax] \
+    modify exact [ax];
+
+void fd_jump_ipl_ow(void);
+#pragma aux fd_jump_ipl_ow = \
+    "cli" \
+    "xor ax, ax" \
+    "mov ds, ax" \
+    "mov es, ax" \
+    "mov bp, ax" \
+    "sti" \
+    "db 0EAh, 00h, 00h, 0E0h, 1Fh" \
+    aborts;
+#endif
+
 /* ---- uPD765 PIO core (ports 90h/92h/94h) ---- */
 
 #define FDC_MSR   0x90
@@ -400,12 +425,16 @@ static int fdc_xfer(const struct fd_xfer_req *q)
          * decision's temporaries (CORE-FD-SHALLOW-STACK
          * leaves the chain two bytes of margin).  Its
          * result travels in i, dead at this point. */
+#ifdef __WATCOMC__
+        i = fd_guard_decide((uint16_t)phys, (uint16_t)(phys >> 16), size, q->keep);
+#else
         __asm__ volatile (
             "call fd_guard_decide"
             : "=a" (i)
             : "a" ((uint16_t)phys), "d" ((uint16_t)(phys >> 16)),
               "c" (size), "b" (q->keep)
             : "memory", "cc");
+#endif
         if (i)
             mode |= FM_BOUNCE;
     }
@@ -563,6 +592,7 @@ static uint8_t fd_spt(uint8_t n, uint8_t al)
 /* Inlined into fd_dispatch (its only caller): as an
  * out-of-line call, its argument block cost more stack
  * than its locals cost inside the dispatch frame. */
+#ifndef __WATCOMC__
 static __attribute__((always_inline)) inline int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
                    uint8_t n, uint8_t spt, uint16_t count,
                    uint8_t __far *buf, uint16_t keep, int fdc_write)
@@ -607,6 +637,7 @@ static __attribute__((always_inline)) inline int fd_walk(uint8_t unit, uint8_t c
     fd_pos_set(unit, c);
     return 0;
 }
+#endif
 
 /* The drive-status sense behind SENSE and the IPL's
  * readiness gate: ST3's READY bit from SENSE DRIVE STATUS
@@ -636,7 +667,11 @@ static int fd_ready(uint8_t unit)
  * has no stack or reachability ties to the resident
  * image -- POST calls it once, through the same flat
  * F800 window. */
+#ifdef __WATCOMC__
+#pragma code_seg("CODE_INT1F", "CODE_1F")
+#else
 __attribute__((section(".text.int1f")))
+#endif
 void fd_probe_units(void)
 {
     uint8_t map = 0;
@@ -669,6 +704,9 @@ void fd_probe_units(void)
  * sectors: four reads; 1024-byte sectors: one read, half
  * kept) land the same 512 bytes.  Any failure returns
  * nonzero and POST falls through to BASIC. */
+#ifdef __WATCOMC__
+#pragma code_seg()
+#endif
 int fd_try_ipl(void)
 {
     uint8_t id[4];
@@ -702,14 +740,27 @@ int fd_try_ipl(void)
             uint16_t keep = (uint16_t)(512 - got);
             if (keep > size)
                 keep = size;
-            if (fdc_xfer(&(struct fd_xfer_req){0, 0, 0, r, n,
-                                               dst + got, keep, 0}))
-                return -6;
+            {
+                struct fd_xfer_req q;
+                q.unit = 0;
+                q.c = 0;
+                q.h = 0;
+                q.r = r;
+                q.n = n;
+                q.buf = dst + got;
+                q.keep = keep;
+                q.fdc_write = 0;
+                if (fdc_xfer(&q))
+                    return -6;
+            }
             got = (uint16_t)(got + keep);
             r++;
         }
     }
     wa_wr8(WA_DISK_BOOT, 0x90);
+#ifdef __WATCOMC__
+    fd_jump_ipl_ow();
+#else
     __asm__ volatile (
         "cli\n"
         "xor %ax, %ax\n"
@@ -718,6 +769,7 @@ int fd_try_ipl(void)
         "mov %ax, %bp\n"
         "sti\n"
         "ljmp $0x1FE0, $0x0000\n");
+#endif
     return 0;   /* not reached */
 }
 
@@ -750,7 +802,10 @@ static void fd_ok_ah(struct saved_regs __far *r, uint8_t ah)
  * stream, DL the fill byte.  A separate function so its
  * command/result buffers do not sit in fd_dispatch's frame
  * on every path (the INT 1Bh stack budget). */
-__attribute__((noinline)) static void fd_format(struct saved_regs __far *r, uint8_t al,
+#ifndef __WATCOMC__
+__attribute__((noinline))
+#endif
+static void fd_format(struct saved_regs __far *r, uint8_t al,
                       uint8_t unit, uint8_t head, uint8_t n,
                       uint8_t fill, uint16_t count,
                       uint8_t __far *buf)
@@ -819,7 +874,10 @@ __attribute__((noinline)) static void fd_format(struct saved_regs __far *r, uint
  * does not sit in fd_dispatch's frame on every path (the
  * INT 1Bh stack budget; noinline is load-bearing -- an
  * inlined copy would put the buffers back). */
-__attribute__((noinline)) static void fd_sense(struct saved_regs __far *r, uint8_t ah,
+#ifndef __WATCOMC__
+__attribute__((noinline))
+#endif
+static void fd_sense(struct saved_regs __far *r, uint8_t ah,
                      uint8_t unit)
 {
     uint8_t id[4];
@@ -836,7 +894,10 @@ __attribute__((noinline)) static void fd_sense(struct saved_regs __far *r, uint8
 
 /* READ ID: with the seek-first modifier, seek first; the
  * ID field's N, C, H, R come back in CX/DX. */
-__attribute__((noinline)) static void fd_read_id_cmd(struct saved_regs __far *r, uint8_t ah,
+#ifndef __WATCOMC__
+__attribute__((noinline))
+#endif
+static void fd_read_id_cmd(struct saved_regs __far *r, uint8_t ah,
                            uint8_t unit)
 {
     uint8_t head = (uint8_t)(r->dx >> 8);
@@ -939,8 +1000,6 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     case 0x05: {                /* WRITE */
         uint8_t sect = (uint8_t)r->dx;
         uint16_t count = r->bx;
-        uint8_t __far *buf = (uint8_t __far *)
-            (((uint32_t)r->es << 16) | r->bp);
         /* Publish the caller-frame top for the transfer
          * path's stack-overlap guard (spec-1b-fdd.md,
          * Transfers): the saved-register block r addresses
@@ -958,6 +1017,50 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         /* VERIFY (cmd 01h) runs the walk with no buffer and
          * nothing kept; the walk records the head position
          * at its own exits. */
+#ifdef __WATCOMC__
+        {
+            struct fd_xfer_req q;
+            q.unit = unit;
+            q.c = tcyl;
+            q.h = thead;
+            q.r = sect;
+            q.n = n;
+            q.buf = (cmd == 0x01) ? (uint8_t __far *)0 :
+                (uint8_t __far *)(((__segment)r->es) :> ((void __near *)r->bp));
+            q.fdc_write = (cmd == 0x05) ? 1 : 0;
+            while (count) {
+                uint16_t chunk = (uint16_t)(128u << q.n);
+                if (count < chunk)
+                    chunk = count;
+                q.keep = q.buf ? chunk : 0;
+                if (fdc_xfer(&q)) {
+                    fd_pos_set(unit, tcyl);
+                    fd_fail(r, 0xD0);
+                    return;
+                }
+                count = (uint16_t)(count - chunk);
+                if (q.buf)
+                    q.buf += chunk;
+                if (count) {
+                    q.r++;
+                    if (q.r > fd_spt(q.n, al)) {
+                        q.r = 1;
+                        q.h++;
+                        if (q.h > 1) {
+                            q.h = 0;
+                            q.c++;
+                            if (fdc_seek(unit, q.h, q.c)) {
+                                fd_pos_set(unit, q.c);
+                                fd_fail(r, 0xD0);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            fd_pos_set(unit, q.c);
+        }
+#else
         if (fd_walk(unit, tcyl, thead, sect, n, fd_spt(n, al), count,
                     (cmd == 0x01) ? (uint8_t __far *)0 : buf,
                     (cmd == 0x01) ? 0 : 0xFFFF,
@@ -965,6 +1068,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
             fd_fail(r, 0xD0);
             return;
         }
+#endif
         break;
     }
     case 0x0D: {                /* FORMAT one track */
@@ -994,6 +1098,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
  * frame access happened to leave DS == SS behind; the
  * dependence was latent, and CORE-FD-RESULTPUB's legs
  * exposed it.) */
+#ifndef __WATCOMC__
 __asm__(
     ".section .text.fdentry,\"ax\"\n"
     ".globl fd_entry\n"
@@ -1248,3 +1353,4 @@ __asm__(
     "  ret\n"
     ".previous\n"
 );
+#endif
