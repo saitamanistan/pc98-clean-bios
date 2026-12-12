@@ -76,6 +76,64 @@ class RawFdLoaderTests(unittest.TestCase):
             self._load(b"\x00" * 100)
 
 
+class A20WrapTests(unittest.TestCase):
+    def _machine(self, ext_mib):
+        return bios_harness.Machine(_banks(), ext_mib=ext_mib)
+
+    def test_masked_gate_aliases_conventional_memory(self):
+        m = self._machine(15)
+        m.uc.mem_write(0x0000, b"\x11")
+        m.uc.mem_write(0x100000, b"\x22")
+        self.assertEqual(bytes(m.uc.mem_read(0x0000, 1)), b"\x22")
+        self.assertEqual(bytes(m.uc.mem_read(0x100000, 1)), b"\x22")
+
+    def test_open_gate_uses_real_extended_memory(self):
+        m = self._machine(15)
+        m.port_out(0xF6, 0x02)
+        m.uc.mem_write(0x0000, b"\x33")
+        m.uc.mem_write(0x100000, b"\x44")
+        self.assertEqual(bytes(m.uc.mem_read(0x0000, 1)), b"\x33")
+        self.assertEqual(bytes(m.uc.mem_read(0x100000, 1)), b"\x44")
+        m.port_out(0xF6, 0x03)
+        self.assertEqual(bytes(m.uc.mem_read(0x0000, 1)), b"\x33")
+        m.uc.mem_write(0x100000, b"\x55")
+        self.assertEqual(bytes(m.uc.mem_read(0x0000, 1)), b"\x55")
+        m.port_out(0xF6, 0x02)
+        self.assertEqual(bytes(m.uc.mem_read(0x100000, 1)), b"\x44")
+
+    def test_cpu_read_above_one_mib_wraps_while_masked(self):
+        m = self._machine(15)
+        code = bytes([
+            0xB8, 0xFF, 0xFF,       # mov ax, 0FFFFh
+            0x8E, 0xD8,             # mov ds, ax
+            0xA0, 0x10, 0x00,       # mov al, [0010h]  (linear 100000h)
+            0x26, 0xA2, 0x00, 0x02, # mov es:[0200h], al
+            0xF4,                   # hlt
+        ])
+        m.uc.mem_write(0x1000, code)
+        m.uc.mem_write(0x0000, b"\x66")
+        m.uc.emu_start(0x1000, 0x1000 + len(code) - 1)
+        self.assertEqual(bytes(m.uc.mem_read(0x200, 1)), b"\x66")
+
+    def test_no_extended_memory_removes_hole_pages_when_masking(self):
+        m = self._machine(0)
+        m.port_out(0xF6, 0x02)      # open: 100000h is a hole
+        code = bytes([
+            0xB8, 0xFF, 0xFF,       # mov ax, 0FFFFh
+            0x8E, 0xD8,             # mov ds, ax
+            0x8E, 0xC0,             # mov es, ax
+            0xA0, 0x10, 0x00,       # mov al, [0010h]
+            0x26, 0xA2, 0x00, 0x02, # mov es:[0200h], al
+            0xF4,                   # hlt
+        ])
+        m.uc.mem_write(0x1000, code)
+        m.uc.mem_write(0x0000, b"\x77")
+        m.uc.emu_start(0x1000, 0x1000 + len(code) - 1)
+        m.port_out(0xF6, 0x03)      # mask: hole page gives way
+        m.uc.mem_write(0x100000, b"\x88")
+        self.assertEqual(bytes(m.uc.mem_read(0x0000, 1)), b"\x88")
+
+
 class BankLoaderTests(unittest.TestCase):
     def test_explicit_banks_directory_and_missing_bank(self):
         with tempfile.TemporaryDirectory() as tmp:

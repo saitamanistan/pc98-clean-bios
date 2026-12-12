@@ -122,6 +122,10 @@ def main():
     ap.add_argument("--vsync-period", type=int, default=200,
                     help="GDC status reads per VSYNC half-period (default: "
                          "200)")
+    ap.add_argument("--ext-mib", type=int, default=0,
+                    help="extended RAM above 1 MiB, in MiB (default: 0; "
+                         "15 makes the full FreeDOS image install its XMS "
+                         "driver)")
     args = ap.parse_args()
 
     banks = bios_harness.load_banks(args.banks)
@@ -133,7 +137,7 @@ def main():
 
     media = bios_harness.load_raw_fd(args.image)
     machine = bios_harness.Machine(
-        banks, media=media,
+        banks, media=media, ext_mib=args.ext_mib,
         gdc_vsync=True, gdc_vsync_period=args.vsync_period)
 
     budget = 2_000_000
@@ -147,6 +151,16 @@ def main():
         return 1
     boot_used = budget + used
     print("prompt after %d instructions" % boot_used)
+    if args.ext_mib:
+        if "Unable to switch off A20" in text:
+            print("FAIL: the XMS driver could not mask the A20 gate")
+            print(text[-2000:])
+            return 1
+        if "bytes extended memory detected" not in text:
+            print("FAIL: the XMS driver did not detect extended memory")
+            print(text[-2000:])
+            return 1
+        print("XMS driver installed and detected extended memory")
 
     # Type DIR.  The make codes go through the BIOS keyboard ISR, the
     # same delivery the keyboard cases use (only the IRQ mechanism is
@@ -158,9 +172,11 @@ def main():
         run_slice(machine, 300_000)
 
     def listing_ok(text):
-        kpos = text.find("KERNEL")
-        return kpos >= 0 and "COMMAND" in text \
-            and text.rfind(PROMPT) > kpos
+        # The minimal fixture lists KERNEL/COMMAND; the full FreeDOS(98)
+        # distribution image marks those hidden and lists FDXMS instead.
+        marker = "FDXMS" if "FDXMS" in text else "KERNEL"
+        kpos = text.find(marker)
+        return kpos >= 0 and text.rfind(PROMPT) > kpos
 
     text, used = run_until(machine, listing_ok,
                            max(0, args.max_instructions - boot_used))
