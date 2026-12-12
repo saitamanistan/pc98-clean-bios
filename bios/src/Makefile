@@ -8,9 +8,9 @@
 WATCOM_DEFAULT := $(abspath $(CURDIR)/../../.tools/watcom)
 WATCOM_BIN ?= $(if $(wildcard $(WATCOM_DEFAULT)/binl64/wcc),$(WATCOM_DEFAULT)/binl64,)
 WATCOM_H   ?= $(if $(WATCOM_BIN),$(abspath $(WATCOM_BIN)/../h),$(if $(WATCOM),$(WATCOM)/h,))
-WCC   := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wcc
-WASM  := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wasm
-WLINK := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
+WCC_CMD   := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wcc
+WASM_CMD  := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wasm
+WLINK_CMD := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
 WCC_FLAGS := -q -za99 -0 -os -ms -zl -s -Ibios $(if $(WATCOM_H),-I$(WATCOM_H))
 
 BIOS_OW_C := post.c display.c keyboard.c int1b.c graphics.c lio.c int1a.c int19.c fd.c int18.c
@@ -19,58 +19,58 @@ BIOS_OW_OBJS := $(addprefix bios/,$(BIOS_OW_C:.c=.obj) bios_entry.obj fd_asm.obj
 all: banks
 
 bios/bios.bin: $(BIOS_OW_OBJS) bios/build_ow_bios.py
-	OW_WASM=$(WASM) OW_WLINK=$(WLINK) python3 bios/build_ow_bios.py
+	OW_WASM=$(WASM_CMD) OW_WLINK=$(WLINK_CMD) python3 bios/build_ow_bios.py
 
 bios/%.obj: bios/%.c bios/bios.h
-	$(WCC) $(WCC_FLAGS) -DBIOS_EXTERN_WA $< -fo=$@
+	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA $< -fo=$@
 
 bios/post_verbose.obj: bios/post_verbose.c bios/bios.h
-	$(WCC) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_TAIL -nc=CODE_TL $< -fo=$@
+	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_TAIL -nc=CODE_TL $< -fo=$@
 
 bios/timer.obj: bios/timer.c bios/bios.h
-	$(WCC) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_TAIL -nc=CODE_TL $< -fo=$@
+	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_TAIL -nc=CODE_TL $< -fo=$@
 
 bios/int1f.obj: bios/int1f.c bios/bios.h
-	$(WCC) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_INT1F -nc=CODE_1F $< -fo=$@
+	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_INT1F -nc=CODE_1F $< -fo=$@
 
 bios/bios_entry.obj: bios/bios_entry.asm
-	$(WASM) -q -0 -ms $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 bios/fd_asm.obj: bios/fd_asm.asm
-	$(WASM) -q -0 -ms $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 bios/rt32.obj: bios/rt32.asm
-	$(WASM) -q -0 -ms $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 bios/int08.obj: bios/int08.asm
-	$(WASM) -q -0 -ms $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 bios/int1e_thunk.obj: bios/int1e_thunk.asm
-	$(WASM) -q -0 -ms $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 bios/extmem.obj: bios/extmem.asm
-	$(WASM) -q -3p -ms $< -fo=$@
+	$(WASM_CMD) -q -3p -ms $< -fo=$@
 bios/int1fcopy.obj: bios/int1fcopy.asm
-	$(WASM) -q -3p -ms $< -fo=$@
+	$(WASM_CMD) -q -3p -ms $< -fo=$@
 
 ITF_OW_OBJS := itf/itf_entry.obj itf/itf.obj itf/itf_pci.obj itf/extmem.obj
 
 itf/itf.bin: $(ITF_OW_OBJS) itf/itf.lnk
-	$(WLINK) @itf/itf.lnk
+	$(WLINK_CMD) @itf/itf.lnk
 itf/itf.obj: itf/itf.c bios/bios.h
-	$(WCC) $(WCC_FLAGS) -zu $< -fo=$@
+	$(WCC_CMD) $(WCC_FLAGS) -zu $< -fo=$@
 itf/itf_entry.obj: itf/itf_entry.asm
-	$(WASM) -q -0 -ms $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 itf/itf_pci.obj: itf/itf_pci.asm
-	$(WASM) -q -3p -ms $< -fo=$@
+	$(WASM_CMD) -q -3p -ms $< -fo=$@
 itf/extmem.obj: bios/extmem.asm
-	$(WASM) -q -3p -ms $< -fo=$@
+	$(WASM_CMD) -q -3p -ms $< -fo=$@
 
 IDE_OW_OBJS := ide/ide_entry.obj ide/ide.obj ide/rt32.obj
 
 ide/ide.bin: $(IDE_OW_OBJS) ide/ide.lnk
-	$(WLINK) @ide/ide.lnk
+	$(WLINK_CMD) @ide/ide.lnk
 ide/ide.obj: ide/ide.c bios/bios.h
-	$(WCC) $(WCC_FLAGS) -zu $< -fo=$@
+	$(WCC_CMD) $(WCC_FLAGS) -zu $< -fo=$@
 ide/ide_entry.obj: ide/ide_entry.asm
-	$(WASM) -q -0 -ms $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 ide/rt32.obj: ide/rt32.asm
-	$(WASM) -q -0 -ms $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 
 banks: bios/bios.bin itf/itf.bin ide/ide.bin
 	$(MAKE) -C ../basic

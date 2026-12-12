@@ -48,7 +48,7 @@ mem = [
 memstr = [
     [4276, "Disk version\n"]
 ]
-out = '''N-88 BASIC(86) compatible interpreter version 1.0
+out = '''N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 167920 Bytes free
 Ok
@@ -82,11 +82,11 @@ mem = [
     [722, 2, 36864]
 ]
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 3
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -120,11 +120,11 @@ mem = [
     [722, 2, 36864]
 ]
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -153,11 +153,11 @@ mem = [
     [6656, 2, 0]
 ]
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 65520B  FREE 63472B
 MEM: CONV 512KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 454640 Bytes free
 Ok
@@ -174,11 +174,11 @@ name = "cold_640kb_free_banner"
 entry = 0
 keys = "\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 65520B  FREE 63472B
 MEM: CONV 640KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 520176 Bytes free
 Ok
@@ -218,11 +218,11 @@ name = "repl_octal_constants_list_and_evaluate"
 entry = 0
 keys = "\r10 PRINT &77;&O177777\rLIST\rRUN\r"
 out = """
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)?\u0020
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -242,11 +242,11 @@ name = "repl_basic"
 entry = 0
 keys = "\r10 PRINT 1+2\rLIST\rRUN\rPRINT 3*4\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -269,11 +269,11 @@ name = "repl_run_clears_variables"
 entry = 0
 keys = "\r10 PRINT A\r20 END\rA=7\rRUN\rPRINT A\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -296,11 +296,11 @@ name = "repl_run_starts_at_existing_line"
 entry = 0
 keys = "\r10 PRINT 10\r20 PRINT 20\r30 END\rRUN 20\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -319,11 +319,11 @@ name = "repl_run_starts_at_line_ten"
 entry = 0
 keys = "\r8 PRINT 8\r10 PRINT 10\r20 END\rRUN 10\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -342,11 +342,11 @@ name = "repl_run_missing_line_reports_undefined_line"
 entry = 0
 keys = "\r10 PRINT 10\rRUN 99\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -363,11 +363,11 @@ name = "repl_run_closes_com1"
 entry = 0
 keys = "\rOPEN \"COM1:\" AS #1\r10 END\rRUN\rPRINT #1,1\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -388,11 +388,11 @@ name = "repl_edit"
 entry = 0
 keys = "\r20 PRINT 7\r10 PRINT 9\r10 PRINT 5\rLIST\r10\rLIST\rRUN\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -418,7 +418,7 @@ name = "repl_bs"
 [case.cold]
 entry = 0
 keys = "\rPRINZ\bT 8\rprint 6\r"
-out = "PC-98 Clean-Room BASIC  Ver 1.0\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 1.0\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 0.1.1\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.1\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
 
 [[case]]
 name = "repl_err"
@@ -427,11 +427,11 @@ name = "repl_err"
 entry = 0
 keys = "\rPRINT )\r10 GOTO 99\rRUN\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -451,11 +451,11 @@ name = "repl_run_clears_previous_variables"
 entry = 0
 keys = "\rA=41\r10 PRINT A+1\rRUN\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -474,11 +474,11 @@ name = "repl_str"
 entry = 0
 keys = "\r10 PRINT \"GOTO 100\"\rLIST\rRUN\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
@@ -498,11 +498,11 @@ name = "repl_prog"
 entry = 0
 keys = "\r10 FOR I=1 TO 3\r20 PRINT I*I\r30 NEXT I\r40 REM GOTO 99\rRUN\r"
 out = '''
-PC-98 Clean-Room BASIC  Ver 1.0
+PC-98 Clean-Room BASIC  Ver 0.1.1
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-N-88 BASIC(86) compatible interpreter version 1.0
+N-88 BASIC(86) compatible interpreter version 0.1.1
 Copyright (C) 2026 @saitamanistan
 94208 Bytes free
 Ok
