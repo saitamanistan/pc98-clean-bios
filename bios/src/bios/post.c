@@ -534,7 +534,7 @@ void post_main(uint16_t seg)
      * set's mode-register-1 update, ATRSEL cleared after
      * the ITF phase left it set (display.c, AH=0Ah). */
     disp_mode_set(0x00, seg);
-    disp_vram_clear(0x20, 0xE1);
+    disp_vram_clear_n(0x20, 0xE1, 4080);
     disp_start();
     disp_cursor_pos(0);
 

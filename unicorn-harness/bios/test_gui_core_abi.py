@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Unit tests for the GUI Back Console & Debugger C core ABI (#43)."""
+
+import ctypes
+import os
+import sys
+import unittest
+
+import unicorn  # noqa: F401 - loads libunicorn.so symbols before libunicorn_pc98.so
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CORE_DIR = os.path.join(os.path.dirname(HERE), "core")
+LIB_PATH = os.path.join(CORE_DIR, "libunicorn_pc98.so")
+
+
+class Pc98Regs(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint16) for n in (
+        "ax", "bx", "cx", "dx", "si", "di", "bp", "sp",
+        "cs", "ds", "es", "ss", "ip", "flags",
+    )]
+
+
+class Pc98StopInfo(ctypes.Structure):
+    _fields_ = [
+        ("reason", ctypes.c_uint32),
+        ("phys_addr", ctypes.c_uint32),
+        ("port", ctypes.c_uint16),
+        ("value", ctypes.c_uint16),
+        ("is_out", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 3),
+    ]
+
+
+class Pc98AccessCounters(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint64) for n in (
+        "fdd1", "fdd2", "hdd", "cmt", "com_tx", "com_rx", "fm_opna", "kbd",
+    )]
+
+
+class Pc98SerialEvent(ctypes.Structure):
+    _fields_ = [
+        ("ticks", ctypes.c_uint64),
+        ("byte", ctypes.c_uint8),
+        ("is_tx", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 6),
+    ]
+
+
+def _load_lib():
+    import glob
+    uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
+    for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
+        ctypes.CDLL(so, mode=ctypes.RTLD_GLOBAL)
+        break
+    lib = ctypes.CDLL(LIB_PATH)
+    lib.pc98_create_standalone.argtypes = [ctypes.c_void_p]
+    lib.pc98_create_standalone.restype = ctypes.c_void_p
+    lib.pc98_destroy.argtypes = [ctypes.c_void_p]
+    lib.pc98_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_mem_write.restype = ctypes.c_int
+    lib.pc98_reg_write.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
+    lib.pc98_reg_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32)]
+    lib.pc98_run.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+    lib.pc98_run_continue.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+    lib.pc98_step_into.argtypes = [ctypes.c_void_p]
+    lib.pc98_step_into.restype = ctypes.c_int
+    lib.pc98_step_over.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64]
+    lib.pc98_step_over.restype = ctypes.c_int
+    lib.pc98_reset_cpu.argtypes = [ctypes.c_void_p]
+    lib.pc98_get_regs.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98Regs)]
+    lib.pc98_get_regs.restype = ctypes.c_int
+    lib.pc98_bp_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_bp_add.restype = ctypes.c_int
+    lib.pc98_bp_remove.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_bp_remove.restype = ctypes.c_int
+    lib.pc98_io_bp_add.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16,
+        ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint16,
+    ]
+    lib.pc98_io_bp_add.restype = ctypes.c_int
+    lib.pc98_io_bp_remove.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
+    lib.pc98_get_access_counters.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98AccessCounters)]
+    lib.pc98_serial_dump_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_serial_dump_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98SerialEvent), ctypes.c_uint32]
+    lib.pc98_serial_dump_read.restype = ctypes.c_uint32
+    lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.pc98_heatmap_diff.restype = ctypes.c_uint32
+    lib.pc98_render_frame_rgb24.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+    lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+    lib.pc98_load_font.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
+    lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+    lib.pc98_port_in.restype = ctypes.c_uint32
+    lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+    lib.pc98_kbd_get_state.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8),
+    ]
+    return lib
+
+
+class GuiCoreAbiTests(unittest.TestCase):
+    def setUp(self):
+        self.lib = _load_lib()
+        self.m = self.lib.pc98_create_standalone(None)
+        self.assertTrue(self.m)
+
+    def tearDown(self):
+        self.lib.pc98_destroy(self.m)
+
+    def _write_code(self, phys, code):
+        buf = (ctypes.c_uint8 * len(code))(*code)
+        self.lib.pc98_mem_write(self.m, phys, buf, len(code))
+
+    def test_step_into_and_step_over(self):
+        # 1000:0000: NOP; MOV AX, 0x1234; CALL +2; HLT; MOV BX, 0x5678; RET
+        code = bytes([
+            0x90,                   # 0000: NOP
+            0xB8, 0x34, 0x12,       # 0001: MOV AX, 0x1234
+            0xE8, 0x01, 0x00,       # 0004: CALL 0008
+            0xF4,                   # 0007: HLT
+            0xBB, 0x78, 0x56,       # 0008: MOV BX, 0x5678
+            0xC3,                   # 000B: RET
+        ])
+        self._write_code(0x10000, code)
+        self.lib.pc98_reset_cpu(self.m)
+        # UC_X86_REG_CS = 11? Use pc98_run(cs, ip, 0) or reg_write via step_into after run(1)
+        # Set SS:SP and CS:IP via pc98_run with budget=1 on NOP
+        self.lib.pc98_run(self.m, 0x1000, 0x0000, 1)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.cs, 0x1000)
+        self.assertEqual(regs.ip, 0x0001)
+
+        # Step into MOV AX, 0x1234
+        reason = self.lib.pc98_step_into(self.m)
+        self.assertEqual(reason, 1)  # PC98_STOP_STEP
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.ax, 0x1234)
+        self.assertEqual(regs.ip, 0x0004)
+
+        # Step over CALL 0008 -> stops at 1000:0007 (0x10007)
+        reason = self.lib.pc98_step_over(self.m, 0x10007, 100)
+        self.assertEqual(reason, 2)  # PC98_STOP_EXEC_BP
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.bx, 0x5678)
+        self.assertEqual(regs.ip, 0x0007)
+
+    def test_exec_bp_and_io_bp_and_serial_dump(self):
+        # 1000:0000: MOV AL, 'A'; OUT 0x30, AL; MOV AL, 0x55; OUT 0x92, AL; HLT
+        code = bytes([
+            0xB0, 0x41,             # 0000: MOV AL, 'A'
+            0xE6, 0x30,             # 0002: OUT 0x30, AL
+            0xB0, 0x55,             # 0004: MOV AL, 0x55
+            0xE6, 0x92,             # 0006: OUT 0x92, AL
+            0xF4,                   # 0008: HLT
+        ])
+        self._write_code(0x10000, code)
+        self.lib.pc98_serial_dump_enable(self.m, 1)
+        self.assertEqual(self.lib.pc98_bp_add(self.m, 0x10004), 0)
+        io_id = self.lib.pc98_io_bp_add(self.m, 0x92, 0x92, 2, 0x55, 0xFF)
+        self.assertGreater(io_id, 0)
+
+        self.lib.pc98_run(self.m, 0x1000, 0x0000, 100)
+        stop = Pc98StopInfo()
+        self.lib.pc98_last_stop_reason(self.m, ctypes.byref(stop))
+        self.assertEqual(stop.reason, 2)  # PC98_STOP_EXEC_BP
+        self.assertEqual(stop.phys_addr, 0x10004)
+
+        # Serial dump should have recorded 'A' (0x41) TX on port 0x30
+        ev = (Pc98SerialEvent * 8)()
+        n = self.lib.pc98_serial_dump_read(self.m, ev, 8)
+        self.assertEqual(n, 1)
+        self.assertEqual(ev[0].byte, 0x41)
+        self.assertEqual(ev[0].is_tx, 1)
+
+        # Remove exec BP and continue -> should hit IO BP on OUT 0x92 with value 0x55
+        self.assertEqual(self.lib.pc98_bp_remove(self.m, 0x10004), 0)
+        self.lib.pc98_run_continue(self.m, 100)
+        self.lib.pc98_last_stop_reason(self.m, ctypes.byref(stop))
+        self.assertEqual(stop.reason, 3)  # PC98_STOP_IO_BP
+        self.assertEqual(stop.port, 0x92)
+        self.assertEqual(stop.value, 0x55)
+        self.assertEqual(stop.is_out, 1)
+
+        cnt = Pc98AccessCounters()
+        self.lib.pc98_get_access_counters(self.m, ctypes.byref(cnt))
+        self.assertEqual(cnt.com_tx, 1)
+        self.assertGreaterEqual(cnt.fdd1, 1)
+
+    def test_heatmap_diff_and_render_rgb24(self):
+        shadow = (ctypes.c_uint8 * 0x100000)()
+        dirty = (ctypes.c_uint8 * 256)()
+        # Initial diff syncs shadow
+        self.lib.pc98_heatmap_diff(self.m, shadow, dirty)
+        # Write 1 byte to TVRAM cell (0,0) = 0xA0000 (page 0xA0) and attr 0xE1 at 0xA2000 (page 0xA2)
+        font = bytearray(0x2000)
+        # Glyph 'A' (0x41) at 0x800 + 0x41*16: all 0xFF
+        for r in range(16):
+            font[0x800 + 0x41 * 16 + r] = 0xFF
+        fbuf = (ctypes.c_uint8 * len(font))(*font)
+        self.lib.pc98_load_font(self.m, fbuf, len(font))
+
+        self._write_code(0xA0000, b"\x41\x00")
+        self._write_code(0xA2000, b"\xE1\x00")
+        n_dirty = self.lib.pc98_heatmap_diff(self.m, shadow, dirty)
+        self.assertEqual(n_dirty, 2)
+        self.assertEqual(dirty[0xA0], 1)
+        self.assertEqual(dirty[0xA2], 1)
+
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        written = self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 1)
+        self.assertEqual(written, 640 * 400 * 3)
+        # Pixel (0,0) should be white (255,255,255)
+        self.assertEqual((rgb[0], rgb[1], rgb[2]), (255, 255, 255))
+        # GVRAM-only mode (2) should NOT show TVRAM text
+        written2 = self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 2)
+        self.assertEqual(written2, 640 * 400 * 3)
+        self.assertEqual((rgb[0], rgb[1], rgb[2]), (0, 0, 0))
+
+    def test_inject_special_key(self):
+        self.lib.pc98_inject_key(self.m, 0x60, 0)  # STOP make
+        self.lib.pc98_inject_key(self.m, 0x60, 1)  # STOP break (0xE0)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0x60)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xE0)
+        cnt = Pc98AccessCounters()
+        self.lib.pc98_get_access_counters(self.m, ctypes.byref(cnt))
+        self.assertEqual(cnt.kbd, 2)
+
+    def test_kbd_controller_repeat_and_led_cmds(self):
+        # 0x9C (repeat cfg) + param 0x25 -> ACK (0xFA) after each byte
+        self.lib.pc98_port_out(self.m, 0x41, 0x9C, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+        self.lib.pc98_port_out(self.m, 0x41, 0x25, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+        # 0x9D (LEDs) + param 0x0C -> ACK (0xFA)
+        self.lib.pc98_port_out(self.m, 0x41, 0x9D, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+        self.lib.pc98_port_out(self.m, 0x41, 0x0C, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+
+        rep = ctypes.c_uint8()
+        leds = ctypes.c_uint8()
+        self.lib.pc98_kbd_get_state(self.m, ctypes.byref(rep), ctypes.byref(leds))
+        self.assertEqual(rep.value, 0x25)
+        self.assertEqual(leds.value, 0x0C)
+
+        # 0x96 (reset) -> clears state and returns 0xFA
+        self.lib.pc98_port_out(self.m, 0x41, 0x96, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+        self.lib.pc98_kbd_get_state(self.m, ctypes.byref(rep), ctypes.byref(leds))
+        self.assertEqual((rep.value, leds.value), (0, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

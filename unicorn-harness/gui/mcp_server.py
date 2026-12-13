@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Lightweight local Streamable-HTTP MCP server embedded in BackConsoleWindow."""
+
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
+
+from PySide6 import QtCore
+
+
+class _UiDispatcher(QtCore.QObject):
+    """Marshals MCP tool calls safely onto the Qt main thread."""
+
+    _invoke = QtCore.Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._invoke.connect(self._run, QtCore.Qt.QueuedConnection)
+
+    @QtCore.Slot(object)
+    def _run(self, fn):
+        fn()
+
+    def call(self, fn, timeout=5.0):
+        done = threading.Event()
+        box = {}
+
+        def wrapper():
+            try:
+                box["res"] = fn()
+            except Exception as exc:  # noqa: BLE001
+                box["err"] = exc
+            finally:
+                done.set()
+
+        self._invoke.emit(wrapper)
+        if not done.wait(timeout):
+            raise TimeoutError("UI thread dispatch timed out")
+        if "err" in box:
+            raise box["err"]
+        return box.get("res")
+
+
+TOOLS = [
+    {
+        "name": "pc98_get_state",
+        "description": "Get live PC-98 emulator state (running/paused, CS:IP, registers, stop reason, counters, mounted FDDs).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pc98_read_tvram",
+        "description": "Read the current 80x25 PC-98 TVRAM text screen.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pc98_read_memory",
+        "description": "Read guest physical memory and return a formatted hex+ASCII dump.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "phys_addr": {"type": "integer", "description": "Physical address (e.g. 0x0500)"},
+                "length": {"type": "integer", "description": "Byte count (1..4096, default 128)"},
+            },
+            "required": ["phys_addr"],
+        },
+    },
+    {
+        "name": "pc98_disassemble",
+        "description": "Disassemble 16-bit x86 instructions at seg:off (defaults to current CS:IP).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "seg": {"type": "integer", "description": "Code segment (optional)"},
+                "off": {"type": "integer", "description": "Instruction pointer offset (optional)"},
+                "count": {"type": "integer", "description": "Number of instructions (default 16)"},
+            },
+        },
+    },
+    {
+        "name": "pc98_screenshot",
+        "description": "Capture the current 640x400 PC-98 screen as PNG (layer: 0=Composite, 1=TVRAM, 2=GVRAM).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layer": {"type": "integer", "description": "0=Composite (default), 1=TVRAM, 2=GVRAM"},
+            },
+        },
+    },
+    {
+        "name": "pc98_control",
+        "description": "Control execution: boot, pause, reset, step_into, or step_over.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["boot", "pause", "reset", "step_into", "step_over"]},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "pc98_bp",
+        "description": "Manage execution or I/O port breakpoints.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["add", "remove", "clear", "io_add", "io_clear"]},
+                "phys_addr": {"type": "integer"},
+                "port": {"type": "integer"},
+                "dir": {"type": "string", "enum": ["in", "out", "both"]},
+            },
+            "required": ["op"],
+        },
+    },
+    {
+        "name": "pc98_send_key",
+        "description": "Send keyboard input to PC-98: ASCII text string, named special key (STOP, RETURN, ESC, F1..F10, CTRL+C, etc.), or raw scancode.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "ASCII text to type (\\n sends Return)"},
+                "key": {"type": "string", "description": "Special key name (STOP, RETURN, ESC, SPACE, TAB, BS, DEL, INS, UP, DOWN, LEFT, RIGHT, F1..F10, VF1..VF5, CTRL+C)"},
+                "scancode": {"type": "integer", "description": "Raw PC-98 scancode (0x00..0x7F)"},
+                "action": {"type": "string", "enum": ["tap", "make", "break"], "description": "For scancode/key: tap (default), make, or break"},
+            },
+        },
+    },
+    {
+        "name": "pc98_get_crt_info",
+        "description": "Get live CRT/GDC mode (Digital8/Analog16, 200L/400L, 68h/6Ah, GRCG, 053Ch/054Ch) and top active I/O port stats.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pc98_swap_media",
+        "description": "Mount or eject a floppy disk image on FDD1 (drive=1) or FDD2 (drive=2).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "drive": {"type": "integer", "enum": [1, 2], "description": "Drive number (1=FDD1, 2=FDD2)"},
+                "path": {"type": "string", "description": "Image file path, or empty/omit to eject"},
+            },
+            "required": ["drive"],
+        },
+    },
+]
+
+
+def start_mcp_server(window, host="127.0.0.1", port=9800):
+    dispatcher = _UiDispatcher(window)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):  # noqa: A002
+            return  # keep terminal clean
+
+        def _send_json(self, status, obj):
+            body = json.dumps(obj).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):  # noqa: N802
+            if self.path == "/health":
+                self._send_json(200, {"ok": True, "server": "pc98-back-console"})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                req = json.loads(raw.decode("utf-8"))
+            except Exception:  # noqa: BLE001
+                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+                return
+
+            req_id = req.get("id")
+            method = req.get("method", "")
+            params = req.get("params") or {}
+
+            if method == "initialize":
+                self._send_json(200, {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "pc98-back-console", "version": "0.1.0"},
+                    },
+                })
+                return
+
+            if method.startswith("notifications/"):
+                self.send_response(202)
+                self.end_headers()
+                return
+
+            if method == "tools/list":
+                self._send_json(200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+                return
+
+            if method == "tools/call":
+                name = params.get("name", "")
+                args = params.get("arguments") or {}
+                try:
+                    res = dispatcher.call(lambda: window.mcp_call_tool(name, args))
+                    if isinstance(res, dict) and res.get("_image_png"):
+                        b64 = base64.b64encode(res["_image_png"]).decode("ascii")
+                        content = [{"type": "image", "data": b64, "mimeType": "image/png"}]
+                    else:
+                        text = json.dumps(res, indent=2) if not isinstance(res, str) else res
+                        content = [{"type": "text", "text": text}]
+                    self._send_json(200, {"jsonrpc": "2.0", "id": req_id, "result": {"content": content}})
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(200, {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {"isError": True, "content": [{"type": "text", "text": str(exc)}]},
+                    })
+                return
+
+            self._send_json(200, {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": f"Method not found: {method}"},
+            })
+
+    srv = ThreadingHTTPServer((host, port), Handler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True, name="pc98-mcp-http")
+    th.start()
+    return srv, th
