@@ -2225,6 +2225,10 @@ class CMachine:
     def load_fd_file(self, path):
         if self._lib.pc98_fdc_load_file(self._c, os.fsencode(path)) != 0:
             raise ValueError("cannot load FD image: %s" % path)
+        self.fdc._media = {
+            "n": 3,
+            "sectors": _SectorDictProxy(self._lib, self._c, {}),
+        }
 
     def screen_text(self):
         buf = ctypes.create_string_buffer(2001)
