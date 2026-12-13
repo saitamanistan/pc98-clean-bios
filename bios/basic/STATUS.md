@@ -2,6 +2,13 @@
 
 Summary sheet for the in-tree ROM BASIC interpreter (reflecting `merge/origin-main` `15dc453`, 2026-12-11). See `../spec/basic/README.md` and `../spec/basic/coverage.md` for current contracts, and `../docs/HANDOFF.md` / `../docs/basic-compatibility.md` for detailed handoff and compatibility notes.
 
+## FFT verification (2026-12-13)
+
+All nine [FFT demos](../../README.md#fft--spectrum-demo-comparison-clean-rom-vs-genuine-rom)
+completed with zero differing graphics pixels. The CPU harness passed
+423/423 cases and the packaged ROM passed 330/330, including an explicit
+C backend run. These results supersede the older boot failure below.
+
 ## Snapshot (`merge/origin-main` `15dc453`)
 
 | Metric | Value | Source / Notes |
@@ -24,7 +31,7 @@ Summary sheet for the in-tree ROM BASIC interpreter (reflecting `merge/origin-ma
 | **Control & Errors** | Done | `GOTO`, `FOR`/`NEXT` (10 frames, `STEP 0`/neg, zero-trip skip), `IF`/`THEN`/`ELSE` (nested, string cmp), `GOSUB`/`RETURN` (10 frames), `ON...GOTO`/`GOSUB`, `ON ERROR GOTO`, `ERROR`, `ERR`/`ERL`, `RESUME [0\|NEXT\|line]` | `NEXT I,J` lists; `*label` execution |
 | **Numeric & MBF Runtime** | Done (core) | Native MBF32/MBF64 runtime (`mbf32.c`/`mbf64.c`, relocated to bank 2 `F800:0000`); single & double `+ - * / ^`; `DEFINT`/`DEFDBL`/`DEFSTR` + suffixes; `DEF FN` (multi-arg, shadowing); `ABS`..`TAN`, `RND`, `CSNG`/`CDBL`/`CINT`, `CVD`/`MKD$`, `HEX$`/`OCT$`; `SWAP` (all types); `CLEAR` (with size args); `RANDOMIZE` (with bare-prompt); `PRINT USING` | Double trig/log (DISK only) |
 | **Arrays, Strings & DATA** | Partial | `DIM` (multi-type 2D/3D), `OPTION BASE 1`, `ERASE`; string comparisons, `+` concat, `DATA`/`READ`/`RESTORE` (including `E`/`D` exponents via bank 2 `F800:3000`) | String `INPUT` |
-| **Display, Serial & Kanji** | Partial | `PRINT` (`;`, `,`, `TAB`), `WIDTH` (40/80-col) & `POS`, `SCREEN`/`COLOR`/`CLS`/`LINE`/`CIRCLE`/`PAINT`/`POINT`; `OPEN`/`LOAD COM1:` (direct 8251A); `ESC K..H` JIS kanji (text+gfx), `KLEN`/`KMID$`/`KTYPE`/`KEXT$`/`KINSTR`, BIOS `AH=14h`/`1Ah` | `CONSOLE ,,,1` (`FFT` demos hit `?SN`); `DRAW` (`?SN`, DISK BASIC only); `KNJ$`/`JIS$`/`KACNV$` (DISK only); `AKCNV$` (DISK only) |
+| **Display, Serial & Kanji** | Partial | `PRINT` (`;`, `,`, `TAB`), `WIDTH` (40/80-col) & `POS`, `SCREEN`/`COLOR`/`CLS`/`LINE`/`CIRCLE`/`PAINT`/`POINT`; `OPEN`/`LOAD COM1:` (direct 8251A); `ESC K..H` JIS kanji (text+gfx), `KLEN`/`KMID$`/`KTYPE`/`KEXT$`/`KINSTR`, BIOS `AH=14h`/`1Ah` | `DRAW` (`?SN`, DISK BASIC only); `KNJ$`/`JIS$`/`KACNV$` (DISK only); `AKCNV$` (DISK only) |
 
 ## Recent Milestones (Post-Kanji Stage → `merge/origin-main`)
 
@@ -35,6 +42,7 @@ Summary sheet for the in-tree ROM BASIC interpreter (reflecting `merge/origin-ma
 | 2026-12-07 | `DRAW` & Compatibility | Removed `DRAW`; added `PRINT USING`, double ops, `DEF*`, `SWAP`, `DEF FN`, compound `CVD`, `ON ERROR GOTO`/`RESUME`, cold-start prompt | 327 CPU · 268 ROM; **39/44 genuine-diff** |
 | 2026-12-08–10 | Parity & Tooling | `EXP`/`SQR`/trig/LIST parity, `ERASE`/arrays, `LOAD COM1:` 8251A, DOS fixed entries (`611Eh`/`7FECh`), genuine error msgs, `n86basic` CLI | **377/377 CPU harness** |
 | 2026-12-11 | 44/44 Parity, Bank 2 & Editor | Bare-Return default `2`, `DATA` exponents, bare `RANDOMIZE` prompt, `CLEAR` size args, `WIDTH`/40-col `POS`; bank-2 relocation (`basic_num_ext.bin` + `basic_kanji_ext.bin`), `AUTO`, screen-model editor | **409/409 CPU harness · 44/44 genuine-diff** |
+| 2026-12-13 | FFT parity | MBF32 LOG and subtraction rounding, SCREEN 3 word addressing in the C comparison harness | 9/9 graphics matches |
 
 ## Build, Gates & Toolchain
 

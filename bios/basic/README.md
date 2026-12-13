@@ -40,6 +40,13 @@ and verification state; the specification defines expected behavior.
 
 ## Demo
 
+The [FFT comparison gallery](../../README.md#fft--spectrum-demo-comparison-clean-rom-vs-genuine-rom)
+shows the Clean-ROM and Genuine ROM outputs. The [comparison instructions](../../README_BASIC.md#fft-spectrum-comparison)
+cover both full screens and graphics alone. The [numeric specification](../../spec/basic/numeric-accuracy.md#log-and-fft-normalization)
+records the single-precision LOG approximation used by power and SQR.
+At the FFT001 peak, the normalized power is one representable step above
+1. That makes `INT((1-D2)*128)` return −1, placing the endpoint at y=199.
+
 ![Mexican Hat 3D plot](examples/mexican_hat.png)
 
 Generated from [`examples/mexican_hat.bas`](examples/mexican_hat.bas) using `n86basic`:
