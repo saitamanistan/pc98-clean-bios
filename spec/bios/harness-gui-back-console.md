@@ -31,7 +31,7 @@ Status: **test-system specification** (specification & UI mockup; implementation
 ## 2. Access Lamps (Activity Counters)
 
 The C core maintains monotonic activity counters polled by the GUI each frame (with visual decay):
-- **Storage:** `FDD0`, `FDD1`, `IDE/HDD`, `CMT`
+- **Storage:** `FDD1`, `FDD2`, `IDE/HDD`, `CMT`
 - **Serial (RS-232C / COM1):** `TX` and `RX`
 - **Audio:** `FM OPN/OPNA` (port `0x188`–`0x18E` register writes & `IRQ12`)
 - **Input:** `KBD` (scan code / `IRQ1`)
@@ -63,7 +63,7 @@ The C core maintains monotonic activity counters polled by the GUI each frame (w
   - **Tab 3 — `Serial Dump` (`COM1`):** Real-time RS-232C (8251A port `0x30`/`0x32`) TX/RX communication log in color-coded **HEX + ASCII** with virtual timestamps/cycles, baud/line status, `Clear` / `Export (.log/.bin)`, and optional manual RX byte injection.
   - **Tab 4 / Dockable — `FM FFT` (OPN/OPNA Spectrum):** Real-time FM audio spectrum / channel activity view; defaults to a dockable panel/tab (never obscuring `640×400` Live View) and can be dragged out into a floating PiP overlay window or resized freely.
 - **Disk Explorer:**
-  - Inspects attached `FDD0`/`FDD1`/`HDD0` images: MBR/partitions, FAT12/FAT16 directory tree, file size, start sector/cluster metadata, raw CHS/LBA sector viewer, and double-click to open in `File View / Edit`.
+  - Inspects attached `FDD1`/`FDD2`/`HDD` images: MBR/partitions, FAT12/FAT16 directory tree, file size, start sector/cluster metadata, raw CHS/LBA sector viewer, and double-click to open in `File View / Edit`.
 
 ## 6. Proposed C Core API Surface (`unicorn-harness/core/pc98_core.h`)
 
