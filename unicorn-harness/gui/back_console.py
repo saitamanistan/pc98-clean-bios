@@ -231,6 +231,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_shadow = (ctypes.c_uint8 * 0x100000)()
         self._heat_dirty = (ctypes.c_uint8 * 256)()
         self._heat_levels = [0.0] * 256
+        self._heat_sel_cell = 0x00  # default 00000h
+        self._heat_hex_off = 0
         self._hex_base = 0x00500
         self._fat_cache = {}
         self.lib.pc98_serial_dump_enable(self.machine, 1)
@@ -718,6 +720,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_status()
         self._refresh_heatmap()
         self._refresh_serial_dump()
+        self._refresh_heatmap_hex()
         if not self.running:
             self._refresh_debugger()
             self._refresh_hex_dump()
@@ -933,12 +936,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         ml = QtWidgets.QVBoxLayout(mw)
         ml.setContentsMargins(6, 6, 6, 6)
         self.heatmap_lbl = QtWidgets.QLabel()
-        self.heatmap_lbl.setMinimumSize(256, 160)
-        self.heatmap_lbl.setAlignment(QtCore.Qt.AlignCenter)
-        ml.addWidget(self.heatmap_lbl, 1)
-        leg = QtWidgets.QLabel("00000h..FFFFFh (4 KiB/cell) | A0000h=VRAM | E8000h=ROM")
-        leg.setStyleSheet("color: #9aa5b4; font-size: 10px;")
-        ml.addWidget(leg)
+        self.heatmap_lbl.setFixedSize(256, 160)
+        self.heatmap_lbl.setCursor(QtCore.Qt.PointingHandCursor)
+        self.heatmap_lbl.mousePressEvent = self._on_heatmap_click
+        ml.addWidget(self.heatmap_lbl, 0, QtCore.Qt.AlignHCenter)
+        hinfo = QtWidgets.QHBoxLayout()
+        self.heatmap_sel_lbl = QtWidgets.QLabel("Cell: 00000h-00FFFh (+000h)")
+        self.heatmap_sel_lbl.setStyleSheet("color: #9aa5b4; font-size: 10px;")
+        btn_hprev = QtWidgets.QPushButton("-100h")
+        btn_hprev.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_hprev.setStyleSheet("font-size: 10px; padding: 2px 6px;")
+        btn_hprev.clicked.connect(lambda: self._step_heatmap_hex(-0x100))
+        btn_hnext = QtWidgets.QPushButton("+100h")
+        btn_hnext.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_hnext.setStyleSheet("font-size: 10px; padding: 2px 6px;")
+        btn_hnext.clicked.connect(lambda: self._step_heatmap_hex(0x100))
+        hinfo.addWidget(self.heatmap_sel_lbl, 1)
+        hinfo.addWidget(btn_hprev)
+        hinfo.addWidget(btn_hnext)
+        ml.addLayout(hinfo)
+        self.heatmap_hex_view = QtWidgets.QPlainTextEdit()
+        self.heatmap_hex_view.setReadOnly(True)
+        self.heatmap_hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px;")
+        ml.addWidget(self.heatmap_hex_view, 1)
         self.heatmap_dock.setWidget(mw)
         self.tabifyDockWidget(self.disk_dock, self.heatmap_dock)
         self.disk_dock.raise_()
@@ -946,6 +967,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_hex_dump()
         self._refresh_disk_explorer()
         self._refresh_heatmap()
+        self._refresh_heatmap_hex()
         QtCore.QTimer.singleShot(0, lambda: (self.debugger_dock.raise_(), self.disk_dock.raise_()))
 
     def _jump_hex_addr(self):
@@ -1153,8 +1175,41 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             else:
                 col = QtGui.QColor("#1a202c")
             painter.fillRect(gx * cw + 1, gy * ch + 1, cw - 2, ch - 2, col)
+            if i == self._heat_sel_cell:
+                painter.setPen(QtGui.QColor("#3dc2ff"))
+                painter.drawRect(gx * cw, gy * ch, cw - 1, ch - 1)
         painter.end()
         self.heatmap_lbl.setPixmap(QtGui.QPixmap.fromImage(img))
+
+    def _on_heatmap_click(self, event):
+        pos = event.position()
+        gx = max(0, min(15, int(pos.x()) // 16))
+        gy = max(0, min(15, int(pos.y()) // 10))
+        self._heat_sel_cell = gy * 16 + gx
+        self._heat_hex_off = 0
+        self._refresh_heatmap()
+        self._refresh_heatmap_hex()
+
+    def _step_heatmap_hex(self, delta):
+        self._heat_hex_off = (self._heat_hex_off + delta) & 0xF00
+        self._refresh_heatmap_hex()
+
+    def _refresh_heatmap_hex(self):
+        if not hasattr(self, "heatmap_hex_view") or not self.machine:
+            return
+        base = self._heat_sel_cell * 0x1000
+        addr = base + self._heat_hex_off
+        self.heatmap_sel_lbl.setText(f"Cell: {base:05X}h-{base + 0xFFF:05X}h (+{self._heat_hex_off:03X}h)")
+        buf = (ctypes.c_uint8 * 256)()
+        self.lib.pc98_mem_read(self.machine, addr, buf, 256)
+        data = bytes(buf)
+        lines = []
+        for off in range(0, 256, 16):
+            chunk = data[off:off + 16]
+            hp = " ".join(f"{b:02X}" for b in chunk)
+            ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+            lines.append(f"{addr + off:05X}: {hp:<47} | {ap}")
+        self.heatmap_hex_view.setPlainText("\n".join(lines))
 
     def _eject_drive(self, drive_id, btn, prefix):
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
