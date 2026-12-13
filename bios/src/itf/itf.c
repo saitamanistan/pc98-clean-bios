@@ -182,11 +182,18 @@ static void itf_clear_screen(void)
         (volatile uint16_t __far *)0xA0000000UL;
     volatile uint16_t __far *attrp =
         (volatile uint16_t __far *)0xA0002000UL;
+    volatile uint8_t __far *memsw =
+        (volatile uint8_t __far *)0xA0002000UL;
+    uint8_t saved[8];
     int i;
+    for (i = 0; i < 8; i++)
+        saved[i] = memsw[0x1FE2 + 4 * i];
     for (i = 0; i < 4096; i++) {
         charp[i] = 0x20;
         attrp[i] = 0xE1;
     }
+    for (i = 0; i < 8; i++)
+        memsw[0x1FE2 + 4 * i] = saved[i];
 }
 
 /* ---- text GDC bring-up ----
@@ -727,7 +734,7 @@ void itf_main(uint16_t seg)
     /* The verbose screen (kaz's direction, 2026-12-09;
      * spec-itf.md section 5): one line per item as the
      * phase proceeds. */
-    itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 0.1.2");
+    itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 0.1.3");
     itf_puts_cs(80, "Copyright (C) 2026 @saitamanistan");
     itf_memory_check();
 

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""End-to-end test for the embedded Back Console MCP HTTP server."""
+
+import argparse
+import base64
+import json
+import os
+import sys
+import threading
+import unittest
+import urllib.request
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6 import QtCore, QtWidgets  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GUI_DIR = os.path.join(os.path.dirname(HERE), "gui")
+if GUI_DIR not in sys.path:
+    sys.path.insert(0, GUI_DIR)
+import back_console  # noqa: E402
+
+
+class GuiMcpServerTests(unittest.TestCase):
+    def test_mcp_initialize_list_and_tools(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=False, headless_smoke=True,
+        )
+        win = back_console.BackConsoleWindow(args)
+        port = win.mcp_srv.server_address[1]
+        url = f"http://127.0.0.1:{port}/mcp"
+
+        results = {}
+
+        def client_worker():
+            def rpc(method, params=None, rid=1):
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return json.loads(resp.read().decode())
+
+            try:
+                results["init"] = rpc("initialize", {}, 1)
+                results["list"] = rpc("tools/list", {}, 2)
+                results["state"] = rpc("tools/call", {"name": "pc98_get_state", "arguments": {}}, 3)
+                results["disasm"] = rpc("tools/call", {"name": "pc98_disassemble", "arguments": {"count": 4}}, 4)
+                results["step"] = rpc("tools/call", {"name": "pc98_control", "arguments": {"action": "step_into"}}, 5)
+                results["shot"] = rpc("tools/call", {"name": "pc98_screenshot", "arguments": {"layer": 0}}, 6)
+            except Exception as exc:  # noqa: BLE001
+                results["err"] = exc
+            finally:
+                QtCore.QMetaObject.invokeMethod(app, "quit", QtCore.Qt.QueuedConnection)
+
+        th = threading.Thread(target=client_worker, daemon=True)
+        th.start()
+        app.exec()
+        th.join(timeout=5)
+        win.close()
+
+        self.assertNotIn("err", results)
+        self.assertEqual(results["init"]["result"]["serverInfo"]["name"], "pc98-back-console")
+        tool_names = {t["name"] for t in results["list"]["result"]["tools"]}
+        self.assertIn("pc98_get_state", tool_names)
+        self.assertIn("pc98_screenshot", tool_names)
+
+        state_json = json.loads(results["state"]["result"]["content"][0]["text"])
+        self.assertIn("regs_hex", state_json)
+        self.assertEqual(state_json["regs_hex"]["cs_ip"], "FFFF:0000")
+
+        disasm_txt = results["disasm"]["result"]["content"][0]["text"]
+        self.assertIn("FFFF:0000", disasm_txt)
+
+        png_b64 = results["shot"]["result"]["content"][0]["data"]
+        self.assertTrue(base64.b64decode(png_b64).startswith(b"\x89PNG"))
+
+
+if __name__ == "__main__":
+    unittest.main()

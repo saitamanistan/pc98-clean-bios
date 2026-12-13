@@ -1,31 +1,12 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * pc98_gfx_c.c: the C fast path for the PC-98 graphics device model in
- * pc98_gfx_hw.py (GRCG at 7Ch/7Eh, graphic GDC at A0h/A2h, the A4h/A6h
- * bank selectors, the 68h/6Ah mode registers, and the A8h..AEh digital
- * palette).
- *
- * The Python model registers UC_HOOK_INSN (IN/OUT) and, while GRCG is
- * enabled, UC_HOOK_MEM_READ/WRITE callbacks on the VRAM; a graphics or
- * BASIC run then pays a Python callback on every port access and every
- * VRAM byte.  This library is a semantic mirror of that model so the
- * harness can attach the same hooks from C: port_in/port_out and the
- * GRCG/GDC logic below are a line-by-line port of the Python device, and
- * the VRAM hook arming (snapshot on GRCG enable, sync back on disable)
- * is unchanged.
- *
- * The library does not link libunicorn: the Python side loads the
- * libunicorn bundled with the unicorn package with RTLD_GLOBAL first, and
- * the uc_* symbols resolve from it.  The engine pointer comes from the
- * Python Uc object (unicorn 2.x keeps it in Uc._uch).
- *
- * Lifetime: gfx_destroy() only frees this model.  It never calls into the
- * engine, so it is safe either before or after uc_close(); the Python
- * wrapper ties it to the Uc with weakref.finalize so the hooks can never
- * outlive the model.
+ * pc98_gfx.c: Shared PC-98 graphics device model (GRCG at 7Ch/7Eh, graphic
+ * GDC at A0h/A2h, A4h/A6h bank selectors, 68h/6Ah mode registers, and
+ * A8h..AEh digital palette).
  */
-#include <stdint.h>
+#include "pc98_gfx.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -47,6 +28,8 @@ typedef struct {
     uint8_t mode_68;
     uint8_t mode_6a;
     uint8_t palette[4];
+    uint8_t analog_idx;
+    uint8_t analog_pal[16][3];
     uint8_t gdc_cmd;
     uint8_t gdc_params[16];
     uint8_t gdc_param_cnt;
@@ -247,6 +230,10 @@ static void gdc_exec_figd(gfx_dev *g)
     uint16_t pat = (uint16_t)(g->gdc_pram[8] | (g->gdc_pram[9] << 8));
     uint32_t word_off = g->gdc_ead & 0x3FFFu;
     int pitch = g->gdc_pitch ? (int)g->gdc_pitch : 40;
+    /* SCREEN 3 programs PITCH 80 in the 400-line clock mode (INT 18h
+       AH=42h). CURS addresses still index 16-bit words in 80-byte rows. */
+    if (pitch == 80)
+        pitch = 40;
     int x = (int)((word_off % (uint32_t)pitch) * 16u +
                   (uint32_t)(g->gdc_dad & 0x0Fu));
     int y = (int)(word_off / (uint32_t)pitch);
@@ -309,7 +296,9 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
     if (idx < sizeof(g->gdc_params))
         g->gdc_params[idx] = val;
     g->gdc_param_cnt++;
-    if (g->gdc_cmd == 0x49u) {
+    if (g->gdc_cmd == 0x47u && idx == 1) {
+        g->gdc_pitch = val;
+    } else if (g->gdc_cmd == 0x49u) {
         if (idx == 0)
             g->gdc_ead = (uint16_t)((g->gdc_ead & 0xFF00u) | val);
         else if (idx == 1)
@@ -328,22 +317,16 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
     }
 }
 
-/* ---- hooks -------------------------------------------------- */
 static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
 {
-    uint32_t value = 0xFFFFFFFFu;
-    int handled = 0;
+    uint32_t value = 0xFFu;
     (void)uc;
     (void)user_data;
     if (port == 0x60 || port == 0xA0) {
-        value = 0x04; /* GDC status: FIFO empty */
-        handled = 1;
+        value = 0x04;
     } else if (port == 0x62 || port == 0xA2) {
-        value = 0x00; /* GDC FIFO data: empty */
-        handled = 1;
+        value = 0x00;
     }
-    if (!handled)
-        value = 0xFF;
     return value & (size == 1 ? 0xFFu : 0xFFFFu);
 }
 
@@ -351,51 +334,11 @@ static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
                    void *user_data)
 {
     gfx_dev *g = user_data;
-    uint8_t b = (uint8_t)(value & (size == 1 ? 0xFFu : 0xFFFFu));
+    uint32_t masked = value & (size == 1 ? 0xFFu : 0xFFFFu);
     (void)uc;
-    switch (port) {
-    case 0x68:
-        g->mode_68 = b;
-        break;
-    case 0x6A:
-        g->mode_6a = b;
-        break;
-    case 0x7C:
-        g->grcg_mode = b;
-        g->grcg_tile_idx = 0;
-        arm_vram_hooks(g, (b & 0x80) != 0);
-        break;
-    case 0x7E:
-        g->grcg_tile[g->grcg_tile_idx & 3u] = b;
-        g->grcg_tile_idx = (uint8_t)((g->grcg_tile_idx + 1u) & 3u);
-        break;
-    case 0xA0:
-        gdc_write_param(g, b);
-        break;
-    case 0xA2:
-        gdc_write_cmd(g, b);
-        break;
-    case 0xA4:
-        g->disp_bank = (uint8_t)(b & 1u);
-        break;
-    case 0xA6: {
-        uint8_t nb = (uint8_t)(b & 1u);
-        if (nb != g->draw_bank) {
-            g->draw_bank = nb;
-            sync_all_planes(g);
-        }
-        break;
-    }
-    case 0xA8: g->palette[0] = b; break;
-    case 0xAA: g->palette[1] = b; break;
-    case 0xAC: g->palette[2] = b; break;
-    case 0xAE: g->palette[3] = b; break;
-    default:
-        break;
-    }
+    gfx_port_out(g, port, masked);
 }
 
-/* ---- public API ---------------------------------------------- */
 void *gfx_create(void)
 {
     gfx_dev *g = calloc(1, sizeof(*g));
@@ -411,9 +354,52 @@ void *gfx_create(void)
 
 void gfx_destroy(void *vg)
 {
-    /* Hooks are owned by the engine and die with it; the model itself is
-     * freed here without touching uc (see the lifetime note above). */
     free(vg);
+}
+
+void gfx_reset(void *vg)
+{
+    gfx_dev *g = vg;
+    uc_engine *uc;
+    uc_hook io_hooks[2];
+    int io_armed, p;
+    if (!g)
+        return;
+    if (g->uc && g->n_mem_hooks) {
+        for (p = 0; p < g->n_mem_hooks; p++)
+            uc_hook_del(g->uc, g->mem_hooks[p]);
+        g->n_mem_hooks = 0;
+    }
+    uc = g->uc;
+    io_armed = g->io_armed;
+    io_hooks[0] = g->io_hooks[0];
+    io_hooks[1] = g->io_hooks[1];
+    memset(g, 0, sizeof(*g));
+    g->uc = uc;
+    g->io_armed = io_armed;
+    g->io_hooks[0] = io_hooks[0];
+    g->io_hooks[1] = io_hooks[1];
+    g->gdc_ead = 0x4000;
+    g->gdc_mask = 0xFFFFu;
+    g->gdc_pitch = 40;
+    g->gdc_pram[8] = 0xFFu;
+    g->gdc_pram[9] = 0xFFu;
+    g->palette[0] = 0x37u;
+    g->palette[1] = 0x15u;
+    g->palette[2] = 0x26u;
+    g->palette[3] = 0x04u;
+    for (p = 0; p < 16; p++) {
+        uint8_t lv = (p == 0) ? 0u : ((p < 8) ? 10u : ((p == 8) ? 7u : 15u));
+        if (p == 8) {
+            g->analog_pal[p][0] = lv;
+            g->analog_pal[p][1] = lv;
+            g->analog_pal[p][2] = lv;
+        } else {
+            g->analog_pal[p][0] = (p & 2) ? lv : 0u;
+            g->analog_pal[p][1] = (p & 4) ? lv : 0u;
+            g->analog_pal[p][2] = (p & 1) ? lv : 0u;
+        }
+    }
 }
 
 void gfx_attach(void *vg, void *uc_engine_handle, int attach_io)
@@ -429,8 +415,6 @@ void gfx_attach(void *vg, void *uc_engine_handle, int attach_io)
     }
 }
 
-/* Direct port access for harnesses that route every port through their
- * own dispatcher (the BIOS harness and the interactive tool). */
 int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
 {
     (void)vg;
@@ -445,13 +429,24 @@ int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
     return 0;
 }
 
+static void mode_ff_write(uint8_t *reg, uint8_t b)
+{
+    if (b <= 0x0Fu) {
+        uint8_t bit = (uint8_t)((b >> 1) & 7u);
+        if (b & 1u)
+            *reg |= (uint8_t)(1u << bit);
+        else
+            *reg &= (uint8_t)~(1u << bit);
+    }
+}
+
 int gfx_port_out(void *vg, uint32_t port, uint32_t value)
 {
     uint8_t b = (uint8_t)value;
     gfx_dev *g = vg;
     switch (port) {
-    case 0x68: g->mode_68 = b; return 1;
-    case 0x6A: g->mode_6a = b; return 1;
+    case 0x68: mode_ff_write(&g->mode_68, b); return 1;
+    case 0x6A: mode_ff_write(&g->mode_6a, b); return 1;
     case 0x7C:
         g->grcg_mode = b;
         g->grcg_tile_idx = 0;
@@ -472,10 +467,30 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
         }
         return 1;
     }
-    case 0xA8: g->palette[0] = b; return 1;
-    case 0xAA: g->palette[1] = b; return 1;
-    case 0xAC: g->palette[2] = b; return 1;
-    case 0xAE: g->palette[3] = b; return 1;
+    case 0xA8:
+        if (g->mode_6a & 0x01u)
+            g->analog_idx = (uint8_t)(b & 0x0Fu);
+        else
+            g->palette[0] = b;
+        return 1;
+    case 0xAA:
+        if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx][1] = (uint8_t)(b & 0x0Fu);
+        else
+            g->palette[1] = b;
+        return 1;
+    case 0xAC:
+        if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx][0] = (uint8_t)(b & 0x0Fu);
+        else
+            g->palette[2] = b;
+        return 1;
+    case 0xAE:
+        if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx][2] = (uint8_t)(b & 0x0Fu);
+        else
+            g->palette[3] = b;
+        return 1;
     default: return 0;
     }
 }
@@ -520,6 +535,15 @@ int gfx_draw_bank(void *vg) { return ((gfx_dev *)vg)->draw_bank; }
 int gfx_grcg_mode(void *vg) { return ((gfx_dev *)vg)->grcg_mode; }
 int gfx_mode_68(void *vg) { return ((gfx_dev *)vg)->mode_68; }
 int gfx_mode_6a(void *vg) { return ((gfx_dev *)vg)->mode_6a; }
+int gfx_is_200(void *vg)
+{
+    const gfx_dev *g = vg;
+    uint32_t sl1;
+    if (!g)
+        return 0;
+    sl1 = ((uint32_t)(g->gdc_pram[3] & 0x3Fu) << 4) | (g->gdc_pram[2] >> 4);
+    return sl1 == 200u ? 1 : 0;
+}
 
 void gfx_palette(void *vg, uint8_t *out)
 {
@@ -533,4 +557,141 @@ int gfx_vram_dirty(void *vg, int plane)
     if (plane < 0 || plane >= N_PLANES)
         return 0;
     return g->vram_dirty[plane] != 0;
+}
+
+static void rgb_from_grb3(uint8_t grb, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    *g = (grb & 4u) ? 255u : 0u;
+    *r = (grb & 2u) ? 255u : 0u;
+    *b = (grb & 1u) ? 255u : 0u;
+}
+
+uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
+                          uint32_t font_len, uint8_t *out_rgb24, uint32_t cap,
+                          int layer_mode)
+{
+    const uint32_t needed = 640u * 400u * 3u;
+    gfx_dev *g = vg;
+    uint8_t planes[N_PLANES][PLANE_SIZE];
+    int hide_cursor = (layer_mode & 0x100) != 0;
+    int lm = layer_mode & 0xFF;
+    int p;
+    uint32_t y, x;
+
+    if (!out_rgb24 || cap < needed)
+        return 0;
+    memset(out_rgb24, 0, needed);
+
+    /* Layer 1: GVRAM (lm 0 = Composite, 2 = GVRAM only) */
+    if (g && (lm == 0 || lm == 2)) {
+        int analog16 = (g->mode_6a & 0x01u) != 0;
+        uint32_t sl1 = ((uint32_t)(g->gdc_pram[3] & 0x3Fu) << 4) | (g->gdc_pram[2] >> 4);
+        uint32_t sad1_bytes = ((uint32_t)g->gdc_pram[0] | ((uint32_t)(g->gdc_pram[1] & 0x3Fu) << 8)) * 2u;
+        int is_200 = (lm == 0) && ((low_mem && (low_mem[0x054Cu] & 0x40u) != 0) || sl1 == 200u);
+        uint32_t base_off = (lm == 0 && sl1 == 200u) ? sad1_bytes : 0u;
+        int pal_nonzero = (g->palette[0] | g->palette[1] | g->palette[2] | g->palette[3]) != 0;
+        for (p = 0; p < N_PLANES; p++)
+            gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
+
+        for (y = 0; y < 400u; y++) {
+            uint32_t row_off = (base_off + (is_200 ? (y >> 1) : y) * 80u) & 0x7FFFu;
+            uint8_t *dst = out_rgb24 + y * 640u * 3u;
+            for (x = 0; x < 640u; x++) {
+                uint32_t boff = row_off + (x >> 3);
+                uint8_t mask = (uint8_t)(0x80u >> (x & 7u));
+                uint8_t idx = 0;
+                uint8_t cr, cg, cb;
+                if (planes[0][boff] & mask) idx |= 1u;
+                if (planes[1][boff] & mask) idx |= 2u;
+                if (planes[2][boff] & mask) idx |= 4u;
+                if (planes[3][boff] & mask) idx |= 8u;
+                if (analog16) {
+                    cr = (uint8_t)(g->analog_pal[idx][0] * 17u);
+                    cg = (uint8_t)(g->analog_pal[idx][1] * 17u);
+                    cb = (uint8_t)(g->analog_pal[idx][2] * 17u);
+                } else if (pal_nonzero) {
+                    uint8_t reg = g->palette[3u - (idx & 3u)];
+                    uint8_t nib = (idx & 4u) ? (reg & 0x0Fu) : ((reg >> 4) & 0x0Fu);
+                    rgb_from_grb3(nib, &cr, &cg, &cb);
+                } else {
+                    uint8_t hi = (idx & 8u) ? 255u : 170u;
+                    cb = (idx & 1u) ? hi : 0u;
+                    cr = (idx & 2u) ? hi : 0u;
+                    cg = (idx & 4u) ? hi : 0u;
+                }
+                dst[x * 3u + 0u] = cr;
+                dst[x * 3u + 1u] = cg;
+                dst[x * 3u + 2u] = cb;
+            }
+        }
+    }
+
+    /* Layer 2: TVRAM (lm 0 = Composite, 1 = TVRAM only) */
+    if (low_mem && (lm == 0 || lm == 1)) {
+        uint32_t row, col, py, px;
+        int blink_en = low_mem[0x053Fu] != 0;
+        int cur_on = (low_mem[0x053Eu] != 0) && !(hide_cursor && blink_en);
+        uint16_t cur_byte = (uint16_t)(low_mem[0x054Au] | ((uint16_t)low_mem[0x054Bu] << 8));
+        uint32_t cur_cell = cur_byte >> 1;
+        for (row = 0; row < 25u; row++) {
+            for (col = 0; col < 80u; col++) {
+                uint32_t cell = row * 80u + col;
+                int is_cursor = cur_on && (cell == cur_cell);
+                uint8_t ch_lo = low_mem[0xA0000u + cell * 2u];
+                uint8_t ch_hi = low_mem[0xA0000u + cell * 2u + 1u];
+                uint8_t attr = low_mem[0xA2000u + cell * 2u];
+                int visible = (attr & 0x01u) != 0;
+                int reverse = (attr & 0x04u) != 0;
+                uint8_t grb = (uint8_t)((attr >> 5) & 0x07u);
+                uint8_t fg_r, fg_g, fg_b;
+                if (!visible && !is_cursor)
+                    continue;
+                rgb_from_grb3(grb, &fg_r, &fg_g, &fg_b);
+                if (is_cursor && grb == 0) {
+                    fg_r = fg_g = fg_b = 255u;
+                }
+                for (py = 0; py < 16u; py++) {
+                    uint8_t bits = 0;
+                    uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u) * 3u;
+                    if (visible && font) {
+                        if (ch_hi == 0) {
+                            uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
+                            if (foff < font_len)
+                                bits = font[foff];
+                        } else {
+                            uint8_t lo7 = ch_lo & 0x7Fu;
+                            uint8_t krow = (uint8_t)(lo7 + 0x20u);
+                            int is_right = (ch_lo & 0x80u) != 0;
+                            if (krow >= 0x21u && krow <= 0x7Cu &&
+                                ch_hi >= 0x21u && ch_hi <= 0x7Eu) {
+                                int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
+                                if (!(half && is_right)) {
+                                    uint32_t foff = 0x1800u +
+                                        (uint32_t)(krow - 0x21u) * 0xC00u +
+                                        (uint32_t)(ch_hi - 0x20u) * 32u +
+                                        ((!half && is_right) ? 16u : 0u) + py;
+                                    if (foff < font_len)
+                                        bits = font[foff];
+                                }
+                            }
+                        }
+                    }
+                    for (px = 0; px < 8u; px++) {
+                        int on = visible ? ((bits & (0x80u >> px)) != 0) : 0;
+                        if (visible && (on ^ reverse)) {
+                            dst[px * 3u + 0u] = fg_r;
+                            dst[px * 3u + 1u] = fg_g;
+                            dst[px * 3u + 2u] = fg_b;
+                        }
+                        if (is_cursor) {
+                            dst[px * 3u + 0u] ^= 0xFFu;
+                            dst[px * 3u + 1u] ^= 0xFFu;
+                            dst[px * 3u + 2u] ^= 0xFFu;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return needed;
 }

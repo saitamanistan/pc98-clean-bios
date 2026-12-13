@@ -34,6 +34,12 @@ clean-suite coverage audit below is the current state.
   entries in `spec-1a-1c.md`. Its test side is
   `CORE-TIMER-FREERUN` plus `TimerIrqTests`.
 
+- `harness-gui-back-console.md` — GUI Back Console & Interactive
+  Debugger specification (Issue #43): live 640×400 screen, PC-98
+  special keys, access lamps (including COM1 TX/RX and FM OPNA),
+  memory write-heatmap, single-step & execution/memory/I/O-port
+  breakpoints, tabbed HEX Dump / File View & Edit, and Disk Explorer.
+
 - `spec-1b-ide.md` — NP21W-targeted IDE POST, query, and sector PIO contract;
   genuine BIOS behavior remains UNVERIFIED. Eight IDE cases cover POST,
   INITIALIZE/SENSE, geometry, LBA/CHS READ, WRITE, ATA errors, and invalid requests.
