@@ -208,6 +208,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._build_toolbar()
         self._build_central_screen()
         self._build_debugger_dock()
+        self._build_menubar()
 
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._on_tick)
@@ -626,9 +627,48 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.bp_status_lbl.setStyleSheet("color: #9aa5b4; font-size: 11px;")
         vbox.addWidget(self.bp_status_lbl)
 
+        self.debugger_dock = dock
         dock.setWidget(panel)
         self.addDockWidget(QtCore.Qt.RightDockWidgetArea, dock)
         self._refresh_debugger()
+
+    def _build_menubar(self):
+        mb = self.menuBar()
+        m_file = mb.addMenu("&File")
+        m_file.addAction("FDD1: Insert / Swap...", lambda: self._swap_dialog(1, self.btn_fdd1, "FDD1"))
+        m_file.addAction("FDD1: Eject", lambda: self._eject_drive(1, self.btn_fdd1, "FDD1"))
+        m_file.addAction("FDD2: Insert / Swap...", lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
+        m_file.addAction("FDD2: Eject", lambda: self._eject_drive(2, self.btn_fdd2, "FDD2"))
+        m_file.addSeparator()
+        m_file.addAction("Reload App", self.on_reload_app)
+        m_file.addAction("Exit", self.close)
+
+        m_emu = mb.addMenu("&Emulation")
+        m_emu.addAction("Boot / Resume", self.on_boot)
+        m_emu.addAction("Stop / Pause", self.on_stop)
+        m_emu.addAction("Reset (Cold)", self.on_reset)
+        m_emu.addSeparator()
+        m_emu.addAction("Step Into", self.on_step_into)
+        m_emu.addAction("Step Over", self.on_step_over)
+
+        m_view = mb.addMenu("&View")
+        m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
+        m_view.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
+        m_view.addAction("GVRAM Only", lambda: self.layer_tabs.setCurrentIndex(2))
+        m_view.addSeparator()
+        act_1to1 = m_view.addAction("1:1 Pixel Scale (640x400)")
+        act_1to1.setCheckable(True)
+        act_1to1.toggled.connect(self.btn_1to1.setChecked)
+        self.btn_1to1.toggled.connect(act_1to1.setChecked)
+        m_view.addAction(self.debugger_dock.toggleViewAction())
+
+    def _eject_drive(self, drive_id, btn, prefix):
+        if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
+            if drive_id == 1:
+                self._fdd1_path = None
+            elif drive_id == 2:
+                self._fdd2_path = None
+            btn.setText(f"{prefix}: [Empty]")
 
     def _toggle_bp_item(self, item):
         phys = item.data(QtCore.Qt.UserRole)
