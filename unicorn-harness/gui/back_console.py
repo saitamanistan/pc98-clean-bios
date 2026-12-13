@@ -429,13 +429,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         QtCore.Qt.Key_F7: 0x68, QtCore.Qt.Key_F8: 0x69, QtCore.Qt.Key_F9: 0x6A,
         QtCore.Qt.Key_F10: 0x6B,
         QtCore.Qt.Key_Shift: 0x70,
+        QtCore.Qt.Key_CapsLock: 0x71,
+        QtCore.Qt.Key_Henkan: 0x35,
+        QtCore.Qt.Key_Muhenkan: 0x51,
+        QtCore.Qt.Key_Hiragana_Katakana: 0x72,
+        QtCore.Qt.Key_Katakana: 0x72,
+        QtCore.Qt.Key_Hiragana: 0x72,
     }
 
     _CHAR_TO_PC98 = {
         "!": (0x01, True), "\"": (0x02, True), "#": (0x03, True), "$": (0x04, True),
         "%": (0x05, True), "&": (0x06, True), "'": (0x07, True), "(": (0x08, True),
         ")": (0x09, True), "-": (0x0B, False), "=": (0x0B, True), "^": (0x0C, False),
-        "~": (0x0C, True), "\\": (0x0D, False), "|": (0x0D, True), "@": (0x1A, False),
+        "~": (0x0C, True), "\\": (0x0D, False), "\u00a5": (0x0D, False), "|": (0x0D, True), "@": (0x1A, False),
         "`": (0x1A, True), "[": (0x1B, False), "{": (0x1B, True), ";": (0x26, False),
         "+": (0x26, True), ":": (0x27, False), "*": (0x27, True), "]": (0x28, False),
         "}": (0x28, True), ",": (0x30, False), "<": (0x30, True), ".": (0x31, False),
