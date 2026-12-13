@@ -160,6 +160,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg = Pc98Config()
         self.lib.pc98_config_default(ctypes.byref(self.cfg))
         self.cfg.ext_mib = 15
+        self.cfg.gdc_vsync = 1
+        self.cfg.gdc_vsync_period = 20
         self.cfg.timer_irq = 1
         self.cfg.ide_present = 1
         self.cfg.fd_drives_mask = 0x3
