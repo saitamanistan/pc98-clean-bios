@@ -17,11 +17,15 @@ import sys
 import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
+import capstone
 import unicorn  # noqa: F401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.so")
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import mcp_server  # noqa: E402
 
 
 class Pc98Config(ctypes.Structure):
@@ -54,6 +58,17 @@ class Pc98AccessCounters(ctypes.Structure):
     )]
 
 
+class Pc98StopInfo(ctypes.Structure):
+    _fields_ = [
+        ("reason", ctypes.c_uint32),
+        ("phys_addr", ctypes.c_uint32),
+        ("port", ctypes.c_uint16),
+        ("value", ctypes.c_uint16),
+        ("is_out", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 3),
+    ]
+
+
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
     for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
@@ -75,6 +90,24 @@ def load_core():
     lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_swap_media.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
+    lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_mem_read.restype = ctypes.c_int
+    lib.pc98_render_tvram_ascii.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_render_tvram_ascii.restype = ctypes.c_uint32
+    lib.pc98_step_into.argtypes = [ctypes.c_void_p]
+    lib.pc98_step_into.restype = ctypes.c_int
+    lib.pc98_step_over.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64]
+    lib.pc98_step_over.restype = ctypes.c_int
+    lib.pc98_bp_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_bp_remove.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_bp_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_io_bp_add.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16,
+        ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint16,
+    ]
+    lib.pc98_io_bp_add.restype = ctypes.c_int
+    lib.pc98_io_bp_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
     return lib
 
 
@@ -165,6 +198,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.timer.timeout.connect(self._on_tick)
         self.timer.start(16)  # ~60 Hz UI refresh
         self._refresh_screen()
+
+        self.mcp_srv = None
+        if not args.no_mcp:
+            try:
+                self.mcp_srv, _ = mcp_server.start_mcp_server(self, port=args.mcp_port)
+            except OSError as exc:
+                print(f"warning: MCP server disabled ({exc})", file=sys.stderr)
 
     def _load_initial_roms_and_media(self):
         # Load banks and font from dist/roms/ (or build/ fallback)
@@ -501,10 +541,141 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
+        if self.mcp_srv:
+            self.mcp_srv.shutdown()
+            self.mcp_srv.server_close()
+            self.mcp_srv = None
         if self.machine:
             self.lib.pc98_destroy(self.machine)
             self.machine = None
         super().closeEvent(event)
+
+    def mcp_call_tool(self, name, args):
+        if name == "pc98_get_state":
+            regs = Pc98Regs()
+            self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+            cnt = Pc98AccessCounters()
+            self.lib.pc98_get_access_counters(self.machine, ctypes.byref(cnt))
+            stop = Pc98StopInfo()
+            self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
+            return {
+                "running": self.running,
+                "fdd1": self._fdd1_path,
+                "fdd2": self._fdd2_path,
+                "regs": {f: int(getattr(regs, f)) for f, _ in Pc98Regs._fields_},
+                "regs_hex": {
+                    "cs_ip": f"{regs.cs:04X}:{regs.ip:04X}",
+                    "ax": f"{regs.ax:04X}", "bx": f"{regs.bx:04X}",
+                    "cx": f"{regs.cx:04X}", "dx": f"{regs.dx:04X}",
+                    "ss_sp": f"{regs.ss:04X}:{regs.sp:04X}",
+                    "ds": f"{regs.ds:04X}", "es": f"{regs.es:04X}",
+                    "flags": f"{regs.flags:04X}",
+                },
+                "stop": {
+                    "reason": stop.reason,
+                    "phys_addr": f"0x{stop.phys_addr:05X}",
+                    "port": f"0x{stop.port:04X}",
+                    "value": f"0x{stop.value:04X}",
+                    "is_out": bool(stop.is_out),
+                },
+                "counters": {f: int(getattr(cnt, f)) for f, _ in Pc98AccessCounters._fields_},
+            }
+
+        if name == "pc98_read_tvram":
+            buf = ctypes.create_string_buffer(2001)
+            self.lib.pc98_render_tvram_ascii(self.machine, buf, 2001)
+            raw = buf.value.decode("ascii", errors="replace").ljust(2000)
+            return "\n".join(raw[r * 80:(r + 1) * 80].rstrip() for r in range(25))
+
+        if name == "pc98_read_memory":
+            addr = int(args["phys_addr"])
+            length = max(1, min(4096, int(args.get("length", 128))))
+            buf = (ctypes.c_uint8 * length)()
+            self.lib.pc98_mem_read(self.machine, addr, buf, length)
+            data = bytes(buf)
+            lines = []
+            for off in range(0, len(data), 16):
+                chunk = data[off:off + 16]
+                hex_part = " ".join(f"{b:02X}" for b in chunk)
+                asc_part = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+                lines.append(f"{addr + off:05X}: {hex_part:<47} | {asc_part}")
+            return "\n".join(lines)
+
+        if name == "pc98_disassemble":
+            regs = Pc98Regs()
+            self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+            seg = int(args.get("seg", regs.cs))
+            off = int(args.get("off", regs.ip))
+            count = max(1, min(64, int(args.get("count", 16))))
+            phys = ((seg << 4) + off) & 0xFFFFF
+            buf = (ctypes.c_uint8 * (count * 15))()
+            self.lib.pc98_mem_read(self.machine, phys, buf, len(buf))
+            md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+            out = []
+            for insn in md.disasm(bytes(buf), off):
+                out.append(f"{seg:04X}:{insn.address:04X}  {insn.bytes.hex():<14} {insn.mnemonic} {insn.op_str}".rstrip())
+                if len(out) >= count:
+                    break
+            return "\n".join(out)
+
+        if name == "pc98_screenshot":
+            layer = int(args.get("layer", self.layer_mode))
+            buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+            self.lib.pc98_render_frame_rgb24(self.machine, buf, ctypes.sizeof(buf), layer)
+            img = QtGui.QImage(buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
+            ba = QtCore.QByteArray()
+            qbuf = QtCore.QBuffer(ba)
+            qbuf.open(QtCore.QIODevice.WriteOnly)
+            img.save(qbuf, "PNG")
+            return {"_image_png": bytes(ba)}
+
+        if name == "pc98_control":
+            act = args["action"]
+            if act == "boot":
+                self.on_boot()
+            elif act == "pause":
+                self.on_stop()
+            elif act == "reset":
+                self.on_reset()
+            elif act == "step_into":
+                self.running = False
+                self.lib.pc98_step_into(self.machine)
+                self._refresh_screen()
+                self._update_status()
+            elif act == "step_over":
+                self.running = False
+                regs = Pc98Regs()
+                self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+                phys = ((regs.cs << 4) + regs.ip) & 0xFFFFF
+                buf = (ctypes.c_uint8 * 16)()
+                self.lib.pc98_mem_read(self.machine, phys, buf, 16)
+                md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+                insns = list(md.disasm(bytes(buf), regs.ip))
+                if insns and insns[0].mnemonic in ("call", "int", "rep", "repe", "repne", "loop"):
+                    self.lib.pc98_step_over(self.machine, phys + insns[0].size, 200000)
+                else:
+                    self.lib.pc98_step_into(self.machine)
+                self._refresh_screen()
+                self._update_status()
+            return self.mcp_call_tool("pc98_get_state", {})
+
+        if name == "pc98_bp":
+            op = args["op"]
+            if op == "add":
+                self.lib.pc98_bp_add(self.machine, int(args["phys_addr"]))
+            elif op == "remove":
+                self.lib.pc98_bp_remove(self.machine, int(args["phys_addr"]))
+            elif op == "clear":
+                self.lib.pc98_bp_clear(self.machine)
+            elif op == "io_add":
+                d = {"in": 1, "out": 2, "both": 3}.get(args.get("dir", "both"), 3)
+                port = int(args["port"])
+                return {"bp_id": self.lib.pc98_io_bp_add(self.machine, port, port, d, 0, 0)}
+            elif op == "io_clear":
+                self.lib.pc98_io_bp_clear(self.machine)
+            return {"ok": True}
+
+        raise ValueError(f"Unknown tool: {name}")
 
 
 def main():
@@ -513,6 +684,10 @@ def main():
     ap.add_argument("--font", default=None, help="Path to pc98font.bin")
     ap.add_argument("--fdd1", default=None, help="Path to FDD1 floppy image")
     ap.add_argument("--fdd2", default=None, help="Path to FDD2 floppy image")
+    ap.add_argument("--mcp-port", type=int, default=9800,
+                    help="Local MCP HTTP port (default 9800)")
+    ap.add_argument("--no-mcp", action="store_true",
+                    help="Disable local MCP server")
     ap.add_argument("--headless-smoke", action="store_true",
                     help="Instantiate offscreen window, render 1 frame, and exit")
     args = ap.parse_args()
