@@ -515,6 +515,8 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
     const uint32_t needed = 640u * 400u * 3u;
     gfx_dev *g = vg;
     uint8_t planes[N_PLANES][PLANE_SIZE];
+    int hide_cursor = (layer_mode & 0x100) != 0;
+    int lm = layer_mode & 0xFF;
     int p;
     uint32_t y, x;
 
@@ -522,8 +524,8 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
         return 0;
     memset(out_rgb24, 0, needed);
 
-    /* Layer 1: GVRAM (layer_mode 0 = Composite, 2 = GVRAM only) */
-    if (g && (layer_mode == 0 || layer_mode == 2)) {
+    /* Layer 1: GVRAM (lm 0 = Composite, 2 = GVRAM only) */
+    if (g && (lm == 0 || lm == 2)) {
         int pal_nonzero = (g->palette[0] | g->palette[1] | g->palette[2] | g->palette[3]) != 0;
         for (p = 0; p < N_PLANES; p++)
             gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
@@ -557,10 +559,11 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
         }
     }
 
-    /* Layer 2: TVRAM (layer_mode 0 = Composite, 1 = TVRAM only) */
-    if (low_mem && (layer_mode == 0 || layer_mode == 1)) {
+    /* Layer 2: TVRAM (lm 0 = Composite, 1 = TVRAM only) */
+    if (low_mem && (lm == 0 || lm == 1)) {
         uint32_t row, col, py, px;
-        int cur_on = low_mem[0x053Eu] != 0;
+        int blink_en = low_mem[0x053Fu] != 0;
+        int cur_on = (low_mem[0x053Eu] != 0) && !(hide_cursor && blink_en);
         uint16_t cur_byte = (uint16_t)(low_mem[0x054Au] | ((uint16_t)low_mem[0x054Bu] << 8));
         uint32_t cur_cell = cur_byte >> 1;
         for (row = 0; row < 25u; row++) {

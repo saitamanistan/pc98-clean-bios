@@ -898,8 +898,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         )
 
     def _refresh_screen(self):
+        mode = self.layer_mode
+        if self.running and (int(time.monotonic() * 2.0) & 1) == 1:
+            mode |= 0x100
         n = self.lib.pc98_render_frame_rgb24(
-            self.machine, self.rgb_buf, ctypes.sizeof(self.rgb_buf), self.layer_mode
+            self.machine, self.rgb_buf, ctypes.sizeof(self.rgb_buf), mode
         )
         if n == 640 * 400 * 3:
             img = QtGui.QImage(
