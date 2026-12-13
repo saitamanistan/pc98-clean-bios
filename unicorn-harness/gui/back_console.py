@@ -242,6 +242,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             "QTabBar::tab { background: #202633; padding: 6px 12px; font-size: 12px; "
             "border: 1px solid #30394a; min-width: 64px; }"
             "QTabBar::tab:selected { background: #2c3547; color: #ffffff; border-bottom: 2px solid #4ea1ff; }"
+            "QToolTip { background-color: #1e2633; color: #f0f4f8; border: 1px solid #4ea1ff; "
+            "padding: 3px 6px; font-family: monospace; font-size: 11px; }"
         )
 
         self._exec_bps = set()
@@ -261,7 +263,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._io_r_counts = [0] * 256
         self._io_w_counts = [0] * 256
         self._io_last_vals = [0] * 256
-        self._io_history = collections.deque(maxlen=4096)
+        self._io_max_entries = 4096
+        self._io_cap_mode = "boot"  # "boot" (ring from boot) | "manual" (stop after N events)
+        self._io_capturing = True
+        self._io_history = collections.deque(maxlen=self._io_max_entries)
         self._io_log_t0 = time.monotonic()
         self._tick_div = 0
         self._hex_base = 0x00500
@@ -815,6 +820,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_file.addAction("FDD2: Insert / Swap...", lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
         m_file.addAction("FDD2: Eject", lambda: self._eject_drive(2, self.btn_fdd2, "FDD2"))
         m_file.addSeparator()
+        m_io = m_file.addMenu("I/O R/W History")
+        mode_grp = QtGui.QActionGroup(self)
+        act_boot = m_io.addAction("Record from Boot (Ring Buffer)")
+        act_boot.setCheckable(True)
+        act_boot.setChecked(True)
+        act_boot.triggered.connect(lambda: self._set_io_cap_mode("boot"))
+        act_manual = m_io.addAction("Capture After Start (Fixed Limit)")
+        act_manual.setCheckable(True)
+        act_manual.triggered.connect(lambda: self._set_io_cap_mode("manual"))
+        mode_grp.addAction(act_boot)
+        mode_grp.addAction(act_manual)
+        m_io_lim = m_io.addMenu("Max Entries")
+        lim_grp = QtGui.QActionGroup(self)
+        for limit in (1000, 4096, 16384, 65536):
+            act_lim = m_io_lim.addAction(f"{limit:,} entries")
+            act_lim.setCheckable(True)
+            act_lim.setChecked(limit == self._io_max_entries)
+            act_lim.triggered.connect(lambda checked=False, n=limit: self._set_io_max_entries(n))
+            lim_grp.addAction(act_lim)
+        m_io.addSeparator()
+        m_io.addAction("Start / Restart Capture Now", self._start_io_capture)
+        m_io.addAction("Save History (CSV)...", self._save_io_history)
+        m_io.addAction("Clear Heatmap & History", self._clear_io_history)
+        m_file.addSeparator()
         m_file.addAction("Reload App", self.on_reload_app)
         m_file.addAction("Exit", self.close)
 
@@ -987,28 +1016,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         mem_col.addWidget(self.heatmap_lbl)
 
         io_col = QtWidgets.QVBoxLayout()
-        io_hdr = QtWidgets.QHBoxLayout()
-        io_hdr.setSpacing(4)
         io_t = QtWidgets.QLabel("I/O Map 00h-FFh (G=R, O=W, Y=RW)")
         io_t.setStyleSheet("color: #9aa5b4; font-size: 10px;")
-        btn_io_save = QtWidgets.QPushButton("Save")
-        btn_io_save.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_io_save.setToolTip("Save I/O R/W history & counts to CSV")
-        btn_io_save.setStyleSheet("font-size: 9px; padding: 1px 5px;")
-        btn_io_save.clicked.connect(self._save_io_history)
-        btn_io_clr = QtWidgets.QPushButton("Clr")
-        btn_io_clr.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_io_clr.setToolTip("Clear accumulated I/O heatmap & history")
-        btn_io_clr.setStyleSheet("font-size: 9px; padding: 1px 5px;")
-        btn_io_clr.clicked.connect(self._clear_io_history)
-        io_hdr.addWidget(io_t, 1)
-        io_hdr.addWidget(btn_io_save)
-        io_hdr.addWidget(btn_io_clr)
         self.iomap_lbl = QtWidgets.QLabel()
         self.iomap_lbl.setFixedSize(208, 144)
         self.iomap_lbl.setMouseTracking(True)
         self.iomap_lbl.mouseMoveEvent = self._on_iomap_hover
-        io_col.addLayout(io_hdr)
+        io_col.addWidget(io_t)
         io_col.addWidget(self.iomap_lbl)
 
         maps_row.addLayout(mem_col)
@@ -1282,7 +1296,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 if rw:
                     val = int(self._io_val_buf[i])
                     self._io_last_vals[i] = val
-                    self._io_history.append((now_rel, i, int(rw), val))
+                    if self._io_capturing:
+                        self._io_history.append((now_rel, i, int(rw), val))
+                        if self._io_cap_mode == "manual" and len(self._io_history) >= self._io_max_entries:
+                            self._io_capturing = False
+                            self.statusBar().showMessage(
+                                f"I/O capture complete ({self._io_max_entries} entries)", 4000
+                            )
                 r_base = min(0.55, math.log1p(self._io_r_counts[i]) * 0.08) if self._io_r_counts[i] else 0.0
                 w_base = min(0.55, math.log1p(self._io_w_counts[i]) * 0.08) if self._io_w_counts[i] else 0.0
                 rl = max(self._io_r_levels[i], r_base)
@@ -1300,6 +1320,32 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             ip.end()
             self.iomap_lbl.setPixmap(QtGui.QPixmap.fromImage(io_img))
 
+    def _set_io_cap_mode(self, mode):
+        self._io_cap_mode = mode
+        if mode == "boot":
+            self._io_capturing = True
+            self.statusBar().showMessage(
+                f"I/O history: Ring buffer from boot (max {self._io_max_entries:,})", 3000
+            )
+        else:
+            self._io_capturing = False
+            self.statusBar().showMessage(
+                f"I/O history: Manual capture (use Start Capture Now, max {self._io_max_entries:,})", 4000
+            )
+
+    def _set_io_max_entries(self, limit):
+        self._io_max_entries = limit
+        self._io_history = collections.deque(self._io_history, maxlen=limit)
+        self.statusBar().showMessage(f"I/O history max entries set to {limit:,}", 3000)
+
+    def _start_io_capture(self):
+        self._io_history.clear()
+        self._io_log_t0 = time.monotonic()
+        self._io_capturing = True
+        self.statusBar().showMessage(
+            f"I/O capture started ({self._io_cap_mode}, max {self._io_max_entries:,})", 3000
+        )
+
     def _clear_io_history(self):
         self._io_r_levels = [0.0] * 256
         self._io_w_levels = [0.0] * 256
@@ -1307,6 +1353,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._io_w_counts = [0] * 256
         self._io_history.clear()
         self._io_log_t0 = time.monotonic()
+        self._io_capturing = (self._io_cap_mode == "boot")
         self._refresh_heatmap()
 
     def _save_io_history(self):
