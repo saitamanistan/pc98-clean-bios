@@ -1,0 +1,2141 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * pc98_core.c: Unified C+Unicorn PC-98 machine core.
+ */
+#include "pc98_core.h"
+#include "pc98_gfx.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <unicorn/unicorn.h>
+#include <unicorn/x86.h>
+
+#define BANK_SIZE      32768u
+#define N_BANKS        8
+#define LOW_MEM_SIZE   0x100000u
+#define A20_WIN_SIZE   0x10000u
+#define GAIJI_SIZE     (2u * 0xC00u)
+#define FONT_MAX_SIZE  0x100000u
+
+/* ---- DMAC (uPD71071) ---------------------------------------- */
+typedef struct {
+    uint16_t base_addr;
+    uint16_t base_count;
+    uint32_t now_count;
+    uint8_t mode;
+    uint8_t page;
+    uint8_t bank_wrap;
+} dma_chan_t;
+
+typedef struct {
+    dma_chan_t chan[4];
+    uint8_t status;
+    uint8_t command;
+    uint8_t mask;
+    uint8_t flip_flop;
+} dmac_t;
+
+static void dmac_reset(dmac_t *d)
+{
+    int i;
+    d->status = 0;
+    d->command = 0;
+    d->mask = 0xFF;
+    d->flip_flop = 0;
+    for (i = 0; i < 4; i++)
+        d->chan[i].now_count = 0;
+}
+
+static int dmac_ff(dmac_t *d)
+{
+    int ff = d->flip_flop;
+    d->flip_flop ^= 1;
+    return ff;
+}
+
+static int dma_dir(const dma_chan_t *ch)
+{
+    return (ch->mode & 0x20) ? -1 : 1;
+}
+
+static uint16_t dma_cur_addr(const dma_chan_t *ch)
+{
+    int32_t delta = (int32_t)ch->now_count * dma_dir(ch);
+    return (uint16_t)((int32_t)ch->base_addr + delta);
+}
+
+static uint32_t dma_phys(const dma_chan_t *ch)
+{
+    return ((uint32_t)ch->page << 16) | dma_cur_addr(ch);
+}
+
+static void dmac_write_chan(dmac_t *d, int iport, uint8_t data)
+{
+    dma_chan_t *ch = &d->chan[(iport >> 1) & 3];
+    if (iport & 1) {
+        if (dmac_ff(d)) {
+            ch->base_count = (uint16_t)((ch->base_count & 0x00FFu) | ((uint16_t)data << 8));
+            ch->now_count = 0;
+        } else {
+            ch->base_count = (uint16_t)((ch->base_count & 0xFF00u) | data);
+        }
+    } else {
+        if (dmac_ff(d)) {
+            ch->base_addr = (uint16_t)((ch->base_addr & 0x00FFu) | ((uint16_t)data << 8));
+            ch->now_count = 0;
+        } else {
+            ch->base_addr = (uint16_t)((ch->base_addr & 0xFF00u) | data);
+        }
+    }
+}
+
+static uint8_t dmac_read_chan(dmac_t *d, int iport)
+{
+    dma_chan_t *ch = &d->chan[(iport >> 1) & 3];
+    uint16_t val = (iport & 1)
+        ? (uint16_t)(ch->base_count - (uint16_t)ch->now_count)
+        : dma_cur_addr(ch);
+    int ff = dmac_ff(d);
+    return (uint8_t)((val >> (ff << 3)) & 0xFFu);
+}
+
+static void dmac_write_cont(dmac_t *d, int iport, uint8_t data)
+{
+    switch (iport) {
+    case 0: d->command = data; break;
+    case 1:
+        if (data & 4)
+            d->status |= (uint8_t)(1u << ((data & 3) + 4));
+        else
+            d->status &= (uint8_t)~(1u << ((data & 3) + 4));
+        d->status &= (uint8_t)~(1u << (data & 3));
+        break;
+    case 2:
+        if (data & 4)
+            d->mask |= (uint8_t)(1u << (data & 3));
+        else
+            d->mask &= (uint8_t)~(1u << (data & 3));
+        break;
+    case 3: d->chan[data & 3].mode = data; break;
+    case 4: d->flip_flop = 0; break;
+    case 5: dmac_reset(d); break;
+    case 6: d->mask = 0; break;
+    case 7: d->mask = data; break;
+    default: break;
+    }
+}
+
+static uint8_t dmac_read_cont(dmac_t *d, int iport)
+{
+    if (iport == 0) {
+        uint8_t val = d->status;
+        d->status &= 0xF0u;
+        return val;
+    }
+    if (iport == 7)
+        return d->mask;
+    return 0;
+}
+
+static void dmac_step(dma_chan_t *ch)
+{
+    uint16_t before = dma_cur_addr(ch);
+    ch->now_count++;
+    if (ch->bank_wrap) {
+        uint16_t after = dma_cur_addr(ch);
+        int dir = dma_dir(ch);
+        if (dir > 0 && after < before) {
+            ch->page = (uint8_t)(((ch->page + 1) & ch->bank_wrap) |
+                                 (ch->page & (uint8_t)~ch->bank_wrap));
+        } else if (dir < 0 && after > before) {
+            ch->page = (uint8_t)(((ch->page - 1) & ch->bank_wrap) |
+                                 (ch->page & (uint8_t)~ch->bank_wrap));
+        }
+    }
+}
+
+static int dmac_phase(dmac_t *d, uc_engine *uc, int chan, uint32_t nbytes,
+                      const uint8_t *in_buf, uint8_t *out_buf)
+{
+    dma_chan_t *ch = &d->chan[chan];
+    uint32_t total;
+    uint8_t ttype;
+    uint32_t moved = 0;
+    int expired = 0;
+
+    if (d->mask & (1u << chan))
+        return -1;
+    d->status |= (uint8_t)(1u << (chan + 4));
+    total = (uint32_t)ch->base_count + 1u;
+    ttype = ch->mode & 0x0Cu;
+    while (moved < nbytes) {
+        if (ch->now_count >= total) {
+            expired = 1;
+            if (ch->mode & 0x10u)
+                ch->now_count = 0;
+            else
+                break;
+        }
+        if (ttype == 0x04u && in_buf) {
+            uint8_t b = in_buf[moved];
+            uc_mem_write(uc, dma_phys(ch), &b, 1);
+        } else if (ttype == 0x08u && out_buf) {
+            uint8_t b = 0;
+            uc_mem_read(uc, dma_phys(ch), &b, 1);
+            out_buf[moved] = b;
+        }
+        dmac_step(ch);
+        moved++;
+        if (ch->now_count >= total)
+            expired = 1;
+    }
+    if (expired)
+        d->status |= (uint8_t)(1u << chan);
+    d->status &= (uint8_t)~(1u << (chan + 4));
+    return (int)moved;
+}
+
+/* ---- FDC (1 MB interface) ----------------------------------- */
+typedef struct {
+    uint8_t c;
+    uint8_t h;
+    uint8_t r;
+    uint16_t len;
+    uint8_t *data;
+} fd_sector_t;
+
+typedef struct {
+    int has_media;
+    uint8_t default_n;
+    uint32_t drives_mask;
+    fd_sector_t *sectors;
+    size_t n_sectors;
+    size_t cap_sectors;
+
+    uint8_t mode;
+    uint8_t ctrl;
+    int ndma;
+    int dma_stalled;
+    int has_cmd;
+    uint8_t cmd;
+    uint8_t params[8];
+    int nparams;
+    int need;
+
+    uint8_t *data_out;
+    size_t data_out_len;
+    size_t data_out_pos;
+
+    uint8_t *data_in;
+    size_t data_in_len;
+    size_t data_in_need;
+    int data_in_kind; /* 1=write, 2=format */
+    uint8_t in_c, in_h, in_r, in_n;
+    uint8_t in_spt, in_fill;
+
+    uint8_t result[8];
+    int res_len;
+    int res_pos;
+    uint8_t cyl[4];
+    uint8_t last_unit;
+    int seek_done;
+} fdc_t;
+
+static uint8_t sector_n_from_len(uint32_t len)
+{
+    uint8_t n = 0;
+    uint32_t s = 128u;
+    while (s < len && n < 7) {
+        s <<= 1;
+        n++;
+    }
+    return n;
+}
+
+static void fdc_clear_media(fdc_t *f)
+{
+    size_t i;
+    for (i = 0; i < f->n_sectors; i++)
+        free(f->sectors[i].data);
+    free(f->sectors);
+    f->sectors = NULL;
+    f->n_sectors = 0;
+    f->cap_sectors = 0;
+    f->has_media = 0;
+    f->default_n = 3;
+}
+
+static fd_sector_t *fdc_find_sector(const fdc_t *f, uint8_t c, uint8_t h,
+                                    uint8_t r)
+{
+    size_t i;
+    for (i = 0; i < f->n_sectors; i++) {
+        if (f->sectors[i].c == c && f->sectors[i].h == h &&
+            f->sectors[i].r == r)
+            return &f->sectors[i];
+    }
+    return NULL;
+}
+
+static int fdc_put_sector(fdc_t *f, uint8_t c, uint8_t h, uint8_t r,
+                          const uint8_t *data, uint16_t len)
+{
+    fd_sector_t *s = fdc_find_sector(f, c, h, r);
+    uint8_t *copy = malloc(len);
+    if (!copy)
+        return -1;
+    memcpy(copy, data, len);
+    if (s) {
+        free(s->data);
+        s->data = copy;
+        s->len = len;
+        f->has_media = 1;
+        return 0;
+    }
+    if (f->n_sectors == f->cap_sectors) {
+        size_t ncap = f->cap_sectors ? f->cap_sectors * 2 : 256;
+        fd_sector_t *arr = realloc(f->sectors, ncap * sizeof(*arr));
+        if (!arr) {
+            free(copy);
+            return -1;
+        }
+        f->sectors = arr;
+        f->cap_sectors = ncap;
+    }
+    f->sectors[f->n_sectors].c = c;
+    f->sectors[f->n_sectors].h = h;
+    f->sectors[f->n_sectors].r = r;
+    f->sectors[f->n_sectors].len = len;
+    f->sectors[f->n_sectors].data = copy;
+    f->n_sectors++;
+    f->has_media = 1;
+    return 0;
+}
+
+static void fdc_reset(fdc_t *f)
+{
+    f->ndma = 0;
+    f->dma_stalled = 0;
+    f->has_cmd = 0;
+    f->nparams = 0;
+    f->need = 0;
+    free(f->data_out);
+    f->data_out = NULL;
+    f->data_out_len = 0;
+    f->data_out_pos = 0;
+    free(f->data_in);
+    f->data_in = NULL;
+    f->data_in_len = 0;
+    f->data_in_need = 0;
+    f->data_in_kind = 0;
+    f->res_len = 0;
+    f->res_pos = 0;
+    memset(f->cyl, 0, sizeof(f->cyl));
+    f->last_unit = 0;
+    f->seek_done = 0;
+}
+
+static void fdc_set_result(fdc_t *f, const uint8_t *bytes, int n)
+{
+    memcpy(f->result, bytes, (size_t)n);
+    f->res_len = n;
+    f->res_pos = 0;
+}
+
+static int fdc_need_params(uint8_t cmd)
+{
+    switch (cmd) {
+    case 0x03: return 2;
+    case 0x04: return 1;
+    case 0x07: return 1;
+    case 0x0F: return 2;
+    case 0x08: return 0;
+    case 0x0A: case 0x4A: return 1;
+    case 0x06: case 0x46: return 8;
+    case 0x05: case 0x45: return 8;
+    case 0x0D: case 0x4D: return 5;
+    default: return 0;
+    }
+}
+
+static uint8_t fdc_msr(const fdc_t *f)
+{
+    if (!(f->mode & 1u))
+        return 0xFF;
+    if (f->dma_stalled)
+        return 0x10;
+    if (f->data_out_pos < f->data_out_len)
+        return 0xF0;
+    if (f->res_pos < f->res_len)
+        return 0xD0;
+    if (f->data_in_need)
+        return 0xB0;
+    return 0x80;
+}
+
+static void fdc_finish_data_in(fdc_t *f)
+{
+    int kind = f->data_in_kind;
+    uint8_t *buf = f->data_in;
+    f->data_in = NULL;
+    f->data_in_len = 0;
+    f->data_in_need = 0;
+    f->data_in_kind = 0;
+    if (kind == 1) {
+        if (!f->has_media) {
+            uint8_t err[7] = {0x40, 0x01, 0, f->in_c, f->in_h, f->in_r, f->in_n};
+            fdc_set_result(f, err, 7);
+        } else {
+            uint16_t sz = (uint16_t)(128u << f->in_n);
+            fdc_put_sector(f, f->in_c, f->in_h, f->in_r, buf, sz);
+            uint8_t ok[7] = {0, 0, 0, f->in_c, f->in_h, f->in_r, f->in_n};
+            fdc_set_result(f, ok, 7);
+        }
+    } else if (kind == 2) {
+        if (!f->has_media) {
+            uint8_t err[7] = {0x40, 0x01, 0, 0, 0, 0, 0};
+            fdc_set_result(f, err, 7);
+        } else {
+            uint8_t i;
+            uint8_t lc = 0, lh = 0, lr = 0, ln = 0;
+            uint8_t *fill_buf = NULL;
+            for (i = 0; i < f->in_spt; i++) {
+                uint8_t c = buf[i * 4 + 0];
+                uint8_t h = buf[i * 4 + 1];
+                uint8_t r = buf[i * 4 + 2];
+                uint8_t n = buf[i * 4 + 3];
+                uint16_t sz = (uint16_t)(128u << n);
+                fill_buf = malloc(sz);
+                if (fill_buf) {
+                    memset(fill_buf, f->in_fill, sz);
+                    fdc_put_sector(f, c, h, r, fill_buf, sz);
+                    free(fill_buf);
+                }
+                lc = c; lh = h; lr = r; ln = n;
+            }
+            uint8_t ok[7] = {0, 0, 0, lc, lh, lr, ln};
+            fdc_set_result(f, ok, 7);
+        }
+    }
+    free(buf);
+}
+
+static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
+                        const uint8_t *p)
+{
+    if (cmd == 0x03) {
+        f->ndma = (p[1] & 0x01) != 0;
+        return;
+    }
+    if (cmd == 0x04) {
+        uint8_t unit = p[0] & 3u;
+        uint8_t st3 = (uint8_t)(0x08u | unit);
+        if (!(f->drives_mask & (1u << unit)))
+            st3 |= 0x80u;
+        else if (unit == 0 && f->has_media)
+            st3 |= 0x20u;
+        fdc_set_result(f, &st3, 1);
+        return;
+    }
+    if (cmd == 0x07) {
+        uint8_t unit = p[0] & 3u;
+        f->last_unit = unit;
+        f->cyl[unit] = 0;
+        f->seek_done = 1;
+        return;
+    }
+    if (cmd == 0x0F) {
+        uint8_t unit = p[0] & 3u;
+        f->last_unit = unit;
+        f->cyl[unit] = p[1];
+        f->seek_done = 1;
+        return;
+    }
+    if (cmd == 0x0A || cmd == 0x4A) {
+        uint8_t unit, head, cur_c;
+        size_t i;
+        if (!f->has_media) {
+            uint8_t err[7] = {0x40, 0x01, 0, 0, 0, 0, 0};
+            fdc_set_result(f, err, 7);
+            return;
+        }
+        unit = p[0] & 3u;
+        head = (p[0] >> 2) & 1u;
+        cur_c = f->cyl[unit];
+        for (i = 0; i < f->n_sectors; i++) {
+            if (f->sectors[i].c == cur_c && f->sectors[i].h == head) {
+                uint8_t res[7] = {0, 0, 0, f->sectors[i].c, f->sectors[i].h,
+                                  f->sectors[i].r,
+                                  sector_n_from_len(f->sectors[i].len)};
+                fdc_set_result(f, res, 7);
+                return;
+            }
+        }
+        {
+            uint8_t res[7] = {0, 0, 0, cur_c, head, 1, f->default_n};
+            fdc_set_result(f, res, 7);
+        }
+        return;
+    }
+    if (cmd == 0x06 || cmd == 0x46) {
+        uint8_t c = p[1], h = p[2], r = p[3], n = p[4];
+        fd_sector_t *s;
+        if (!f->has_media) {
+            uint8_t err[7] = {0x40, 0x01, 0, 0, 0, 0, 0};
+            fdc_set_result(f, err, 7);
+            return;
+        }
+        s = fdc_find_sector(f, c, h, r);
+        if (!s || sector_n_from_len(s->len) != n) {
+            uint8_t err[7] = {0x40, 0x04, 0, c, h, r, n};
+            fdc_set_result(f, err, 7);
+            return;
+        }
+        if (f->ndma) {
+            free(f->data_out);
+            f->data_out = malloc(s->len);
+            if (f->data_out) {
+                memcpy(f->data_out, s->data, s->len);
+                f->data_out_len = s->len;
+                f->data_out_pos = 0;
+            }
+        } else {
+            if (!dma || dmac_phase(dma, uc, 2, s->len, s->data, NULL) < 0) {
+                f->dma_stalled = 1;
+                return;
+            }
+        }
+        {
+            uint8_t ok[7] = {0, 0, 0, c, h, r, n};
+            fdc_set_result(f, ok, 7);
+        }
+        return;
+    }
+    if (cmd == 0x05 || cmd == 0x45) {
+        uint8_t c = p[1], h = p[2], r = p[3], n = p[4];
+        uint32_t sz = 128u << n;
+        if (f->ndma) {
+            free(f->data_in);
+            f->data_in = malloc(sz);
+            f->data_in_len = 0;
+            f->data_in_need = sz;
+            f->data_in_kind = 1;
+            f->in_c = c; f->in_h = h; f->in_r = r; f->in_n = n;
+            return;
+        }
+        if (!f->has_media) {
+            uint8_t err[7] = {0x40, 0x01, 0, c, h, r, n};
+            fdc_set_result(f, err, 7);
+            return;
+        }
+        {
+            uint8_t *tmp = malloc(sz);
+            int moved = dma ? dmac_phase(dma, uc, 2, sz, NULL, tmp) : -1;
+            if (moved < 0) {
+                free(tmp);
+                f->dma_stalled = 1;
+                return;
+            }
+            if ((uint32_t)moved != sz) {
+                free(tmp);
+                uint8_t err[7] = {0x40, 0x20, 0, c, h, r, n};
+                fdc_set_result(f, err, 7);
+                return;
+            }
+            fdc_put_sector(f, c, h, r, tmp, (uint16_t)sz);
+            free(tmp);
+            {
+                uint8_t ok[7] = {0, 0, 0, c, h, r, n};
+                fdc_set_result(f, ok, 7);
+            }
+        }
+        return;
+    }
+    if (cmd == 0x0D || cmd == 0x4D) {
+        uint8_t spt = p[2], fill = p[4];
+        size_t need = 4u * spt;
+        free(f->data_in);
+        f->data_in = malloc(need ? need : 1);
+        f->data_in_len = 0;
+        f->data_in_need = need;
+        f->data_in_kind = 2;
+        f->in_spt = spt;
+        f->in_fill = fill;
+        return;
+    }
+}
+
+static void fdc_write_data(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t byte)
+{
+    if (!(f->mode & 1u) || f->dma_stalled)
+        return;
+    if (f->data_in_need) {
+        if (f->data_in && f->data_in_len < f->data_in_need)
+            f->data_in[f->data_in_len++] = byte;
+        if (f->data_in_len >= f->data_in_need)
+            fdc_finish_data_in(f);
+        return;
+    }
+    if (!f->has_cmd) {
+        f->cmd = byte;
+        f->has_cmd = 1;
+        f->nparams = 0;
+        f->need = fdc_need_params(byte);
+        if (byte == 0x08) {
+            uint8_t u = f->last_unit;
+            uint8_t res[2] = {(uint8_t)(0x20u | u), f->cyl[u]};
+            fdc_set_result(f, res, 2);
+            f->has_cmd = 0;
+        } else if (f->need == 0) {
+            f->has_cmd = 0;
+        }
+        return;
+    }
+    if (f->nparams < 8)
+        f->params[f->nparams] = byte;
+    f->nparams++;
+    if (f->nparams < f->need)
+        return;
+    f->has_cmd = 0;
+    fdc_execute(f, dma, uc, f->cmd, f->params);
+}
+
+static uint8_t fdc_read_data(fdc_t *f)
+{
+    if (!(f->mode & 1u))
+        return 0xFF;
+    if (f->data_out_pos < f->data_out_len)
+        return f->data_out[f->data_out_pos++];
+    if (f->res_pos < f->res_len)
+        return f->result[f->res_pos++];
+    return 0xFF;
+}
+
+/* ---- CMT stub ----------------------------------------------- */
+typedef struct {
+    uint8_t *stream;
+    uint32_t stream_len;
+    uint32_t pos;
+    uint8_t *tx;
+    uint32_t tx_len;
+    uint32_t tx_cap;
+    uint8_t latch_lo;
+    uint8_t latch_hi;
+    uint8_t *latches;
+    uint32_t latches_len;
+    uint32_t latches_cap;
+} cmt_t;
+
+static uint8_t cmt_status(const cmt_t *c)
+{
+    uint8_t st = 0x05; /* TXRDY | TXEMPTY */
+    if (!c->stream)
+        return st;
+    if (c->pos < c->stream_len)
+        return (uint8_t)(st | 0x02u); /* RXRDY */
+    return (uint8_t)(st | 0x20u);     /* FE */
+}
+
+static uint8_t cmt_read_data(cmt_t *c)
+{
+    if (c->stream && c->pos < c->stream_len)
+        return c->stream[c->pos++];
+    return 0x00;
+}
+
+static void cmt_write_data(cmt_t *c, uint8_t b)
+{
+    if (c->tx_len == c->tx_cap) {
+        uint32_t ncap = c->tx_cap ? c->tx_cap * 2 : 64;
+        uint8_t *p = realloc(c->tx, ncap);
+        if (!p)
+            return;
+        c->tx = p;
+        c->tx_cap = ncap;
+    }
+    c->tx[c->tx_len++] = b;
+}
+
+static void cmt_record_latch(cmt_t *c, uint8_t b)
+{
+    if (c->latches_len == c->latches_cap) {
+        uint32_t ncap = c->latches_cap ? c->latches_cap * 2 : 64;
+        uint8_t *p = realloc(c->latches, ncap);
+        if (!p)
+            return;
+        c->latches = p;
+        c->latches_cap = ncap;
+    }
+    c->latches[c->latches_len++] = b;
+}
+
+/* ---- IDE stub ----------------------------------------------- */
+typedef struct {
+    uint32_t lba;
+    uint8_t data[512];
+} ide_sector_t;
+
+typedef struct {
+    int present;
+    uint8_t device;
+    uint8_t status;
+    uint8_t command;
+    uint16_t words[256];
+    uint16_t pos;
+    uint8_t reg_644;
+    uint8_t reg_646;
+    uint8_t reg_648;
+    uint8_t reg_64a;
+    uint32_t transfer_lba;
+    uint16_t transfer_pos;
+    int transfer_write;
+    uint8_t transfer_buf[512];
+    ide_sector_t *sectors;
+    size_t n_sectors;
+    size_t cap_sectors;
+} ide_t;
+
+static void ide_init(ide_t *ide, int present)
+{
+    memset(ide, 0, sizeof(*ide));
+    ide->present = present;
+    ide->status = present ? 0x40 : 0x00;
+    ide->words[0] = 0x0040;
+    ide->words[1] = 1505;
+    ide->words[3] = 8;
+    ide->words[6] = 17;
+    ide->reg_644 = 1;
+    ide->reg_646 = 1;
+}
+
+static ide_sector_t *ide_find_sector(const ide_t *ide, uint32_t lba)
+{
+    size_t i;
+    for (i = 0; i < ide->n_sectors; i++) {
+        if (ide->sectors[i].lba == lba)
+            return &ide->sectors[i];
+    }
+    return NULL;
+}
+
+static void ide_write_reg(ide_t *ide, uint32_t port, uint8_t value)
+{
+    if (port == 0x644) ide->reg_644 = value;
+    else if (port == 0x646) ide->reg_646 = value;
+    else if (port == 0x648) ide->reg_648 = value;
+    else if (port == 0x64A) ide->reg_64a = value;
+    else if (port == 0x64C) ide->device = value;
+    else if (port == 0x64E) {
+        ide->command = value;
+        if (value == 0xEC && ide->present && ide->device == 0xA0) {
+            ide->pos = 0;
+            ide->status = 0x48;
+        } else if (value == 0x40 && ide->present) {
+            uint32_t vlba, vcount, vcap;
+            if (ide->device & 0x40) {
+                vlba = ((uint32_t)(ide->device & 0x0Fu) << 24) |
+                       ((uint32_t)ide->reg_64a << 16) |
+                       ((uint32_t)ide->reg_648 << 8) |
+                       ide->reg_646;
+            } else {
+                uint32_t cyl = ide->reg_648 | ((uint32_t)ide->reg_64a << 8);
+                uint32_t head = ide->device & 0x0Fu;
+                uint32_t sec = (uint32_t)(ide->reg_646 ? ide->reg_646 - 1 : 0);
+                vlba = (cyl * ide->words[3] + head) * ide->words[6] + sec;
+            }
+            vcount = ide->reg_644 ? ide->reg_644 : 256u;
+            vcap = (uint32_t)ide->words[1] * ide->words[3] * ide->words[6];
+            ide->status = (vlba + vcount <= vcap) ? 0x40 : 0x41;
+        } else if ((value == 0x20 || value == 0x30) && ide->present) {
+            ide->transfer_write = (value == 0x30);
+            if (ide->device & 0x40) {
+                ide->transfer_lba = ((uint32_t)(ide->device & 0x0Fu) << 24) |
+                                    ((uint32_t)ide->reg_64a << 16) |
+                                    ((uint32_t)ide->reg_648 << 8) |
+                                    ide->reg_646;
+            } else {
+                uint32_t cyl = ide->reg_648 | ((uint32_t)ide->reg_64a << 8);
+                uint32_t head = ide->device & 0x0Fu;
+                uint32_t sec = (uint32_t)(ide->reg_646 ? ide->reg_646 - 1 : 0);
+                ide->transfer_lba = (cyl * ide->words[3] + head) * ide->words[6] + sec;
+            }
+            ide->transfer_pos = 0;
+            if (ide->transfer_write || ide_find_sector(ide, ide->transfer_lba))
+                ide->status = 0x48;
+            else
+                ide->status = 0x41;
+        } else {
+            ide->status = 0x00;
+        }
+    }
+}
+
+static uint8_t ide_read_reg(const ide_t *ide, uint32_t port)
+{
+    if (port == 0x64E)
+        return ide->status;
+    return ide->present ? 0x00 : 0xFF;
+}
+
+static uint16_t ide_read_data_word(ide_t *ide)
+{
+    if (ide->command == 0x20 && (ide->status & 0x08)) {
+        ide_sector_t *s = ide_find_sector(ide, ide->transfer_lba);
+        uint16_t off = (uint16_t)(ide->transfer_pos * 2);
+        uint16_t val = s ? (uint16_t)(s->data[off] | (s->data[off + 1] << 8)) : 0;
+        ide->transfer_pos++;
+        if (ide->transfer_pos == 256)
+            ide->status = 0x40;
+        return val;
+    }
+    if (!ide->present || !(ide->status & 0x08) || ide->pos >= 256)
+        return 0xFFFF;
+    {
+        uint16_t val = ide->words[ide->pos++];
+        if (ide->pos == 256)
+            ide->status = 0x40;
+        return val;
+    }
+}
+
+static void ide_write_data_word(ide_t *ide, uint16_t value)
+{
+    if (ide->command != 0x30 || !ide->transfer_write || !(ide->status & 0x08))
+        return;
+    ide->transfer_buf[ide->transfer_pos * 2 + 0] = (uint8_t)(value & 0xFFu);
+    ide->transfer_buf[ide->transfer_pos * 2 + 1] = (uint8_t)((value >> 8) & 0xFFu);
+    ide->transfer_pos++;
+    if (ide->transfer_pos == 256) {
+        ide_sector_t *s = ide_find_sector(ide, ide->transfer_lba);
+        if (!s) {
+            if (ide->n_sectors == ide->cap_sectors) {
+                size_t ncap = ide->cap_sectors ? ide->cap_sectors * 2 : 16;
+                ide_sector_t *arr = realloc(ide->sectors, ncap * sizeof(*arr));
+                if (arr) {
+                    ide->sectors = arr;
+                    ide->cap_sectors = ncap;
+                }
+            }
+            if (ide->n_sectors < ide->cap_sectors) {
+                s = &ide->sectors[ide->n_sectors++];
+                s->lba = ide->transfer_lba;
+            }
+        }
+        if (s)
+            memcpy(s->data, ide->transfer_buf, 512);
+        ide->status = 0x40;
+    }
+}
+
+/* ---- PP1284 stub -------------------------------------------- */
+typedef struct {
+    int present;
+    uint8_t data;
+    uint8_t control;
+    uint8_t mode;
+    uint8_t r14b;
+    uint8_t r14d;
+    uint8_t r14e;
+    uint8_t ack;
+} pp1284_t;
+
+static void pp1284_init(pp1284_t *p, int present)
+{
+    memset(p, 0, sizeof(*p));
+    p->present = present;
+    p->data = 0xFF;
+    p->r14b = 0xFF;
+    p->r14e = 0x01;
+    p->ack = 1;
+}
+
+static uint8_t pp1284_read(pp1284_t *p, uint32_t port)
+{
+    if (!p->present)
+        return 0xFF;
+    switch (port) {
+    case 0x140: return p->data;
+    case 0x141: {
+        uint8_t val = 0x80u | 0x08u;
+        if (p->ack) val |= 0x40u;
+        if (p->control & 0x08u) val |= 0x10u;
+        p->ack = 1;
+        return val;
+    }
+    case 0x142: return p->control;
+    case 0x149: return p->mode;
+    case 0x14B: return p->r14b;
+    case 0x14C: return 0xFF;
+    case 0x14D: return p->r14d;
+    case 0x14E: return p->r14e;
+    default: return 0xFF;
+    }
+}
+
+static void pp1284_write(pp1284_t *p, uint32_t port, uint8_t val)
+{
+    if (!p->present)
+        return;
+    switch (port) {
+    case 0x140: p->data = val; break;
+    case 0x142:
+        if (!(p->control & 0x01u) && (val & 0x01u))
+            p->ack = 0;
+        p->control = val;
+        break;
+    case 0x149: p->mode = val; break;
+    case 0x14B: p->r14b = val; break;
+    case 0x14D: p->r14d = val; break;
+    case 0x14E: p->r14e = (uint8_t)((val & 0xFCu) | (p->r14e & 0x03u)); break;
+    default: break;
+    }
+}
+
+/* ---- Main machine struct ------------------------------------ */
+struct pc98_machine {
+    uc_engine *uc;
+    int owns_uc;
+    pc98_config_t cfg;
+    void *gfx;
+
+    uint8_t *low_buf;
+    uint8_t *ext_buf;
+    uint8_t *hole_buf;
+    int a20_open;
+    int a20_alias_mapped;
+    int ext_low_mapped;
+    uint32_t *hole_pages;
+    size_t n_hole_pages;
+    size_t cap_hole_pages;
+
+    uint8_t banks[N_BANKS][BANK_SIZE];
+    int window;
+
+    uint8_t *font;
+    uint32_t font_len;
+    uint8_t gaiji[GAIJI_SIZE];
+    uint16_t cg_code;
+    uint8_t cg_line;
+    uint8_t cg_right;
+    uint8_t kcg_dot;
+    uint8_t mode1[8];
+
+    /* PIC & PIT */
+    pc98_pic_state_t pic[2]; /* 0 = master (02h), 1 = slave (0Ah) */
+    uint64_t timer_ticks;
+    uint32_t pit_divisor;
+    uint8_t pit_access;
+    int pit_has_latch;
+    uint8_t pit_latch;
+    uint64_t pit_elapsed;
+    int irq0_in_service;
+    int irq0_pending;
+    int timer_suspend;
+
+    /* Calendar */
+    uint8_t cal_mode;
+    uint8_t cal_port;
+    uint8_t cal_cmd;
+    uint64_t cal_out;
+    uint64_t cal_shift;
+    int cal_shift_count;
+    uint8_t cal_cmd_shift;
+    uint8_t cal_time[7];
+
+    /* GDC VSYNC */
+    int gdc_vsync_high[2];
+    int gdc_status_reads[2];
+
+    /* Keyboard / COM1 / Printer */
+    uint8_t *kbd_rx;
+    uint32_t kbd_head, kbd_len, kbd_cap;
+    uint8_t *com_rx;
+    uint32_t com_head, com_len, com_cap;
+    uint8_t *prt_data;
+    uint32_t prt_len, prt_cap;
+    int prt_ready;
+
+    /* Devices */
+    dmac_t dmac;
+    fdc_t fdc;
+    cmt_t cmt;
+    ide_t ide;
+    pp1284_t pp1284;
+
+    /* Stop control */
+    uint32_t *stop_addrs;
+    uint32_t n_stop_addrs;
+    int stop_on_magic;
+    uint32_t magic_phys;
+    int was_stopped;
+    uint32_t stopped_addr;
+    int stopped_magic;
+
+    /* Port log */
+    pc98_port_log_entry_t *port_log;
+    uint32_t port_log_len;
+    uint32_t port_log_cap;
+
+    /* External callbacks */
+    pc98_port_in_cb ext_in_cb;
+    pc98_port_out_cb ext_out_cb;
+    void *ext_cb_ud;
+
+    /* Unicorn hooks */
+    uc_hook h_mem_invalid;
+    uc_hook h_intr;
+    uc_hook h_in;
+    uc_hook h_out;
+    uc_hook h_code;
+    int code_hook_armed;
+};
+
+static void record_port(pc98_machine_t *m, int is_out, uint16_t port,
+                        uint16_t val)
+{
+    if (!m->cfg.log_ports)
+        return;
+    if (m->port_log_len == m->port_log_cap) {
+        uint32_t ncap = m->port_log_cap ? m->port_log_cap * 2 : 256;
+        pc98_port_log_entry_t *p = realloc(m->port_log, ncap * sizeof(*p));
+        if (!p)
+            return;
+        m->port_log = p;
+        m->port_log_cap = ncap;
+    }
+    m->port_log[m->port_log_len].port = port;
+    m->port_log[m->port_log_len].value = val;
+    m->port_log[m->port_log_len].is_out = (uint8_t)is_out;
+    m->port_log[m->port_log_len].pad = 0;
+    m->port_log_len++;
+}
+
+static bool cb_mem_invalid(uc_engine *uc, uc_mem_type type, uint64_t address,
+                           int size, int64_t value, void *user_data)
+{
+    pc98_machine_t *m = user_data;
+    uint32_t page;
+    size_t i;
+    (void)type; (void)size; (void)value;
+    if (address < 0x100000ULL || address >= 0x10000000ULL)
+        return false;
+    page = (uint32_t)(address & ~0xFFFULL);
+    for (i = 0; i < m->n_hole_pages; i++) {
+        if (m->hole_pages[i] == page)
+            return true;
+    }
+    if (uc_mem_map_ptr(uc, page, 0x1000, UC_PROT_ALL, m->hole_buf) != UC_ERR_OK)
+        return false;
+    if (m->n_hole_pages == m->cap_hole_pages) {
+        size_t ncap = m->cap_hole_pages ? m->cap_hole_pages * 2 : 32;
+        uint32_t *arr = realloc(m->hole_pages, ncap * sizeof(*arr));
+        if (arr) {
+            m->hole_pages = arr;
+            m->cap_hole_pages = ncap;
+        }
+    }
+    if (m->n_hole_pages < m->cap_hole_pages)
+        m->hole_pages[m->n_hole_pages++] = page;
+    return true;
+}
+
+static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
+{
+    uint16_t ss = 0, sp = 0, cs = 0, ip = 0, flags = 0;
+    uint16_t ivt[2];
+    uint8_t stk[6];
+    (void)user_data;
+    uc_reg_read(uc, UC_X86_REG_SS, &ss);
+    uc_reg_read(uc, UC_X86_REG_SP, &sp);
+    uc_reg_read(uc, UC_X86_REG_EFLAGS, &flags);
+    uc_reg_read(uc, UC_X86_REG_CS, &cs);
+    uc_reg_read(uc, UC_X86_REG_IP, &ip);
+
+    sp = (uint16_t)(sp - 6);
+    stk[0] = (uint8_t)(ip & 0xFF); stk[1] = (uint8_t)(ip >> 8);
+    stk[2] = (uint8_t)(cs & 0xFF); stk[3] = (uint8_t)(cs >> 8);
+    stk[4] = (uint8_t)(flags & 0xFF); stk[5] = (uint8_t)(flags >> 8);
+    uc_mem_write(uc, (uint32_t)ss * 16u + sp, stk, 6);
+    uc_reg_write(uc, UC_X86_REG_SP, &sp);
+    flags &= (uint16_t)~0x0300u;
+    uc_reg_write(uc, UC_X86_REG_EFLAGS, &flags);
+
+    uc_mem_read(uc, 4u * intno, ivt, 4);
+    uc_reg_write(uc, UC_X86_REG_IP, &ivt[0]);
+    uc_reg_write(uc, UC_X86_REG_CS, &ivt[1]);
+}
+
+static void cb_code(uc_engine *uc, uint64_t address, uint32_t size,
+                    void *user_data)
+{
+    pc98_machine_t *m = user_data;
+    uint32_t i;
+    (void)size;
+    for (i = 0; i < m->n_stop_addrs; i++) {
+        if ((uint32_t)address == m->stop_addrs[i]) {
+            m->was_stopped = 1;
+            m->stopped_addr = (uint32_t)address;
+            m->stopped_magic = 0;
+            uc_emu_stop(uc);
+            return;
+        }
+    }
+    if (m->stop_on_magic) {
+        uint8_t magic[2] = {0, 0};
+        uc_mem_read(uc, m->magic_phys, magic, 2);
+        if (magic[0] == 0x0D && magic[1] == 0xD0) {
+            m->was_stopped = 1;
+            m->stopped_magic = 1;
+            uc_emu_stop(uc);
+        }
+    }
+}
+
+static void update_code_hook(pc98_machine_t *m)
+{
+    if (!m->uc)
+        return;
+    if (m->code_hook_armed) {
+        uc_hook_del(m->uc, m->h_code);
+        m->code_hook_armed = 0;
+    }
+    if (m->n_stop_addrs == 0 && !m->stop_on_magic)
+        return;
+    if (m->n_stop_addrs == 1 && !m->stop_on_magic) {
+        uc_hook_add(m->uc, &m->h_code, UC_HOOK_CODE, (void *)cb_code, m,
+                    m->stop_addrs[0], m->stop_addrs[0]);
+    } else {
+        uc_hook_add(m->uc, &m->h_code, UC_HOOK_CODE, (void *)cb_code, m,
+                    1, 0);
+    }
+    m->code_hook_armed = 1;
+}
+
+static uint32_t cg_offset(const pc98_machine_t *m, uint8_t row, uint8_t cell)
+{
+    uint32_t base = (uint32_t)(row - 0x21u) * 0xC00u +
+                    (uint32_t)(cell - 0x20u) * 32u;
+    return base + (m->cg_right ? 16u : 0u) + (m->cg_line & 0x0Fu);
+}
+
+static uint8_t cg_read(const pc98_machine_t *m)
+{
+    uint8_t hi, lo, row;
+    uint32_t off;
+    if (!m->font)
+        return 0xFF;
+    hi = (uint8_t)((m->cg_code >> 8) & 0xFFu);
+    lo = (uint8_t)(m->cg_code & 0xFFu);
+    if (hi == 0) {
+        off = m->kcg_dot
+            ? (0x800u + (uint32_t)lo * 16u + (m->cg_line & 0x0Fu))
+            : ((uint32_t)lo * 8u + (m->cg_line & 0x07u));
+        return off < m->font_len ? m->font[off] : 0;
+    }
+    row = (uint8_t)(lo + 0x20u);
+    if (lo == 0x56 || lo == 0x57) {
+        off = cg_offset(m, row, hi) - (0x76u - 0x21u) * 0xC00u;
+        return off < GAIJI_SIZE ? m->gaiji[off] : 0;
+    }
+    if (row < 0x21 || row > 0x7C || hi < 0x21 || hi > 0x7E)
+        return 0;
+    if (lo == 0x09 || lo == 0x0A || lo == 0x0B) {
+        if (m->cg_right)
+            return 0;
+        off = 0x1800u + (uint32_t)(row - 0x21u) * 0xC00u +
+              (uint32_t)(hi - 0x20u) * 32u + (m->cg_line & 0x0Fu);
+        return off < m->font_len ? m->font[off] : 0;
+    }
+    off = 0x1800u + cg_offset(m, row, hi);
+    return off < m->font_len ? m->font[off] : 0;
+}
+
+static void cg_write(pc98_machine_t *m, uint8_t val)
+{
+    uint8_t hi, row;
+    uint32_t off;
+    if ((m->cg_code & 0x7Eu) != 0x56u)
+        return;
+    hi = (uint8_t)((m->cg_code >> 8) & 0xFFu);
+    row = (uint8_t)((m->cg_code & 0xFFu) + 0x20u);
+    off = cg_offset(m, row, hi) - (0x76u - 0x21u) * 0xC00u;
+    if (off < GAIJI_SIZE)
+        m->gaiji[off] = val;
+}
+
+static void cal_latch(pc98_machine_t *m)
+{
+    uint64_t v = (uint64_t)m->cal_time[6]
+               | ((uint64_t)m->cal_time[5] << 8)
+               | ((uint64_t)m->cal_time[4] << 16)
+               | ((uint64_t)m->cal_time[3] << 24)
+               | ((uint64_t)m->cal_time[2] << 32)
+               | ((uint64_t)m->cal_time[1] << 36)
+               | ((uint64_t)m->cal_time[0] << 40);
+    if (m->cal_mode & 0x20u)
+        v <<= 4;
+    m->cal_out = v;
+}
+
+static void cal_serial_write(pc98_machine_t *m, uint8_t value)
+{
+    if ((m->cal_port & 0x08u) && !(value & 0x08u)) {
+        m->cal_cmd = m->cal_port & 0x07u;
+        if (m->cal_cmd == 0x03u) {
+            cal_latch(m);
+        } else if (m->cal_cmd == 0x01u) {
+            m->cal_shift = 0;
+            m->cal_shift_count = 0;
+        } else if (m->cal_cmd == 0x07u) {
+            m->cal_cmd = m->cal_cmd_shift & 0x0Fu;
+            if (m->cal_cmd == 0x03u)
+                cal_latch(m);
+        }
+    }
+    if ((m->cal_port & 0x10u) && !(value & 0x10u)) {
+        uint64_t data_in = (m->cal_port & 0x20u) ? 1ULL : 0ULL;
+        if (m->cal_cmd == 0x01u && m->cal_shift_count < 64) {
+            m->cal_shift |= data_in << m->cal_shift_count;
+            m->cal_shift_count++;
+        } else {
+            m->cal_cmd_shift = (uint8_t)(((m->cal_cmd_shift | (uint8_t)(data_in << 4)) >> 1) & 0xFFu);
+        }
+        m->cal_out >>= 1;
+    }
+    m->cal_port = value;
+}
+
+static uint8_t gdc_status(pc98_machine_t *m, int which)
+{
+    if (!m->cfg.gdc_vsync)
+        return 0x04;
+    m->gdc_status_reads[which]++;
+    if (m->gdc_status_reads[which] >= m->cfg.gdc_vsync_period) {
+        m->gdc_status_reads[which] = 0;
+        m->gdc_vsync_high[which] = !m->gdc_vsync_high[which];
+    }
+    return (uint8_t)(0x04u | (m->gdc_vsync_high[which] ? 0x20u : 0x00u));
+}
+
+uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
+{
+    uint32_t ext_val = 0;
+    record_port(m, 0, (uint16_t)port, 0);
+    if (m->ext_in_cb && m->ext_in_cb(m->ext_cb_ud, port, size, &ext_val))
+        return ext_val;
+
+    if (port == 0x640)
+        return (size == 2) ? ide_read_data_word(&m->ide) : 0xFFu;
+    if (port == 0x642 || port == 0x644 || port == 0x646 || port == 0x648 ||
+        port == 0x64A || port == 0x64C || port == 0x64E)
+        return ide_read_reg(&m->ide, port);
+    if (port == 0x430 || port == 0x432)
+        return (port == 0x430 && m->ide.present) ? 0x01u : 0x00u;
+    if (port == 0x60) return gdc_status(m, 0);
+    if (port == 0x62) return 0x00;
+    if (port == 0xA0) return gdc_status(m, 1);
+    if (port == 0xA2) return 0x00;
+    if (port == 0x43)
+        return 0x85u | (m->kbd_len ? 0x02u : 0x00u);
+    if (port == 0x41) {
+        if (m->kbd_len == 0)
+            return 0;
+        {
+            uint8_t b = m->kbd_rx[m->kbd_head];
+            m->kbd_head = (m->kbd_head + 1) % m->kbd_cap;
+            m->kbd_len--;
+            return b;
+        }
+    }
+    if (port == 0x32)
+        return m->com_len ? 0x02u : 0x00u;
+    if (port == 0x30) {
+        if (m->com_len == 0)
+            return 0;
+        {
+            uint8_t b = m->com_rx[m->com_head];
+            m->com_head = (m->com_head + 1) % m->com_cap;
+            m->com_len--;
+            return b;
+        }
+    }
+    if (port == 0x42) return m->prt_ready ? 0x04u : 0x00u;
+    if (port == 0x91) return cmt_read_data(&m->cmt);
+    if (port == 0x93) return cmt_status(&m->cmt);
+    if (port == 0x90) return fdc_msr(&m->fdc);
+    if (port == 0x92) return fdc_read_data(&m->fdc);
+    if (port == 0x94) return 0x44;
+    if (port == 0xBE) return 0xFC;
+    if (port == 0xA9) return cg_read(m);
+    if (port >= 0x140 && port <= 0x14E)
+        return pp1284_read(&m->pp1284, port);
+    if (port == 0x02 || port == 0x0A) {
+        const pc98_pic_state_t *p = &m->pic[port == 0x0A ? 1 : 0];
+        return p->has_mask ? p->mask : 0xFFu;
+    }
+    if (port <= 0x0F && (port & 1u))
+        return dmac_read_chan(&m->dmac, (int)((port >> 1) & 7u));
+    if (port >= 0x11 && port <= 0x1F && (port & 1u))
+        return dmac_read_cont(&m->dmac, (int)((port >> 1) & 7u));
+    if (port == 0x21 || port == 0x23 || port == 0x25 || port == 0x27)
+        return m->dmac.chan[((port >> 1) + 1) & 3u].page;
+    if (port == 0x22) return m->cal_mode;
+    if (port == 0x33) return 0xF0u | (uint32_t)(m->cal_out & 1u);
+    if (port == 0xF6) return 0x5Eu | (m->a20_open ? 0u : 1u);
+    if (port == 0xF2) return 0x2Eu | (m->a20_open ? 0u : 1u);
+    return 0xFF;
+}
+
+void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
+{
+    uint8_t b = (uint8_t)(val & 0xFFu);
+    record_port(m, 1, (uint16_t)port, (uint16_t)val);
+    if (m->ext_out_cb && m->ext_out_cb(m->ext_cb_ud, port, size, val))
+        return;
+
+    if (port == 0x77) {
+        m->pit_access = (uint8_t)((b >> 4) & 3u);
+        m->pit_has_latch = 0;
+    } else if (port == 0x71) {
+        if (m->pit_access == 1) {
+            m->pit_divisor = b ? b : 0x10000u;
+        } else if (m->pit_access == 2) {
+            uint32_t d = (uint32_t)b << 8;
+            m->pit_divisor = d ? d : 0x10000u;
+        } else {
+            if (!m->pit_has_latch) {
+                m->pit_latch = b;
+                m->pit_has_latch = 1;
+            } else {
+                uint32_t d = (uint32_t)m->pit_latch | ((uint32_t)b << 8);
+                m->pit_divisor = d ? d : 0x10000u;
+                m->pit_has_latch = 0;
+            }
+        }
+    }
+
+    if (port == 0x00 || port == 0x08) {
+        if (b & 0x10u) {
+            m->pic[port == 0x08 ? 1 : 0].stage = 1;
+        } else if (port == 0x00 && (b & 0x20u)) {
+            if (!(b & 0x40u) || (b & 0x07u) == 0)
+                m->irq0_in_service = 0;
+        }
+    } else if (port == 0x02 || port == 0x0A) {
+        pc98_pic_state_t *p = &m->pic[port == 0x0A ? 1 : 0];
+        if (p->stage == 1) {
+            p->base = b; p->has_base = 1; p->stage = 2;
+        } else if (p->stage == 2) {
+            p->icw3 = b; p->has_icw3 = 1; p->stage = 3;
+        } else if (p->stage == 3) {
+            p->icw4 = b; p->has_icw4 = 1; p->stage = 0;
+        } else {
+            p->mask = b; p->has_mask = 1;
+        }
+    }
+
+    if (port <= 0x0F && (port & 1u)) {
+        dmac_write_chan(&m->dmac, (int)((port >> 1) & 7u), b);
+    } else if (port >= 0x11 && port <= 0x1F && (port & 1u)) {
+        dmac_write_cont(&m->dmac, (int)((port >> 1) & 7u), b);
+    } else if (port == 0x21 || port == 0x23 || port == 0x25 || port == 0x27) {
+        m->dmac.chan[((port >> 1) + 1) & 3u].page = b;
+    } else if (port == 0x29) {
+        static const uint8_t wraps[4] = {0, 0x0F, 0, 0xFF};
+        m->dmac.chan[b & 3u].bank_wrap = wraps[(b >> 2) & 3u];
+    }
+
+    if (port == 0x22) {
+        m->cal_mode = b;
+    } else if (port == 0x20) {
+        cal_serial_write(m, b);
+    }
+
+    if (port == 0xF2) {
+        pc98_set_a20(m, 1);
+    } else if (port == 0xF6) {
+        if (b == 0x02) pc98_set_a20(m, 1);
+        else if (b == 0x03) pc98_set_a20(m, 0);
+    }
+
+    if (port == 0x640) {
+        if (size == 2)
+            ide_write_data_word(&m->ide, (uint16_t)(val & 0xFFFFu));
+        return;
+    }
+    if (port == 0x430 || port == 0x432)
+        return;
+    if (port == 0x642 || port == 0x644 || port == 0x646 || port == 0x648 ||
+        port == 0x64A || port == 0x64C || port == 0x64E) {
+        ide_write_reg(&m->ide, port, b);
+        return;
+    }
+
+    if (port == 0x68) {
+        if (b <= 0x0Fu)
+            m->mode1[b >> 1] = b & 1u;
+        if (b == 0x0A || b == 0x0B)
+            m->kcg_dot = b & 1u;
+    } else if (port == 0xA1) {
+        m->cg_code = (uint16_t)(((uint16_t)b << 8) | (m->cg_code & 0xFFu));
+    } else if (port == 0xA3) {
+        m->cg_code = (uint16_t)((m->cg_code & 0xFF00u) | b);
+    } else if (port == 0xA5) {
+        m->cg_line = b & 0x1Fu;
+        m->cg_right = (b & 0x20u) ? 0 : 1;
+    } else if (port == 0xA9) {
+        cg_write(m, b);
+    } else if (port == 0x43D) {
+        if (b == 0x02 || b == 0x12) pc98_set_window(m, 7);
+        else if (b == 0x00 || b == 0x10 || b == 0x18) pc98_set_window(m, 4);
+    } else if (port == 0x43F) {
+        if ((b & 0xF0u) == 0xE0u)
+            pc98_set_window(m, (b >> 1) & 7u);
+    } else if (port == 0x40) {
+        if (m->prt_len == m->prt_cap) {
+            uint32_t ncap = m->prt_cap ? m->prt_cap * 2 : 64;
+            uint8_t *p = realloc(m->prt_data, ncap);
+            if (p) { m->prt_data = p; m->prt_cap = ncap; }
+        }
+        if (m->prt_len < m->prt_cap)
+            m->prt_data[m->prt_len++] = b;
+    } else if (port == 0x91) {
+        cmt_write_data(&m->cmt, b);
+    } else if (port == 0x95) {
+        m->cmt.latch_lo = b;
+        cmt_record_latch(&m->cmt, b);
+    } else if (port == 0x97) {
+        m->cmt.latch_hi = b;
+        cmt_record_latch(&m->cmt, b);
+    } else if (port == 0x92) {
+        fdc_write_data(&m->fdc, &m->dmac, m->uc, b);
+    } else if (port == 0x94) {
+        m->fdc.ctrl = b;
+        if (!(b & 0x80u))
+            fdc_reset(&m->fdc);
+    } else if (port == 0xBE) {
+        m->fdc.mode = b;
+    } else if (port >= 0x140 && port <= 0x14E) {
+        pp1284_write(&m->pp1284, port, b);
+    }
+
+    if (m->gfx)
+        gfx_port_out(m->gfx, port, b);
+}
+
+static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
+{
+    pc98_machine_t *m = user_data;
+    uint32_t v = pc98_port_in(m, port, size);
+    (void)uc;
+    return v & (size == 1 ? 0xFFu : 0xFFFFu);
+}
+
+static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
+                   void *user_data)
+{
+    pc98_machine_t *m = user_data;
+    uint32_t masked = value & (size == 1 ? 0xFFu : 0xFFFFu);
+    (void)uc;
+    pc98_port_out(m, port, masked, size);
+}
+
+void pc98_config_default(pc98_config_t *cfg)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->a20_enabled = 1;
+    cfg->gdc_vsync_period = 200;
+    cfg->timer_cpu_hz = 8000000u;
+    cfg->prt_ready = 1;
+    cfg->gfx_enabled = 1;
+    cfg->fd_drives_mask = 0x1u;
+}
+
+static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
+                                    const pc98_config_t *cfg)
+{
+    pc98_machine_t *m = calloc(1, sizeof(*m));
+    if (!m)
+        return NULL;
+    if (cfg)
+        m->cfg = *cfg;
+    else
+        pc98_config_default(&m->cfg);
+    if (m->cfg.gdc_vsync_period < 1)
+        m->cfg.gdc_vsync_period = 1;
+    if (m->cfg.timer_cpu_hz < 1)
+        m->cfg.timer_cpu_hz = 1;
+
+    m->uc = uc;
+    m->owns_uc = owns_uc;
+    m->low_buf = calloc(1, LOW_MEM_SIZE);
+    m->hole_buf = calloc(1, 0x1000u);
+    if (!m->low_buf || !m->hole_buf) {
+        pc98_destroy(m);
+        return NULL;
+    }
+
+    uc_mem_map_ptr(uc, 0, LOW_MEM_SIZE, UC_PROT_ALL, m->low_buf);
+    if (m->cfg.ext_mib > 0) {
+        size_t ext_bytes = (size_t)m->cfg.ext_mib * 0x100000u;
+        m->ext_buf = calloc(1, ext_bytes);
+        if (!m->ext_buf) {
+            pc98_destroy(m);
+            return NULL;
+        }
+        if (ext_bytes > A20_WIN_SIZE) {
+            uc_mem_map_ptr(uc, 0x110000u, ext_bytes - A20_WIN_SIZE,
+                           UC_PROT_ALL, m->ext_buf + A20_WIN_SIZE);
+        }
+    }
+    if (m->cfg.a20_enabled) {
+        uc_mem_map_ptr(uc, 0x100000u, A20_WIN_SIZE, UC_PROT_ALL, m->low_buf);
+        m->a20_alias_mapped = 1;
+    } else if (m->ext_buf) {
+        uc_mem_map_ptr(uc, 0x100000u, A20_WIN_SIZE, UC_PROT_ALL, m->ext_buf);
+        m->ext_low_mapped = 1;
+        m->a20_open = 1;
+    }
+
+    m->window = 4;
+    m->pit_divisor = 0x10000u;
+    m->pit_access = 3;
+    m->cal_mode = 0xFF;
+    {
+        static const uint8_t init_cal[7] = {0x26, 1, 4, 0x01, 0x00, 0x00, 0x00};
+        memcpy(m->cal_time, init_cal, 7);
+    }
+    m->prt_ready = m->cfg.prt_ready;
+
+    dmac_reset(&m->dmac);
+    fdc_reset(&m->fdc);
+    m->fdc.default_n = 3;
+    m->fdc.drives_mask = m->cfg.fd_drives_mask;
+    ide_init(&m->ide, m->cfg.ide_present);
+    pp1284_init(&m->pp1284, m->cfg.pp1284_present);
+
+    if (m->cfg.gfx_enabled) {
+        m->gfx = gfx_create();
+        if (m->gfx)
+            gfx_attach(m->gfx, uc, 0);
+    }
+
+    uc_hook_add(uc, &m->h_mem_invalid, UC_HOOK_MEM_INVALID,
+                (void *)cb_mem_invalid, m, 1, 0);
+    uc_hook_add(uc, &m->h_intr, UC_HOOK_INTR, (void *)cb_intr, m, 1, 0);
+    uc_hook_add(uc, &m->h_in, UC_HOOK_INSN, (void *)cb_in, m,
+                1, 0, UC_X86_INS_IN);
+    uc_hook_add(uc, &m->h_out, UC_HOOK_INSN, (void *)cb_out, m,
+                1, 0, UC_X86_INS_OUT);
+
+    return m;
+}
+
+pc98_machine_t *pc98_attach(void *uc_engine_handle, const pc98_config_t *cfg)
+{
+    if (!uc_engine_handle)
+        return NULL;
+    return init_machine((uc_engine *)uc_engine_handle, 0, cfg);
+}
+
+pc98_machine_t *pc98_create_standalone(const pc98_config_t *cfg)
+{
+    uc_engine *uc = NULL;
+    pc98_machine_t *m;
+    if (uc_open(UC_ARCH_X86, UC_MODE_16, &uc) != UC_ERR_OK || !uc)
+        return NULL;
+    m = init_machine(uc, 1, cfg);
+    if (!m)
+        uc_close(uc);
+    return m;
+}
+
+void pc98_destroy(pc98_machine_t *m)
+{
+    if (!m)
+        return;
+    if (m->owns_uc && m->uc)
+        uc_close(m->uc);
+    if (m->gfx)
+        gfx_destroy(m->gfx);
+    fdc_clear_media(&m->fdc);
+    free(m->fdc.data_out);
+    free(m->fdc.data_in);
+    free(m->cmt.stream);
+    free(m->cmt.tx);
+    free(m->cmt.latches);
+    free(m->ide.sectors);
+    free(m->font);
+    free(m->kbd_rx);
+    free(m->com_rx);
+    free(m->prt_data);
+    free(m->stop_addrs);
+    free(m->port_log);
+    free(m->hole_pages);
+    free(m->hole_buf);
+    free(m->ext_buf);
+    free(m->low_buf);
+    free(m);
+}
+
+void *pc98_uc(pc98_machine_t *m) { return m ? m->uc : NULL; }
+void *pc98_gfx(pc98_machine_t *m) { return m ? m->gfx : NULL; }
+
+void pc98_set_port_callbacks(pc98_machine_t *m, pc98_port_in_cb in_cb,
+                             pc98_port_out_cb out_cb, void *user_data)
+{
+    if (!m) return;
+    m->ext_in_cb = in_cb;
+    m->ext_out_cb = out_cb;
+    m->ext_cb_ud = user_data;
+}
+
+int pc98_load_bank(pc98_machine_t *m, int bank_idx, const uint8_t *data,
+                   uint32_t len)
+{
+    uint32_t n;
+    if (!m || bank_idx < 0 || bank_idx >= N_BANKS || !data)
+        return -1;
+    memset(m->banks[bank_idx], 0, BANK_SIZE);
+    n = len < BANK_SIZE ? len : BANK_SIZE;
+    memcpy(m->banks[bank_idx], data, n);
+    if (bank_idx == 5 || bank_idx == 6) {
+        uint32_t phys = 0xE8000u + (uint32_t)(bank_idx - 5) * BANK_SIZE;
+        uc_mem_write(m->uc, phys, m->banks[bank_idx], BANK_SIZE);
+    } else if (bank_idx == m->window) {
+        uc_mem_write(m->uc, 0xF8000u, m->banks[bank_idx], BANK_SIZE);
+    }
+    return 0;
+}
+
+void pc98_set_window(pc98_machine_t *m, int bank_idx)
+{
+    if (!m || bank_idx < 0 || bank_idx >= N_BANKS)
+        return;
+    m->window = bank_idx;
+    uc_mem_write(m->uc, 0xF8000u, m->banks[bank_idx], BANK_SIZE);
+    uc_ctl_flush_tb(m->uc);
+}
+
+int pc98_get_window(const pc98_machine_t *m) { return m ? m->window : 4; }
+
+int pc98_load_ide_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    if (!m || !data || len == 0)
+        return -1;
+    uc_mem_write(m->uc, 0xD8000u, data, len);
+    return 0;
+}
+
+int pc98_load_font(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    uint8_t *copy;
+    if (!m || !data || len == 0)
+        return -1;
+    copy = malloc(len);
+    if (!copy)
+        return -1;
+    memcpy(copy, data, len);
+    free(m->font);
+    m->font = copy;
+    m->font_len = len;
+    return 0;
+}
+
+void pc98_fdc_clear_media(pc98_machine_t *m)
+{
+    if (m)
+        fdc_clear_media(&m->fdc);
+}
+
+int pc98_fdc_load_raw(pc98_machine_t *m, const uint8_t *data, uint32_t len,
+                      uint16_t *out_bps, uint8_t *out_spt, uint8_t *out_heads,
+                      uint16_t *out_cyls)
+{
+    uint16_t bps, bpb_total, heads, spt;
+    uint32_t total_sectors, n_cyls, idx;
+    uint8_t n_code;
+    if (!m || !data || len < 512)
+        return -1;
+    bps = (uint16_t)(data[0x0B] | (data[0x0C] << 8));
+    bpb_total = (uint16_t)(data[0x13] | (data[0x14] << 8));
+    spt = (uint16_t)(data[0x18] | (data[0x19] << 8));
+    heads = (uint16_t)(data[0x1A] | (data[0x1B] << 8));
+    if ((bps != 128 && bps != 256 && bps != 512 && bps != 1024) ||
+        spt == 0 || (heads != 1 && heads != 2))
+        return -1;
+    total_sectors = bpb_total ? bpb_total : (len / bps);
+    if (total_sectors == 0 || (uint64_t)total_sectors * bps > len)
+        return -1;
+    n_code = sector_n_from_len(bps);
+    fdc_clear_media(&m->fdc);
+    m->fdc.default_n = n_code;
+    for (idx = 0; idx < total_sectors; idx++) {
+        uint8_t c = (uint8_t)(idx / ((uint32_t)spt * heads));
+        uint32_t rem = idx % ((uint32_t)spt * heads);
+        uint8_t h = (uint8_t)(rem / spt);
+        uint8_t r = (uint8_t)(rem % spt + 1u);
+        if (fdc_put_sector(&m->fdc, c, h, r, data + idx * bps, bps) != 0)
+            return -1;
+    }
+    n_cyls = (total_sectors + (uint32_t)spt * heads - 1u) /
+             ((uint32_t)spt * heads);
+    if (out_bps) *out_bps = bps;
+    if (out_spt) *out_spt = (uint8_t)spt;
+    if (out_heads) *out_heads = (uint8_t)heads;
+    if (out_cyls) *out_cyls = (uint16_t)n_cyls;
+    return 0;
+}
+
+int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
+                        const uint8_t *data, uint32_t len)
+{
+    if (!m || !data || len > 0xFFFFu)
+        return -1;
+    return fdc_put_sector(&m->fdc, c, h, r, data, (uint16_t)len);
+}
+
+int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
+                        uint8_t r, uint8_t *out, uint32_t cap)
+{
+    fd_sector_t *s;
+    uint32_t n;
+    if (!m || !out)
+        return -1;
+    s = fdc_find_sector(&m->fdc, c, h, r);
+    if (!s)
+        return -1;
+    n = s->len < cap ? s->len : cap;
+    memcpy(out, s->data, n);
+    return (int)s->len;
+}
+
+void pc98_fdc_set_default_n(pc98_machine_t *m, uint8_t n)
+{
+    if (m) m->fdc.default_n = n;
+}
+
+void pc98_fdc_set_drives_mask(pc98_machine_t *m, uint32_t mask)
+{
+    if (m) m->fdc.drives_mask = mask;
+}
+
+void pc98_cmt_set_stream(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    if (!m) return;
+    free(m->cmt.stream);
+    m->cmt.stream = NULL;
+    m->cmt.stream_len = 0;
+    m->cmt.pos = 0;
+    if (data && len) {
+        m->cmt.stream = malloc(len);
+        if (m->cmt.stream) {
+            memcpy(m->cmt.stream, data, len);
+            m->cmt.stream_len = len;
+        }
+    }
+}
+
+uint32_t pc98_cmt_get_tx(const pc98_machine_t *m, uint8_t *out, uint32_t cap)
+{
+    uint32_t n;
+    if (!m) return 0;
+    if (!out || cap == 0) return m->cmt.tx_len;
+    n = m->cmt.tx_len < cap ? m->cmt.tx_len : cap;
+    memcpy(out, m->cmt.tx, n);
+    return m->cmt.tx_len;
+}
+
+uint32_t pc98_cmt_get_latches(const pc98_machine_t *m, uint8_t *out,
+                              uint32_t cap)
+{
+    uint32_t n;
+    if (!m) return 0;
+    if (!out || cap == 0) return m->cmt.latches_len;
+    n = m->cmt.latches_len < cap ? m->cmt.latches_len : cap;
+    memcpy(out, m->cmt.latches, n);
+    return m->cmt.latches_len;
+}
+
+static void queue_push(uint8_t **buf, uint32_t *head, uint32_t *len,
+                       uint32_t *cap, const uint8_t *data, uint32_t n)
+{
+    uint32_t i;
+    if (*len + n > *cap) {
+        uint32_t ncap = *cap ? *cap : 256;
+        uint8_t *nb;
+        while (ncap < *len + n) ncap *= 2;
+        nb = malloc(ncap);
+        if (!nb) return;
+        for (i = 0; i < *len; i++)
+            nb[i] = (*buf)[(*head + i) % *cap];
+        free(*buf);
+        *buf = nb;
+        *head = 0;
+        *cap = ncap;
+    }
+    for (i = 0; i < n; i++)
+        (*buf)[(*head + *len + i) % *cap] = data[i];
+    *len += n;
+}
+
+void pc98_kbd_push(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    if (m && data && len)
+        queue_push(&m->kbd_rx, &m->kbd_head, &m->kbd_len, &m->kbd_cap,
+                   data, len);
+}
+
+void pc98_kbd_clear(pc98_machine_t *m)
+{
+    if (m) { m->kbd_head = 0; m->kbd_len = 0; }
+}
+
+uint32_t pc98_kbd_len(const pc98_machine_t *m) { return m ? m->kbd_len : 0; }
+
+void pc98_com_push(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    if (m && data && len)
+        queue_push(&m->com_rx, &m->com_head, &m->com_len, &m->com_cap,
+                   data, len);
+}
+
+void pc98_com_clear(pc98_machine_t *m)
+{
+    if (m) { m->com_head = 0; m->com_len = 0; }
+}
+
+uint32_t pc98_prt_get_data(const pc98_machine_t *m, uint8_t *out, uint32_t cap)
+{
+    uint32_t n;
+    if (!m) return 0;
+    if (!out || cap == 0) return m->prt_len;
+    n = m->prt_len < cap ? m->prt_len : cap;
+    memcpy(out, m->prt_data, n);
+    return m->prt_len;
+}
+
+void pc98_prt_set_ready(pc98_machine_t *m, int ready)
+{
+    if (m) m->prt_ready = ready;
+}
+
+void pc98_set_cal_time(pc98_machine_t *m, const uint8_t time7[7])
+{
+    if (m && time7) memcpy(m->cal_time, time7, 7);
+}
+
+void pc98_set_cal_mode(pc98_machine_t *m, uint8_t mode)
+{
+    if (m) m->cal_mode = mode;
+}
+
+uint8_t pc98_get_cal_mode(const pc98_machine_t *m)
+{
+    return m ? m->cal_mode : 0xFF;
+}
+
+void pc98_set_a20(pc98_machine_t *m, int enable)
+{
+    size_t i, kept;
+    if (!m || !m->cfg.a20_enabled)
+        return;
+    enable = enable ? 1 : 0;
+    if (enable == m->a20_open)
+        return;
+    m->a20_open = enable;
+    if (enable) {
+        if (m->a20_alias_mapped) {
+            uc_mem_unmap(m->uc, 0x100000u, A20_WIN_SIZE);
+            m->a20_alias_mapped = 0;
+        }
+        if (m->ext_buf && !m->ext_low_mapped) {
+            uc_mem_map_ptr(m->uc, 0x100000u, A20_WIN_SIZE, UC_PROT_ALL,
+                           m->ext_buf);
+            m->ext_low_mapped = 1;
+        }
+    } else {
+        if (m->ext_low_mapped) {
+            uc_mem_unmap(m->uc, 0x100000u, A20_WIN_SIZE);
+            m->ext_low_mapped = 0;
+        }
+        kept = 0;
+        for (i = 0; i < m->n_hole_pages; i++) {
+            uint32_t p = m->hole_pages[i];
+            if (p >= 0x100000u && p < 0x110000u)
+                uc_mem_unmap(m->uc, p, 0x1000u);
+            else
+                m->hole_pages[kept++] = p;
+        }
+        m->n_hole_pages = kept;
+        if (!m->a20_alias_mapped) {
+            uc_mem_map_ptr(m->uc, 0x100000u, A20_WIN_SIZE, UC_PROT_ALL,
+                           m->low_buf);
+            m->a20_alias_mapped = 1;
+        }
+    }
+}
+
+int pc98_get_a20(const pc98_machine_t *m) { return m ? m->a20_open : 0; }
+
+int pc98_mem_read(pc98_machine_t *m, uint32_t phys, uint8_t *out, uint32_t len)
+{
+    if (!m || !out) return -1;
+    return uc_mem_read(m->uc, phys, out, len) == UC_ERR_OK ? 0 : -1;
+}
+
+int pc98_mem_write(pc98_machine_t *m, uint32_t phys, const uint8_t *data,
+                   uint32_t len)
+{
+    if (!m || !data) return -1;
+    return uc_mem_write(m->uc, phys, data, len) == UC_ERR_OK ? 0 : -1;
+}
+
+int pc98_reg_read(pc98_machine_t *m, int reg_id, uint32_t *out)
+{
+    if (!m || !out) return -1;
+    *out = 0;
+    return uc_reg_read(m->uc, reg_id, out) == UC_ERR_OK ? 0 : -1;
+}
+
+int pc98_reg_write(pc98_machine_t *m, int reg_id, uint32_t val)
+{
+    if (!m) return -1;
+    return uc_reg_write(m->uc, reg_id, &val) == UC_ERR_OK ? 0 : -1;
+}
+
+void pc98_set_stop_addrs(pc98_machine_t *m, const uint32_t *addrs, uint32_t count)
+{
+    if (!m) return;
+    free(m->stop_addrs);
+    m->stop_addrs = NULL;
+    m->n_stop_addrs = 0;
+    if (addrs && count) {
+        m->stop_addrs = malloc(count * sizeof(uint32_t));
+        if (m->stop_addrs) {
+            memcpy(m->stop_addrs, addrs, count * sizeof(uint32_t));
+            m->n_stop_addrs = count;
+        }
+    }
+    update_code_hook(m);
+}
+
+void pc98_set_magic_stop(pc98_machine_t *m, int enable, uint32_t phys_addr)
+{
+    if (!m) return;
+    m->stop_on_magic = enable ? 1 : 0;
+    m->magic_phys = phys_addr;
+    update_code_hook(m);
+}
+
+int pc98_was_stopped(const pc98_machine_t *m) { return m ? m->was_stopped : 0; }
+uint32_t pc98_stopped_addr(const pc98_machine_t *m) { return m ? m->stopped_addr : 0; }
+int pc98_stopped_magic(const pc98_machine_t *m) { return m ? m->stopped_magic : 0; }
+
+static uint64_t timer_interval(const pc98_machine_t *m)
+{
+    uint64_t v = ((uint64_t)m->cfg.timer_cpu_hz * m->pit_divisor) / 2457600ULL;
+    return v ? v : 1ULL;
+}
+
+static void try_irq0(pc98_machine_t *m)
+{
+    uint16_t flags = 0, cs = 0, ip = 0, ss = 0, sp = 0, ivt[2];
+    uint8_t stk[6];
+    if (!m->cfg.timer_irq || m->timer_suspend || !m->irq0_pending ||
+        m->irq0_in_service)
+        return;
+    if (!m->pic[0].has_mask || (m->pic[0].mask & 0x01u))
+        return;
+    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &flags);
+    if (!(flags & 0x0200u))
+        return;
+    uc_mem_read(m->uc, 4u * 0x08u, ivt, 4);
+    if (ivt[0] == 0 && ivt[1] == 0)
+        return;
+    uc_reg_read(m->uc, UC_X86_REG_SS, &ss);
+    uc_reg_read(m->uc, UC_X86_REG_SP, &sp);
+    uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
+    uc_reg_read(m->uc, UC_X86_REG_IP, &ip);
+    sp = (uint16_t)(sp - 6);
+    stk[0] = (uint8_t)(ip & 0xFF); stk[1] = (uint8_t)(ip >> 8);
+    stk[2] = (uint8_t)(cs & 0xFF); stk[3] = (uint8_t)(cs >> 8);
+    stk[4] = (uint8_t)(flags & 0xFF); stk[5] = (uint8_t)(flags >> 8);
+    uc_mem_write(m->uc, (uint32_t)ss * 16u + sp, stk, 6);
+    uc_reg_write(m->uc, UC_X86_REG_SP, &sp);
+    flags &= (uint16_t)~0x0300u;
+    uc_reg_write(m->uc, UC_X86_REG_EFLAGS, &flags);
+    uc_reg_write(m->uc, UC_X86_REG_IP, &ivt[0]);
+    uc_reg_write(m->uc, UC_X86_REG_CS, &ivt[1]);
+    m->irq0_in_service = 1;
+    m->irq0_pending = 0;
+    m->timer_ticks++;
+}
+
+static void timer_advance(pc98_machine_t *m, uint64_t count)
+{
+    uint64_t iv;
+    if (!m->cfg.timer_irq || m->timer_suspend)
+        return;
+    m->pit_elapsed += count;
+    iv = timer_interval(m);
+    while (m->pit_elapsed >= iv) {
+        m->pit_elapsed -= iv;
+        m->irq0_pending = 1;
+    }
+    try_irq0(m);
+}
+
+void pc98_run(pc98_machine_t *m, uint16_t cs, uint16_t ip, uint64_t budget)
+{
+    uint64_t remaining;
+    if (!m) return;
+    m->was_stopped = 0;
+    m->stopped_addr = 0;
+    m->stopped_magic = 0;
+    uc_reg_write(m->uc, UC_X86_REG_CS, &cs);
+    uc_reg_write(m->uc, UC_X86_REG_IP, &ip);
+    if (!m->cfg.timer_irq || m->timer_suspend) {
+        uc_emu_start(m->uc, (uint64_t)cs * 16ULL + ip, 0, 0, budget);
+        return;
+    }
+    remaining = budget;
+    while (remaining > 0) {
+        uint64_t iv = timer_interval(m);
+        uint64_t chunk = remaining < iv ? remaining : iv;
+        uint16_t cur_cs = 0, cur_ip = 0;
+        uc_reg_read(m->uc, UC_X86_REG_CS, &cur_cs);
+        uc_reg_read(m->uc, UC_X86_REG_IP, &cur_ip);
+        uc_emu_start(m->uc, (uint64_t)cur_cs * 16ULL + cur_ip, 0, 0, chunk);
+        remaining -= chunk;
+        timer_advance(m, chunk);
+        if (m->was_stopped)
+            break;
+    }
+}
+
+void pc98_invoke(pc98_machine_t *m, uint16_t seg, uint16_t off, uint64_t budget)
+{
+    uint8_t hlt = 0xF4;
+    uint16_t ss = 0x0900, sp = 0x8000 - 6;
+    uint8_t stk[6] = {0x00, 0x00, 0x00, 0x08, 0x02, 0x02};
+    uint32_t stop = 0x8000u;
+    int prev_suspend;
+    if (!m) return;
+    uc_mem_write(m->uc, stop, &hlt, 1);
+    uc_mem_write(m->uc, (uint32_t)ss * 16u + sp, stk, 6);
+    uc_reg_write(m->uc, UC_X86_REG_SS, &ss);
+    uc_reg_write(m->uc, UC_X86_REG_SP, &sp);
+    pc98_set_stop_addrs(m, &stop, 1);
+    prev_suspend = m->timer_suspend;
+    m->timer_suspend = 1;
+    pc98_run(m, seg, off, budget);
+    m->timer_suspend = prev_suspend;
+    pc98_set_stop_addrs(m, NULL, 0);
+}
+
+void pc98_raise_int(pc98_machine_t *m, uint8_t intno)
+{
+    if (m && m->uc)
+        cb_intr(m->uc, intno, m);
+}
+
+uint32_t pc98_port_log_len(const pc98_machine_t *m)
+{
+    return m ? m->port_log_len : 0;
+}
+
+uint32_t pc98_port_log_copy(const pc98_machine_t *m,
+                            pc98_port_log_entry_t *out, uint32_t cap)
+{
+    uint32_t n;
+    if (!m || !out || cap == 0) return 0;
+    n = m->port_log_len < cap ? m->port_log_len : cap;
+    memcpy(out, m->port_log, n * sizeof(*out));
+    return n;
+}
+
+void pc98_port_log_clear(pc98_machine_t *m)
+{
+    if (m) m->port_log_len = 0;
+}
+
+void pc98_get_pic(const pc98_machine_t *m, int which, pc98_pic_state_t *out)
+{
+    if (!m || !out || (which != 0 && which != 1)) return;
+    *out = m->pic[which];
+}
+
+uint64_t pc98_get_timer_ticks(const pc98_machine_t *m)
+{
+    return m ? m->timer_ticks : 0;
+}
+
+int pc98_get_irq0_pending(const pc98_machine_t *m)
+{
+    return m ? m->irq0_pending : 0;
+}
+
+int pc98_get_irq0_in_service(const pc98_machine_t *m)
+{
+    return m ? m->irq0_in_service : 0;
+}
+
+uint32_t pc98_get_pit_divisor(const pc98_machine_t *m)
+{
+    return m ? m->pit_divisor : 0x10000u;
+}
+
+uint8_t pc98_get_mode1(const pc98_machine_t *m, int idx)
+{
+    if (!m || idx < 0 || idx >= 8) return 0;
+    return m->mode1[idx];
+}
+
+void pc98_dmac_reset(pc98_machine_t *m)
+{
+    if (m) dmac_reset(&m->dmac);
+}
+
+uint8_t pc98_dmac_get_mask(const pc98_machine_t *m)
+{
+    return m ? m->dmac.mask : 0xFF;
+}
+
+void pc98_dmac_get_chan(const pc98_machine_t *m, int idx, uint16_t *base_addr,
+                        uint16_t *base_count, uint32_t *now_count,
+                        uint8_t *mode, uint8_t *page, uint8_t *bank_wrap)
+{
+    const dma_chan_t *ch;
+    if (!m || idx < 0 || idx >= 4) return;
+    ch = &m->dmac.chan[idx];
+    if (base_addr) *base_addr = ch->base_addr;
+    if (base_count) *base_count = ch->base_count;
+    if (now_count) *now_count = ch->now_count;
+    if (mode) *mode = ch->mode;
+    if (page) *page = ch->page;
+    if (bank_wrap) *bank_wrap = ch->bank_wrap;
+}
+
+uint8_t pc98_cmt_latch_lo(const pc98_machine_t *m)
+{
+    return m ? m->cmt.latch_lo : 0;
+}
+
+uint32_t pc98_render_tvram_ascii(pc98_machine_t *m, char *out, uint32_t cap)
+{
+    uint8_t raw[0x4000];
+    uint32_t i, n;
+    if (!m || !out || cap == 0)
+        return 0;
+    uc_mem_read(m->uc, 0xA0000u, raw, sizeof(raw));
+    n = cap - 1 < 2000u ? cap - 1 : 2000u;
+    for (i = 0; i < n; i++) {
+        uint8_t ch = raw[i * 2];
+        out[i] = (ch >= 0x20 && ch < 0x7F) ? (char)ch : ' ';
+    }
+    out[n] = '\0';
+    return n;
+}

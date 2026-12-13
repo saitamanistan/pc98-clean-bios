@@ -56,6 +56,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import weakref
 
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INSN, \
     UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_HOOK_MEM_WRITE, UC_PROT_ALL
@@ -75,6 +76,14 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pc98_gfx_hw import Pc98GfxDevice
+from pc98_c_backend import (
+    load_core_library as _load_core_lib,
+    Pc98Config as _Pc98Config,
+    Pc98PortLogEntry as _Pc98PortLogEntry,
+    Pc98PicState as _Pc98PicState,
+    PORT_IN_CB as _PORT_IN_CB,
+    PORT_OUT_CB as _PORT_OUT_CB,
+)
 BANKS_DIR = os.path.join(ROOT, "dist", "banks")
 RESULT_PHYS = 0x70000
 BUDGET = 20_000_000
@@ -1038,7 +1047,7 @@ class PP1284Stub:
         # effect in the printif model.
 
 
-class Machine:
+class _PythonMachine:
     def __init__(self, banks, media=None, verbose=False,
                  cmt=None, fd_drives=(0,), ide_present=False,
                  ext_mib=0, ide_rom=None, gdc_vsync=False,
@@ -1677,6 +1686,557 @@ class Machine:
         return self.uc.mem_read(phys, 1)[0]
 
 
+_SENTINEL = object()
+
+
+class _ByteQueueProxy:
+    def __init__(self, push_fn, clear_fn, len_fn=None):
+        self._push = push_fn
+        self._clear = clear_fn
+        self._len = len_fn
+
+    def append(self, val):
+        self._push(bytes([val & 0xFF]))
+
+    def extend(self, data):
+        b = bytes(data)
+        if b:
+            self._push(b)
+
+    def __iadd__(self, data):
+        self.extend(data)
+        return self
+
+    def clear(self):
+        self._clear()
+
+    def __len__(self):
+        return int(self._len()) if self._len is not None else 0
+
+    def __bool__(self):
+        return len(self) > 0
+
+
+class _PortLogProxy:
+    def __init__(self, lib, c_handle):
+        self._lib = lib
+        self._c = c_handle
+
+    def _snapshot(self):
+        n = self._lib.pc98_port_log_len(self._c)
+        if n == 0:
+            return []
+        arr = (_Pc98PortLogEntry * n)()
+        copied = self._lib.pc98_port_log_copy(self._c, arr, n)
+        out = []
+        for i in range(copied):
+            e = arr[i]
+            if e.is_out:
+                out.append(("out", e.port, e.value))
+            else:
+                out.append(("in", e.port))
+        return out
+
+    def clear(self):
+        self._lib.pc98_port_log_clear(self._c)
+
+    def __len__(self):
+        return int(self._lib.pc98_port_log_len(self._c))
+
+    def __iter__(self):
+        return iter(self._snapshot())
+
+    def __getitem__(self, item):
+        return self._snapshot()[item]
+
+    def __delitem__(self, item):
+        if isinstance(item, slice) and item == slice(None):
+            self.clear()
+            return
+        raise TypeError("only full-slice deletion (del port_log[:]) is supported")
+
+    def __eq__(self, other):
+        if isinstance(other, _PortLogProxy):
+            return self._snapshot() == other._snapshot()
+        return self._snapshot() == other
+
+    def __repr__(self):
+        return repr(self._snapshot())
+
+
+class _PicEntryProxy:
+    def __init__(self, lib, c_handle, which):
+        self._lib = lib
+        self._c = c_handle
+        self._which = which
+
+    def __getitem__(self, key):
+        st = _Pc98PicState()
+        self._lib.pc98_get_pic(self._c, self._which, ctypes.byref(st))
+        if key == "stage":
+            return st.stage
+        if key == "base":
+            return st.base if st.has_base else None
+        if key == "icw3":
+            return st.icw3 if st.has_icw3 else None
+        if key == "icw4":
+            return st.icw4 if st.has_icw4 else None
+        if key == "mask":
+            return st.mask if st.has_mask else None
+        raise KeyError(key)
+
+
+class _Mode1Proxy:
+    def __init__(self, lib, c_handle):
+        self._lib = lib
+        self._c = c_handle
+
+    def __getitem__(self, idx):
+        return int(self._lib.pc98_get_mode1(self._c, int(idx)))
+
+
+class _DmacChanProxy:
+    def __init__(self, lib, c_handle, idx):
+        self._lib = lib
+        self._c = c_handle
+        self._idx = idx
+
+    def _read(self):
+        ba = ctypes.c_uint16()
+        bc = ctypes.c_uint16()
+        nc = ctypes.c_uint32()
+        mode = ctypes.c_uint8()
+        page = ctypes.c_uint8()
+        bw = ctypes.c_uint8()
+        self._lib.pc98_dmac_get_chan(
+            self._c, self._idx, ctypes.byref(ba), ctypes.byref(bc),
+            ctypes.byref(nc), ctypes.byref(mode), ctypes.byref(page),
+            ctypes.byref(bw))
+        return ba.value, bc.value, nc.value, mode.value, page.value, bw.value
+
+    @property
+    def base_addr(self):
+        return self._read()[0]
+
+    @property
+    def base_count(self):
+        return self._read()[1]
+
+    @property
+    def now_count(self):
+        return self._read()[2]
+
+    @property
+    def mode(self):
+        return self._read()[3]
+
+    @property
+    def page(self):
+        return self._read()[4]
+
+    @property
+    def bank_wrap(self):
+        return self._read()[5]
+
+    @property
+    def dir(self):
+        return -1 if (self.mode & 0x20) else 1
+
+    def cur_addr(self):
+        ba, _, nc, mode, _, _ = self._read()
+        d = -1 if (mode & 0x20) else 1
+        return (ba + nc * d) & 0xFFFF
+
+    def phys(self):
+        return (self.page << 16) | self.cur_addr()
+
+
+class _DmacProxy:
+    def __init__(self, lib, c_handle):
+        self._lib = lib
+        self._c = c_handle
+        self.chan = [_DmacChanProxy(lib, c_handle, i) for i in range(4)]
+
+    @property
+    def mask(self):
+        return int(self._lib.pc98_dmac_get_mask(self._c))
+
+    def reset(self):
+        self._lib.pc98_dmac_reset(self._c)
+
+
+class _SectorDictProxy:
+    def __init__(self, lib, c_handle, backing):
+        self._lib = lib
+        self._c = c_handle
+        self._backing = backing
+
+    def __getitem__(self, key):
+        c, h, r = key
+        buf = ctypes.create_string_buffer(4096)
+        n = self._lib.pc98_fdc_get_sector(self._c, c, h, r, buf, 4096)
+        if n < 0:
+            raise KeyError(key)
+        return buf.raw[:n]
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def __setitem__(self, key, val):
+        c, h, r = key
+        b = bytes(val)
+        self._backing[key] = b
+        self._lib.pc98_fdc_set_sector(self._c, c, h, r, b, len(b))
+
+    def __contains__(self, key):
+        return self.get(key) is not None
+
+
+class _FdcProxy:
+    def __init__(self, lib, c_handle, media):
+        self._lib = lib
+        self._c = c_handle
+        self._media = None
+        self.media = media
+
+    @property
+    def media(self):
+        return self._media
+
+    @media.setter
+    def media(self, value):
+        self._lib.pc98_fdc_clear_media(self._c)
+        if value is None:
+            self._media = None
+            return
+        self._lib.pc98_fdc_set_default_n(self._c, int(value.get("n", 3)))
+        sectors = dict(value.get("sectors", {}))
+        for (c, h, r), data in sectors.items():
+            b = bytes(data)
+            self._lib.pc98_fdc_set_sector(self._c, c, h, r, b, len(b))
+        self._media = {
+            "n": value.get("n", 3),
+            "sectors": _SectorDictProxy(self._lib, self._c, sectors),
+        }
+
+    def reset(self):
+        self._lib.pc98_port_out(self._c, 0x94, 0, 1)
+
+
+class _CmtProxy:
+    def __init__(self, lib, c_handle):
+        self._lib = lib
+        self._c = c_handle
+
+    @property
+    def tx(self):
+        n = self._lib.pc98_cmt_get_tx(self._c, None, 0)
+        if n == 0:
+            return b""
+        buf = ctypes.create_string_buffer(n)
+        self._lib.pc98_cmt_get_tx(self._c, buf, n)
+        return buf.raw[:n]
+
+    @property
+    def latch_lo(self):
+        return int(self._lib.pc98_cmt_latch_lo(self._c))
+
+
+class CMachine:
+    def __init__(self, banks, media=None, verbose=False,
+                 cmt=None, fd_drives=(0,), ide_present=False,
+                 ext_mib=0, ide_rom=None, gdc_vsync=False,
+                 gdc_vsync_period=200, timer_irq=False,
+                 timer_cpu_hz=8_000_000):
+        lib = _load_core_lib()
+        if lib is None:
+            raise RuntimeError("libunicorn_pc98.so is unavailable")
+        self._lib = lib
+        self.banks = banks
+        self.verbose = verbose
+
+        cfg = _Pc98Config()
+        lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.ext_mib = int(ext_mib)
+        cfg.a20_enabled = 1
+        cfg.gdc_vsync = 1 if gdc_vsync else 0
+        cfg.gdc_vsync_period = max(1, int(gdc_vsync_period))
+        cfg.timer_irq = 1 if timer_irq else 0
+        cfg.timer_cpu_hz = max(1, int(timer_cpu_hz))
+        cfg.ide_present = 1 if ide_present else 0
+        cfg.pp1284_present = 0
+        cfg.prt_ready = 1
+        cfg.gfx_enabled = 1
+        cfg.log_ports = 1
+        drives_mask = 0
+        for d in fd_drives:
+            drives_mask |= 1 << int(d)
+        cfg.fd_drives_mask = drives_mask
+
+        self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
+        self._c = lib.pc98_attach(self.uc._uch, ctypes.byref(cfg))
+        if not self._c:
+            raise RuntimeError("pc98_attach failed")
+        self._finalizer = weakref.finalize(self.uc, lib.pc98_destroy, self._c)
+
+        for idx, bank in enumerate(banks):
+            lib.pc98_load_bank(self._c, idx, bank, len(bank))
+        if ide_rom is not None:
+            lib.pc98_load_ide_rom(self._c, ide_rom, len(ide_rom))
+        font = load_font()
+        if font is not None:
+            lib.pc98_load_font(self._c, font, len(font))
+        if cmt is not None:
+            b = bytes(cmt)
+            lib.pc98_cmt_set_stream(self._c, b, len(b))
+
+        self.gfx = Pc98GfxDevice(c_handle=lib.pc98_gfx(self._c))
+        self.gfx.attach(self.uc)
+
+        self.fdc = _FdcProxy(lib, self._c, media)
+        self.cmt = _CmtProxy(lib, self._c)
+        self.dmac = _DmacProxy(lib, self._c)
+        self.clock = ClockStub()
+        self.pic = {
+            0x02: _PicEntryProxy(lib, self._c, 0),
+            0x0A: _PicEntryProxy(lib, self._c, 1),
+        }
+        self.mode1 = _Mode1Proxy(lib, self._c)
+        self.port_log = _PortLogProxy(lib, self._c)
+        self.kbd_rx = _ByteQueueProxy(
+            lambda b: lib.pc98_kbd_push(self._c, b, len(b)),
+            lambda: lib.pc98_kbd_clear(self._c),
+            lambda: lib.pc98_kbd_len(self._c),
+        )
+        self.com_rx = _ByteQueueProxy(
+            lambda b: lib.pc98_com_push(self._c, b, len(b)),
+            lambda: lib.pc98_com_clear(self._c),
+        )
+
+        self._stop_addrs = set()
+        self._stop_on_magic = False
+        self._ide = IDEStub(ide_present)
+        self._pp1284 = PP1284Stub()
+        self._use_py_ide = bool(ide_present)
+        self._use_py_pp1284 = False
+        self._in_cb = None
+        self._out_cb = None
+        if self._use_py_ide:
+            self._arm_ext_callbacks()
+
+    def _arm_ext_callbacks(self):
+        if self._in_cb is not None:
+            return
+
+        @_PORT_IN_CB
+        def _on_in(_ud, port, size, out_val):
+            if self._use_py_ide:
+                if port == 0x640:
+                    out_val[0] = self._ide.read_data_word() if size == 2 else 0xFF
+                    return 1
+                if port in (0x642, 0x644, 0x646, 0x648, 0x64A, 0x64C, 0x64E):
+                    out_val[0] = self._ide.read_register(port)
+                    return 1
+                if port in (0x430, 0x432):
+                    out_val[0] = 0x01 if (port == 0x430 and self._ide.present) else 0x00
+                    return 1
+            if self._use_py_pp1284 and 0x140 <= port <= 0x14E:
+                out_val[0] = self._pp1284.read(port)
+                return 1
+            return 0
+
+        @_PORT_OUT_CB
+        def _on_out(_ud, port, size, val):
+            if self._use_py_ide:
+                if port == 0x640:
+                    if size == 2:
+                        self._ide.write_data_word(val)
+                    return 1
+                if port in (0x430, 0x432):
+                    return 1
+                if port in (0x642, 0x644, 0x646, 0x648, 0x64A, 0x64C, 0x64E):
+                    self._ide.write_register(port, val)
+                    return 1
+            if self._use_py_pp1284 and 0x140 <= port <= 0x14E:
+                self._pp1284.write(port, val)
+                return 1
+            return 0
+
+        self._in_cb = _on_in
+        self._out_cb = _on_out
+        self._lib.pc98_set_port_callbacks(self._c, self._in_cb, self._out_cb, None)
+
+    @property
+    def ide(self):
+        if not self._use_py_ide:
+            self._use_py_ide = True
+            self._arm_ext_callbacks()
+        return self._ide
+
+    @ide.setter
+    def ide(self, value):
+        self._ide = value
+        self._use_py_ide = True
+        self._arm_ext_callbacks()
+
+    @property
+    def pp1284(self):
+        if not self._use_py_pp1284:
+            self._use_py_pp1284 = True
+            self._arm_ext_callbacks()
+        return self._pp1284
+
+    @pp1284.setter
+    def pp1284(self, value):
+        self._pp1284 = value
+        self._use_py_pp1284 = True
+        self._arm_ext_callbacks()
+
+    @property
+    def a20_open(self):
+        return bool(self._lib.pc98_get_a20(self._c))
+
+    def _set_a20(self, enable):
+        self._lib.pc98_set_a20(self._c, 1 if enable else 0)
+
+    @property
+    def window(self):
+        return int(self._lib.pc98_get_window(self._c))
+
+    def _set_window(self, bank):
+        self._lib.pc98_set_window(self._c, int(bank))
+
+    @property
+    def timer_ticks(self):
+        return int(self._lib.pc98_get_timer_ticks(self._c))
+
+    @property
+    def irq0_pending(self):
+        return bool(self._lib.pc98_get_irq0_pending(self._c))
+
+    @property
+    def irq0_in_service(self):
+        return bool(self._lib.pc98_get_irq0_in_service(self._c))
+
+    @property
+    def pit_divisor(self):
+        return int(self._lib.pc98_get_pit_divisor(self._c))
+
+    @property
+    def stopped(self):
+        if hasattr(self, "_stopped_override") and self._stopped_override is not _SENTINEL:
+            return self._stopped_override
+        if not self._lib.pc98_was_stopped(self._c):
+            return None
+        if self._lib.pc98_stopped_magic(self._c):
+            return "magic"
+        return int(self._lib.pc98_stopped_addr(self._c))
+
+    @stopped.setter
+    def stopped(self, value):
+        self._stopped_override = value
+
+    @property
+    def cal_mode(self):
+        return int(self._lib.pc98_get_cal_mode(self._c))
+
+    @cal_mode.setter
+    def cal_mode(self, value):
+        self._lib.pc98_set_cal_mode(self._c, int(value) & 0xFF)
+
+    @property
+    def cal_time(self):
+        return self._cal_time
+
+    @cal_time.setter
+    def cal_time(self, value):
+        self._cal_time = tuple(value)
+        self._lib.pc98_set_cal_time(self._c, bytes(self._cal_time))
+
+    @property
+    def prt_ready(self):
+        return getattr(self, "_prt_ready", True)
+
+    @prt_ready.setter
+    def prt_ready(self, value):
+        self._prt_ready = bool(value)
+        self._lib.pc98_prt_set_ready(self._c, 1 if value else 0)
+
+    @property
+    def prt_data(self):
+        n = self._lib.pc98_prt_get_data(self._c, None, 0)
+        if n == 0:
+            return bytearray()
+        buf = ctypes.create_string_buffer(n)
+        self._lib.pc98_prt_get_data(self._c, buf, n)
+        return bytearray(buf.raw[:n])
+
+    @property
+    def stop_addrs(self):
+        return self._stop_addrs
+
+    @stop_addrs.setter
+    def stop_addrs(self, addrs):
+        self._stop_addrs = set(addrs)
+        if not self._stop_addrs:
+            self._lib.pc98_set_stop_addrs(self._c, None, 0)
+        else:
+            arr = (ctypes.c_uint32 * len(self._stop_addrs))(*self._stop_addrs)
+            self._lib.pc98_set_stop_addrs(self._c, arr, len(self._stop_addrs))
+
+    @property
+    def stop_on_magic(self):
+        return self._stop_on_magic
+
+    @stop_on_magic.setter
+    def stop_on_magic(self, enable):
+        self._stop_on_magic = bool(enable)
+        self._lib.pc98_set_magic_stop(
+            self._c, 1 if self._stop_on_magic else 0, RESULT_PHYS)
+
+    def port_in(self, port, size=1):
+        return int(self._lib.pc98_port_in(self._c, int(port), int(size)))
+
+    def port_out(self, port, value, size=1):
+        self._lib.pc98_port_out(self._c, int(port), int(value), int(size))
+
+    def run(self, cs, ip, budget=BUDGET):
+        self._stopped_override = _SENTINEL
+        self._lib.pc98_run(self._c, int(cs), int(ip), int(budget))
+
+    def invoke(self, seg, off, regs=None, budget=BUDGET):
+        self._stopped_override = _SENTINEL
+        for reg, val in (regs or {}).items():
+            self.uc.reg_write(reg, val)
+        self._lib.pc98_invoke(self._c, int(seg), int(off), int(budget))
+
+    def _intr_hook(self, _uc, intno, _ud):
+        self._lib.pc98_raise_int(self._c, int(intno) & 0xFF)
+
+    def word(self, phys):
+        return struct.unpack("<H", self.uc.mem_read(phys, 2))[0]
+
+    def byte(self, phys):
+        return self.uc.mem_read(phys, 1)[0]
+
+
+def _select_machine_class():
+    req = os.environ.get("PC98_BIOS_BACKEND", "auto").lower()
+    if req == "python":
+        return _PythonMachine
+    if _load_core_lib() is not None:
+        return CMachine
+    if req == "c":
+        raise RuntimeError("PC98_BIOS_BACKEND=c requested but libunicorn_pc98.so is unavailable")
+    return _PythonMachine
+
+
+Machine = _select_machine_class()
+
+
 # ---------------------------------------------------------------- cases
 
 def build_probe_ipl():
@@ -1743,7 +2303,7 @@ def run_post(m):
             m.stopped = "basic"
             uc.emu_stop()
 
-    m.uc.hook_add(UC_HOOK_CODE, hook)
+    m.uc.hook_add(UC_HOOK_CODE, hook, None, 0xE8000, 0xE8000)
     m.run(0xF800, 0x7FF0)
     return m.stopped
 
@@ -4664,7 +5224,7 @@ def _run_to_handover(m):
         if m.window == 7:
             m.stopped = "handover"
             uc.emu_stop()
-    m.uc.hook_add(UC_HOOK_CODE, hook)
+    m.uc.hook_add(UC_HOOK_CODE, hook, None, 0xF8000, 0xF8000)
     m.run(0xF800, 0x7FF0)
     return m.stopped
 
