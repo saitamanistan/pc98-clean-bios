@@ -1,0 +1,36 @@
+/* Copyright (C) 2026 @saitamanistan
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * Shared PC-98 GRCG and graphic uPD7220 GDC device model for Unicorn harnesses.
+ */
+#ifndef PC98_GFX_H
+#define PC98_GFX_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void *gfx_create(void);
+void gfx_destroy(void *vg);
+void gfx_reset(void *vg);
+void gfx_attach(void *vg, void *uc_engine_handle, int attach_io);
+int gfx_port_in(void *vg, uint32_t port, uint32_t *value);
+int gfx_port_out(void *vg, uint32_t port, uint32_t value);
+uint32_t gfx_plane_read(void *vg, int plane, int bank, uint8_t *out, uint32_t cap);
+void gfx_write_plane(void *vg, int plane, int bank, uint32_t off,
+                     const uint8_t *data, uint32_t len);
+int gfx_disp_bank(void *vg);
+int gfx_draw_bank(void *vg);
+int gfx_grcg_mode(void *vg);
+int gfx_mode_68(void *vg);
+int gfx_mode_6a(void *vg);
+void gfx_palette(void *vg, uint8_t *out);
+int gfx_vram_dirty(void *vg, int plane);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PC98_GFX_H */

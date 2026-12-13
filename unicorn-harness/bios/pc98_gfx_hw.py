@@ -29,8 +29,12 @@ _DIR_DX = (1, 1, 1, 1, -1, -1, -1, -1)
 _DIR_DY = (1, 1, -1, -1, -1, -1, 1, 1)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_C_SOURCE = os.path.join(_HERE, "pc98_gfx_c.c")
-_C_LIBRARY = os.path.join(_HERE, "libpc98_gfx_hw.so")
+_CORE_DIR = os.path.join(os.path.dirname(_HERE), "core")
+_C_SOURCES = (
+    os.path.join(_CORE_DIR, "pc98_gfx.c"),
+    os.path.join(_CORE_DIR, "pc98_gfx.h"),
+)
+_C_LIBRARY = os.path.join(_CORE_DIR, "libunicorn_pc98.so")
 _lib = None
 _lib_checked = False
 
@@ -49,9 +53,9 @@ def _load_c_library():
         return None
     try:
         if (not os.path.exists(_C_LIBRARY)
-                or os.path.getmtime(_C_LIBRARY) < os.path.getmtime(_C_SOURCE)):
+                or os.path.getmtime(_C_LIBRARY) < max(os.path.getmtime(s) for s in _C_SOURCES)):
             subprocess.run(
-                ["make", "-C", _HERE, "PYTHON=" + sys.executable,
+                ["make", "-C", _CORE_DIR, "PYTHON=" + sys.executable,
                  os.path.basename(_C_LIBRARY)],
                 check=False, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL)
@@ -138,12 +142,22 @@ class Pc98GfxDevice:
     and "python" forces the reference model.  PC98_GFX_BACKEND overrides
     the default."""
 
-    def __init__(self, backend=None) -> None:
+    def __init__(self, backend=None, c_handle=None) -> None:
         self._uc = None
         self._mem_hooks = []
         self._finalizer = None
         self._c = None
         self._lib = None
+        self._owns_c = True
+        if c_handle is not None:
+            lib = _load_c_library()
+            if lib is None:
+                raise RuntimeError("libunicorn_pc98.so is unavailable")
+            self._lib = lib
+            self._c = c_handle
+            self._owns_c = False
+            self.backend = "c"
+            return
         choice = (backend or _backend_request()).lower()
         if choice not in ("auto", "c", "python"):
             raise ValueError("unknown gfx backend %r" % (backend,))
@@ -236,12 +250,13 @@ class Pc98GfxDevice:
         self._uc = uc
         if self._c is not None:
             self._lib.gfx_attach(self._c, uc._uch, 1 if attach_io else 0)
-            # Keep the C model alive exactly as long as the engine whose
-            # hooks may reference it.
-            if self._finalizer is not None:
-                self._finalizer.detach()
-            self._finalizer = weakref.finalize(
-                uc, self._lib.gfx_destroy, self._c)
+            if self._owns_c:
+                # Keep the C model alive exactly as long as the engine whose
+                # hooks may reference it.
+                if self._finalizer is not None:
+                    self._finalizer.detach()
+                self._finalizer = weakref.finalize(
+                    uc, self._lib.gfx_destroy, self._c)
             return
         if attach_io:
             uc.hook_add(UC_HOOK_INSN, self._on_in, None, 1, 0, UC_X86_INS_IN)
