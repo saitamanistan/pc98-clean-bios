@@ -10,8 +10,11 @@ Provides:
 """
 
 import argparse
+import collections
+import csv
 import ctypes
 import glob
+import math
 import os
 import sys
 import time
@@ -255,7 +258,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._io_val_buf = (ctypes.c_uint8 * 256)()
         self._io_r_levels = [0.0] * 256
         self._io_w_levels = [0.0] * 256
+        self._io_r_counts = [0] * 256
+        self._io_w_counts = [0] * 256
         self._io_last_vals = [0] * 256
+        self._io_history = collections.deque(maxlen=4096)
+        self._io_log_t0 = time.monotonic()
         self._tick_div = 0
         self._hex_base = 0x00500
         self._fat_cache = {}
@@ -980,13 +987,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         mem_col.addWidget(self.heatmap_lbl)
 
         io_col = QtWidgets.QVBoxLayout()
+        io_hdr = QtWidgets.QHBoxLayout()
+        io_hdr.setSpacing(4)
         io_t = QtWidgets.QLabel("I/O Map 00h-FFh (G=R, O=W, Y=RW)")
         io_t.setStyleSheet("color: #9aa5b4; font-size: 10px;")
+        btn_io_save = QtWidgets.QPushButton("Save")
+        btn_io_save.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_io_save.setToolTip("Save I/O R/W history & counts to CSV")
+        btn_io_save.setStyleSheet("font-size: 9px; padding: 1px 5px;")
+        btn_io_save.clicked.connect(self._save_io_history)
+        btn_io_clr = QtWidgets.QPushButton("Clr")
+        btn_io_clr.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_io_clr.setToolTip("Clear accumulated I/O heatmap & history")
+        btn_io_clr.setStyleSheet("font-size: 9px; padding: 1px 5px;")
+        btn_io_clr.clicked.connect(self._clear_io_history)
+        io_hdr.addWidget(io_t, 1)
+        io_hdr.addWidget(btn_io_save)
+        io_hdr.addWidget(btn_io_clr)
         self.iomap_lbl = QtWidgets.QLabel()
         self.iomap_lbl.setFixedSize(208, 144)
         self.iomap_lbl.setMouseTracking(True)
         self.iomap_lbl.mouseMoveEvent = self._on_iomap_hover
-        io_col.addWidget(io_t)
+        io_col.addLayout(io_hdr)
         io_col.addWidget(self.iomap_lbl)
 
         maps_row.addLayout(mem_col)
@@ -1261,19 +1283,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             io_img = QtGui.QImage(w, h, QtGui.QImage.Format_RGB888)
             io_img.fill(QtGui.QColor("#11151c"))
             ip = QtGui.QPainter(io_img)
+            now_rel = time.monotonic() - self._io_log_t0
             for i in range(256):
                 rw = self._io_rw_buf[i]
                 if rw & 1:
                     self._io_r_levels[i] = 1.0
+                    self._io_r_counts[i] += 1
                 elif self._io_r_levels[i] > 0.0:
                     self._io_r_levels[i] = max(0.0, self._io_r_levels[i] - 0.06)
                 if rw & 2:
                     self._io_w_levels[i] = 1.0
+                    self._io_w_counts[i] += 1
                 elif self._io_w_levels[i] > 0.0:
                     self._io_w_levels[i] = max(0.0, self._io_w_levels[i] - 0.06)
                 if rw:
-                    self._io_last_vals[i] = self._io_val_buf[i]
-                rl, wl = self._io_r_levels[i], self._io_w_levels[i]
+                    val = int(self._io_val_buf[i])
+                    self._io_last_vals[i] = val
+                    self._io_history.append((now_rel, i, int(rw), val))
+                r_base = min(0.55, math.log1p(self._io_r_counts[i]) * 0.08) if self._io_r_counts[i] else 0.0
+                w_base = min(0.55, math.log1p(self._io_w_counts[i]) * 0.08) if self._io_w_counts[i] else 0.0
+                rl = max(self._io_r_levels[i], r_base)
+                wl = max(self._io_w_levels[i], w_base)
                 if rl > 0.02 and wl > 0.02:
                     col = QtGui.QColor(int(60 + 195 * max(rl, wl)), int(60 + 165 * max(rl, wl)), 30)  # Yellow (R+W)
                 elif wl > 0.02:
@@ -1287,12 +1317,42 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             ip.end()
             self.iomap_lbl.setPixmap(QtGui.QPixmap.fromImage(io_img))
 
+    def _clear_io_history(self):
+        self._io_r_levels = [0.0] * 256
+        self._io_w_levels = [0.0] * 256
+        self._io_r_counts = [0] * 256
+        self._io_w_counts = [0] * 256
+        self._io_history.clear()
+        self._io_log_t0 = time.monotonic()
+        self._refresh_heatmap()
+
+    def _save_io_history(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save I/O R/W History", "pc98_io_history.csv", "CSV Files (*.csv);;All Files (*)"
+        )
+        if not path:
+            return
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["section", "port", "reads_or_op", "writes_or_val", "last_val_or_time_s"])
+            for port in range(256):
+                rc, wc = self._io_r_counts[port], self._io_w_counts[port]
+                if rc or wc:
+                    w.writerow(["summary", f"0x{port:02X}", rc, wc, f"0x{self._io_last_vals[port]:02X}"])
+            for t_rel, port, rw, val in self._io_history:
+                op = "RW" if (rw & 3) == 3 else ("W" if (rw & 2) else "R")
+                w.writerow(["event", f"0x{port:02X}", op, f"0x{val:02X}", f"{t_rel:.3f}"])
+        self.statusBar().showMessage(f"Saved I/O history to {path}", 4000)
+
     def _on_iomap_hover(self, event):
         pos = event.position()
         gx = max(0, min(15, int(pos.x()) // 13))
         gy = max(0, min(15, int(pos.y()) // 9))
         port = gy * 16 + gx
-        tip = f"Port 0x{port:02X} | last=0x{self._io_last_vals[port]:02X}"
+        tip = (
+            f"Port 0x{port:02X} | last=0x{self._io_last_vals[port]:02X} | "
+            f"R:{self._io_r_counts[port]} W:{self._io_w_counts[port]}"
+        )
         self.iomap_lbl.setToolTip(tip)
         QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.iomap_lbl)
 
