@@ -209,17 +209,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.setWindowTitle("pc98-clean-bios Back Console")
         self.setDockNestingEnabled(True)
+        self.setTabPosition(QtCore.Qt.AllDockWidgetAreas, QtWidgets.QTabWidget.North)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.resize(1180, 720)
+        self.resize(1220, 740)
         self.setStyleSheet(
             "QMainWindow, QWidget { background-color: #181c24; color: #dbe2ea; }"
             "QPushButton { background-color: #262d3b; border: 1px solid #3a4458; "
             "padding: 4px 10px; border-radius: 4px; }"
             "QPushButton:hover { background-color: #323b4d; }"
-            "QLineEdit, QPlainTextEdit, QListWidget { background-color: #11151c; "
+            "QLineEdit, QPlainTextEdit, QListWidget, QTreeWidget { background-color: #11151c; "
             "border: 1px solid #30394a; color: #dbe2ea; font-family: monospace; }"
             "QDockWidget::title { background: #202633; padding: 5px 8px; font-weight: bold; }"
-            "QTabBar::tab { background: #202633; padding: 6px 14px; border: 1px solid #30394a; }"
+            "QTabBar::tab { background: #202633; padding: 6px 12px; font-size: 12px; "
+            "border: 1px solid #30394a; min-width: 64px; }"
             "QTabBar::tab:selected { background: #2c3547; color: #ffffff; border-bottom: 2px solid #4ea1ff; }"
         )
 
@@ -721,7 +723,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._refresh_hex_dump()
 
     def _build_debugger_dock(self):
-        dock = QtWidgets.QDockWidget("CPU Registers & Disassembly (CS:IP)", self)
+        dock = QtWidgets.QDockWidget("Disasm", self)
         dock.setObjectName("DebuggerDock")
         dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
         panel = QtWidgets.QWidget()
@@ -872,7 +874,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.tabifyDockWidget(self.debugger_dock, self.file_dock)
 
         # 3. Serial Dump (COM1) dock (tabified with HEX Dump / File View)
-        self.serial_dock = QtWidgets.QDockWidget("Serial Dump (COM1)", self)
+        self.serial_dock = QtWidgets.QDockWidget("Serial", self)
         self.serial_dock.setObjectName("SerialDumpDock")
         self.serial_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
         sw = QtWidgets.QWidget()
@@ -908,7 +910,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.tabifyDockWidget(self.debugger_dock, self.serial_dock)
 
         # 4. Disk Explorer (FDD1 / FDD2) dock (split vertically below HEX Dump)
-        self.disk_dock = QtWidgets.QDockWidget("Disk Explorer (FDD1/FDD2)", self)
+        self.disk_dock = QtWidgets.QDockWidget("Disk Explorer", self)
         self.disk_dock.setObjectName("DiskExplorerDock")
         self.disk_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
         dw = QtWidgets.QWidget()
@@ -924,7 +926,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.splitDockWidget(self.debugger_dock, self.disk_dock, QtCore.Qt.Vertical)
 
         # 5. Memory Map (1 MiB Write Heatmap) dock (tabified with Disk Explorer)
-        self.heatmap_dock = QtWidgets.QDockWidget("Memory Map (1 MiB Write)", self)
+        self.heatmap_dock = QtWidgets.QDockWidget("Memory Map", self)
         self.heatmap_dock.setObjectName("HeatmapDock")
         self.heatmap_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
         mw = QtWidgets.QWidget()
