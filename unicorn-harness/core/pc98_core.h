@@ -201,6 +201,12 @@ int pc98_basic_ctx_write_rom(pc98_basic_ctx_t *ctx, uint32_t phys,
 int pc98_basic_ctx_run(pc98_basic_ctx_t *ctx, const pc98_basic_run_req_t *req,
                        pc98_basic_run_res_t *res);
 
+/* Fork-safe machine snapshot (no uc_engine* inside) for skipping repeated POST */
+typedef struct pc98_snapshot pc98_snapshot_t;
+pc98_snapshot_t *pc98_snapshot_capture(pc98_machine_t *m);
+int pc98_snapshot_restore(pc98_machine_t *m, const pc98_snapshot_t *snap);
+void pc98_snapshot_free(pc98_snapshot_t *snap);
+
 #ifdef __cplusplus
 }
 #endif

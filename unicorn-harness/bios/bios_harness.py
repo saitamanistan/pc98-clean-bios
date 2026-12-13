@@ -2235,6 +2235,13 @@ class CMachine:
         n = self._lib.pc98_render_tvram_ascii(self._c, buf, 2001)
         return buf.raw[:n].decode("ascii")
 
+    def capture_snapshot(self):
+        return self._lib.pc98_snapshot_capture(self._c)
+
+    def restore_snapshot(self, snap):
+        if self._lib.pc98_snapshot_restore(self._c, snap) != 0:
+            raise RuntimeError("pc98_snapshot_restore failed")
+
 
 def _select_machine_class():
     req = os.environ.get("PC98_BIOS_BACKEND", "auto").lower()
@@ -3194,12 +3201,29 @@ def case_rs232c_receive(banks):
     return "pass", "AH=04h returns the queued COM1 byte in AL"
 
 
+_FD_SNAP = None
+
+
+def _get_fd_snap(banks):
+    global _FD_SNAP
+    if _FD_SNAP is None and banks is not None and Machine is CMachine:
+        media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
+        m0 = Machine(banks, media=media)
+        run_post(m0)
+        _FD_SNAP = m0.capture_snapshot()
+    return _FD_SNAP
+
+
 def _fd_machine(banks):
     err = need_banks(banks)
     if err:
         return None, err
     media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
     m = Machine(banks, media=media)
+    snap = _get_fd_snap(banks)
+    if snap is not None:
+        m.restore_snapshot(snap)
+        return m, None
     run_post(m)
     return m, None
 
@@ -8307,6 +8331,9 @@ def main():
             print(json.dumps({"case": cid, "status": status,
                               "detail": detail}), flush=True)
         return 0
+
+    if banks is not None and any(cid.startswith("CORE-FD-") for cid in case_ids):
+        _get_fd_snap(banks)
 
     with ProcessPoolExecutor(
         max_workers=jobs,
