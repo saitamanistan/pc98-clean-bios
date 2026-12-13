@@ -576,10 +576,28 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                 for (py = 0; py < 16u; py++) {
                     uint8_t bits = 0;
                     uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u) * 3u;
-                    if (ch_hi == 0 && font) {
-                        uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
-                        if (foff < font_len)
-                            bits = font[foff];
+                    if (font) {
+                        if (ch_hi == 0) {
+                            uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
+                            if (foff < font_len)
+                                bits = font[foff];
+                        } else {
+                            uint8_t lo7 = ch_lo & 0x7Fu;
+                            uint8_t krow = (uint8_t)(lo7 + 0x20u);
+                            int is_right = (ch_lo & 0x80u) != 0;
+                            if (krow >= 0x21u && krow <= 0x7Cu &&
+                                ch_hi >= 0x21u && ch_hi <= 0x7Eu) {
+                                int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
+                                if (!(half && is_right)) {
+                                    uint32_t foff = 0x1800u +
+                                        (uint32_t)(krow - 0x21u) * 0xC00u +
+                                        (uint32_t)(ch_hi - 0x20u) * 32u +
+                                        ((!half && is_right) ? 16u : 0u) + py;
+                                    if (foff < font_len)
+                                        bits = font[foff];
+                                }
+                            }
+                        }
                     }
                     for (px = 0; px < 8u; px++) {
                         int on = (bits & (0x80u >> px)) != 0;
