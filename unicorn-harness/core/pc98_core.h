@@ -251,6 +251,17 @@ typedef struct {
     uint8_t pad[6];
 } pc98_serial_event_t;
 
+typedef struct {
+    uint8_t mode_68;
+    uint8_t mode_6a;
+    uint8_t grcg_mode;
+    uint8_t disp_bank;
+    uint8_t draw_bank;
+    uint8_t wa_crt_mode;   /* 0x053C */
+    uint8_t wa_prxcrt;     /* 0x054C */
+    uint8_t wa_prxdupd;    /* 0x054D */
+} pc98_crt_info_t;
+
 /* Execution, stepping, and reset */
 void pc98_stop_emu(pc98_machine_t *m);
 void pc98_run_continue(pc98_machine_t *m, uint64_t budget);
@@ -272,6 +283,7 @@ void pc98_last_stop_reason(const pc98_machine_t *m, pc98_stop_info_t *out);
 /* Access counters, COM1 dump, zero-hook heatmap, media swap, key inject */
 void pc98_get_access_counters(const pc98_machine_t *m,
                               pc98_access_counters_t *out);
+void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out);
 void pc98_serial_dump_enable(pc98_machine_t *m, int enable);
 uint32_t pc98_serial_dump_read(pc98_machine_t *m, pc98_serial_event_t *out,
                                uint32_t cap);

@@ -69,6 +69,13 @@ class Pc98StopInfo(ctypes.Structure):
     ]
 
 
+class Pc98CrtInfo(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint8) for n in (
+        "mode_68", "mode_6a", "grcg_mode", "disp_bank",
+        "draw_bank", "wa_crt_mode", "wa_prxcrt", "wa_prxdupd",
+    )]
+
+
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
     for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
@@ -108,6 +115,7 @@ def load_core():
     lib.pc98_io_bp_add.restype = ctypes.c_int
     lib.pc98_io_bp_clear.argtypes = [ctypes.c_void_p]
     lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
+    lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
     return lib
 
 
@@ -323,6 +331,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.screen_lbl.setAlignment(QtCore.Qt.AlignCenter)
         self.screen_lbl.setStyleSheet("background-color: #000000; border: 1px solid #30394a;")
         layout.addWidget(self.screen_lbl, 1)
+
+        self.crt_mode_lbl = QtWidgets.QLabel()
+        self.crt_mode_lbl.setStyleSheet(
+            "color: #9aa5b4; font-family: monospace; font-size: 11px; padding: 2px 4px;"
+        )
+        layout.addWidget(self.crt_mode_lbl)
         layout.addWidget(self._build_special_keys_bar())
         self.setCentralWidget(central)
 
@@ -717,6 +731,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lbl_status.setText(
             f"{state} | CS:IP {regs.cs:04X}:{regs.ip:04X} | {self.fps:.1f} FPS"
         )
+        if hasattr(self, "crt_mode_lbl"):
+            crt = Pc98CrtInfo()
+            self.lib.pc98_get_crt_info(self.machine, ctypes.byref(crt))
+            cols = "40x25" if (crt.mode_68 & 0x08) else "80x25"
+            atrsel = "GraphAttr" if (crt.mode_68 & 0x01) else "VertAttr"
+            kcg = "Code" if (crt.mode_68 & 0x20) else "Dot"
+            gfx_col = "Analog16" if (crt.mode_6a & 0x01) else "Digital8"
+            grcg = "On" if (crt.grcg_mode & 0x80) else "Off"
+            self.crt_mode_lbl.setText(
+                f"TXT: {cols} {atrsel} KCG:{kcg} (68h={crt.mode_68:02X}) | "
+                f"GFX: {gfx_col} Bank D{crt.disp_bank}/W{crt.draw_bank} GRCG:{grcg} (6Ah={crt.mode_6a:02X}) | "
+                f"WA: 053C={crt.wa_crt_mode:02X} 054C={crt.wa_prxcrt:02X} 054D={crt.wa_prxdupd:02X}"
+            )
 
     def closeEvent(self, event):
         self.timer.stop()

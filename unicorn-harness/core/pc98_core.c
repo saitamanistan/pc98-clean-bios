@@ -3281,6 +3281,29 @@ void pc98_get_access_counters(const pc98_machine_t *m,
     *out = m->counters;
 }
 
+void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out)
+{
+    if (!out)
+        return;
+    memset(out, 0, sizeof(*out));
+    if (!m)
+        return;
+    if (m->gfx) {
+        out->mode_68 = (uint8_t)gfx_mode_68(m->gfx);
+        out->mode_6a = (uint8_t)gfx_mode_6a(m->gfx);
+        out->grcg_mode = (uint8_t)gfx_grcg_mode(m->gfx);
+        out->disp_bank = (uint8_t)gfx_disp_bank(m->gfx);
+        out->draw_bank = (uint8_t)gfx_draw_bank(m->gfx);
+    } else {
+        out->mode_68 = (uint8_t)((m->mode1[2] ? 0x08u : 0u) | (m->kcg_dot ? 0x20u : 0u));
+    }
+    if (m->low_buf) {
+        out->wa_crt_mode = m->low_buf[0x053Cu];
+        out->wa_prxcrt = m->low_buf[0x054Cu];
+        out->wa_prxdupd = m->low_buf[0x054Du];
+    }
+}
+
 void pc98_serial_dump_enable(pc98_machine_t *m, int enable)
 {
     if (!m)
