@@ -205,10 +205,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.btn_fdd1 = QtWidgets.QPushButton("FDD1: [Empty]")
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.btn_fdd1.clicked.connect(lambda: self._swap_dialog(1, self.btn_fdd1, "FDD1"))
+        self.btn_fdd1.clicked.connect(lambda: self._fdd_menu(1, self.btn_fdd1, "FDD1"))
         self.btn_fdd2 = QtWidgets.QPushButton("FDD2: [Empty]")
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.btn_fdd2.clicked.connect(lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
+        self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
         self.btn_hdd1 = QtWidgets.QPushButton("HDD1: [None]")
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(self._hdd_info)
@@ -388,6 +388,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lib.pc98_reset_cpu(self.machine)
         self._refresh_screen()
         self._update_status()
+
+    def _fdd_menu(self, drive_id, btn, prefix):
+        menu = QtWidgets.QMenu(self)
+        act_swap = menu.addAction("Insert / Swap Image...")
+        act_eject = menu.addAction("Eject")
+        act_eject.setEnabled(not btn.text().endswith("[Empty]"))
+        chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
+        if chosen == act_swap:
+            self._swap_dialog(drive_id, btn, prefix)
+        elif chosen == act_eject:
+            if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
+                btn.setText(f"{prefix}: [Empty]")
 
     def _swap_dialog(self, drive_id, btn, prefix):
         dlg = QtWidgets.QFileDialog(self, f"Select {prefix} Image", self._last_media_dir)
