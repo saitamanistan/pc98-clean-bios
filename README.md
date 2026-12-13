@@ -74,17 +74,26 @@ bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --scree
 
 Side-by-side output comparison of `FFT001.BAS`–`FFT009.BAS` (by SimK, from
 <https://simk98.github.io/np21w/download.html>) rendered by
-[`bios/basic/examples/compare_fft_demos.py`](bios/basic/examples/compare_fft_demos.py):
+[`bios/basic/examples/compare_fft_demos.py`](bios/basic/examples/compare_fft_demos.py).
+
+On 2026-12-13 all nine demos returned to the BASIC prompt on both ROMs.
+**All nine graphics layers match pixel for pixel.** The gallery includes
+text, so the full-screen scores also reflect font differences. Graph Diff
+compares the 640×400 graphics layers alone. See the [reproduction steps](README_BASIC.md#fft-spectrum-comparison).
+
+The fix covers single-precision LOG rounding during FFT normalization,
+opposite-sign arithmetic during the inverse FFT, and SCREEN 3 row addressing
+in the Unicorn comparison harness.
 
 | Demo | Clean-ROM | Genuine ROM | Graph Diff / Full-Screen (`full_exact` / `fg_IoU`) |
 | --- | --- | --- | --- |
-| `FFT001` | ![FFT001 Clean](bios/basic/examples/fft_compare/FFT001_clean.png) | ![FFT001 Genuine](bios/basic/examples/fft_compare/FFT001_genuine.png) | 6 px / 98.94% / 87.38% |
+| `FFT001` | ![FFT001 Clean](bios/basic/examples/fft_compare/FFT001_clean.png) | ![FFT001 Genuine](bios/basic/examples/fft_compare/FFT001_genuine.png) | **0 px** / 98.94% / 87.39% |
 | `FFT002` | ![FFT002 Clean](bios/basic/examples/fft_compare/FFT002_clean.png) | ![FFT002 Genuine](bios/basic/examples/fft_compare/FFT002_genuine.png) | **0 px** / 98.94% / 87.31% |
-| `FFT003` | ![FFT003 Clean](bios/basic/examples/fft_compare/FFT003_clean.png) | ![FFT003 Genuine](bios/basic/examples/fft_compare/FFT003_genuine.png) | 6 px / 98.88% / 87.04% |
-| `FFT004` | ![FFT004 Clean](bios/basic/examples/fft_compare/FFT004_clean.png) | ![FFT004 Genuine](bios/basic/examples/fft_compare/FFT004_genuine.png) | 10 px / 98.74% / 87.17% |
-| `FFT005` | ![FFT005 Clean](bios/basic/examples/fft_compare/FFT005_clean.png) | ![FFT005 Genuine](bios/basic/examples/fft_compare/FFT005_genuine.png) | 14 px / 98.65% / 89.79% |
+| `FFT003` | ![FFT003 Clean](bios/basic/examples/fft_compare/FFT003_clean.png) | ![FFT003 Genuine](bios/basic/examples/fft_compare/FFT003_genuine.png) | **0 px** / 98.88% / 87.05% |
+| `FFT004` | ![FFT004 Clean](bios/basic/examples/fft_compare/FFT004_clean.png) | ![FFT004 Genuine](bios/basic/examples/fft_compare/FFT004_genuine.png) | **0 px** / 98.74% / 87.19% |
+| `FFT005` | ![FFT005 Clean](bios/basic/examples/fft_compare/FFT005_clean.png) | ![FFT005 Genuine](bios/basic/examples/fft_compare/FFT005_genuine.png) | **0 px** / 98.65% / 89.81% |
 | `FFT006` | ![FFT006 Clean](bios/basic/examples/fft_compare/FFT006_clean.png) | ![FFT006 Genuine](bios/basic/examples/fft_compare/FFT006_genuine.png) | **0 px** / 98.70% / 84.53% |
-| `FFT007` | ![FFT007 Clean](bios/basic/examples/fft_compare/FFT007_clean.png) | ![FFT007 Genuine](bios/basic/examples/fft_compare/FFT007_genuine.png) | 6 px / 98.70% / 85.21% |
+| `FFT007` | ![FFT007 Clean](bios/basic/examples/fft_compare/FFT007_clean.png) | ![FFT007 Genuine](bios/basic/examples/fft_compare/FFT007_genuine.png) | **0 px** / 98.70% / 85.22% |
 | `FFT008` | ![FFT008 Clean](bios/basic/examples/fft_compare/FFT008_clean.png) | ![FFT008 Genuine](bios/basic/examples/fft_compare/FFT008_genuine.png) | **0 px** / 98.70% / 83.01% |
 | `FFT009` | ![FFT009 Clean](bios/basic/examples/fft_compare/FFT009_clean.png) | ![FFT009 Genuine](bios/basic/examples/fft_compare/FFT009_genuine.png) | **0 px** / 98.70% / 86.11% |
 

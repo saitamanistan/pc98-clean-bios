@@ -82,30 +82,24 @@ static mbf32_t mbf32_addsub(mbf32_t a, mbf32_t b, int sub)
     if (ea == eb && siga == sigb) return 0UL;
 
     d = ea - eb;
-    siga <<= 3;
-    if (d >= 27) {
-        sigb = 1UL;
-    } else {
-        uint32_t shifted = sigb << 3;
-        uint32_t sticky = (d > 0 && (shifted & ((1UL << d) - 1UL)) != 0) ? 1UL : 0UL;
-        sigb = (shifted >> d) | sticky;
-    }
-    res = siga - sigb;
+    /* Opposite signs: the ROM discards bits below the guard byte
+       before subtraction. A sticky bit here changes near-ties. */
+    if (d > 24) return mbf32_pack(sa, ea, siga);
+    sigb = (sigb << 8) >> d;
+    res = (siga << 8) - sigb;
     {
-        int shift = __builtin_clzl(res) - 5;
+        int shift = __builtin_clzl(res);
         if (shift > 0) {
             res <<= shift;
             ea -= shift;
         }
     }
-    if (res & 4UL) {
-        res += 8UL;
-        if (res & (1UL << 27)) {
-            res >>= 1;
-            ea++;
-        }
+    res = (res >> 8) + ((res >> 7) & 1UL);
+    if (res & (1UL << 24)) {
+        res >>= 1;
+        ea++;
     }
-    return mbf32_pack(sa, ea, res >> 3);
+    return mbf32_pack(sa, ea, res);
 }
 
 mbf32_t mbf32_add(mbf32_t a, mbf32_t b) { return mbf32_addsub(a, b, 0); }

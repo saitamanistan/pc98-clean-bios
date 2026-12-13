@@ -406,13 +406,23 @@ static mbf32_t NUMERIC_MATH_BODY numeric_logf(mbf32_t x, int __far *error)
 {
     const mbf32_t ln2 = 0x80317218UL;
     mbf32_t z;
-    int exponent = 0;
+    mbf32_t center, log_center;
+    int exponent;
     if (mbf32_cmp(x, MBF32_ZERO) <= 0) { *error = 1; return MBF32_ZERO; }
-    while (mbf32_cmp(x, MBF32_TWO) >= 0) { x = mbf32_mul(x, MBF32_HALF); exponent++; }
-    while (mbf32_cmp(x, MBF32_ONE) < 0) { x = mbf32_mul(x, MBF32_TWO); exponent--; }
-    z = mbf32_div(mbf32_sub(x, MBF32_ONE), mbf32_add(x, MBF32_ONE));
-    return mbf32_add(mbf32_mul(MBF32_TWO, numeric_log_series(z)),
-                     mbf32_mul(mbf32_from_i32(exponent), ln2));
+    exponent = (int)(x >> 24) - 128;
+    x = (x & 0x007FFFFFUL) | MBF32_HALF;
+    /* Range reduction for the atanh series. Each log_center is the
+       rounded log2(center). See the black-box FFT boundary probes. */
+    if (x >= 0x80700000UL) {
+        center = 0x80263000UL; /* 2659/4096 */
+        log_center = 0x809f92afUL;
+    } else {
+        center = 0x80540000UL; /* 53/64 */
+        log_center = 0x7f8b4e03UL;
+    }
+    z = mbf32_div(mbf32_sub(x, center), mbf32_add(x, center));
+    z = mbf32_div(mbf32_mul(MBF32_TWO, numeric_log_series(z)), ln2);
+    return mbf32_mul(mbf32_add(mbf32_from_i32(exponent), mbf32_add(z, log_center)), ln2);
 }
 
 static mbf32_t NUMERIC_MATH_BODY numeric_general_power(mbf32_t x, mbf32_t y,
