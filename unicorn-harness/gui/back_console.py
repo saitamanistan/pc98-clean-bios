@@ -332,6 +332,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_dirty = (ctypes.c_uint8 * 256)()
         self._heat_changes = (Pc98MemChange * 8)()
         self._heat_levels = [0.0] * 256
+        self._heat_counts = [0] * 256
         self._heat_sel_cell = 0x00  # default 00000h
         self._heat_hex_off = 0
         self._heat_hex_prev = None
@@ -746,6 +747,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lib.pc98_serial_dump_enable(self.machine, 1)
         self.prev_counters = Pc98AccessCounters()
         self._heat_levels = [0.0] * 256
+        self._heat_counts = [0] * 256
         self._exec_bps.clear()
         self._load_initial_roms_and_media()
         self._refresh_screen()
@@ -1332,6 +1334,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         for i in range(256):
             if self._heat_dirty[i]:
                 self._heat_levels[i] = 1.0
+                self._heat_counts[i] += 1
             elif self._heat_levels[i] > 0.0:
                 self._heat_levels[i] = max(0.0, self._heat_levels[i] - 0.06)
         w, h = 208, 144
@@ -1341,7 +1344,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         cw, ch = w // 16, h // 16
         for i in range(256):
             gx, gy = i % 16, i // 16
-            lvl = self._heat_levels[i]
+            m_base = min(0.55, math.log1p(self._heat_counts[i]) * 0.08) if self._heat_counts[i] else 0.0
+            lvl = max(self._heat_levels[i], m_base)
             if lvl > 0.02:
                 col = QtGui.QColor(int(40 + 215 * lvl), int(30 + 130 * lvl), 20)
             elif 0xA0 <= i <= 0xE7:
@@ -1518,7 +1522,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         idx = gy * 16 + gx
         base = idx * 0x1000
         region = "VRAM" if (0xA0 <= idx <= 0xE7) else ("ROM" if idx >= 0xE8 else "RAM")
-        tip = f"0x{base:05X} - 0x{base + 0xFFF:05X} ({region})"
+        tip = f"0x{base:05X} - 0x{base + 0xFFF:05X} ({region}) | Writes: {self._heat_counts[idx]}"
         self.heatmap_lbl.setToolTip(tip)
         QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.heatmap_lbl)
 
