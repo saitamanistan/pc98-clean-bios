@@ -128,6 +128,8 @@ def load_core():
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
     lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.pc98_heatmap_diff.restype = ctypes.c_uint32
+    lib.pc98_io_map_drain.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.pc98_io_map_drain.restype = ctypes.c_uint32
     lib.pc98_serial_dump_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.pc98_serial_dump_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98SerialEvent), ctypes.c_uint32]
     lib.pc98_serial_dump_read.restype = ctypes.c_uint32
@@ -233,6 +235,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_levels = [0.0] * 256
         self._heat_sel_cell = 0x00  # default 00000h
         self._heat_hex_off = 0
+        self._io_rw_buf = (ctypes.c_uint8 * 256)()
+        self._io_val_buf = (ctypes.c_uint8 * 256)()
+        self._io_r_levels = [0.0] * 256
+        self._io_w_levels = [0.0] * 256
+        self._io_last_vals = [0] * 256
         self._tick_div = 0
         self._hex_base = 0x00500
         self._fat_cache = {}
@@ -931,20 +938,42 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.disk_dock.setWidget(dw)
         self.splitDockWidget(self.debugger_dock, self.disk_dock, QtCore.Qt.Vertical)
 
-        # 5. Memory Map (1 MiB Write Heatmap) dock (tabified with Disk Explorer)
-        self.heatmap_dock = QtWidgets.QDockWidget("Memory Map", self)
+        # 5. Mem / I/O Map dock (tabified with Disk Explorer)
+        self.heatmap_dock = QtWidgets.QDockWidget("Mem/IO Map", self)
         self.heatmap_dock.setObjectName("HeatmapDock")
         self.heatmap_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
         mw = QtWidgets.QWidget()
         ml = QtWidgets.QVBoxLayout(mw)
         ml.setContentsMargins(6, 6, 6, 6)
+        maps_row = QtWidgets.QHBoxLayout()
+        maps_row.setSpacing(8)
+
+        mem_col = QtWidgets.QVBoxLayout()
+        mem_t = QtWidgets.QLabel("Memory Write (1 MiB, 4K/cell)")
+        mem_t.setStyleSheet("color: #9aa5b4; font-size: 10px;")
         self.heatmap_lbl = QtWidgets.QLabel()
-        self.heatmap_lbl.setFixedSize(256, 160)
+        self.heatmap_lbl.setFixedSize(208, 144)
         self.heatmap_lbl.setMouseTracking(True)
         self.heatmap_lbl.setCursor(QtCore.Qt.PointingHandCursor)
         self.heatmap_lbl.mousePressEvent = self._on_heatmap_click
         self.heatmap_lbl.mouseMoveEvent = self._on_heatmap_hover
-        ml.addWidget(self.heatmap_lbl, 0, QtCore.Qt.AlignHCenter)
+        mem_col.addWidget(mem_t)
+        mem_col.addWidget(self.heatmap_lbl)
+
+        io_col = QtWidgets.QVBoxLayout()
+        io_t = QtWidgets.QLabel("I/O Map 00h-FFh (G=R, O=W, Y=RW)")
+        io_t.setStyleSheet("color: #9aa5b4; font-size: 10px;")
+        self.iomap_lbl = QtWidgets.QLabel()
+        self.iomap_lbl.setFixedSize(208, 144)
+        self.iomap_lbl.setMouseTracking(True)
+        self.iomap_lbl.mouseMoveEvent = self._on_iomap_hover
+        io_col.addWidget(io_t)
+        io_col.addWidget(self.iomap_lbl)
+
+        maps_row.addLayout(mem_col)
+        maps_row.addLayout(io_col)
+        maps_row.addStretch(1)
+        ml.addLayout(maps_row)
         hinfo = QtWidgets.QHBoxLayout()
         self.heatmap_sel_lbl = QtWidgets.QLabel("Cell: 00000h-00FFFh (+000h)")
         self.heatmap_sel_lbl.setStyleSheet("color: #9aa5b4; font-size: 10px;")
@@ -1163,7 +1192,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self._heat_levels[i] = 1.0
             elif self._heat_levels[i] > 0.0:
                 self._heat_levels[i] = max(0.0, self._heat_levels[i] - 0.06)
-        w, h = 256, 160
+        w, h = 208, 144
         img = QtGui.QImage(w, h, QtGui.QImage.Format_RGB888)
         img.fill(QtGui.QColor("#11151c"))
         painter = QtGui.QPainter(img)
@@ -1186,10 +1215,51 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         painter.end()
         self.heatmap_lbl.setPixmap(QtGui.QPixmap.fromImage(img))
 
+        # Render I/O Map (00h..FFh R/W)
+        if hasattr(self, "iomap_lbl"):
+            self.lib.pc98_io_map_drain(self.machine, self._io_rw_buf, self._io_val_buf)
+            io_img = QtGui.QImage(w, h, QtGui.QImage.Format_RGB888)
+            io_img.fill(QtGui.QColor("#11151c"))
+            ip = QtGui.QPainter(io_img)
+            for i in range(256):
+                rw = self._io_rw_buf[i]
+                if rw & 1:
+                    self._io_r_levels[i] = 1.0
+                elif self._io_r_levels[i] > 0.0:
+                    self._io_r_levels[i] = max(0.0, self._io_r_levels[i] - 0.06)
+                if rw & 2:
+                    self._io_w_levels[i] = 1.0
+                elif self._io_w_levels[i] > 0.0:
+                    self._io_w_levels[i] = max(0.0, self._io_w_levels[i] - 0.06)
+                if rw:
+                    self._io_last_vals[i] = self._io_val_buf[i]
+                rl, wl = self._io_r_levels[i], self._io_w_levels[i]
+                if rl > 0.02 and wl > 0.02:
+                    col = QtGui.QColor(int(60 + 195 * max(rl, wl)), int(60 + 165 * max(rl, wl)), 30)  # Yellow (R+W)
+                elif wl > 0.02:
+                    col = QtGui.QColor(int(40 + 215 * wl), int(30 + 130 * wl), 20)  # Orange (W)
+                elif rl > 0.02:
+                    col = QtGui.QColor(25, int(60 + 175 * rl), int(40 + 80 * rl))  # Green (R)
+                else:
+                    col = QtGui.QColor("#1a202c")
+                gx, gy = i % 16, i // 16
+                ip.fillRect(gx * cw + 1, gy * ch + 1, cw - 2, ch - 2, col)
+            ip.end()
+            self.iomap_lbl.setPixmap(QtGui.QPixmap.fromImage(io_img))
+
+    def _on_iomap_hover(self, event):
+        pos = event.position()
+        gx = max(0, min(15, int(pos.x()) // 13))
+        gy = max(0, min(15, int(pos.y()) // 9))
+        port = gy * 16 + gx
+        tip = f"Port 0x{port:02X} | last=0x{self._io_last_vals[port]:02X}"
+        self.iomap_lbl.setToolTip(tip)
+        QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.iomap_lbl)
+
     def _on_heatmap_hover(self, event):
         pos = event.position()
-        gx = max(0, min(15, int(pos.x()) // 16))
-        gy = max(0, min(15, int(pos.y()) // 10))
+        gx = max(0, min(15, int(pos.x()) // 13))
+        gy = max(0, min(15, int(pos.y()) // 9))
         idx = gy * 16 + gx
         base = idx * 0x1000
         region = "VRAM" if (0xA0 <= idx <= 0xE7) else ("ROM" if idx >= 0xE8 else "RAM")
@@ -1199,8 +1269,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _on_heatmap_click(self, event):
         pos = event.position()
-        gx = max(0, min(15, int(pos.x()) // 16))
-        gy = max(0, min(15, int(pos.y()) // 10))
+        gx = max(0, min(15, int(pos.x()) // 13))
+        gy = max(0, min(15, int(pos.y()) // 9))
         self._heat_sel_cell = gy * 16 + gx
         self._heat_hex_off = 0
         self._refresh_heatmap()

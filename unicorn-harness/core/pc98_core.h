@@ -291,6 +291,8 @@ uint32_t pc98_serial_dump_read(pc98_machine_t *m, pc98_serial_event_t *out,
                                uint32_t cap);
 uint32_t pc98_heatmap_diff(pc98_machine_t *m, uint8_t *shadow_1mib,
                            uint8_t *out_dirty_256);
+uint32_t pc98_io_map_drain(pc98_machine_t *m, uint8_t *out_rw_256,
+                           uint8_t *out_val_256);
 uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
                                  uint32_t cap, int layer_mode);
 int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null);

@@ -1001,6 +1001,8 @@ struct pc98_machine {
     /* GUI Back Console & Debugger (#43) */
     pc98_access_counters_t counters;
     pc98_stop_info_t last_stop;
+    uint8_t io_rw[256];
+    uint8_t io_last[256];
     int serial_dump_enabled;
     pc98_serial_event_t *serial_ring;
     uint32_t serial_head, serial_len, serial_cap;
@@ -1066,6 +1068,10 @@ static void record_serial_event(pc98_machine_t *m, uint8_t b, int is_tx)
 static void count_port_activity(pc98_machine_t *m, uint32_t port, uint32_t val,
                                 int is_out)
 {
+    if (port < 256u) {
+        m->io_rw[port] |= (uint8_t)(is_out ? 2u : 1u);
+        m->io_last[port] = (uint8_t)(val & 0xFFu);
+    }
     if (port == 0x30) {
         if (is_out) {
             m->counters.com_tx++;
@@ -3386,6 +3392,23 @@ uint32_t pc98_heatmap_diff(pc98_machine_t *m, uint8_t *shadow_1mib,
         }
     }
     return dirty;
+}
+
+uint32_t pc98_io_map_drain(pc98_machine_t *m, uint8_t *out_rw_256,
+                           uint8_t *out_val_256)
+{
+    uint32_t i, active = 0;
+    if (!m || !out_rw_256)
+        return 0;
+    for (i = 0; i < 256u; i++) {
+        out_rw_256[i] = m->io_rw[i];
+        if (m->io_rw[i])
+            active++;
+        m->io_rw[i] = 0;
+        if (out_val_256)
+            out_val_256[i] = m->io_last[i];
+    }
+    return active;
 }
 
 uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
