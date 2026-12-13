@@ -595,7 +595,7 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                     cb = (uint8_t)(g->analog_pal[idx][2] * 17u);
                 } else if (pal_nonzero) {
                     uint8_t reg = g->palette[3u - (idx & 3u)];
-                    uint8_t nib = (idx & 4u) ? ((reg >> 4) & 0x0Fu) : (reg & 0x0Fu);
+                    uint8_t nib = (idx & 4u) ? (reg & 0x0Fu) : ((reg >> 4) & 0x0Fu);
                     rgb_from_grb3(nib, &cr, &cg, &cb);
                 } else {
                     uint8_t hi = (idx & 8u) ? 255u : 170u;
