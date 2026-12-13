@@ -3966,6 +3966,32 @@ def case_int1b_caller_stack(banks):
         problems.append("leg 1: caller-stack footprint reached %03xh, "
                         "below the 0209h floor" % lowest)
 
+    # Leg 1b: multi-sector FD READ (5120 B) on the same shallow stack (issue #51).
+    m = Machine(banks, media=None)
+    run_post(m)
+    m.fdc.media = {"n": 3, "sectors": {(0, 0, s): pattern for s in range(1, 7)}}
+    m.fdc.reset()
+    m.uc.mem_write(0x200, table)
+    got_ms = _int1b_shallow_probe(m, 0x0000, 0x028A, {
+        UC_X86_REG_AX: 0xD690, UC_X86_REG_BX: 5120,
+        UC_X86_REG_CX: 0x0300, UC_X86_REG_DX: 0x0001,
+        UC_X86_REG_BP: 0x0000, UC_X86_REG_DS: 0x0000,
+        UC_X86_REG_ES: 0x3000})
+    if got_ms is None:
+        problems.append("leg 1b: multi-sector probe did not reach halt")
+    else:
+        out_ms, cf_ms, foreign_ms, lowest_ms = got_ms
+        if out_ms["AX"] >> 8 != 0x00 or cf_ms != 0:
+            problems.append("leg 1b: FD READ 5120B AH=%02x CF=%d, want 00/0"
+                            % (out_ms["AX"] >> 8, cf_ms))
+        if bytes(m.uc.mem_read(0x200, len(table))) != table:
+            problems.append("leg 1b: IPL parameter table at 0200h-0208h changed")
+        if foreign_ms:
+            problems.append("leg 1b: writes into 0300h-03ffh")
+        if lowest_ms is not None and lowest_ms < 0x209:
+            problems.append("leg 1b: caller-stack footprint reached %03xh, "
+                            "below 0209h" % lowest_ms)
+
     # Leg 2: IDE READ (LBA) on the same stack.
     m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
     sector = bytes((i * 7) & 0xFF for i in range(512))

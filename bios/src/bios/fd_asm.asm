@@ -1,8 +1,8 @@
 .8086
 .model small
 
-_TEXT segment word public 'CODE'
-assume cs:_TEXT
+CODE_FD segment word public 'CODE_FD'
+assume cs:CODE_FD
 
 public fd_guard_decide_
 fd_guard_decide_ proc near
@@ -26,6 +26,10 @@ fd_guard_decide_ proc near
     mov ds:[031Eh], dx
     xor si, si
     mov ax, ss
+    cmp ax, 9E80h
+    jne fgd_have_ss
+    mov ax, ds:[0336h]
+fgd_have_ss:
     shl ax, 1
     rcl si, 1
     shl ax, 1
@@ -38,10 +42,24 @@ fd_guard_decide_ proc near
     mov ds:[0312h], si
     mov ds:[0314h], ax
     mov ds:[0316h], si
+    mov si, ss
+    cmp si, 9E80h
+    jne fgd_sp1_raw
+    mov si, ds:[0338h]
+    jmp short fgd_have_sp1
+fgd_sp1_raw:
     mov si, sp
+fgd_have_sp1:
     add ds:[0314h], si
     adc word ptr ds:[0316h], 0
+    mov si, ss
+    cmp si, 9E80h
+    jne fgd_sp2_raw
+    mov si, ds:[0338h]
+    jmp short fgd_have_sp2
+fgd_sp2_raw:
     mov si, sp
+fgd_have_sp2:
     sub di, si
     jb fgd_zero
     cmp di, 0300h
@@ -106,6 +124,10 @@ fgd_5:
     mov ds:[0326h], ax
 fgd_6:
     mov ax, ss
+    cmp ax, 9E80h
+    jne fgd_have_ss2
+    mov ax, ds:[0336h]
+fgd_have_ss2:
     mov ds:[0300h], ax
     mov ax, ds:[0320h]
     sub ax, ds:[0310h]
@@ -187,5 +209,5 @@ fdel_9:
     ret
 fd_deliver_ endp
 
-_TEXT ends
+CODE_FD ends
 end

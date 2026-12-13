@@ -180,16 +180,20 @@ inside the IVT page, and the FD chain's working depth
 (reaching 0358h) overwrote vectors D6h-DFh on every call,
 which is what killed FreeDOS98's keyboard (its INT DCh
 lives there; see bios-functions.md, INT 1Bh "Stack
-contract"). The genuine handler runs on the caller's
-stack, and so does this one now. The rule is a
-**footprint budget**: the whole service, CPU interrupt
-frame included, stays above 0209h on this geometry --
-129 bytes at most -- so the table and the retry counter
-survive untouched. The transfer chain's measured
-footprint is 120 bytes. Cases CORE-FD-SHALLOW-STACK and
-CORE-INT1B-CALLER-STACK pin the behaviour: a READ issued
-at SS:SP = 0000:028Ah must leave the words at
-0200h-0208h untouched.
+contract"). To keep caller stack usage bounded regardless
+of C compiler frame growth (including multi-sector reads),
+`fd_entry` switches `SS:SP` to a dedicated BIOS stack at
+`9E80:0400h` (physical `0x9E800..0x9EBFF`, outside the
+`0300h-03FFh` IVT page and above the `9E000h/9E400h` FD
+scratch area) when not already on it, leaving only the
+30-byte entry/far-call frame on the caller's stack. The
+whole service, CPU interrupt frame included, stays well
+above 0209h on this geometry -- at most 129 bytes, and
+30 bytes on the caller's stack with the `9E80:0400h` switch --
+so the table and the retry counter survive untouched. Cases
+CORE-FD-SHALLOW-STACK and CORE-INT1B-CALLER-STACK pin the
+behaviour: a READ issued at SS:SP = 0000:028Ah must leave
+the words at 0200h-0208h untouched.
 
 ## Test side
 

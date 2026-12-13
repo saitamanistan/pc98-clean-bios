@@ -274,9 +274,15 @@ the IVT page -- and its FD chain descended to 0358h,
 overwriting vectors D6h-DFh on every call. DOS 6 never
 noticed; FreeDOS98 booted to a stable prompt on this ROM
 with a dead keyboard, because the overwritten DCh is the
-vector its keyboard path hooks. The router now keeps the
-frame where the CPU left it and reaches the class entry
-with it, and the class chain was trimmed to the budget.
+vector its keyboard path hooks. To prevent C handler frame
+growth from overflowing shallow caller stacks (such as
+`SS:SP = 0000:028Ah` during multi-sector IPL reads) while
+keeping `0300h-03FFh` untouched, `fd_entry` switches
+`SS:SP` to a dedicated BIOS stack at `9E80:0400h`
+(`0x9E800..0x9EBFF`, outside the IVT page and above the
+`9E000h/9E400h` FD scratch area) when not already on it,
+leaving only the 30-byte entry/far-call frame on the
+caller's stack.
 
 This implementation's measured footprints (harness,
 SS:SP = 0000:0400, bytes below the entry SP including the
