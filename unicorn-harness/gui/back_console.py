@@ -26,6 +26,85 @@ import unicorn  # noqa: F401
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.so")
+
+PC98_IO_PORT_NAMES = {
+    0x00: "PIC Master Cmd / ISR",
+    0x01: "DMAC Ch0 Base Addr",
+    0x02: "PIC Master Mask / Data",
+    0x03: "DMAC Ch0 Word Count",
+    0x05: "DMAC Ch1 Base Addr",
+    0x07: "DMAC Ch1 Word Count",
+    0x08: "PIC Slave Cmd / ISR",
+    0x09: "DMAC Ch2 Base Addr",
+    0x0A: "PIC Slave Mask / Data",
+    0x0B: "DMAC Ch2 Word Count",
+    0x0D: "DMAC Ch3 Base Addr",
+    0x0F: "DMAC Ch3 Word Count",
+    0x11: "DMAC Status / Command",
+    0x13: "DMAC Request",
+    0x15: "DMAC Single Mask",
+    0x17: "DMAC Mode",
+    0x19: "DMAC Clear Byte Ptr",
+    0x1B: "DMAC Master Clear",
+    0x1D: "DMAC Clear Mask",
+    0x1F: "DMAC All Mask",
+    0x20: "Calendar Clock Out",
+    0x21: "DMAC Ch1 Bank",
+    0x22: "Calendar Clock Ctrl",
+    0x23: "DMAC Ch2 Bank",
+    0x25: "DMAC Ch3 Bank",
+    0x27: "DMAC Ch0 Bank",
+    0x29: "DMAC Addr/Bank Mode",
+    0x30: "RS-232C (8251A) Data",
+    0x31: "System PPI Port A (DIPSW1)",
+    0x32: "RS-232C (8251A) Ctrl/Stat",
+    0x33: "System PPI Port B (Status)",
+    0x35: "System PPI Port C (Beep/RS)",
+    0x37: "System PPI Control",
+    0x40: "Printer PPI Port A (Data)",
+    0x41: "Keyboard (8251A) Data",
+    0x42: "Printer PPI Port B (Stat)",
+    0x43: "Keyboard (8251A) Ctrl/Stat",
+    0x44: "Printer PPI Port C",
+    0x46: "Printer PPI Control",
+    0x5F: "CPU Wait (0.6us)",
+    0x60: "Text GDC (7220) Stat/Param",
+    0x62: "Text GDC (7220) Read/Cmd",
+    0x64: "CRT VSYNC IRQ Reset",
+    0x68: "Mode F/F 1 (Text/CG/Attr)",
+    0x6A: "Mode F/F 2 (16col/EGC)",
+    0x6C: "Border Color",
+    0x71: "PIT (8253) Ch0 SysTick",
+    0x73: "PIT (8253) Ch1 Beep",
+    0x75: "PIT (8253) Ch2 RS-232C",
+    0x77: "PIT (8253) Control",
+    0x90: "FDC (1MB) Main Status",
+    0x91: "CMT (8251A) Data",
+    0x92: "FDC (1MB) Data",
+    0x93: "CMT (8251A) Status",
+    0x94: "FDC (1MB) Control",
+    0x95: "CMT / Misc Ctrl",
+    0x97: "CMT Control",
+    0xA0: "Gfx GDC (7220) Stat/Param",
+    0xA1: "Kanji CG Code High",
+    0xA2: "Gfx GDC (7220) Read/Cmd",
+    0xA3: "Kanji CG Code Low",
+    0xA4: "Gfx Display Page",
+    0xA5: "Kanji CG Line / LR",
+    0xA6: "Gfx Drawing Page",
+    0xA8: "Palette / Analog Index",
+    0xA9: "Kanji CG Pattern Data",
+    0xAA: "Palette / Analog Green",
+    0xAC: "Palette / Analog Red",
+    0xAE: "Palette / Analog Blue",
+    0xBE: "FDC 2HD/2DD Mode Switch",
+    0xC8: "FDC (640K) Main Status",
+    0xCA: "FDC (640K) Data",
+    0xCC: "FDC (640K) Control",
+    0xF0: "CPU Software Reset",
+    0xF2: "A20 Gate Control / Stat",
+    0xF6: "A20 Gate Control",
+}
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import fat_reader  # noqa: E402
@@ -1383,9 +1462,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         gx = max(0, min(15, int(pos.x()) // 13))
         gy = max(0, min(15, int(pos.y()) // 9))
         port = gy * 16 + gx
+        desc = PC98_IO_PORT_NAMES.get(port, "Reserved / Other")
         tip = (
-            f"Port 0x{port:02X} | last=0x{self._io_last_vals[port]:02X} | "
-            f"R:{self._io_r_counts[port]} W:{self._io_w_counts[port]}"
+            f"Port 0x{port:02X}: {desc}\n"
+            f"last=0x{self._io_last_vals[port]:02X} | R:{self._io_r_counts[port]} W:{self._io_w_counts[port]}"
         )
         self.iomap_lbl.setToolTip(tip)
         QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.iomap_lbl)
