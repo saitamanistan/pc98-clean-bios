@@ -22,7 +22,7 @@
  * This macro is the single place to bump when the
  * version changes; the harness case CORE-POST-BANNER
  * pins the banner text built from it. */
-#define BIOS_VERSION "0.1.2"
+#define BIOS_VERSION "0.1.3"
 
 /* Saved-register frame built by the interrupt entry stubs:
  * ES lowest, AX highest (push order AX..ES).  Handlers return
@@ -208,6 +208,7 @@ void post_main(uint16_t seg);
 int  display_dispatch(struct saved_regs __far *r, uint16_t seg);
 void disp_mode_set(uint8_t al, uint16_t seg);
 void disp_vram_clear(uint8_t ch, uint8_t at);
+void disp_vram_clear_n(uint8_t ch, uint8_t at, uint16_t words);
 void disp_start(void);
 void disp_cursor_start(void);
 void disp_cursor_pos(uint16_t addr);
