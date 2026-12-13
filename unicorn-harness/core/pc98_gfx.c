@@ -560,9 +560,13 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
     /* Layer 2: TVRAM (layer_mode 0 = Composite, 1 = TVRAM only) */
     if (low_mem && (layer_mode == 0 || layer_mode == 1)) {
         uint32_t row, col, py, px;
+        int cur_on = low_mem[0x053Eu] != 0;
+        uint16_t cur_byte = (uint16_t)(low_mem[0x054Au] | ((uint16_t)low_mem[0x054Bu] << 8));
+        uint32_t cur_cell = cur_byte >> 1;
         for (row = 0; row < 25u; row++) {
             for (col = 0; col < 80u; col++) {
                 uint32_t cell = row * 80u + col;
+                int is_cursor = cur_on && (cell == cur_cell);
                 uint8_t ch_lo = low_mem[0xA0000u + cell * 2u];
                 uint8_t ch_hi = low_mem[0xA0000u + cell * 2u + 1u];
                 uint8_t attr = low_mem[0xA2000u + cell * 2u];
@@ -570,13 +574,16 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                 int reverse = (attr & 0x04u) != 0;
                 uint8_t grb = (uint8_t)((attr >> 5) & 0x07u);
                 uint8_t fg_r, fg_g, fg_b;
-                if (!visible)
+                if (!visible && !is_cursor)
                     continue;
                 rgb_from_grb3(grb, &fg_r, &fg_g, &fg_b);
+                if (is_cursor && grb == 0) {
+                    fg_r = fg_g = fg_b = 255u;
+                }
                 for (py = 0; py < 16u; py++) {
                     uint8_t bits = 0;
                     uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u) * 3u;
-                    if (font) {
+                    if (visible && font) {
                         if (ch_hi == 0) {
                             uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
                             if (foff < font_len)
@@ -600,11 +607,16 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                         }
                     }
                     for (px = 0; px < 8u; px++) {
-                        int on = (bits & (0x80u >> px)) != 0;
-                        if (on ^ reverse) {
+                        int on = visible ? ((bits & (0x80u >> px)) != 0) : 0;
+                        if (visible && (on ^ reverse)) {
                             dst[px * 3u + 0u] = fg_r;
                             dst[px * 3u + 1u] = fg_g;
                             dst[px * 3u + 2u] = fg_b;
+                        }
+                        if (is_cursor) {
+                            dst[px * 3u + 0u] ^= 0xFFu;
+                            dst[px * 3u + 1u] ^= 0xFFu;
+                            dst[px * 3u + 2u] ^= 0xFFu;
                         }
                     }
                 }
