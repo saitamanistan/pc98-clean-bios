@@ -25,6 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.so")
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import fat_reader  # noqa: E402
 import mcp_server  # noqa: E402
 
 
@@ -76,6 +77,15 @@ class Pc98CrtInfo(ctypes.Structure):
     )]
 
 
+class Pc98SerialEvent(ctypes.Structure):
+    _fields_ = [
+        ("ticks", ctypes.c_uint64),
+        ("byte", ctypes.c_uint8),
+        ("is_tx", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 6),
+    ]
+
+
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
     for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
@@ -116,6 +126,14 @@ def load_core():
     lib.pc98_io_bp_clear.argtypes = [ctypes.c_void_p]
     lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
+    lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.pc98_heatmap_diff.restype = ctypes.c_uint32
+    lib.pc98_serial_dump_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_serial_dump_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98SerialEvent), ctypes.c_uint32]
+    lib.pc98_serial_dump_read.restype = ctypes.c_uint32
+    lib.pc98_kbd_get_state.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8),
+    ]
     return lib
 
 
@@ -207,9 +225,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._exec_bps = set()
         self._active_host_keys = {}  # Qt.Key -> (pc98_scancode, synth_shift)
         self._kbd_led_btns = {}
+        self._heat_shadow = (ctypes.c_uint8 * 0x100000)()
+        self._heat_dirty = (ctypes.c_uint8 * 256)()
+        self._heat_levels = [0.0] * 256
+        self._hex_base = 0x00500
+        self._fat_cache = {}
+        self.lib.pc98_serial_dump_enable(self.machine, 1)
         self._build_toolbar()
         self._build_central_screen()
         self._build_debugger_dock()
+        self._build_extra_docks()
         self._build_menubar()
 
         self.timer = QtCore.QTimer(self)
@@ -602,12 +627,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if self.machine:
             self.lib.pc98_destroy(self.machine)
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+        self.lib.pc98_serial_dump_enable(self.machine, 1)
         self.prev_counters = Pc98AccessCounters()
+        self._heat_levels = [0.0] * 256
         self._exec_bps.clear()
         self._load_initial_roms_and_media()
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()
+        self._refresh_hex_dump()
+        self._refresh_disk_explorer()
 
     def on_reload_app(self):
         self.running = False
@@ -666,6 +695,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     elif drive_id == 2:
                         self._fdd2_path = path
                     btn.setText(f"{prefix}: {os.path.basename(path)}")
+                self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
                         self, "Media Load Error",
@@ -687,8 +717,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_lamps()
         self._refresh_screen()
         self._update_status()
+        self._refresh_heatmap()
+        self._refresh_serial_dump()
         if not self.running:
             self._refresh_debugger()
+            self._refresh_hex_dump()
 
     def _build_debugger_dock(self):
         dock = QtWidgets.QDockWidget("CPU Registers & Disassembly (CS:IP)", self)
@@ -769,6 +802,225 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_1to1.toggled.connect(self.btn_1to1.setChecked)
         self.btn_1to1.toggled.connect(act_1to1.setChecked)
         m_view.addAction(self.debugger_dock.toggleViewAction())
+        m_view.addAction(self.hex_dock.toggleViewAction())
+        m_view.addAction(self.file_dock.toggleViewAction())
+        m_view.addAction(self.serial_dock.toggleViewAction())
+        m_view.addAction(self.disk_dock.toggleViewAction())
+        m_view.addAction(self.heatmap_dock.toggleViewAction())
+
+    def _build_extra_docks(self):
+        # 1. HEX Dump dock (split right of Debugger)
+        self.hex_dock = QtWidgets.QDockWidget("HEX Dump", self)
+        self.hex_dock.setObjectName("HexDumpDock")
+        self.hex_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        hw = QtWidgets.QWidget()
+        hl = QtWidgets.QVBoxLayout(hw)
+        hl.setContentsMargins(6, 6, 6, 6)
+        hrow = QtWidgets.QHBoxLayout()
+        self.hex_addr_edit = QtWidgets.QLineEdit("0x00500")
+        self.hex_addr_edit.setPlaceholderText("0x00500 or 0000:0500")
+        self.hex_addr_edit.returnPressed.connect(self._jump_hex_addr)
+        btn_go = QtWidgets.QPushButton("Go")
+        btn_go.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_go.clicked.connect(self._jump_hex_addr)
+        hrow.addWidget(self.hex_addr_edit, 1)
+        hrow.addWidget(btn_go)
+        hl.addLayout(hrow)
+        self.hex_view = QtWidgets.QPlainTextEdit()
+        self.hex_view.setReadOnly(True)
+        self.hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        hl.addWidget(self.hex_view, 1)
+        self.hex_dock.setWidget(hw)
+        self.splitDockWidget(self.debugger_dock, self.hex_dock, QtCore.Qt.Horizontal)
+
+        # 2. File View dock (tabified with HEX Dump)
+        self.file_dock = QtWidgets.QDockWidget("File View", self)
+        self.file_dock.setObjectName("FileViewDock")
+        self.file_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        fw = QtWidgets.QWidget()
+        fl = QtWidgets.QVBoxLayout(fw)
+        fl.setContentsMargins(6, 6, 6, 6)
+        self.file_title_lbl = QtWidgets.QLabel("Double-click a file in Disk Explorer")
+        self.file_title_lbl.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+        fl.addWidget(self.file_title_lbl)
+        self.file_view = QtWidgets.QPlainTextEdit()
+        self.file_view.setReadOnly(True)
+        self.file_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        fl.addWidget(self.file_view, 1)
+        self.file_dock.setWidget(fw)
+        self.tabifyDockWidget(self.hex_dock, self.file_dock)
+
+        # 3. Serial Dump (COM1) dock (tabified with HEX Dump / File View)
+        self.serial_dock = QtWidgets.QDockWidget("Serial Dump (COM1)", self)
+        self.serial_dock.setObjectName("SerialDumpDock")
+        self.serial_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        sw = QtWidgets.QWidget()
+        sl = QtWidgets.QVBoxLayout(sw)
+        sl.setContentsMargins(6, 6, 6, 6)
+        srow = QtWidgets.QHBoxLayout()
+        srow.addWidget(QtWidgets.QLabel("COM1 RS-232C (0x30/0x32)"))
+        srow.addStretch(1)
+        btn_sclr = QtWidgets.QPushButton("Clear")
+        btn_sclr.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_sclr.clicked.connect(lambda: self.serial_view.clear())
+        srow.addWidget(btn_sclr)
+        sl.addLayout(srow)
+        self.serial_view = QtWidgets.QPlainTextEdit()
+        self.serial_view.setReadOnly(True)
+        self.serial_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        sl.addWidget(self.serial_view, 1)
+        self.serial_dock.setWidget(sw)
+        self.tabifyDockWidget(self.hex_dock, self.serial_dock)
+        self.hex_dock.raise_()
+
+        # 4. Disk Explorer (FDD1 / FDD2) dock (split vertically below HEX Dump)
+        self.disk_dock = QtWidgets.QDockWidget("Disk Explorer (FDD1/FDD2)", self)
+        self.disk_dock.setObjectName("DiskExplorerDock")
+        self.disk_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        dw = QtWidgets.QWidget()
+        dl = QtWidgets.QVBoxLayout(dw)
+        dl.setContentsMargins(6, 6, 6, 6)
+        self.disk_tree = QtWidgets.QTreeWidget()
+        self.disk_tree.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.disk_tree.setHeaderLabels(["Name", "Size", "Cluster"])
+        self.disk_tree.itemDoubleClicked.connect(self._on_disk_item_open)
+        dl.addWidget(self.disk_tree, 1)
+        self.disk_dock.setWidget(dw)
+        self.splitDockWidget(self.hex_dock, self.disk_dock, QtCore.Qt.Vertical)
+
+        # 5. Memory Map (1 MiB Write Heatmap) dock (tabified with Disk Explorer)
+        self.heatmap_dock = QtWidgets.QDockWidget("Memory Map (1 MiB Write)", self)
+        self.heatmap_dock.setObjectName("HeatmapDock")
+        self.heatmap_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        mw = QtWidgets.QWidget()
+        ml = QtWidgets.QVBoxLayout(mw)
+        ml.setContentsMargins(6, 6, 6, 6)
+        self.heatmap_lbl = QtWidgets.QLabel()
+        self.heatmap_lbl.setMinimumSize(256, 160)
+        self.heatmap_lbl.setAlignment(QtCore.Qt.AlignCenter)
+        ml.addWidget(self.heatmap_lbl, 1)
+        leg = QtWidgets.QLabel("00000h..FFFFFh (4 KiB/cell) | A0000h=VRAM | E8000h=ROM")
+        leg.setStyleSheet("color: #9aa5b4; font-size: 10px;")
+        ml.addWidget(leg)
+        self.heatmap_dock.setWidget(mw)
+        self.tabifyDockWidget(self.disk_dock, self.heatmap_dock)
+        self.disk_dock.raise_()
+
+        self._refresh_hex_dump()
+        self._refresh_disk_explorer()
+        self._refresh_heatmap()
+
+    def _jump_hex_addr(self):
+        txt = self.hex_addr_edit.text().strip()
+        if not txt:
+            return
+        try:
+            if ":" in txt:
+                seg, off = txt.split(":", 1)
+                self._hex_base = ((int(seg, 16) << 4) + int(off, 16)) & 0xFFFFF
+            else:
+                self._hex_base = int(txt, 16) & 0xFFFFF
+        except ValueError:
+            return
+        self._refresh_hex_dump()
+
+    def _refresh_hex_dump(self):
+        if not hasattr(self, "hex_view") or not self.machine:
+            return
+        buf = (ctypes.c_uint8 * 256)()
+        self.lib.pc98_mem_read(self.machine, self._hex_base, buf, 256)
+        data = bytes(buf)
+        lines = []
+        for off in range(0, 256, 16):
+            chunk = data[off:off + 16]
+            hp = " ".join(f"{b:02X}" for b in chunk)
+            ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+            lines.append(f"{self._hex_base + off:05X}: {hp:<47} | {ap}")
+        self.hex_view.setPlainText("\n".join(lines))
+
+    def _refresh_serial_dump(self):
+        if not hasattr(self, "serial_view") or not self.machine:
+            return
+        ev = (Pc98SerialEvent * 64)()
+        n = self.lib.pc98_serial_dump_read(self.machine, ev, 64)
+        if n == 0:
+            return
+        tx_bytes = [ev[i].byte for i in range(n) if ev[i].is_tx]
+        rx_bytes = [ev[i].byte for i in range(n) if not ev[i].is_tx]
+        for tag, bs in (("TX", tx_bytes), ("RX", rx_bytes)):
+            if bs:
+                hp = " ".join(f"{b:02X}" for b in bs[:16])
+                ap = "".join(chr(b) if 32 <= b < 127 else "." for b in bs[:16])
+                self.serial_view.appendPlainText(f"[{tag}] {hp:<47} | {ap}")
+
+    def _refresh_disk_explorer(self):
+        if not hasattr(self, "disk_tree"):
+            return
+        self.disk_tree.clear()
+        self._fat_cache.clear()
+        for drv, path in (("FDD1", self._fdd1_path), ("FDD2", self._fdd2_path)):
+            top = QtWidgets.QTreeWidgetItem([
+                f"{drv}: {os.path.basename(path)}" if path else f"{drv}: [Empty]", "", ""
+            ])
+            self.disk_tree.addTopLevelItem(top)
+            if not path:
+                continue
+            info = fat_reader.parse_fat12_root(path)
+            if not info:
+                top.addChild(QtWidgets.QTreeWidgetItem(["(Non-FAT12 / Unreadable)", "", ""]))
+                continue
+            self._fat_cache[drv] = info
+            for ent in info["entries"]:
+                sz = "<DIR>" if ent["is_dir"] else f"{ent['size']} B"
+                child = QtWidgets.QTreeWidgetItem([ent["name"], sz, f"{ent['cluster']}"])
+                child.setData(0, QtCore.Qt.UserRole, (drv, ent))
+                top.addChild(child)
+            top.setExpanded(True)
+
+    def _on_disk_item_open(self, item, _col):
+        payload = item.data(0, QtCore.Qt.UserRole)
+        if not payload:
+            return
+        drv, ent = payload
+        if ent["is_dir"]:
+            return
+        data = fat_reader.read_fat12_file(self._fat_cache.get(drv), ent)
+        self.file_title_lbl.setText(f"{drv}: {ent['name']} ({len(data)} bytes, read-only)")
+        try:
+            text = data.decode("cp932", errors="replace")
+        except Exception:
+            text = data.decode("latin1", errors="replace")
+        self.file_view.setPlainText(text)
+        self.file_dock.raise_()
+
+    def _refresh_heatmap(self):
+        if not hasattr(self, "heatmap_lbl") or not self.machine:
+            return
+        self.lib.pc98_heatmap_diff(self.machine, self._heat_shadow, self._heat_dirty)
+        for i in range(256):
+            if self._heat_dirty[i]:
+                self._heat_levels[i] = 1.0
+            elif self._heat_levels[i] > 0.0:
+                self._heat_levels[i] = max(0.0, self._heat_levels[i] - 0.06)
+        w, h = 256, 160
+        img = QtGui.QImage(w, h, QtGui.QImage.Format_RGB888)
+        img.fill(QtGui.QColor("#11151c"))
+        painter = QtGui.QPainter(img)
+        cw, ch = w // 16, h // 16
+        for i in range(256):
+            gx, gy = i % 16, i // 16
+            lvl = self._heat_levels[i]
+            if lvl > 0.02:
+                col = QtGui.QColor(int(40 + 215 * lvl), int(30 + 130 * lvl), 20)
+            elif 0xA0 <= i <= 0xE7:
+                col = QtGui.QColor("#1e2b3c")  # VRAM
+            elif i >= 0xE8:
+                col = QtGui.QColor("#2c2030")  # ROM
+            else:
+                col = QtGui.QColor("#1a202c")
+            painter.fillRect(gx * cw + 1, gy * ch + 1, cw - 2, ch - 2, col)
+        painter.end()
+        self.heatmap_lbl.setPixmap(QtGui.QPixmap.fromImage(img))
 
     def _eject_drive(self, drive_id, btn, prefix):
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
@@ -954,6 +1206,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if hasattr(self, "crt_mode_lbl"):
             crt = Pc98CrtInfo()
             self.lib.pc98_get_crt_info(self.machine, ctypes.byref(crt))
+            rep = ctypes.c_uint8(0)
+            leds = ctypes.c_uint8(0)
+            self.lib.pc98_kbd_get_state(self.machine, ctypes.byref(rep), ctypes.byref(leds))
             cols = "40x25" if (crt.mode_68 & 0x08) else "80x25"
             atrsel = "GraphAttr" if (crt.mode_68 & 0x01) else "VertAttr"
             kcg = "Code" if (crt.mode_68 & 0x20) else "Dot"
@@ -961,8 +1216,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             grcg = "On" if (crt.grcg_mode & 0x80) else "Off"
             self.crt_mode_lbl.setText(
                 f"TXT: {cols} {atrsel} KCG:{kcg} (68h={crt.mode_68:02X}) | "
-                f"GFX: {gfx_col} Bank D{crt.disp_bank}/W{crt.draw_bank} GRCG:{grcg} (6Ah={crt.mode_6a:02X}) | "
-                f"WA: 053C={crt.wa_crt_mode:02X} 054C={crt.wa_prxcrt:02X} 054D={crt.wa_prxdupd:02X}"
+                f"GFX: {gfx_col} D{crt.disp_bank}/W{crt.draw_bank} GRCG:{grcg} | "
+                f"WA: 053C={crt.wa_crt_mode:02X} 054C={crt.wa_prxcrt:02X} | "
+                f"KBD: Rep={rep.value:02X} LED={leds.value:02X}"
             )
 
     def closeEvent(self, event):
