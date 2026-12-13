@@ -857,6 +857,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.hex_view = QtWidgets.QPlainTextEdit()
         self.hex_view.setReadOnly(True)
         self.hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.hex_view.setMouseTracking(True)
+        self.hex_view.viewport().setMouseTracking(True)
+        self.hex_view.viewport().installEventFilter(self)
         hl.addWidget(self.hex_view, 1)
         self.hex_dock.setWidget(hw)
         self.tabifyDockWidget(self.debugger_dock, self.hex_dock)
@@ -1018,6 +1021,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.heatmap_hex_view.setReadOnly(True)
         self.heatmap_hex_view.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
         self.heatmap_hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.heatmap_hex_view.setMouseTracking(True)
+        self.heatmap_hex_view.viewport().setMouseTracking(True)
+        self.heatmap_hex_view.viewport().installEventFilter(self)
         self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px; background: #11151c;")
         ml.addWidget(self.heatmap_hex_view, 1)
         self.heatmap_dock.setWidget(mw)
@@ -1289,6 +1295,47 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tip = f"Port 0x{port:02X} | last=0x{self._io_last_vals[port]:02X}"
         self.iomap_lbl.setToolTip(tip)
         QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.iomap_lbl)
+
+    def eventFilter(self, obj, event):
+        for view in (getattr(self, "heatmap_hex_view", None), getattr(self, "hex_view", None)):
+            if view is not None and obj is view.viewport():
+                etype = event.type()
+                if etype == QtCore.QEvent.MouseMove:
+                    self._show_hex_hover_tooltip(view, event)
+                elif etype == QtCore.QEvent.Leave:
+                    QtWidgets.QToolTip.hideText()
+                break
+        return super().eventFilter(obj, event)
+
+    def _show_hex_hover_tooltip(self, view, event):
+        cur = view.cursorForPosition(event.position().toPoint())
+        line_text = cur.block().text()
+        if len(line_text) < 55 or line_text[5:7] != ": ":
+            QtWidgets.QToolTip.hideText()
+            return
+        try:
+            line_addr = int(line_text[:5], 16)
+        except ValueError:
+            QtWidgets.QToolTip.hideText()
+            return
+        col = cur.positionInBlock()
+        tip = None
+        if 0 <= col <= 5:
+            tip = f"0x{line_addr:05X} - 0x{line_addr + 0xF:05X}"
+        elif 7 <= col <= 54:
+            j = min(15, (col - 7) // 3)
+            addr = line_addr + j
+            val_hex = line_text[7 + j * 3 : 9 + j * 3].strip()
+            tip = f"0x{addr:05X} ({addr:05X}h): 0x{val_hex}"
+        elif 57 <= col <= 73:
+            j = min(15, col - 57)
+            addr = line_addr + j
+            val_hex = line_text[7 + j * 3 : 9 + j * 3].strip()
+            tip = f"0x{addr:05X} ({addr:05X}h): 0x{val_hex}"
+        if tip:
+            QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, view.viewport())
+        else:
+            QtWidgets.QToolTip.hideText()
 
     def _on_heatmap_hover(self, event):
         pos = event.position()
