@@ -8,8 +8,9 @@ Status: **test-system specification** (specification & UI mockup; implementation
 
 ## Scope & Constraints
 
-- **All emulation stays in C (`unicorn-harness/core/libunicorn_pc98.so`):** The GUI runs as a separate frontend (e.g. Python + SDL2/PySide or C + Dear ImGui/SDL2) calling lightweight inspection, control, and debug C APIs.
+- **All emulation stays in C (`unicorn-harness/core/libunicorn_pc98.so`):** The GUI runs as a separate frontend (e.g. C/C++ + Dear ImGui/SDL2 with Docking, or Python + PySide6 `QDockWidget`) calling lightweight inspection, control, and debug C APIs.
 - **Zero headless overhead:** Heatmap, breakpoint, and activity-counter hooks are opt-in (`debug_enabled` / `heatmap_enabled`) so headless `make test` runs suffer no performance regression.
+- **Dockable & Draggable Panels:** All inspection/debugger panes (`Live View`, `Special Keys`, `Memory Map`, `Disassembly`, `HEX Dump / File View & Edit / Serial Dump`, `Disk Explorer`, and `FM FFT`) can be dragged, re-docked, floated as separate/PiP windows, resized, and saved/restored as user layouts.
 
 ## 1. Main Screen, Machine Controls & PC-98 Special Keys
 
@@ -56,6 +57,7 @@ The C core maintains monotonic activity counters polled by the GUI each frame (w
   - **Tab 1 — `HEX Dump`:** Live memory (or disk sector/file) hex + ASCII viewer with `seg:off` / physical address jump.
   - **Tab 2 — `File View / Edit`:** Monospaced text/binary viewer and in-place editor (`Save` / `Revert`) for files selected in Disk Explorer (e.g., `AUTOEXEC.BAT`, `CONFIG.SYS`) on FAT12/FAT16 images.
   - **Tab 3 — `Serial Dump` (`COM1`):** Real-time RS-232C (8251A port `0x30`/`0x32`) TX/RX communication log in color-coded **HEX + ASCII** with virtual timestamps/cycles, baud/line status, `Clear` / `Export (.log/.bin)`, and optional manual RX byte injection.
+  - **Tab 4 / Dockable — `FM FFT` (OPN/OPNA Spectrum):** Real-time FM audio spectrum / channel activity view; defaults to a dockable panel/tab (never obscuring `640×400` Live View) and can be dragged out into a floating PiP overlay window or resized freely.
 - **Disk Explorer:**
   - Inspects attached `FDD0`/`FDD1`/`HDD0` images: MBR/partitions, FAT12/FAT16 directory tree, file size, start sector/cluster metadata, raw CHS/LBA sector viewer, and double-click to open in `File View / Edit`.
 
