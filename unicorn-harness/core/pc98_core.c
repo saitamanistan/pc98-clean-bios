@@ -3042,10 +3042,23 @@ void pc98_stop_emu(pc98_machine_t *m)
 void pc98_run_continue(pc98_machine_t *m, uint64_t budget)
 {
     uint16_t cs = 0, ip = 0;
+    uint32_t eflags = 0;
+    uint8_t op = 0;
     if (!m || !m->uc)
         return;
     uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
     uc_reg_read(m->uc, UC_X86_REG_IP, &ip);
+    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
+    uc_mem_read(m->uc, ((uint32_t)cs << 4) + ip, &op, 1);
+    if (op == 0xF4u) { /* HLT: wake on slice/interrupt */
+        ip = (uint16_t)(ip + 1u);
+        uc_reg_write(m->uc, UC_X86_REG_IP, &ip);
+    }
+    if (m->kbd_len > 0 && !(m->pic[0].mask & 0x02u) && (eflags & 0x200u)) {
+        cb_intr(m->uc, 0x09u, m);
+        uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
+        uc_reg_read(m->uc, UC_X86_REG_IP, &ip);
+    }
     memset(&m->last_stop, 0, sizeof(m->last_stop));
     pc98_run(m, cs, ip, budget);
     if (m->was_stopped && m->last_stop.reason == PC98_STOP_NONE) {

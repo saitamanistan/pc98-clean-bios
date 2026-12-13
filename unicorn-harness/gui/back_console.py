@@ -131,6 +131,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.ide_present = 1
         self.cfg.fd_drives_mask = 0x3
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+        self._fdd1_path = args.fdd1
+        self._fdd2_path = args.fdd2
         self._load_initial_roms_and_media()
 
         self.running = False
@@ -178,10 +180,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             fdata = open(font_path, "rb").read()
             fbuf = (ctypes.c_uint8 * len(fdata))(*fdata)
             self.lib.pc98_load_font(self.machine, fbuf, len(fdata))
-        if self.args.fdd1 and os.path.isfile(self.args.fdd1):
-            self.lib.pc98_swap_media(self.machine, 1, self.args.fdd1.encode())
-        if self.args.fdd2 and os.path.isfile(self.args.fdd2):
-            self.lib.pc98_swap_media(self.machine, 2, self.args.fdd2.encode())
+        if self._fdd1_path and os.path.isfile(self._fdd1_path):
+            self.lib.pc98_swap_media(self.machine, 1, self._fdd1_path.encode())
+        if self._fdd2_path and os.path.isfile(self._fdd2_path):
+            self.lib.pc98_swap_media(self.machine, 2, self._fdd2_path.encode())
         self.lib.pc98_reset_cpu(self.machine)
 
     def _build_toolbar(self):
@@ -385,7 +387,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.running = False
 
     def on_reset(self):
-        self.lib.pc98_reset_cpu(self.machine)
+        if self.machine:
+            self.lib.pc98_destroy(self.machine)
+        self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+        self.prev_counters = Pc98AccessCounters()
+        self._load_initial_roms_and_media()
         self._refresh_screen()
         self._update_status()
 
@@ -399,6 +405,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._swap_dialog(drive_id, btn, prefix)
         elif chosen == act_eject:
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
+                if drive_id == 1:
+                    self._fdd1_path = None
+                elif drive_id == 2:
+                    self._fdd2_path = None
                 btn.setText(f"{prefix}: [Empty]")
 
     def _swap_dialog(self, drive_id, btn, prefix):
@@ -406,7 +416,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
         dlg.setNameFilters([
-            "PC-98 Floppy (*.img *.fdi *.d88 *.nfd)",
+            "PC-98 Floppy (*.img *.fdi *.d88 *.nfd *.hdm *.xdf)",
             "All Files (*)",
         ])
         if dlg.exec() == QtWidgets.QDialog.Accepted:
@@ -416,7 +426,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self._last_media_dir = os.path.dirname(path) or self._last_media_dir
                 rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode())
                 if rc == 0:
+                    if drive_id == 1:
+                        self._fdd1_path = path
+                    elif drive_id == 2:
+                        self._fdd2_path = path
                     btn.setText(f"{prefix}: {os.path.basename(path)}")
+                else:
+                    QtWidgets.QMessageBox.warning(
+                        self, "Media Load Error",
+                        f"Failed to load {prefix} image:\n{path}\n(rc={rc})"
+                    )
 
     def _hdd_info(self):
         QtWidgets.QMessageBox.information(
