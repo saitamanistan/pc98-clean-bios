@@ -753,15 +753,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self.on_stop()
         self._update_lamps()
         self._refresh_screen()
-        self._update_status()
-        self._refresh_heatmap()
-        self._refresh_serial_dump()
-        self._tick_div = (self._tick_div + 1) % 10
+        self._tick_div = (self._tick_div + 1) % 30
+        if self._tick_div % 3 == 0:
+            self._refresh_heatmap()
+        if self._tick_div % 10 == 0:
+            self._refresh_serial_dump()
+        if self._tick_div % 15 == 0:
+            self._update_status()
+            if not self.running:
+                self._refresh_debugger()
+                self._refresh_hex_dump()
         if self._tick_div == 0 and self.heatmap_dock.isVisible():
             self._refresh_heatmap_hex()
-        if not self.running:
-            self._refresh_debugger()
-            self._refresh_hex_dump()
 
     def _build_debugger_dock(self):
         dock = QtWidgets.QDockWidget("Disasm", self)
@@ -1462,6 +1465,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lib.pc98_mem_read(self.machine, base, buf, 4096)
         data = bytes(buf)
         prev = self._heat_hex_prev
+        has_diff = prev is not None and data != prev
+        if prev is not None and not has_diff and not getattr(self, "_heat_hex_had_diff", False):
+            return
+        self._heat_hex_had_diff = has_diff
         lines = []
         for off in range(0, 4096, 16):
             hex_cells = []
