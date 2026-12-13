@@ -515,7 +515,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         return True
 
     def keyPressEvent(self, event):
-        if not event.isAutoRepeat() and self._handle_host_key(event, 0):
+        if event.isAutoRepeat():
+            entry = self._active_host_keys.get(event.key())
+            if entry is not None:
+                sc, synth_mod = entry
+                if synth_mod == "shift":
+                    self._send_key(0x70, 0)
+                elif synth_mod == "ctrl":
+                    self._send_key(0x74, 0)
+                self._send_key(sc, 0)
+                event.accept()
+                return
+        elif self._handle_host_key(event, 0):
             event.accept()
             return
         super().keyPressEvent(event)
