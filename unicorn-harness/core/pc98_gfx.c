@@ -541,8 +541,8 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                 if (planes[2][boff] & mask) idx |= 4u;
                 if (planes[3][boff] & mask) idx |= 8u;
                 if (pal_nonzero) {
-                    uint8_t reg = g->palette[(idx & 7u) >> 1];
-                    uint8_t nib = (idx & 1u) ? (reg & 0x0Fu) : ((reg >> 4) & 0x0Fu);
+                    uint8_t reg = g->palette[3u - (idx & 3u)];
+                    uint8_t nib = (idx & 4u) ? (reg & 0x0Fu) : ((reg >> 4) & 0x0Fu);
                     rgb_from_grb3(nib, &cr, &cg, &cb);
                 } else {
                     uint8_t hi = (idx & 8u) ? 255u : 170u;

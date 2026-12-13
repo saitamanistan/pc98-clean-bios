@@ -143,7 +143,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.setWindowTitle("pc98-clean-bios Back Console (Stage 1)")
         self.setDockNestingEnabled(True)
-        self.resize(960, 620)
+        self.resize(1120, 680)
         self.setStyleSheet(
             "QMainWindow, QWidget { background-color: #181c24; color: #dbe2ea; }"
             "QPushButton { background-color: #262d3b; border: 1px solid #3a4458; "
