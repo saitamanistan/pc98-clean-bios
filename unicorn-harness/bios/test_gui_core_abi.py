@@ -94,6 +94,10 @@ def _load_lib():
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
     lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
     lib.pc98_port_in.restype = ctypes.c_uint32
+    lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+    lib.pc98_kbd_get_state.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8),
+    ]
     return lib
 
 
@@ -224,6 +228,30 @@ class GuiCoreAbiTests(unittest.TestCase):
         cnt = Pc98AccessCounters()
         self.lib.pc98_get_access_counters(self.m, ctypes.byref(cnt))
         self.assertEqual(cnt.kbd, 2)
+
+    def test_kbd_controller_repeat_and_led_cmds(self):
+        # 0x9C (repeat cfg) + param 0x25 -> ACK (0xFA) after each byte
+        self.lib.pc98_port_out(self.m, 0x41, 0x9C, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+        self.lib.pc98_port_out(self.m, 0x41, 0x25, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+        # 0x9D (LEDs) + param 0x0C -> ACK (0xFA)
+        self.lib.pc98_port_out(self.m, 0x41, 0x9D, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+        self.lib.pc98_port_out(self.m, 0x41, 0x0C, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+
+        rep = ctypes.c_uint8()
+        leds = ctypes.c_uint8()
+        self.lib.pc98_kbd_get_state(self.m, ctypes.byref(rep), ctypes.byref(leds))
+        self.assertEqual(rep.value, 0x25)
+        self.assertEqual(leds.value, 0x0C)
+
+        # 0x96 (reset) -> clears state and returns 0xFA
+        self.lib.pc98_port_out(self.m, 0x41, 0x96, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
+        self.lib.pc98_kbd_get_state(self.m, ctypes.byref(rep), ctypes.byref(leds))
+        self.assertEqual((rep.value, leds.value), (0, 0))
 
 
 if __name__ == "__main__":

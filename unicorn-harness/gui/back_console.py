@@ -10,8 +10,11 @@ Provides:
 """
 
 import argparse
+import collections
+import csv
 import ctypes
 import glob
+import math
 import os
 import sys
 import time
@@ -23,8 +26,88 @@ import unicorn  # noqa: F401
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.so")
+
+PC98_IO_PORT_NAMES = {
+    0x00: "PIC Master Cmd / ISR",
+    0x01: "DMAC Ch0 Base Addr",
+    0x02: "PIC Master Mask / Data",
+    0x03: "DMAC Ch0 Word Count",
+    0x05: "DMAC Ch1 Base Addr",
+    0x07: "DMAC Ch1 Word Count",
+    0x08: "PIC Slave Cmd / ISR",
+    0x09: "DMAC Ch2 Base Addr",
+    0x0A: "PIC Slave Mask / Data",
+    0x0B: "DMAC Ch2 Word Count",
+    0x0D: "DMAC Ch3 Base Addr",
+    0x0F: "DMAC Ch3 Word Count",
+    0x11: "DMAC Status / Command",
+    0x13: "DMAC Request",
+    0x15: "DMAC Single Mask",
+    0x17: "DMAC Mode",
+    0x19: "DMAC Clear Byte Ptr",
+    0x1B: "DMAC Master Clear",
+    0x1D: "DMAC Clear Mask",
+    0x1F: "DMAC All Mask",
+    0x20: "Calendar Clock Out",
+    0x21: "DMAC Ch1 Bank",
+    0x22: "Calendar Clock Ctrl",
+    0x23: "DMAC Ch2 Bank",
+    0x25: "DMAC Ch3 Bank",
+    0x27: "DMAC Ch0 Bank",
+    0x29: "DMAC Addr/Bank Mode",
+    0x30: "RS-232C (8251A) Data",
+    0x31: "System PPI Port A (DIPSW1)",
+    0x32: "RS-232C (8251A) Ctrl/Stat",
+    0x33: "System PPI Port B (Status)",
+    0x35: "System PPI Port C (Beep/RS)",
+    0x37: "System PPI Control",
+    0x40: "Printer PPI Port A (Data)",
+    0x41: "Keyboard (8251A) Data",
+    0x42: "Printer PPI Port B (Stat)",
+    0x43: "Keyboard (8251A) Ctrl/Stat",
+    0x44: "Printer PPI Port C",
+    0x46: "Printer PPI Control",
+    0x5F: "CPU Wait (0.6us)",
+    0x60: "Text GDC (7220) Stat/Param",
+    0x62: "Text GDC (7220) Read/Cmd",
+    0x64: "CRT VSYNC IRQ Reset",
+    0x68: "Mode F/F 1 (Text/CG/Attr)",
+    0x6A: "Mode F/F 2 (16col/EGC)",
+    0x6C: "Border Color",
+    0x71: "PIT (8253) Ch0 SysTick",
+    0x73: "PIT (8253) Ch1 Beep",
+    0x75: "PIT (8253) Ch2 RS-232C",
+    0x77: "PIT (8253) Control",
+    0x90: "FDC (1MB) Main Status",
+    0x91: "CMT (8251A) Data",
+    0x92: "FDC (1MB) Data",
+    0x93: "CMT (8251A) Status",
+    0x94: "FDC (1MB) Control",
+    0x95: "CMT / Misc Ctrl",
+    0x97: "CMT Control",
+    0xA0: "Gfx GDC (7220) Stat/Param",
+    0xA1: "Kanji CG Code High",
+    0xA2: "Gfx GDC (7220) Read/Cmd",
+    0xA3: "Kanji CG Code Low",
+    0xA4: "Gfx Display Page",
+    0xA5: "Kanji CG Line / LR",
+    0xA6: "Gfx Drawing Page",
+    0xA8: "Palette / Analog Index",
+    0xA9: "Kanji CG Pattern Data",
+    0xAA: "Palette / Analog Green",
+    0xAC: "Palette / Analog Red",
+    0xAE: "Palette / Analog Blue",
+    0xBE: "FDC 2HD/2DD Mode Switch",
+    0xC8: "FDC (640K) Main Status",
+    0xCA: "FDC (640K) Data",
+    0xCC: "FDC (640K) Control",
+    0xF0: "CPU Software Reset",
+    0xF2: "A20 Gate Control / Stat",
+    0xF6: "A20 Gate Control",
+}
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import fat_reader  # noqa: E402
 import mcp_server  # noqa: E402
 
 
@@ -72,8 +155,26 @@ class Pc98StopInfo(ctypes.Structure):
 class Pc98CrtInfo(ctypes.Structure):
     _fields_ = [(n, ctypes.c_uint8) for n in (
         "mode_68", "mode_6a", "grcg_mode", "disp_bank",
-        "draw_bank", "wa_crt_mode", "wa_prxcrt", "wa_prxdupd",
+        "draw_bank", "wa_crt_mode", "wa_prxcrt", "wa_prxdupd", "is_200",
     )]
+
+
+class Pc98SerialEvent(ctypes.Structure):
+    _fields_ = [
+        ("ticks", ctypes.c_uint64),
+        ("byte", ctypes.c_uint8),
+        ("is_tx", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 6),
+    ]
+
+
+class Pc98MemChange(ctypes.Structure):
+    _fields_ = [
+        ("phys_addr", ctypes.c_uint32),
+        ("old_val", ctypes.c_uint8),
+        ("new_val", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 2),
+    ]
 
 
 def load_core():
@@ -116,6 +217,22 @@ def load_core():
     lib.pc98_io_bp_clear.argtypes = [ctypes.c_void_p]
     lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
+    lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.pc98_heatmap_diff.restype = ctypes.c_uint32
+    lib.pc98_heatmap_diff_events.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(Pc98MemChange), ctypes.c_uint32,
+    ]
+    lib.pc98_heatmap_diff_events.restype = ctypes.c_uint32
+    lib.pc98_io_map_drain.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.pc98_io_map_drain.restype = ctypes.c_uint32
+    lib.pc98_serial_dump_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_serial_dump_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98SerialEvent), ctypes.c_uint32]
+    lib.pc98_serial_dump_read.restype = ctypes.c_uint32
+    lib.pc98_kbd_get_state.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8),
+    ]
+    lib.pc98_com_push.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     return lib
 
 
@@ -180,7 +297,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.running = False
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
-        self.pixel_1to1 = False
+        self.pixel_1to1 = True
         self._last_media_dir = ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
         self.prev_counters = Pc98AccessCounters()
@@ -190,24 +307,61 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.setWindowTitle("pc98-clean-bios Back Console")
         self.setDockNestingEnabled(True)
+        self.setTabPosition(QtCore.Qt.AllDockWidgetAreas, QtWidgets.QTabWidget.North)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.resize(1340, 720)
+        self.resize(1220, 740)
         self.setStyleSheet(
             "QMainWindow, QWidget { background-color: #181c24; color: #dbe2ea; }"
             "QPushButton { background-color: #262d3b; border: 1px solid #3a4458; "
             "padding: 4px 10px; border-radius: 4px; }"
             "QPushButton:hover { background-color: #323b4d; }"
-            "QLineEdit, QPlainTextEdit, QListWidget { background-color: #11151c; "
+            "QLineEdit, QPlainTextEdit, QListWidget, QTreeWidget { background-color: #11151c; "
             "border: 1px solid #30394a; color: #dbe2ea; font-family: monospace; }"
             "QDockWidget::title { background: #202633; padding: 5px 8px; font-weight: bold; }"
-            "QTabBar::tab { background: #202633; padding: 6px 14px; border: 1px solid #30394a; }"
+            "QTabBar::tab { background: #202633; padding: 6px 12px; font-size: 12px; "
+            "border: 1px solid #30394a; min-width: 64px; }"
             "QTabBar::tab:selected { background: #2c3547; color: #ffffff; border-bottom: 2px solid #4ea1ff; }"
+            "QToolTip { background-color: #1e2633; color: #f0f4f8; border: 1px solid #4ea1ff; "
+            "padding: 3px 6px; font-family: monospace; font-size: 11px; }"
         )
 
         self._exec_bps = set()
+        self._active_host_keys = {}  # Qt.Key -> (pc98_scancode, synth_shift)
+        self._kbd_led_btns = {}
+        self._heat_shadow = (ctypes.c_uint8 * 0x100000)()
+        self._heat_dirty = (ctypes.c_uint8 * 256)()
+        self._heat_changes = (Pc98MemChange * 8)()
+        self._heat_levels = [0.0] * 256
+        self._heat_score = [0.0] * 256
+        self._heat_counts = [0] * 256
+        self._heat_sel_cell = 0x00  # default 00000h
+        self._heat_hex_off = 0
+        self._heat_hex_prev = None
+        self._heat_hex_row_tiers = {}
+        self._heat_byte_counts = [0] * 4096
+        self._heat_byte_heat = [0.0] * 4096
+        self._io_rw_buf = (ctypes.c_uint8 * 256)()
+        self._io_val_buf = (ctypes.c_uint8 * 256)()
+        self._io_r_levels = [0.0] * 256
+        self._io_w_levels = [0.0] * 256
+        self._io_r_score = [0.0] * 256
+        self._io_w_score = [0.0] * 256
+        self._io_r_counts = [0] * 256
+        self._io_w_counts = [0] * 256
+        self._io_last_vals = [0] * 256
+        self._io_max_entries = 4096
+        self._io_cap_mode = "boot"  # "boot" (ring from boot) | "manual" (stop after N events)
+        self._io_capturing = True
+        self._io_history = collections.deque(maxlen=self._io_max_entries)
+        self._io_log_t0 = time.monotonic()
+        self._tick_div = 0
+        self._hex_base = 0x00500
+        self._fat_cache = {}
+        self.lib.pc98_serial_dump_enable(self.machine, 1)
         self._build_toolbar()
         self._build_central_screen()
         self._build_debugger_dock()
+        self._build_extra_docks()
         self._build_menubar()
 
         self.timer = QtCore.QTimer(self)
@@ -253,25 +407,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_reset = QtWidgets.QPushButton("RESET")
         btn_reset.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_reset.clicked.connect(self.on_reset)
-        btn_stop = QtWidgets.QPushButton("STOP / PAUSE")
-        btn_stop.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_stop.clicked.connect(self.on_stop)
+        self.btn_stop = QtWidgets.QPushButton("PAUSE")
+        self.btn_stop.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_stop.clicked.connect(self.on_toggle_pause)
         btn_step_in = QtWidgets.QPushButton("STEP IN")
         btn_step_in.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_step_in.clicked.connect(self.on_step_into)
         btn_step_over = QtWidgets.QPushButton("OVER")
         btn_step_over.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_step_over.clicked.connect(self.on_step_over)
-        btn_reload = QtWidgets.QPushButton("Reload App")
-        btn_reload.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_reload.setToolTip("Restart Back Console to reload updated Python/C code")
-        btn_reload.clicked.connect(self.on_reload_app)
         tb.addWidget(btn_boot)
         tb.addWidget(btn_reset)
-        tb.addWidget(btn_stop)
+        tb.addWidget(self.btn_stop)
         tb.addWidget(btn_step_in)
         tb.addWidget(btn_step_over)
-        tb.addWidget(btn_reload)
         tb.addSeparator()
 
         self.btn_fdd1 = QtWidgets.QPushButton(
@@ -330,6 +479,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.btn_1to1 = QtWidgets.QPushButton("1:1")
         self.btn_1to1.setCheckable(True)
+        self.btn_1to1.setChecked(True)
         self.btn_1to1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_1to1.setToolTip("Reset screen to exact 640x400 (1:1 pixels)")
         self.btn_1to1.toggled.connect(self._on_toggle_1to1)
@@ -379,6 +529,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 btn.setStyleSheet(
                     "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
                 )
+                if label in ("CAPS", "KANA"):
+                    self._kbd_led_btns[label] = btn
                 btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
                 btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
                 h.addWidget(btn)
@@ -425,20 +577,103 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         QtCore.Qt.Key_F7: 0x68, QtCore.Qt.Key_F8: 0x69, QtCore.Qt.Key_F9: 0x6A,
         QtCore.Qt.Key_F10: 0x6B,
         QtCore.Qt.Key_Shift: 0x70,
+        QtCore.Qt.Key_CapsLock: 0x71,
+        QtCore.Qt.Key_Henkan: 0x35,
+        QtCore.Qt.Key_Muhenkan: 0x51,
+        QtCore.Qt.Key_Hiragana_Katakana: 0x72,
+        QtCore.Qt.Key_Katakana: 0x72,
+        QtCore.Qt.Key_Hiragana: 0x72,
+    }
+
+    _CHAR_TO_PC98 = {
+        "!": (0x01, True), "\"": (0x02, True), "#": (0x03, True), "$": (0x04, True),
+        "%": (0x05, True), "&": (0x06, True), "'": (0x07, True), "(": (0x08, True),
+        ")": (0x09, True), "-": (0x0B, False), "=": (0x0B, True), "^": (0x0C, False),
+        "~": (0x0C, True), "\\": (0x0D, False), "\u00a5": (0x0D, False), "|": (0x0D, True), "@": (0x1A, False),
+        "`": (0x1A, True), "[": (0x1B, False), "{": (0x1B, True), ";": (0x26, False),
+        "+": (0x26, True), ":": (0x27, False), "*": (0x27, True), "]": (0x28, False),
+        "}": (0x28, True), ",": (0x30, False), "<": (0x30, True), ".": (0x31, False),
+        ">": (0x31, True), "/": (0x32, False), "?": (0x32, True), "_": (0x33, False),
+        " ": (0x34, False),
     }
 
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
-        if mods & (QtCore.Qt.ControlModifier | QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier):
+        if mods & (QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier):
             return False
-        sc = self._QT_TO_PC98.get(event.key())
+        key = event.key()
+        if is_break:
+            entry = self._active_host_keys.pop(key, None)
+            if entry is None:
+                return False
+            sc, synth_mod = entry
+            self._send_key(sc, 1)
+            if synth_mod == "shift":
+                self._send_key(0x70, 1)
+            elif synth_mod == "ctrl":
+                self._send_key(0x74, 1)
+            return True
+
+        if mods & QtCore.Qt.ControlModifier:
+            if QtCore.Qt.Key_A <= key <= QtCore.Qt.Key_Z:
+                sc = self._QT_TO_PC98.get(key)
+                if sc is not None:
+                    self._active_host_keys[key] = (sc, "ctrl")
+                    self._send_key(0x74, 0)
+                    self._send_key(sc, 0)
+                    return True
+            return False
+
+        txt = event.text()
+        if txt and len(txt) == 1:
+            if "a" <= txt <= "z":
+                sc = self._QT_TO_PC98.get(key)
+                if sc is not None:
+                    self._active_host_keys[key] = (sc, None)
+                    self._send_key(0x70, 1)
+                    self._send_key(sc, 0)
+                    return True
+            elif "A" <= txt <= "Z":
+                sc = self._QT_TO_PC98.get(key)
+                if sc is not None:
+                    self._active_host_keys[key] = (sc, "shift")
+                    self._send_key(0x70, 0)
+                    self._send_key(sc, 0)
+                    return True
+            elif "0" <= txt <= "9":
+                sc = self._QT_TO_PC98.get(key)
+                if sc is not None:
+                    self._active_host_keys[key] = (sc, None)
+                    self._send_key(0x70, 1)
+                    self._send_key(sc, 0)
+                    return True
+            elif txt in self._CHAR_TO_PC98:
+                sc, need_shift = self._CHAR_TO_PC98[txt]
+                self._active_host_keys[key] = (sc, "shift" if need_shift else None)
+                self._send_key(0x70, 0 if need_shift else 1)
+                self._send_key(sc, 0)
+                return True
+
+        sc = self._QT_TO_PC98.get(key)
         if sc is None:
             return False
-        self._send_key(sc, is_break)
+        self._active_host_keys[key] = (sc, None)
+        self._send_key(sc, 0)
         return True
 
     def keyPressEvent(self, event):
-        if not event.isAutoRepeat() and self._handle_host_key(event, 0):
+        if event.isAutoRepeat():
+            entry = self._active_host_keys.get(event.key())
+            if entry is not None:
+                sc, synth_mod = entry
+                if synth_mod == "shift":
+                    self._send_key(0x70, 0)
+                elif synth_mod == "ctrl":
+                    self._send_key(0x74, 0)
+                self._send_key(sc, 0)
+                event.accept()
+                return
+        elif self._handle_host_key(event, 0):
             event.accept()
             return
         super().keyPressEvent(event)
@@ -459,12 +694,32 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if checked:
             self.adjustSize()
 
+    def _resume_past_bp(self):
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+        phys = ((regs.cs << 4) + regs.ip) & 0xFFFFF
+        if phys in self._exec_bps:
+            self.lib.pc98_bp_remove(self.machine, phys)
+            self.lib.pc98_step_into(self.machine)
+            self.lib.pc98_bp_add(self.machine, phys)
+
     def on_boot(self):
+        self._resume_past_bp()
         self.running = True
+        if hasattr(self, "btn_stop"):
+            self.btn_stop.setText("PAUSE")
 
     def on_stop(self):
         self.running = False
+        if hasattr(self, "btn_stop"):
+            self.btn_stop.setText("RESUME")
         self._refresh_debugger()
+
+    def on_toggle_pause(self):
+        if self.running:
+            self.on_stop()
+        else:
+            self.on_boot()
 
     def on_step_into(self):
         self.running = False
@@ -494,12 +749,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if self.machine:
             self.lib.pc98_destroy(self.machine)
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+        self.lib.pc98_serial_dump_enable(self.machine, 1)
         self.prev_counters = Pc98AccessCounters()
+        self._heat_levels = [0.0] * 256
+        self._heat_counts = [0] * 256
         self._exec_bps.clear()
         self._load_initial_roms_and_media()
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()
+        self._refresh_hex_dump()
+        self._refresh_disk_explorer()
 
     def on_reload_app(self):
         self.running = False
@@ -542,6 +802,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         dlg = QtWidgets.QFileDialog(self, f"Select {prefix} Image", self._last_media_dir)
         dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
         dlg.setNameFilters([
             "PC-98 Floppy (*.img *.fdi *.d88 *.nfd *.hdm *.xdf)",
             "All Files (*)",
@@ -558,6 +819,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     elif drive_id == 2:
                         self._fdd2_path = path
                     btn.setText(f"{prefix}: {os.path.basename(path)}")
+                    self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
                         self, "Media Load Error",
@@ -575,16 +837,24 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             stop = Pc98StopInfo()
             self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
             if stop.reason in (2, 3, 4):  # EXEC_BP, IO_BP, MAGIC
-                self.running = False
-                self._refresh_debugger()
+                self.on_stop()
         self._update_lamps()
         self._refresh_screen()
-        self._update_status()
-        if not self.running:
-            self._refresh_debugger()
+        self._tick_div = (self._tick_div + 1) % 30
+        if self._tick_div % 3 == 0:
+            self._refresh_heatmap()
+        if self._tick_div % 10 == 0:
+            self._refresh_serial_dump()
+        if self._tick_div % 15 == 0:
+            self._update_status()
+            if not self.running:
+                self._refresh_debugger()
+                self._refresh_hex_dump()
+        if self._tick_div == 0 and self.heatmap_dock.isVisible():
+            self._refresh_heatmap_hex()
 
     def _build_debugger_dock(self):
-        dock = QtWidgets.QDockWidget("CPU Registers & Disassembly (CS:IP)", self)
+        dock = QtWidgets.QDockWidget("Disasm", self)
         dock.setObjectName("DebuggerDock")
         dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
         panel = QtWidgets.QWidget()
@@ -640,6 +910,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_file.addAction("FDD2: Insert / Swap...", lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
         m_file.addAction("FDD2: Eject", lambda: self._eject_drive(2, self.btn_fdd2, "FDD2"))
         m_file.addSeparator()
+        m_io = m_file.addMenu("I/O R/W History")
+        mode_grp = QtGui.QActionGroup(self)
+        act_boot = m_io.addAction("Record from Boot (Ring Buffer)")
+        act_boot.setCheckable(True)
+        act_boot.setChecked(True)
+        act_boot.triggered.connect(lambda: self._set_io_cap_mode("boot"))
+        act_manual = m_io.addAction("Capture After Start (Fixed Limit)")
+        act_manual.setCheckable(True)
+        act_manual.triggered.connect(lambda: self._set_io_cap_mode("manual"))
+        mode_grp.addAction(act_boot)
+        mode_grp.addAction(act_manual)
+        m_io_lim = m_io.addMenu("Max Entries")
+        lim_grp = QtGui.QActionGroup(self)
+        for limit in (1000, 4096, 16384, 65536):
+            act_lim = m_io_lim.addAction(f"{limit:,} entries")
+            act_lim.setCheckable(True)
+            act_lim.setChecked(limit == self._io_max_entries)
+            act_lim.triggered.connect(lambda checked=False, n=limit: self._set_io_max_entries(n))
+            lim_grp.addAction(act_lim)
+        m_io.addSeparator()
+        m_io.addAction("Start / Restart Capture Now", self._start_io_capture)
+        m_io.addAction("Save History (CSV)...", self._save_io_history)
+        m_io.addAction("Clear Heatmap & History", self._clear_io_history)
+        m_file.addSeparator()
         m_file.addAction("Reload App", self.on_reload_app)
         m_file.addAction("Exit", self.close)
 
@@ -658,9 +952,718 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_view.addSeparator()
         act_1to1 = m_view.addAction("1:1 Pixel Scale (640x400)")
         act_1to1.setCheckable(True)
+        act_1to1.setChecked(self.pixel_1to1)
         act_1to1.toggled.connect(self.btn_1to1.setChecked)
         self.btn_1to1.toggled.connect(act_1to1.setChecked)
         m_view.addAction(self.debugger_dock.toggleViewAction())
+        m_view.addAction(self.hex_dock.toggleViewAction())
+        m_view.addAction(self.file_dock.toggleViewAction())
+        m_view.addAction(self.serial_dock.toggleViewAction())
+        m_view.addAction(self.disk_dock.toggleViewAction())
+        m_view.addAction(self.heatmap_dock.toggleViewAction())
+
+    def _build_extra_docks(self):
+        # 1. HEX Dump dock (split right of Debugger)
+        self.hex_dock = QtWidgets.QDockWidget("HEX Dump", self)
+        self.hex_dock.setObjectName("HexDumpDock")
+        self.hex_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        hw = QtWidgets.QWidget()
+        hl = QtWidgets.QVBoxLayout(hw)
+        hl.setContentsMargins(6, 6, 6, 6)
+        hrow = QtWidgets.QHBoxLayout()
+        self.hex_addr_edit = QtWidgets.QLineEdit("0x00500")
+        self.hex_addr_edit.setPlaceholderText("0x00500 or 0000:0500")
+        self.hex_addr_edit.returnPressed.connect(self._jump_hex_addr)
+        btn_go = QtWidgets.QPushButton("Go")
+        btn_go.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_go.clicked.connect(self._jump_hex_addr)
+        hrow.addWidget(self.hex_addr_edit, 1)
+        hrow.addWidget(btn_go)
+        hl.addLayout(hrow)
+        self.hex_view = QtWidgets.QPlainTextEdit()
+        self.hex_view.setReadOnly(True)
+        self.hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.hex_view.setMouseTracking(True)
+        self.hex_view.viewport().setMouseTracking(True)
+        self.hex_view.viewport().installEventFilter(self)
+        hl.addWidget(self.hex_view, 1)
+        self.hex_dock.setWidget(hw)
+        self.tabifyDockWidget(self.debugger_dock, self.hex_dock)
+
+        # 2. File View dock (tabified with HEX Dump)
+        self.file_dock = QtWidgets.QDockWidget("File View", self)
+        self.file_dock.setObjectName("FileViewDock")
+        self.file_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        fw = QtWidgets.QWidget()
+        fl = QtWidgets.QVBoxLayout(fw)
+        fl.setContentsMargins(6, 6, 6, 6)
+        fmedia = QtWidgets.QHBoxLayout()
+        self.btn_fv_fdd1 = QtWidgets.QPushButton("FDD1: [Empty]")
+        self.btn_fv_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_fv_fdd1.setEnabled(False)
+        self.btn_fv_fdd1.clicked.connect(lambda: self._fileview_pick_drive("FDD1"))
+        self.btn_fv_fdd2 = QtWidgets.QPushButton("FDD2: [Empty]")
+        self.btn_fv_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_fv_fdd2.setEnabled(False)
+        self.btn_fv_fdd2.clicked.connect(lambda: self._fileview_pick_drive("FDD2"))
+        btn_open_host = QtWidgets.QPushButton("Host File...")
+        btn_open_host.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_open_host.clicked.connect(self._open_host_file)
+        self.btn_fv_hex = QtWidgets.QPushButton("HEX")
+        self.btn_fv_hex.setCheckable(True)
+        self.btn_fv_hex.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_fv_hex.toggled.connect(lambda _: self._render_file_view())
+        self._file_raw_bytes = b""
+        self._file_encoding = "cp932"
+        fmedia.addWidget(self.btn_fv_fdd1)
+        fmedia.addWidget(self.btn_fv_fdd2)
+        fmedia.addStretch(1)
+        fmedia.addWidget(self.btn_fv_hex)
+        fmedia.addWidget(btn_open_host)
+        fl.addLayout(fmedia)
+        self.file_title_lbl = QtWidgets.QLabel("No file selected")
+        self.file_title_lbl.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+        fl.addWidget(self.file_title_lbl)
+        self.file_view = QtWidgets.QPlainTextEdit()
+        self.file_view.setReadOnly(True)
+        self.file_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        fl.addWidget(self.file_view, 1)
+        self.file_dock.setWidget(fw)
+        self.tabifyDockWidget(self.debugger_dock, self.file_dock)
+
+        # 3. Serial Dump (COM1) dock (tabified with HEX Dump / File View)
+        self.serial_dock = QtWidgets.QDockWidget("Serial", self)
+        self.serial_dock.setObjectName("SerialDumpDock")
+        self.serial_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        sw = QtWidgets.QWidget()
+        sl = QtWidgets.QVBoxLayout(sw)
+        sl.setContentsMargins(6, 6, 6, 6)
+        srow = QtWidgets.QHBoxLayout()
+        srow.addWidget(QtWidgets.QLabel("COM1 RS-232C (0x30/0x32)"))
+        srow.addStretch(1)
+        btn_supload = QtWidgets.QPushButton("Upload File...")
+        btn_supload.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_supload.clicked.connect(self._upload_com1_file)
+        btn_sclr = QtWidgets.QPushButton("Clear")
+        btn_sclr.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_sclr.clicked.connect(lambda: self.serial_view.clear())
+        srow.addWidget(btn_supload)
+        srow.addWidget(btn_sclr)
+        sl.addLayout(srow)
+        self.serial_view = QtWidgets.QPlainTextEdit()
+        self.serial_view.setReadOnly(True)
+        self.serial_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        sl.addWidget(self.serial_view, 1)
+        stx_row = QtWidgets.QHBoxLayout()
+        self.serial_tx_edit = QtWidgets.QLineEdit()
+        self.serial_tx_edit.setPlaceholderText("Type text to send to COM1 RX (adds CR)...")
+        self.serial_tx_edit.returnPressed.connect(self._send_com1_line)
+        btn_ssend = QtWidgets.QPushButton("Send")
+        btn_ssend.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_ssend.clicked.connect(self._send_com1_line)
+        stx_row.addWidget(self.serial_tx_edit, 1)
+        stx_row.addWidget(btn_ssend)
+        sl.addLayout(stx_row)
+        self.serial_dock.setWidget(sw)
+        self.tabifyDockWidget(self.debugger_dock, self.serial_dock)
+
+        # 4. Disk Explorer (FDD1 / FDD2) dock (split vertically below HEX Dump)
+        self.disk_dock = QtWidgets.QDockWidget("Disk Explorer", self)
+        self.disk_dock.setObjectName("DiskExplorerDock")
+        self.disk_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        dw = QtWidgets.QWidget()
+        dl = QtWidgets.QVBoxLayout(dw)
+        dl.setContentsMargins(6, 6, 6, 6)
+        self.disk_tree = QtWidgets.QTreeWidget()
+        self.disk_tree.setMinimumWidth(260)
+        self.disk_tree.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.disk_tree.setHeaderLabels(["Name", "Size", "Cluster"])
+        self.disk_tree.itemDoubleClicked.connect(self._on_disk_item_open)
+        dl.addWidget(self.disk_tree, 1)
+        self.disk_dock.setWidget(dw)
+        self.splitDockWidget(self.debugger_dock, self.disk_dock, QtCore.Qt.Vertical)
+
+        # 5. Mem / I/O Map dock (tabified with Disk Explorer)
+        self.heatmap_dock = QtWidgets.QDockWidget("Mem/IO Map", self)
+        self.heatmap_dock.setObjectName("HeatmapDock")
+        self.heatmap_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        mw = QtWidgets.QWidget()
+        ml = QtWidgets.QVBoxLayout(mw)
+        ml.setContentsMargins(6, 6, 6, 6)
+        maps_row = QtWidgets.QHBoxLayout()
+        maps_row.setSpacing(8)
+
+        mem_col = QtWidgets.QVBoxLayout()
+        mem_t = QtWidgets.QLabel("Memory Write (1 MiB, 4K/cell)")
+        mem_t.setStyleSheet("color: #9aa5b4; font-size: 10px;")
+        self.heatmap_lbl = QtWidgets.QLabel()
+        self.heatmap_lbl.setFixedSize(208, 144)
+        self.heatmap_lbl.setMouseTracking(True)
+        self.heatmap_lbl.setCursor(QtCore.Qt.PointingHandCursor)
+        self.heatmap_lbl.mousePressEvent = self._on_heatmap_click
+        self.heatmap_lbl.mouseMoveEvent = self._on_heatmap_hover
+        mem_col.addWidget(mem_t)
+        mem_col.addWidget(self.heatmap_lbl)
+
+        io_col = QtWidgets.QVBoxLayout()
+        io_t = QtWidgets.QLabel("I/O Map 00h-FFh (G=R, O=W, Y=RW)")
+        io_t.setStyleSheet("color: #9aa5b4; font-size: 10px;")
+        self.iomap_lbl = QtWidgets.QLabel()
+        self.iomap_lbl.setFixedSize(208, 144)
+        self.iomap_lbl.setMouseTracking(True)
+        self.iomap_lbl.mouseMoveEvent = self._on_iomap_hover
+        io_col.addWidget(io_t)
+        io_col.addWidget(self.iomap_lbl)
+
+        maps_row.addLayout(mem_col)
+        maps_row.addLayout(io_col)
+        maps_row.addStretch(1)
+        ml.addLayout(maps_row)
+        hinfo = QtWidgets.QHBoxLayout()
+        self.heatmap_sel_lbl = QtWidgets.QLabel("Cell: 00000h-00FFFh (+000h)")
+        self.heatmap_sel_lbl.setStyleSheet("color: #9aa5b4; font-size: 10px;")
+        btn_hprev = QtWidgets.QPushButton("-100h")
+        btn_hprev.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_hprev.setStyleSheet("font-size: 10px; padding: 2px 6px;")
+        btn_hprev.clicked.connect(lambda: self._step_heatmap_hex(-0x100))
+        btn_hnext = QtWidgets.QPushButton("+100h")
+        btn_hnext.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_hnext.setStyleSheet("font-size: 10px; padding: 2px 6px;")
+        btn_hnext.clicked.connect(lambda: self._step_heatmap_hex(0x100))
+        hinfo.addWidget(self.heatmap_sel_lbl, 1)
+        hinfo.addWidget(btn_hprev)
+        hinfo.addWidget(btn_hnext)
+        ml.addLayout(hinfo)
+        self.heatmap_hex_view = QtWidgets.QPlainTextEdit()
+        self.heatmap_hex_view.setReadOnly(True)
+        self.heatmap_hex_view.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
+        self.heatmap_hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.heatmap_hex_view.setMouseTracking(True)
+        self.heatmap_hex_view.viewport().setMouseTracking(True)
+        self.heatmap_hex_view.viewport().installEventFilter(self)
+        self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px; background: #11151c;")
+        ml.addWidget(self.heatmap_hex_view, 1)
+        self.heatmap_dock.setWidget(mw)
+        self.tabifyDockWidget(self.disk_dock, self.heatmap_dock)
+        self.disk_dock.raise_()
+
+        self._refresh_hex_dump()
+        self._refresh_disk_explorer()
+        self._refresh_heatmap()
+        self._refresh_heatmap_hex()
+        QtCore.QTimer.singleShot(0, lambda: (self.debugger_dock.raise_(), self.disk_dock.raise_()))
+
+    def _jump_hex_addr(self):
+        txt = self.hex_addr_edit.text().strip()
+        if not txt:
+            return
+        try:
+            if ":" in txt:
+                seg, off = txt.split(":", 1)
+                self._hex_base = ((int(seg, 16) << 4) + int(off, 16)) & 0xFFFFF
+            else:
+                self._hex_base = int(txt, 16) & 0xFFFFF
+        except ValueError:
+            return
+        self._refresh_hex_dump()
+
+    def _refresh_hex_dump(self):
+        if not hasattr(self, "hex_view") or not self.machine:
+            return
+        buf = (ctypes.c_uint8 * 256)()
+        self.lib.pc98_mem_read(self.machine, self._hex_base, buf, 256)
+        data = bytes(buf)
+        lines = []
+        for off in range(0, 256, 16):
+            chunk = data[off:off + 16]
+            hp = " ".join(f"{b:02X}" for b in chunk)
+            ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+            lines.append(f"{self._hex_base + off:05X}: {hp:<47} | {ap}")
+        self.hex_view.setPlainText("\n".join(lines))
+
+    def _refresh_serial_dump(self):
+        if not hasattr(self, "serial_view") or not self.machine:
+            return
+        ev = (Pc98SerialEvent * 64)()
+        n = self.lib.pc98_serial_dump_read(self.machine, ev, 64)
+        if n == 0:
+            return
+        tx_bytes = [ev[i].byte for i in range(n) if ev[i].is_tx]
+        rx_bytes = [ev[i].byte for i in range(n) if not ev[i].is_tx]
+        for tag, bs in (("TX", tx_bytes), ("RX", rx_bytes)):
+            if bs:
+                hp = " ".join(f"{b:02X}" for b in bs[:16])
+                ap = "".join(chr(b) if 32 <= b < 127 else "." for b in bs[:16])
+                self.serial_view.appendPlainText(f"[{tag}] {hp:<47} | {ap}")
+
+    def _send_com1_line(self):
+        txt = self.serial_tx_edit.text()
+        if not txt or not self.machine:
+            return
+        data = (txt + "\r").encode("cp932", errors="replace")
+        buf = (ctypes.c_uint8 * len(data))(*data)
+        self.lib.pc98_com_push(self.machine, buf, len(data))
+        self.serial_view.appendPlainText(f"[HOST->COM1] {txt!r} ({len(data)} B)")
+        self.serial_tx_edit.clear()
+
+    def _upload_com1_file(self):
+        if not self.machine:
+            return
+        dlg = QtWidgets.QFileDialog(self, "Upload File to COM1 RX", self._last_media_dir)
+        dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
+        dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
+        dlg.setNameFilters(["BASIC / Text (*.bas *.txt)", "All Files (*)"])
+        if dlg.exec() == QtWidgets.QDialog.Accepted and dlg.selectedFiles():
+            path = dlg.selectedFiles()[0]
+            self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+            with open(path, "rb") as fh:
+                raw = fh.read()
+            if path.lower().endswith((".bas", ".txt")):
+                raw = raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            buf = (ctypes.c_uint8 * len(raw))(*raw)
+            self.lib.pc98_com_push(self.machine, buf, len(raw))
+            self.serial_view.appendPlainText(
+                f"[HOST->COM1] Uploaded {os.path.basename(path)} ({len(raw)} bytes)"
+            )
+
+    def _refresh_disk_explorer(self):
+        if not hasattr(self, "disk_tree"):
+            return
+        self.disk_tree.clear()
+        self._fat_cache.clear()
+        for drv, path in (("FDD1", self._fdd1_path), ("FDD2", self._fdd2_path)):
+            top = QtWidgets.QTreeWidgetItem([
+                f"{drv}: {os.path.basename(path)}" if path else f"{drv}: [Empty]", "", ""
+            ])
+            self.disk_tree.addTopLevelItem(top)
+            if not path:
+                continue
+            info = fat_reader.parse_fat12_root(path)
+            if not info:
+                top.addChild(QtWidgets.QTreeWidgetItem(["(Non-FAT12 / Unreadable)", "", ""]))
+                continue
+            self._fat_cache[drv] = info
+            auto_open = None
+            for ent in info["entries"]:
+                sz = "<DIR>" if ent["is_dir"] else f"{ent['size']} B"
+                child = QtWidgets.QTreeWidgetItem([ent["name"], sz, f"{ent['cluster']}"])
+                child.setData(0, QtCore.Qt.UserRole, (drv, ent))
+                top.addChild(child)
+                if auto_open is None and ent["name"] in ("AUTOEXEC.BAT", "FDCONFIG.SYS", "CONFIG.SYS"):
+                    auto_open = ent
+            top.setExpanded(True)
+            if auto_open is not None and drv == "FDD1":
+                self._show_fat_entry(drv, auto_open)
+        for drv, path, btn in (
+            ("FDD1", self._fdd1_path, getattr(self, "btn_fv_fdd1", None)),
+            ("FDD2", self._fdd2_path, getattr(self, "btn_fv_fdd2", None)),
+        ):
+            if btn is None:
+                continue
+            has_files = drv in self._fat_cache
+            btn.setEnabled(has_files)
+            btn.setText(f"{drv}: {os.path.basename(path)}" if path else f"{drv}: [Empty]")
+
+    def _fileview_pick_drive(self, drv):
+        info = self._fat_cache.get(drv)
+        btn = self.btn_fv_fdd1 if drv == "FDD1" else self.btn_fv_fdd2
+        if not info:
+            return
+        menu = QtWidgets.QMenu(self)
+        for ent in info["entries"]:
+            if ent["is_dir"]:
+                continue
+            act = menu.addAction(f"{ent['name']}  ({ent['size']} B)")
+            act.setData(ent)
+        chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
+        if chosen and chosen.data():
+            self._show_fat_entry(drv, chosen.data())
+
+    def _render_file_view(self):
+        data = self._file_raw_bytes
+        if self.btn_fv_hex.isChecked():
+            view = data[:65536]
+            lines = []
+            for off in range(0, len(view), 16):
+                chunk = view[off:off + 16]
+                hp = " ".join(f"{b:02X}" for b in chunk)
+                ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+                lines.append(f"{off:06X}: {hp:<47} | {ap}")
+            if len(data) > len(view):
+                lines.append(f"... ({len(data) - len(view)} more bytes)")
+            self.file_view.setPlainText("\n".join(lines))
+        else:
+            try:
+                text = data.decode(self._file_encoding, errors="replace")
+            except Exception:
+                text = data.decode("latin1", errors="replace")
+            self.file_view.setPlainText(text)
+
+    def _show_fat_entry(self, drv, ent):
+        data = fat_reader.read_fat12_file(self._fat_cache.get(drv), ent)
+        self.file_title_lbl.setText(f"{drv}: {ent['name']} ({len(data)} bytes, read-only)")
+        self._file_raw_bytes = data
+        self._file_encoding = "cp932"
+        self._render_file_view()
+
+    def _open_host_file(self):
+        dlg = QtWidgets.QFileDialog(self, "Open Host File (Read-Only)", self._last_media_dir)
+        dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
+        dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
+        if dlg.exec() == QtWidgets.QDialog.Accepted and dlg.selectedFiles():
+            path = dlg.selectedFiles()[0]
+            self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+            with open(path, "rb") as fh:
+                data = fh.read(262144)
+            self.file_title_lbl.setText(f"HOST: {os.path.basename(path)} ({len(data)} bytes)")
+            self._file_raw_bytes = data
+            self._file_encoding = "utf-8"
+            self._render_file_view()
+
+    def _on_disk_item_open(self, item, _col):
+        payload = item.data(0, QtCore.Qt.UserRole)
+        if not payload:
+            return
+        drv, ent = payload
+        if ent["is_dir"]:
+            return
+        self._show_fat_entry(drv, ent)
+        self.file_dock.raise_()
+
+    def _refresh_heatmap(self):
+        if not hasattr(self, "heatmap_lbl") or not self.machine:
+            return
+        self.lib.pc98_heatmap_diff(self.machine, self._heat_shadow, self._heat_dirty)
+        for i in range(256):
+            if self._heat_dirty[i]:
+                self._heat_levels[i] = 1.0
+                self._heat_score[i] = min(1.0, self._heat_score[i] + 0.18)
+                self._heat_counts[i] += 1
+            else:
+                if self._heat_levels[i] > 0.0:
+                    self._heat_levels[i] = max(0.0, self._heat_levels[i] - 0.06)
+                if self._heat_score[i] > 0.0:
+                    self._heat_score[i] = max(0.0, self._heat_score[i] - 0.008)
+        w, h = 208, 144
+        img = QtGui.QImage(w, h, QtGui.QImage.Format_RGB888)
+        img.fill(QtGui.QColor("#11151c"))
+        painter = QtGui.QPainter(img)
+        cw, ch = w // 16, h // 16
+        for i in range(256):
+            gx, gy = i % 16, i // 16
+            lvl = max(self._heat_levels[i], self._heat_score[i])
+            if lvl > 0.02:
+                col = QtGui.QColor(int(40 + 215 * lvl), int(30 + 130 * lvl), 20)
+            elif 0xA0 <= i <= 0xE7:
+                col = QtGui.QColor("#1e2b3c")  # VRAM
+            elif i >= 0xE8:
+                col = QtGui.QColor("#2c2030")  # ROM
+            else:
+                col = QtGui.QColor("#1a202c")
+            painter.fillRect(gx * cw + 1, gy * ch + 1, cw - 2, ch - 2, col)
+            if i == self._heat_sel_cell:
+                painter.setPen(QtGui.QColor("#3dc2ff"))
+                painter.drawRect(gx * cw, gy * ch, cw - 1, ch - 1)
+        painter.end()
+        self.heatmap_lbl.setPixmap(QtGui.QPixmap.fromImage(img))
+
+        # Render I/O Map (00h..FFh R/W)
+        if hasattr(self, "iomap_lbl"):
+            self.lib.pc98_io_map_drain(self.machine, self._io_rw_buf, self._io_val_buf)
+            io_img = QtGui.QImage(w, h, QtGui.QImage.Format_RGB888)
+            io_img.fill(QtGui.QColor("#11151c"))
+            ip = QtGui.QPainter(io_img)
+            now_rel = time.monotonic() - self._io_log_t0
+            for i in range(256):
+                rw = self._io_rw_buf[i]
+                if rw & 1:
+                    self._io_r_levels[i] = 1.0
+                    self._io_r_score[i] = min(1.0, self._io_r_score[i] + 0.18)
+                    self._io_r_counts[i] += 1
+                else:
+                    if self._io_r_levels[i] > 0.0:
+                        self._io_r_levels[i] = max(0.0, self._io_r_levels[i] - 0.06)
+                    if self._io_r_score[i] > 0.0:
+                        self._io_r_score[i] = max(0.0, self._io_r_score[i] - 0.008)
+                if rw & 2:
+                    self._io_w_levels[i] = 1.0
+                    self._io_w_score[i] = min(1.0, self._io_w_score[i] + 0.18)
+                    self._io_w_counts[i] += 1
+                else:
+                    if self._io_w_levels[i] > 0.0:
+                        self._io_w_levels[i] = max(0.0, self._io_w_levels[i] - 0.06)
+                    if self._io_w_score[i] > 0.0:
+                        self._io_w_score[i] = max(0.0, self._io_w_score[i] - 0.008)
+                if rw:
+                    val = int(self._io_val_buf[i])
+                    self._io_last_vals[i] = val
+                    if self._io_capturing:
+                        self._io_history.append((now_rel, i, int(rw), val))
+                        if self._io_cap_mode == "manual" and len(self._io_history) >= self._io_max_entries:
+                            self._io_capturing = False
+                            self.statusBar().showMessage(
+                                f"I/O capture complete ({self._io_max_entries} entries)", 4000
+                            )
+                rl = max(self._io_r_levels[i], self._io_r_score[i])
+                wl = max(self._io_w_levels[i], self._io_w_score[i])
+                if rl > 0.02 and wl > 0.02:
+                    col = QtGui.QColor(int(60 + 195 * max(rl, wl)), int(60 + 165 * max(rl, wl)), 30)  # Yellow (R+W)
+                elif wl > 0.02:
+                    col = QtGui.QColor(int(40 + 215 * wl), int(30 + 130 * wl), 20)  # Orange (W)
+                elif rl > 0.02:
+                    col = QtGui.QColor(25, int(60 + 175 * rl), int(40 + 80 * rl))  # Green (R)
+                else:
+                    col = QtGui.QColor("#1a202c")
+                gx, gy = i % 16, i // 16
+                ip.fillRect(gx * cw + 1, gy * ch + 1, cw - 2, ch - 2, col)
+            ip.end()
+            self.iomap_lbl.setPixmap(QtGui.QPixmap.fromImage(io_img))
+
+    def _set_io_cap_mode(self, mode):
+        self._io_cap_mode = mode
+        if mode == "boot":
+            self._io_capturing = True
+            self.statusBar().showMessage(
+                f"I/O history: Ring buffer from boot (max {self._io_max_entries:,})", 3000
+            )
+        else:
+            self._io_capturing = False
+            self.statusBar().showMessage(
+                f"I/O history: Manual capture (use Start Capture Now, max {self._io_max_entries:,})", 4000
+            )
+
+    def _set_io_max_entries(self, limit):
+        self._io_max_entries = limit
+        self._io_history = collections.deque(self._io_history, maxlen=limit)
+        self.statusBar().showMessage(f"I/O history max entries set to {limit:,}", 3000)
+
+    def _start_io_capture(self):
+        self._io_history.clear()
+        self._io_log_t0 = time.monotonic()
+        self._io_capturing = True
+        self.statusBar().showMessage(
+            f"I/O capture started ({self._io_cap_mode}, max {self._io_max_entries:,})", 3000
+        )
+
+    def _clear_io_history(self):
+        self._io_r_levels = [0.0] * 256
+        self._io_w_levels = [0.0] * 256
+        self._io_r_score = [0.0] * 256
+        self._io_w_score = [0.0] * 256
+        self._io_r_counts = [0] * 256
+        self._io_w_counts = [0] * 256
+        self._io_history.clear()
+        self._io_log_t0 = time.monotonic()
+        self._io_capturing = (self._io_cap_mode == "boot")
+        self._refresh_heatmap()
+
+    def _save_io_history(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save I/O R/W History", "pc98_io_history.csv", "CSV Files (*.csv);;All Files (*)"
+        )
+        if not path:
+            return
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["section", "port", "reads_or_op", "writes_or_val", "last_val_or_time_s"])
+            for port in range(256):
+                rc, wc = self._io_r_counts[port], self._io_w_counts[port]
+                if rc or wc:
+                    w.writerow(["summary", f"0x{port:02X}", rc, wc, f"0x{self._io_last_vals[port]:02X}"])
+            for t_rel, port, rw, val in self._io_history:
+                op = "RW" if (rw & 3) == 3 else ("W" if (rw & 2) else "R")
+                w.writerow(["event", f"0x{port:02X}", op, f"0x{val:02X}", f"{t_rel:.3f}"])
+        self.statusBar().showMessage(f"Saved I/O history to {path}", 4000)
+
+    def _on_iomap_hover(self, event):
+        pos = event.position()
+        gx = max(0, min(15, int(pos.x()) // 13))
+        gy = max(0, min(15, int(pos.y()) // 9))
+        port = gy * 16 + gx
+        desc = PC98_IO_PORT_NAMES.get(port, "Reserved / Other")
+        tip = (
+            f"Port 0x{port:02X}: {desc}\n"
+            f"last=0x{self._io_last_vals[port]:02X} | R:{self._io_r_counts[port]} W:{self._io_w_counts[port]}"
+        )
+        self.iomap_lbl.setToolTip(tip)
+        QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.iomap_lbl)
+
+    def eventFilter(self, obj, event):
+        for view in (getattr(self, "heatmap_hex_view", None), getattr(self, "hex_view", None)):
+            if view is not None and obj is view.viewport():
+                etype = event.type()
+                if etype == QtCore.QEvent.MouseMove:
+                    self._show_hex_hover_tooltip(view, event)
+                elif etype == QtCore.QEvent.Leave:
+                    QtWidgets.QToolTip.hideText()
+                break
+        return super().eventFilter(obj, event)
+
+    def _show_hex_hover_tooltip(self, view, event):
+        cur = view.cursorForPosition(event.position().toPoint())
+        line_text = cur.block().text()
+        if len(line_text) < 55 or line_text[5:7] != ": ":
+            QtWidgets.QToolTip.hideText()
+            return
+        try:
+            line_addr = int(line_text[:5], 16)
+        except ValueError:
+            QtWidgets.QToolTip.hideText()
+            return
+        col = cur.positionInBlock()
+        tip = None
+        if 0 <= col <= 5:
+            tip = f"0x{line_addr:05X} - 0x{line_addr + 0xF:05X}"
+        elif 7 <= col <= 54:
+            j = min(15, (col - 7) // 3)
+            addr = line_addr + j
+            val_hex = line_text[7 + j * 3 : 9 + j * 3].strip()
+            tip = f"0x{addr:05X} ({addr:05X}h): 0x{val_hex}"
+        elif 57 <= col <= 73:
+            j = min(15, col - 57)
+            addr = line_addr + j
+            val_hex = line_text[7 + j * 3 : 9 + j * 3].strip()
+            tip = f"0x{addr:05X} ({addr:05X}h): 0x{val_hex}"
+        if tip and view is getattr(self, "heatmap_hex_view", None) and col >= 7:
+            off_in_cell = addr - (self._heat_sel_cell * 0x1000)
+            if 0 <= off_in_cell < 4096:
+                tip += f" | Writes: {self._heat_byte_counts[off_in_cell]}"
+        if tip:
+            QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, view.viewport())
+        else:
+            QtWidgets.QToolTip.hideText()
+
+    def _on_heatmap_hover(self, event):
+        pos = event.position()
+        gx = max(0, min(15, int(pos.x()) // 13))
+        gy = max(0, min(15, int(pos.y()) // 9))
+        idx = gy * 16 + gx
+        base = idx * 0x1000
+        region = "VRAM" if (0xA0 <= idx <= 0xE7) else ("ROM" if idx >= 0xE8 else "RAM")
+        tip = f"0x{base:05X} - 0x{base + 0xFFF:05X} ({region}) | Writes: {self._heat_counts[idx]}"
+        self.heatmap_lbl.setToolTip(tip)
+        QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.heatmap_lbl)
+
+    def _on_heatmap_click(self, event):
+        pos = event.position()
+        gx = max(0, min(15, int(pos.x()) // 13))
+        gy = max(0, min(15, int(pos.y()) // 9))
+        self._heat_sel_cell = gy * 16 + gx
+        self._heat_hex_off = 0
+        self._heat_hex_prev = None
+        self._heat_hex_row_tiers = {}
+        self._heat_byte_counts = [0] * 4096
+        self._heat_byte_heat = [0.0] * 4096
+        self._refresh_heatmap()
+        self._refresh_heatmap_hex()
+
+    def _step_heatmap_hex(self, delta):
+        self._heat_hex_off = (self._heat_hex_off + delta) & 0xF00
+        self._heat_hex_prev = None
+        self._refresh_heatmap_hex()
+
+    def _refresh_heatmap_hex(self):
+        if not hasattr(self, "heatmap_hex_view") or not self.machine:
+            return
+        base = self._heat_sel_cell * 0x1000
+        self.heatmap_sel_lbl.setText(f"Cell: {base:05X}h-{base + 0xFFF:05X}h (4 KiB)")
+        buf = (ctypes.c_uint8 * 4096)()
+        self.lib.pc98_mem_read(self.machine, base, buf, 4096)
+        data = bytes(buf)
+        prev = self._heat_hex_prev
+        doc = self.heatmap_hex_view.document()
+
+        def _fmt_row(off):
+            chunk = data[off:off + 16]
+            hp = " ".join(f"{b:02X}" for b in chunk)
+            ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+            return f"{base + off:05X}: {hp} | {ap}"
+
+        if prev is None or doc.blockCount() != 256:
+            lines = [_fmt_row(off) for off in range(0, 4096, 16)]
+            self.heatmap_hex_view.setPlainText("\n".join(lines))
+            self._heat_hex_prev = data
+            self._heat_hex_row_tiers = {}
+            return
+
+        row_tiers = self._heat_hex_row_tiers
+        dirty_rows = []
+        for r in range(256):
+            off = r * 16
+            row_changed = data[off:off + 16] != prev[off:off + 16]
+            if not row_changed and r not in row_tiers:
+                continue
+            new_t = []
+            for j in range(16):
+                b_changed = data[off + j] != prev[off + j]
+                if b_changed:
+                    self._heat_byte_counts[off + j] += 1
+                    self._heat_byte_heat[off + j] = min(1.0, self._heat_byte_heat[off + j] + 0.28)
+                    new_t.append(4)
+                else:
+                    h = max(0.0, self._heat_byte_heat[off + j] - 0.06)
+                    self._heat_byte_heat[off + j] = h
+                    if h >= 0.70:
+                        new_t.append(3)
+                    elif h >= 0.35:
+                        new_t.append(2)
+                    elif h > 0.02:
+                        new_t.append(1)
+                    else:
+                        new_t.append(0)
+            new_tup = tuple(new_t)
+            if row_changed or new_tup != row_tiers.get(r):
+                dirty_rows.append((r, row_changed, new_tup))
+            if any(new_tup):
+                row_tiers[r] = new_tup
+            else:
+                row_tiers.pop(r, None)
+
+        if not dirty_rows:
+            self._heat_hex_prev = data
+            return
+
+        fmt_norm = QtGui.QTextCharFormat()
+        fmt_norm.setForeground(QtGui.QColor("#dbe2ea"))
+        fmt_norm.setFontWeight(QtGui.QFont.Normal)
+        fmt_flash = QtGui.QTextCharFormat()
+        fmt_flash.setForeground(QtGui.QColor("#ffbe55"))
+        fmt_flash.setFontWeight(QtGui.QFont.Bold)
+        fmt_low = QtGui.QTextCharFormat()
+        fmt_low.setForeground(QtGui.QColor("#c8b25a"))
+        fmt_mid = QtGui.QTextCharFormat()
+        fmt_mid.setForeground(QtGui.QColor("#e5984b"))
+        fmt_hot = QtGui.QTextCharFormat()
+        fmt_hot.setForeground(QtGui.QColor("#ff6b6b"))
+        tier_fmts = (None, fmt_low, fmt_mid, fmt_hot, fmt_flash)
+
+        edit_cur = QtGui.QTextCursor(doc)
+        edit_cur.beginEditBlock()
+        for r, row_changed, tiers in dirty_rows:
+            off = r * 16
+            blk = doc.findBlockByNumber(r)
+            if not blk.isValid():
+                continue
+            p0 = blk.position()
+            edit_cur.setPosition(p0)
+            edit_cur.setPosition(p0 + len(blk.text()), QtGui.QTextCursor.KeepAnchor)
+            edit_cur.setCharFormat(fmt_norm)
+            if row_changed:
+                edit_cur.insertText(_fmt_row(off), fmt_norm)
+            for j, t in enumerate(tiers):
+                fmt = tier_fmts[t]
+                if fmt is None:
+                    continue
+                edit_cur.setPosition(p0 + 7 + j * 3)
+                edit_cur.setPosition(p0 + 9 + j * 3, QtGui.QTextCursor.KeepAnchor)
+                edit_cur.setCharFormat(fmt)
+                edit_cur.setPosition(p0 + 57 + j)
+                edit_cur.setPosition(p0 + 58 + j, QtGui.QTextCursor.KeepAnchor)
+                edit_cur.setCharFormat(fmt)
+        edit_cur.endEditBlock()
+        self._heat_hex_prev = data
 
     def _eject_drive(self, drive_id, btn, prefix):
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
@@ -723,11 +1726,29 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             f"IP:{regs.ip:04X}  FLAGS:{regs.flags:04X}"
         )
         phys = ((regs.cs << 4) + regs.ip) & 0xFFFFF
-        buf = (ctypes.c_uint8 * 96)()
+        pre_bytes = min(32, regs.ip)
+        pre_lines = []
+        if pre_bytes > 0:
+            pbuf = (ctypes.c_uint8 * pre_bytes)()
+            self.lib.pc98_mem_read(self.machine, phys - pre_bytes, pbuf, pre_bytes)
+            md_pre = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+            for insn in md_pre.disasm(bytes(pbuf), regs.ip - pre_bytes):
+                if insn.address < regs.ip:
+                    pre_lines.append(insn)
+            pre_lines = pre_lines[-6:]
+
+        buf = (ctypes.c_uint8 * 72)()
         self.lib.pc98_mem_read(self.machine, phys, buf, len(buf))
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
-        self.disasm_list.clear()
+        post_lines = []
         for insn in md.disasm(bytes(buf), regs.ip):
+            post_lines.append(insn)
+            if len(post_lines) >= 12:
+                break
+
+        self.disasm_list.clear()
+        cur_row = -1
+        for insn in pre_lines + post_lines:
             iphys = ((regs.cs << 4) + insn.address) & 0xFFFFF
             bp_mark = "●" if iphys in self._exec_bps else " "
             cur_mark = ">" if insn.address == regs.ip else " "
@@ -736,9 +1757,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             item.setData(QtCore.Qt.UserRole, iphys)
             if insn.address == regs.ip:
                 item.setBackground(QtGui.QColor("#233b5c"))
+                cur_row = self.disasm_list.count()
             self.disasm_list.addItem(item)
-            if self.disasm_list.count() >= 18:
-                break
+        if cur_row >= 0:
+            self.disasm_list.setCurrentRow(cur_row)
+            self.disasm_list.scrollToItem(
+                self.disasm_list.item(cur_row), QtWidgets.QAbstractItemView.PositionAtCenter
+            )
         stop = Pc98StopInfo()
         self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
         if stop.reason == 2:
@@ -772,10 +1797,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if cur.kbd != self.prev_counters.kbd:
             self.lamps["kbd"].pulse()
         self.prev_counters = cur
+        if self._kbd_led_btns and self.machine:
+            b = ctypes.c_uint8(0)
+            self.lib.pc98_mem_read(self.machine, 0x053A, ctypes.byref(b), 1)
+            caps_on = (b.value & 0x02) != 0
+            kana_on = (b.value & 0x04) != 0
+            for name, on in (("CAPS", caps_on), ("KANA", kana_on)):
+                btn = self._kbd_led_btns.get(name)
+                if btn:
+                    if on:
+                        btn.setStyleSheet(
+                            "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; "
+                            "background-color: #1f4d2e; border: 1px solid #38d96c; color: #7bed9f; }"
+                        )
+                    else:
+                        btn.setStyleSheet(
+                            "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
+                        )
 
     def _refresh_screen(self):
+        mode = self.layer_mode
+        if self.running and (int(time.monotonic() * 2.0) & 1) == 1:
+            mode |= 0x100
         n = self.lib.pc98_render_frame_rgb24(
-            self.machine, self.rgb_buf, ctypes.sizeof(self.rgb_buf), self.layer_mode
+            self.machine, self.rgb_buf, ctypes.sizeof(self.rgb_buf), mode
         )
         if n == 640 * 400 * 3:
             img = QtGui.QImage(
@@ -787,9 +1832,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self.screen_lbl.size(), QtCore.Qt.KeepAspectRatio, QtCore.Qt.FastTransformation
                 )
             self.screen_lbl.setPixmap(pix)
+            self.frame_count += 1
 
     def _update_status(self):
-        self.frame_count += 1
         now = time.monotonic()
         if now - self.last_fps_t >= 1.0:
             self.fps = self.frame_count / (now - self.last_fps_t)
@@ -804,15 +1849,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if hasattr(self, "crt_mode_lbl"):
             crt = Pc98CrtInfo()
             self.lib.pc98_get_crt_info(self.machine, ctypes.byref(crt))
+            rep = ctypes.c_uint8(0)
+            leds = ctypes.c_uint8(0)
+            self.lib.pc98_kbd_get_state(self.machine, ctypes.byref(rep), ctypes.byref(leds))
             cols = "40x25" if (crt.mode_68 & 0x08) else "80x25"
             atrsel = "GraphAttr" if (crt.mode_68 & 0x01) else "VertAttr"
             kcg = "Code" if (crt.mode_68 & 0x20) else "Dot"
             gfx_col = "Analog16" if (crt.mode_6a & 0x01) else "Digital8"
+            res = "200L" if crt.is_200 else "400L"
             grcg = "On" if (crt.grcg_mode & 0x80) else "Off"
             self.crt_mode_lbl.setText(
                 f"TXT: {cols} {atrsel} KCG:{kcg} (68h={crt.mode_68:02X}) | "
-                f"GFX: {gfx_col} Bank D{crt.disp_bank}/W{crt.draw_bank} GRCG:{grcg} (6Ah={crt.mode_6a:02X}) | "
-                f"WA: 053C={crt.wa_crt_mode:02X} 054C={crt.wa_prxcrt:02X} 054D={crt.wa_prxdupd:02X}"
+                f"GFX: {gfx_col} {res} D{crt.disp_bank}/W{crt.draw_bank} GRCG:{grcg} | "
+                f"WA: 053C={crt.wa_crt_mode:02X} 054C={crt.wa_prxcrt:02X} | "
+                f"KBD: Rep={rep.value:02X} LED={leds.value:02X}"
             )
 
     def closeEvent(self, event):
@@ -950,6 +2000,150 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             elif op == "io_clear":
                 self.lib.pc98_io_bp_clear(self.machine)
             return {"ok": True}
+
+        if name == "pc98_send_key":
+            sent = 0
+            act = args.get("action", "tap")
+            special_map = {
+                "ESC": 0x00, "BS": 0x0E, "TAB": 0x0F, "RETURN": 0x1C, "ENTER": 0x1C,
+                "SPACE": 0x34, "XFER": 0x35, "ROLL_UP": 0x36, "ROLL_DN": 0x37,
+                "INS": 0x38, "DEL": 0x39, "UP": 0x3A, "LEFT": 0x3B, "RIGHT": 0x3C,
+                "DOWN": 0x3D, "HOME": 0x3E, "HELP": 0x3F, "NFER": 0x51,
+                "VF1": 0x52, "VF2": 0x53, "VF3": 0x54, "VF4": 0x55, "VF5": 0x56,
+                "STOP": 0x60, "COPY": 0x61,
+                "F1": 0x62, "F2": 0x63, "F3": 0x64, "F4": 0x65, "F5": 0x66,
+                "F6": 0x67, "F7": 0x68, "F8": 0x69, "F9": 0x6A, "F10": 0x6B,
+            }
+            if "scancode" in args and args["scancode"] is not None:
+                sc = int(args["scancode"]) & 0x7F
+                if act in ("tap", "make"):
+                    self._send_key(sc, 0)
+                if act in ("tap", "break"):
+                    self._send_key(sc, 1)
+                sent += 1
+            if args.get("key"):
+                kname = str(args["key"]).strip().upper()
+                if kname == "CTRL+C":
+                    self._send_key(0x74, 0)
+                    self._send_key(0x2B, 0)
+                    self._send_key(0x2B, 1)
+                    self._send_key(0x74, 1)
+                    sent += 1
+                elif kname in special_map:
+                    sc = special_map[kname]
+                    if act in ("tap", "make"):
+                        self._send_key(sc, 0)
+                    if act in ("tap", "break"):
+                        self._send_key(sc, 1)
+                    sent += 1
+                else:
+                    raise ValueError(f"Unknown key: {kname}")
+            if args.get("text"):
+                for ch in str(args["text"]):
+                    if ch in ("\n", "\r"):
+                        self._send_key(0x1C, 0)
+                        self._send_key(0x1C, 1)
+                        sent += 1
+                    elif ch == "\t":
+                        self._send_key(0x0F, 0)
+                        self._send_key(0x0F, 1)
+                        sent += 1
+                    elif ch == "\b":
+                        self._send_key(0x0E, 0)
+                        self._send_key(0x0E, 1)
+                        sent += 1
+                    elif "a" <= ch <= "z":
+                        sc = self._QT_TO_PC98.get(getattr(QtCore.Qt, f"Key_{ch.upper()}", None))
+                        if sc is not None:
+                            self._send_key(0x70, 1)
+                            self._send_key(sc, 0)
+                            self._send_key(sc, 1)
+                            sent += 1
+                    elif "A" <= ch <= "Z":
+                        sc = self._QT_TO_PC98.get(getattr(QtCore.Qt, f"Key_{ch}", None))
+                        if sc is not None:
+                            self._send_key(0x70, 0)
+                            self._send_key(sc, 0)
+                            self._send_key(sc, 1)
+                            self._send_key(0x70, 1)
+                            sent += 1
+                    elif "0" <= ch <= "9":
+                        sc = self._QT_TO_PC98.get(getattr(QtCore.Qt, f"Key_{ch}", None))
+                        if sc is not None:
+                            self._send_key(0x70, 1)
+                            self._send_key(sc, 0)
+                            self._send_key(sc, 1)
+                            sent += 1
+                    elif ch in self._CHAR_TO_PC98:
+                        sc, need_shift = self._CHAR_TO_PC98[ch]
+                        if need_shift:
+                            self._send_key(0x70, 0)
+                        self._send_key(sc, 0)
+                        self._send_key(sc, 1)
+                        if need_shift:
+                            self._send_key(0x70, 1)
+                        sent += 1
+            return {"ok": True, "sent": sent}
+
+        if name == "pc98_get_crt_info":
+            crt = Pc98CrtInfo()
+            self.lib.pc98_get_crt_info(self.machine, ctypes.byref(crt))
+            io_ports = [
+                {
+                    "port": f"0x{p:02X}",
+                    "name": PC98_IO_PORT_NAMES.get(p, "Reserved / Other"),
+                    "reads": self._io_r_counts[p],
+                    "writes": self._io_w_counts[p],
+                    "last": f"0x{self._io_last_vals[p]:02X}",
+                }
+                for p in range(256)
+                if self._io_r_counts[p] or self._io_w_counts[p]
+            ]
+            io_ports.sort(key=lambda x: x["reads"] + x["writes"], reverse=True)
+            return {
+                "txt": {
+                    "cols": "40x25" if (crt.mode_68 & 0x08) else "80x25",
+                    "attr": "GraphAttr" if (crt.mode_68 & 0x01) else "VertAttr",
+                    "kcg": "Code" if (crt.mode_68 & 0x20) else "Dot",
+                    "mode_68": f"0x{crt.mode_68:02X}",
+                },
+                "gfx": {
+                    "color_mode": "Analog16" if (crt.mode_6a & 0x01) else "Digital8",
+                    "lines": "200L" if crt.is_200 else "400L",
+                    "mode_6a": f"0x{crt.mode_6a:02X}",
+                    "disp_bank": crt.disp_bank,
+                    "draw_bank": crt.draw_bank,
+                    "grcg_mode": f"0x{crt.grcg_mode:02X}",
+                },
+                "work_area": {
+                    "053C": f"0x{crt.wa_crt_mode:02X}",
+                    "054C": f"0x{crt.wa_prxcrt:02X}",
+                    "054D": f"0x{crt.wa_prxdupd:02X}",
+                },
+                "io_top": io_ports[:20],
+            }
+
+        if name == "pc98_swap_media":
+            drv = int(args["drive"])
+            if drv not in (1, 2):
+                raise ValueError("drive must be 1 or 2")
+            path = args.get("path") or None
+            btn = self.btn_fdd1 if drv == 1 else self.btn_fdd2
+            prefix = f"FDD{drv}"
+            if path:
+                rc = self.lib.pc98_swap_media(self.machine, drv, str(path).encode())
+                if rc != 0:
+                    return {"ok": False, "rc": rc, "drive": drv, "path": path}
+                if drv == 1:
+                    self._fdd1_path = path
+                else:
+                    self._fdd2_path = path
+                btn.setText(f"{prefix}: {os.path.basename(path)}")
+                self._refresh_disk_explorer()
+                return {"ok": True, "drive": drv, "path": path}
+            self._eject_drive(drv, btn, prefix)
+            self._refresh_disk_explorer()
+            return {"ok": True, "drive": drv, "path": None}
 
         raise ValueError(f"Unknown tool: {name}")
 
