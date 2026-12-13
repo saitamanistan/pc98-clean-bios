@@ -134,6 +134,7 @@ def load_core():
     lib.pc98_kbd_get_state.argtypes = [
         ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8),
     ]
+    lib.pc98_com_push.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     return lib
 
 
@@ -860,15 +861,29 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         srow = QtWidgets.QHBoxLayout()
         srow.addWidget(QtWidgets.QLabel("COM1 RS-232C (0x30/0x32)"))
         srow.addStretch(1)
+        btn_supload = QtWidgets.QPushButton("Upload File...")
+        btn_supload.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_supload.clicked.connect(self._upload_com1_file)
         btn_sclr = QtWidgets.QPushButton("Clear")
         btn_sclr.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_sclr.clicked.connect(lambda: self.serial_view.clear())
+        srow.addWidget(btn_supload)
         srow.addWidget(btn_sclr)
         sl.addLayout(srow)
         self.serial_view = QtWidgets.QPlainTextEdit()
         self.serial_view.setReadOnly(True)
         self.serial_view.setFocusPolicy(QtCore.Qt.NoFocus)
         sl.addWidget(self.serial_view, 1)
+        stx_row = QtWidgets.QHBoxLayout()
+        self.serial_tx_edit = QtWidgets.QLineEdit()
+        self.serial_tx_edit.setPlaceholderText("Type text to send to COM1 RX (adds CR)...")
+        self.serial_tx_edit.returnPressed.connect(self._send_com1_line)
+        btn_ssend = QtWidgets.QPushButton("Send")
+        btn_ssend.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_ssend.clicked.connect(self._send_com1_line)
+        stx_row.addWidget(self.serial_tx_edit, 1)
+        stx_row.addWidget(btn_ssend)
+        sl.addLayout(stx_row)
         self.serial_dock.setWidget(sw)
         self.tabifyDockWidget(self.hex_dock, self.serial_dock)
         self.hex_dock.raise_()
@@ -952,6 +967,36 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 hp = " ".join(f"{b:02X}" for b in bs[:16])
                 ap = "".join(chr(b) if 32 <= b < 127 else "." for b in bs[:16])
                 self.serial_view.appendPlainText(f"[{tag}] {hp:<47} | {ap}")
+
+    def _send_com1_line(self):
+        txt = self.serial_tx_edit.text()
+        if not txt or not self.machine:
+            return
+        data = (txt + "\r").encode("cp932", errors="replace")
+        buf = (ctypes.c_uint8 * len(data))(*data)
+        self.lib.pc98_com_push(self.machine, buf, len(data))
+        self.serial_view.appendPlainText(f"[HOST->COM1] {txt!r} ({len(data)} B)")
+        self.serial_tx_edit.clear()
+
+    def _upload_com1_file(self):
+        if not self.machine:
+            return
+        dlg = QtWidgets.QFileDialog(self, "Upload File to COM1 RX", self._last_media_dir)
+        dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
+        dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dlg.setNameFilters(["BASIC / Text (*.bas *.txt)", "All Files (*)"])
+        if dlg.exec() == QtWidgets.QDialog.Accepted and dlg.selectedFiles():
+            path = dlg.selectedFiles()[0]
+            self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+            with open(path, "rb") as fh:
+                raw = fh.read()
+            if path.lower().endswith((".bas", ".txt")):
+                raw = raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            buf = (ctypes.c_uint8 * len(raw))(*raw)
+            self.lib.pc98_com_push(self.machine, buf, len(raw))
+            self.serial_view.appendPlainText(
+                f"[HOST->COM1] Uploaded {os.path.basename(path)} ({len(raw)} bytes)"
+            )
 
     def _refresh_disk_explorer(self):
         if not hasattr(self, "disk_tree"):
