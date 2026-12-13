@@ -261,11 +261,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_step_over = QtWidgets.QPushButton("OVER")
         btn_step_over.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_step_over.clicked.connect(self.on_step_over)
+        btn_reload = QtWidgets.QPushButton("Reload App")
+        btn_reload.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_reload.setToolTip("Restart Back Console to reload updated Python/C code")
+        btn_reload.clicked.connect(self.on_reload_app)
         tb.addWidget(btn_boot)
         tb.addWidget(btn_reset)
         tb.addWidget(btn_stop)
         tb.addWidget(btn_step_in)
         tb.addWidget(btn_step_over)
+        tb.addWidget(btn_reload)
         tb.addSeparator()
 
         self.btn_fdd1 = QtWidgets.QPushButton("FDD1: [Empty]")
@@ -463,6 +468,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_status()
         self._refresh_debugger()
 
+    def on_reload_app(self):
+        self.running = False
+        self.timer.stop()
+        if self.mcp_srv:
+            self.mcp_srv.shutdown()
+            self.mcp_srv.server_close()
+            self.mcp_srv = None
+        if self.machine:
+            self.lib.pc98_destroy(self.machine)
+            self.machine = None
+        argv = [sys.executable, os.path.abspath(__file__)]
+        if self._fdd1_path:
+            argv.extend(["--fdd1", self._fdd1_path])
+        if self._fdd2_path:
+            argv.extend(["--fdd2", self._fdd2_path])
+        if self.args.no_mcp:
+            argv.append("--no-mcp")
+        elif self.args.mcp_port != 9800:
+            argv.extend(["--mcp-port", str(self.args.mcp_port)])
+        os.execv(sys.executable, argv)
+
     def on_step_over(self):
         self.running = False
         regs = Pc98Regs()
@@ -480,6 +506,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_status()
         self._refresh_debugger()
 
+    def on_reload_app(self):
+        self.running = False
+        self.timer.stop()
+        if self.mcp_srv:
+            self.mcp_srv.shutdown()
+            self.mcp_srv.server_close()
+            self.mcp_srv = None
+        if self.machine:
+            self.lib.pc98_destroy(self.machine)
+            self.machine = None
+        argv = [sys.executable, os.path.abspath(__file__)]
+        if self._fdd1_path:
+            argv.extend(["--fdd1", self._fdd1_path])
+        if self._fdd2_path:
+            argv.extend(["--fdd2", self._fdd2_path])
+        if self.args.no_mcp:
+            argv.append("--no-mcp")
+        elif self.args.mcp_port != 9800:
+            argv.extend(["--mcp-port", str(self.args.mcp_port)])
+        os.execv(sys.executable, argv)
+
     def on_reset(self):
         if self.machine:
             self.lib.pc98_destroy(self.machine)
@@ -490,6 +537,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()
+
+    def on_reload_app(self):
+        self.running = False
+        self.timer.stop()
+        if self.mcp_srv:
+            self.mcp_srv.shutdown()
+            self.mcp_srv.server_close()
+            self.mcp_srv = None
+        if self.machine:
+            self.lib.pc98_destroy(self.machine)
+            self.machine = None
+        argv = [sys.executable, os.path.abspath(__file__)]
+        if self._fdd1_path:
+            argv.extend(["--fdd1", self._fdd1_path])
+        if self._fdd2_path:
+            argv.extend(["--fdd2", self._fdd2_path])
+        if self.args.no_mcp:
+            argv.append("--no-mcp")
+        elif self.args.mcp_port != 9800:
+            argv.extend(["--mcp-port", str(self.args.mcp_port)])
+        os.execv(sys.executable, argv)
 
     def _fdd_menu(self, drive_id, btn, prefix):
         menu = QtWidgets.QMenu(self)
