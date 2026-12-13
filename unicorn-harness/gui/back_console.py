@@ -233,6 +233,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_levels = [0.0] * 256
         self._heat_sel_cell = 0x00  # default 00000h
         self._heat_hex_off = 0
+        self._tick_div = 0
         self._hex_base = 0x00500
         self._fat_cache = {}
         self.lib.pc98_serial_dump_enable(self.machine, 1)
@@ -720,7 +721,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_status()
         self._refresh_heatmap()
         self._refresh_serial_dump()
-        self._refresh_heatmap_hex()
+        self._tick_div = (self._tick_div + 1) % 10
+        if self._tick_div == 0 and self.heatmap_dock.isVisible():
+            self._refresh_heatmap_hex()
         if not self.running:
             self._refresh_debugger()
             self._refresh_hex_dump()
