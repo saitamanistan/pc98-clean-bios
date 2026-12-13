@@ -345,6 +345,51 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(self.lib.pc98_trace_read(self.m, tbuf, 16), 0)
         self.lib.pc98_trace_enable(self.m, 0)
 
+    def test_pm_and_paging_interrupt_delivery(self):
+        # Set up GDT at 0x1000: 0x08 = 32-bit code, 0x10 = 32-bit data
+        gdt = bytearray(24)
+        gdt[8:16] = bytes.fromhex("ffff0000009acf00")
+        gdt[16:24] = bytes.fromhex("ffff00000092cf00")
+        self._write_code(0x1000, bytes(gdt))
+        # Page directory at 0x2000, page table at 0x3000 (identity map first 256 KiB)
+        pd = bytearray(4096)
+        pd[0:4] = (0x3000 | 7).to_bytes(4, "little")
+        self._write_code(0x2000, bytes(pd))
+        pt = bytearray(4096)
+        for i in range(64):
+            pt[i * 4:(i + 1) * 4] = ((i * 0x1000) | 7).to_bytes(4, "little")
+        self._write_code(0x3000, bytes(pt))
+        # IDT at 0x4000: gate 0x30 -> 0x08:0x00005000 (32-bit interrupt gate)
+        idt = bytearray(0x40 * 8)
+        off = 0x30 * 8
+        idt[off:off + 8] = bytes.fromhex("00500800008e0000")
+        self._write_code(0x4000, bytes(idt))
+        # PM INT 30h handler at 0x5000: mov eax, 0x12345678; iretd
+        self._write_code(0x5000, bytes.fromhex("b878563412cf"))
+        # Real-mode entry at 1000:0000 (0x10000): load GDTR/IDTR/CR3, enable PE+PG, ljmp 0x08:0x10030
+        gdtr_ptr = (23).to_bytes(2, "little") + (0x1000).to_bytes(4, "little")
+        idtr_ptr = (0x1FF).to_bytes(2, "little") + (0x4000).to_bytes(4, "little")
+        self._write_code(0x10100, gdtr_ptr)
+        self._write_code(0x10110, idtr_ptr)
+        rm_code = bytes.fromhex(
+            "8cc88ed8"                          # mov ax, cs; mov ds, ax
+            "0f01160001"                        # lgdt [0x0100]
+            "0f011e1001"                        # lidt [0x0110]
+            "66b8002000000f22d8"                # mov eax, 0x2000; mov cr3, eax
+            "66b8010000800f22c0"                # mov eax, 0x80000001; mov cr0, eax
+            "66ea300001000800"                  # ljmp 0x08:0x00010030
+        )
+        self._write_code(0x10000, rm_code)
+        # 32-bit PM code at 0x10030: mov ax, 0x10; mov ss, ax; mov esp, 0x9000; int 0x30; hlt
+        pm_code = bytes.fromhex("66b810008ed0bc00900000cd30f4")
+        self._write_code(0x10030, pm_code)
+
+        self.lib.pc98_run(self.m, 0x1000, 0x0000, 200)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.ax, 0x5678)
+        self.assertEqual(regs.cs, 0x0008)
+
 
 if __name__ == "__main__":
     unittest.main()
