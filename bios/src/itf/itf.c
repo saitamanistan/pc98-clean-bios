@@ -734,7 +734,7 @@ void itf_main(uint16_t seg)
     /* The verbose screen (kaz's direction, 2026-12-09;
      * spec-itf.md section 5): one line per item as the
      * phase proceeds. */
-    itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 0.1.2");
+    itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 0.1.3");
     itf_puts_cs(80, "Copyright (C) 2026 @saitamanistan");
     itf_memory_check();
 
