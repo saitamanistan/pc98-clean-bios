@@ -452,45 +452,57 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
-        if mods & (QtCore.Qt.ControlModifier | QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier):
+        if mods & (QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier):
             return False
         key = event.key()
         if is_break:
             entry = self._active_host_keys.pop(key, None)
             if entry is None:
                 return False
-            sc, synth_shift = entry
+            sc, synth_mod = entry
             self._send_key(sc, 1)
-            if synth_shift is True:
+            if synth_mod == "shift":
                 self._send_key(0x70, 1)
+            elif synth_mod == "ctrl":
+                self._send_key(0x74, 1)
             return True
+
+        if mods & QtCore.Qt.ControlModifier:
+            if QtCore.Qt.Key_A <= key <= QtCore.Qt.Key_Z:
+                sc = self._QT_TO_PC98.get(key)
+                if sc is not None:
+                    self._active_host_keys[key] = (sc, "ctrl")
+                    self._send_key(0x74, 0)
+                    self._send_key(sc, 0)
+                    return True
+            return False
 
         txt = event.text()
         if txt and len(txt) == 1:
             if "a" <= txt <= "z":
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
-                    self._active_host_keys[key] = (sc, False)
+                    self._active_host_keys[key] = (sc, None)
                     self._send_key(0x70, 1)
                     self._send_key(sc, 0)
                     return True
             elif "A" <= txt <= "Z":
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
-                    self._active_host_keys[key] = (sc, True)
+                    self._active_host_keys[key] = (sc, "shift")
                     self._send_key(0x70, 0)
                     self._send_key(sc, 0)
                     return True
             elif "0" <= txt <= "9":
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
-                    self._active_host_keys[key] = (sc, False)
+                    self._active_host_keys[key] = (sc, None)
                     self._send_key(0x70, 1)
                     self._send_key(sc, 0)
                     return True
             elif txt in self._CHAR_TO_PC98:
                 sc, need_shift = self._CHAR_TO_PC98[txt]
-                self._active_host_keys[key] = (sc, need_shift)
+                self._active_host_keys[key] = (sc, "shift" if need_shift else None)
                 self._send_key(0x70, 0 if need_shift else 1)
                 self._send_key(sc, 0)
                 return True
