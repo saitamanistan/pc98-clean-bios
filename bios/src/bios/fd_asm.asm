@@ -11,13 +11,13 @@ fd_guard_decide_ proc near
     push bx
     push si
     push di
-    mov si, 9E40h
+    mov si, 0A140h
     mov ds, si
     mov word ptr ds:[030Ch], 0
     xor si, si
     mov ds, si
     mov di, ds:[0586h]
-    mov si, 9E40h
+    mov si, 0A140h
     mov ds, si
     test di, di
     jz fgd_zero
@@ -26,7 +26,7 @@ fd_guard_decide_ proc near
     mov ds:[031Eh], dx
     xor si, si
     mov ax, ss
-    cmp ax, 9E80h
+    cmp ax, 0A180h
     jne fgd_have_ss
     mov ax, ds:[0336h]
 fgd_have_ss:
@@ -43,7 +43,7 @@ fgd_have_ss:
     mov ds:[0314h], ax
     mov ds:[0316h], si
     mov si, ss
-    cmp si, 9E80h
+    cmp si, 0A180h
     jne fgd_sp1_raw
     mov si, ds:[0338h]
     jmp short fgd_have_sp1
@@ -53,7 +53,7 @@ fgd_have_sp1:
     add ds:[0314h], si
     adc word ptr ds:[0316h], 0
     mov si, ss
-    cmp si, 9E80h
+    cmp si, 0A180h
     jne fgd_sp2_raw
     mov si, ds:[0338h]
     jmp short fgd_have_sp2
@@ -124,7 +124,7 @@ fgd_5:
     mov ds:[0326h], ax
 fgd_6:
     mov ax, ss
-    cmp ax, 9E80h
+    cmp ax, 0A180h
     jne fgd_have_ss2
     mov ax, ds:[0336h]
 fgd_have_ss2:
@@ -168,7 +168,7 @@ public fd_deliver_
 fd_deliver_ proc near
     pop ax
     mov bx, ds
-    mov cx, 9E40h
+    mov cx, 0A140h
     mov ds, cx
     mov ds:[0330h], ax
     mov ds:[0332h], bx
