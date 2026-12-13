@@ -91,6 +91,9 @@ def _load_lib():
     lib.pc98_render_frame_rgb24.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
     lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
     lib.pc98_load_font.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
+    lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+    lib.pc98_port_in.restype = ctypes.c_uint32
     return lib
 
 
@@ -212,6 +215,15 @@ class GuiCoreAbiTests(unittest.TestCase):
         written2 = self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 2)
         self.assertEqual(written2, 640 * 400 * 3)
         self.assertEqual((rgb[0], rgb[1], rgb[2]), (0, 0, 0))
+
+    def test_inject_special_key(self):
+        self.lib.pc98_inject_key(self.m, 0x60, 0)  # STOP make
+        self.lib.pc98_inject_key(self.m, 0x60, 1)  # STOP break (0xE0)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0x60)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xE0)
+        cnt = Pc98AccessCounters()
+        self.lib.pc98_get_access_counters(self.m, ctypes.byref(cnt))
+        self.assertEqual(cnt.kbd, 2)
 
 
 if __name__ == "__main__":

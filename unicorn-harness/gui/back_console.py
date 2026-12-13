@@ -246,7 +246,47 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.screen_lbl.setAlignment(QtCore.Qt.AlignCenter)
         self.screen_lbl.setStyleSheet("background-color: #000000; border: 1px solid #30394a;")
         layout.addWidget(self.screen_lbl, 1)
+        layout.addWidget(self._build_special_keys_bar())
         self.setCentralWidget(central)
+
+    def _build_special_keys_bar(self):
+        box = QtWidgets.QWidget()
+        vbox = QtWidgets.QVBoxLayout(box)
+        vbox.setContentsMargins(0, 4, 0, 0)
+        vbox.setSpacing(4)
+
+        row1 = [
+            ("STOP", 0x60), ("COPY", 0x61),
+            ("VF1", 0x52), ("VF2", 0x53), ("VF3", 0x54), ("VF4", 0x55), ("VF5", 0x56),
+            ("F1", 0x62), ("F2", 0x63), ("F3", 0x64), ("F4", 0x65), ("F5", 0x66),
+            ("F6", 0x67), ("F7", 0x68), ("F8", 0x69), ("F9", 0x6A), ("F10", 0x6B),
+            ("HELP", 0x3F),
+        ]
+        row2 = [
+            ("XFER", 0x35), ("NFER", 0x51),
+            ("KANA", 0x72), ("CAPS", 0x71), ("GRPH", 0x73),
+            ("ROLL UP", 0x36), ("ROLL DN", 0x37),
+            ("HOME CLR", 0x3E), ("INS", 0x38), ("DEL", 0x39),
+        ]
+        for row_keys in (row1, row2):
+            h = QtWidgets.QHBoxLayout()
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(4)
+            for label, scancode in row_keys:
+                btn = QtWidgets.QPushButton(label)
+                btn.setStyleSheet(
+                    "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
+                )
+                btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
+                btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
+                h.addWidget(btn)
+            h.addStretch(1)
+            vbox.addLayout(h)
+        return box
+
+    def _send_key(self, scancode, is_break):
+        self.lib.pc98_inject_key(self.machine, scancode, is_break)
+        self.lamps["kbd"].pulse()
 
     def _on_layer_changed(self, idx):
         self.layer_mode = idx
