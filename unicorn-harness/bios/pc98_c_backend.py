@@ -188,6 +188,12 @@ def load_core_library():
     lib.pc98_basic_ctx_run.argtypes = [
         c_vp, ctypes.POINTER(Pc98BasicRunReq), ctypes.POINTER(Pc98BasicRunRes)]
     lib.pc98_basic_ctx_run.restype = ctypes.c_int
+    lib.pc98_snapshot_capture.argtypes = [c_vp]
+    lib.pc98_snapshot_capture.restype = c_vp
+    lib.pc98_snapshot_restore.argtypes = [c_vp, c_vp]
+    lib.pc98_snapshot_restore.restype = ctypes.c_int
+    lib.pc98_snapshot_free.argtypes = [c_vp]
+    lib.pc98_snapshot_free.restype = None
     lib.pc98_cmt_set_stream.argtypes = [c_vp, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_cmt_set_stream.restype = None
     lib.pc98_cmt_get_tx.argtypes = [c_vp, ctypes.c_char_p, ctypes.c_uint32]
