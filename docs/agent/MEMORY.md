@@ -7,3 +7,5 @@
 2026-12-13T10:56+09:00 #34 unicorn-harness/core/libunicorn_pc98.so is the single C backend for bios_harness.py and pc98_gfx_hw.py; bank 7 must not overwrite 0xF8000 at init when window==4; range-bound UC_HOOK_CODE (0xE8000 / 0xF8000) avoids per-instruction Python callbacks.
 
 2026-12-13T11:14+09:00 #34 core/pc98_gfx.c is now shared by bios/pc98_gfx_hw.py, core/pc98_core.c, and diff/unicorn_pc98_c.c. core/pc98_core.c also provides pc98_fdc_load_fdi, pc98_fdc_load_d88, pc98_fdc_load_file, pc98_basic_attach_intr, and pc98_basic_set_out_stop.
+
+2026-12-13T11:24+09:00 #34 pc98_basic_ctx_t keeps 0x180000 host buffer mapped once, resets 0x00000..0xE8000 + gfx_reset() per case in C, and leaves ROM/font immutable above 0xE8000.

@@ -7,3 +7,5 @@
 2026-12-13T10:56+09:00 #34 Unified C core + standalone CLI implemented for bios_harness/pc98_gfx_hw. diff/unicorn_pc98_c.c still has its own BASIC genuine-diff session loop (separate from core/).
 
 2026-12-13T11:14+09:00 #34 Phase 2 complete. Remaining Python-only callbacks are only test-specific IDE/PP1284/custom UC_HOOK_CODE unit tests in bios_harness.py.
+
+2026-12-13T11:24+09:00 #34 Phase 3 complete. All major Unicorn harnesses now run on core/libunicorn_pc98.so.

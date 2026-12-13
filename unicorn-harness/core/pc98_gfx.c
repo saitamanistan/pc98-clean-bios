@@ -355,6 +355,35 @@ void gfx_destroy(void *vg)
     free(vg);
 }
 
+void gfx_reset(void *vg)
+{
+    gfx_dev *g = vg;
+    uc_engine *uc;
+    uc_hook io_hooks[2];
+    int io_armed, p;
+    if (!g)
+        return;
+    if (g->uc && g->n_mem_hooks) {
+        for (p = 0; p < g->n_mem_hooks; p++)
+            uc_hook_del(g->uc, g->mem_hooks[p]);
+        g->n_mem_hooks = 0;
+    }
+    uc = g->uc;
+    io_armed = g->io_armed;
+    io_hooks[0] = g->io_hooks[0];
+    io_hooks[1] = g->io_hooks[1];
+    memset(g, 0, sizeof(*g));
+    g->uc = uc;
+    g->io_armed = io_armed;
+    g->io_hooks[0] = io_hooks[0];
+    g->io_hooks[1] = io_hooks[1];
+    g->gdc_ead = 0x4000;
+    g->gdc_mask = 0xFFFFu;
+    g->gdc_pitch = 40;
+    g->gdc_pram[8] = 0xFFu;
+    g->gdc_pram[9] = 0xFFu;
+}
+
 void gfx_attach(void *vg, void *uc_engine_handle, int attach_io)
 {
     gfx_dev *g = vg;
