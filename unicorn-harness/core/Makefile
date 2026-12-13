@@ -16,10 +16,10 @@ CLI := unicorn-pc98
 all: $(LIB) $(CLI)
 
 $(LIB): pc98_core.c pc98_gfx.c pc98_core.h pc98_gfx.h
-	$(CC) $(CFLAGS) -I$(UC_INC) -shared -o $@ pc98_core.c pc98_gfx.c
+	$(CC) $(CFLAGS) -I$(UC_INC) -shared -o $@ pc98_core.c pc98_gfx.c -lm
 
 $(CLI): pc98_cli.c $(LIB)
-	$(CC) $(CFLAGS) -I$(UC_INC) -o $@ pc98_cli.c $(LIB) $(UC_LIB_FILE) -Wl,-rpath,'$$ORIGIN' -Wl,-rpath,$(UC_LIB_DIR)
+	$(CC) $(CFLAGS) -I$(UC_INC) -o $@ pc98_cli.c $(LIB) $(UC_LIB_FILE) -lm -Wl,-rpath,'$$ORIGIN' -Wl,-rpath,$(UC_LIB_DIR)
 
 clean:
 	rm -f $(LIB) $(CLI)

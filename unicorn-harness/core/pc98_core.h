@@ -82,6 +82,10 @@ void pc98_fdc_clear_media(pc98_machine_t *m);
 int pc98_fdc_load_raw(pc98_machine_t *m, const uint8_t *data, uint32_t len,
                       uint16_t *out_bps, uint8_t *out_spt, uint8_t *out_heads,
                       uint16_t *out_cyls);
+int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len);
+int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len);
+int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len);
+int pc98_fdc_load_file(pc98_machine_t *m, const char *path);
 int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
                         const uint8_t *data, uint32_t len);
 int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
@@ -148,6 +152,11 @@ uint8_t pc98_cmt_latch_lo(const pc98_machine_t *m);
 
 /* Text VRAM helper: writes 2000 ASCII chars (80x25) + NUL into out (cap >= 2001) */
 uint32_t pc98_render_tvram_ascii(pc98_machine_t *m, char *out, uint32_t cap);
+
+/* BASIC CPU harness helpers (UC_HOOK_INTR with INT A8h GCIRCLE, OUT_LEN stop) */
+int pc98_basic_attach_intr(void *uc_engine_handle);
+int pc98_basic_set_out_stop(void *uc_engine_handle, uint32_t out_len_phys,
+                            uint16_t target_len);
 
 #ifdef __cplusplus
 }

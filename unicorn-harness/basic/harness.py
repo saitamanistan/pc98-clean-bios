@@ -23,6 +23,7 @@ _BIOS_HARNESS_DIR = os.path.join(_REPO_ROOT, "unicorn-harness", "bios")
 if _BIOS_HARNESS_DIR not in sys.path:
     sys.path.insert(0, _BIOS_HARNESS_DIR)
 from case_loader import load_cases
+from pc98_c_backend import load_core_library as _load_core_lib
 from pc98_gfx_hw import Pc98GfxDevice
 from tokenize import tokenize
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INTR, \
@@ -154,7 +155,11 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
             uc.mem_write(SER_RX_BUF, serial_input)
     for address, value in memory or ():
         uc.mem_write(address, bytes([value & 0xFF]))
-    uc.hook_add(UC_HOOK_INTR, _intr_hook)
+    core_lib = _load_core_lib()
+    if core_lib is not None:
+        core_lib.pc98_basic_attach_intr(uc._uch)
+    else:
+        uc.hook_add(UC_HOOK_INTR, _intr_hook)
     gfx = Pc98GfxDevice()
     gfx.attach(uc, attach_io=True)
     uc.reg_write(UC_X86_REG_CS, 0xE800)
@@ -171,7 +176,7 @@ def run_case(bank, syms, image, entry, break_at=None, count=4000000,
                                   ("BP", UC_X86_REG_BP), ("IP", UC_X86_REG_IP)):
                     state[name] = uc.reg_read(reg)
                 uc.emu_stop()
-        uc.hook_add(UC_HOOK_CODE, hook)
+        uc.hook_add(UC_HOOK_CODE, hook, None, break_at, break_at)
     start, end = 0xE8000 + entry, 0xE8000 + syms["mdl_halt"]
     interrupted = False
     is_main = threading.current_thread() is threading.main_thread()
@@ -308,7 +313,11 @@ def run_cold(bank, syms, cfg):
     observable state: captured output plus the Uc for assertions."""
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x180000)
-    uc.hook_add(UC_HOOK_INTR, _intr_hook)
+    core_lib = _load_core_lib()
+    if core_lib is not None:
+        core_lib.pc98_basic_attach_intr(uc._uch)
+    else:
+        uc.hook_add(UC_HOOK_INTR, _intr_hook)
     gfx = Pc98GfxDevice()
     gfx.attach(uc, attach_io=True)
     uc.mem_write(0xE8000, bank)
@@ -346,11 +355,14 @@ def run_cold(bank, syms, cfg):
         # no-program cold path now ends in the interactive REPL,
         # which never reaches mdl_halt.
         target = len(cfg["out"].encode("ascii"))
-        def _out_hook(uc, access, address, size, value, _):
-            if value >= target:
-                uc.emu_stop()
-        uc.hook_add(UC_HOOK_MEM_WRITE, _out_hook,
-                    begin=OUT_LEN, end=OUT_LEN + 1)
+        if core_lib is not None:
+            core_lib.pc98_basic_set_out_stop(uc._uch, OUT_LEN, target)
+        else:
+            def _out_hook(uc, access, address, size, value, _):
+                if value >= target:
+                    uc.emu_stop()
+            uc.hook_add(UC_HOOK_MEM_WRITE, _out_hook,
+                        begin=OUT_LEN, end=OUT_LEN + 1)
     uc.reg_write(UC_X86_REG_CS, 0xE800)
     uc.reg_write(UC_X86_REG_DS, 0x0000)
     uc.reg_write(UC_X86_REG_SS, 0x0000)

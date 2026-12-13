@@ -82,6 +82,8 @@ def ensure_fixture(image, source):
 
 
 def screen_text(machine):
+    if hasattr(machine, "screen_text"):
+        return machine.screen_text()
     raw = machine.uc.mem_read(0xA0000, 0x4000)
     return "".join(chr(raw[i * 2]) if 0x20 <= raw[i * 2] < 0x7F else " "
                    for i in range(2000))
@@ -204,15 +206,27 @@ def main():
         return 1
 
     try:
-        media = (probe_media(args.image) if args.probe_xms
-                 else bios_harness.load_raw_fd(args.image))
+        if args.probe_xms:
+            media = probe_media(args.image)
+            machine = bios_harness.Machine(
+                banks, media=media, ext_mib=args.ext_mib,
+                timer_irq=args.timer_irq,
+                gdc_vsync=True, gdc_vsync_period=args.vsync_period)
+        elif hasattr(bios_harness.Machine, "load_fd_file"):
+            machine = bios_harness.Machine(
+                banks, media=None, ext_mib=args.ext_mib,
+                timer_irq=args.timer_irq,
+                gdc_vsync=True, gdc_vsync_period=args.vsync_period)
+            machine.load_fd_file(args.image)
+        else:
+            media = bios_harness.load_raw_fd(args.image)
+            machine = bios_harness.Machine(
+                banks, media=media, ext_mib=args.ext_mib,
+                timer_irq=args.timer_irq,
+                gdc_vsync=True, gdc_vsync_period=args.vsync_period)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         print("FAIL:", exc)
         return 1
-    machine = bios_harness.Machine(
-        banks, media=media, ext_mib=args.ext_mib,
-        timer_irq=args.timer_irq,
-        gdc_vsync=True, gdc_vsync_period=args.vsync_period)
 
     budget = 2_000_000
     machine.run(0xF800, 0x7FF0, budget=budget)

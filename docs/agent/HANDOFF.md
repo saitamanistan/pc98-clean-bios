@@ -5,3 +5,5 @@
 2026-12-13T09:58+09:00 #2 Final independent LOG series built. CPU 423/423 and packaged ROM 330/330 passed. User authorized commit and push to the feature branch.
 
 2026-12-13T10:56+09:00 #34 Local WSL, refactor/unicorn-harness-c-core from develop. Unified C core (unicorn-harness/core/pc98_core.c, pc98_gfx.c -> libunicorn_pc98.so) + standalone C CLI (pc98_cli.c -> unicorn-pc98) wired into bios_harness.py and pc98_gfx_hw.py. make test: 1m21.74s -> 36.71s (core 75.0s -> 25.1s); FreeDOS boot: 3.743s -> 0.743s (Python+C) / 0.169s (C CLI). All unit, XMS, tools, and matrix suites passed.
+
+2026-12-13T11:14+09:00 #34 Phase 2 on refactor/unicorn-harness-c-core-phase2: wired basic/harness.py (C UC_HOOK_INTR + INT A8h GCIRCLE + OUT_LEN stop + ranged break_at), deduplicated diff/unicorn_pc98_c.c to share core/pc98_gfx.c (-296 lines), added C .fdi/.d88/raw FD loaders and wired run_freedos_boot_unicorn.py. make test: 33.91s ([basic] 32.2s, [core] 25.2s); rom_test_suite 330/330 passed.
