@@ -1030,15 +1030,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         hinfo.addWidget(btn_hprev)
         hinfo.addWidget(btn_hnext)
         ml.addLayout(hinfo)
-        self.heatmap_chg_log = QtWidgets.QPlainTextEdit()
-        self.heatmap_chg_log.setReadOnly(True)
-        self.heatmap_chg_log.setMaximumBlockCount(100)
-        self.heatmap_chg_log.setFixedHeight(52)
-        self.heatmap_chg_log.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.heatmap_chg_log.setStyleSheet(
-            "color: #ff9f43; font-family: monospace; font-size: 10px; background: #11151c;"
-        )
-        ml.addWidget(self.heatmap_chg_log)
         self.heatmap_hex_view = QtWidgets.QTextEdit()
         self.heatmap_hex_view.setReadOnly(True)
         self.heatmap_hex_view.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
@@ -1240,15 +1231,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _refresh_heatmap(self):
         if not hasattr(self, "heatmap_lbl") or not self.machine:
             return
-        n_chg = self.lib.pc98_heatmap_diff_events(
-            self.machine, self._heat_shadow, self._heat_dirty, self._heat_changes, 8
-        )
-        if n_chg > 0 and hasattr(self, "heatmap_chg_log"):
-            parts = [
-                f"{self._heat_changes[k].phys_addr:05X}:{self._heat_changes[k].old_val:02X}->{self._heat_changes[k].new_val:02X}"
-                for k in range(min(n_chg, 6))
-            ]
-            self.heatmap_chg_log.appendPlainText("  ".join(parts))
+        self.lib.pc98_heatmap_diff(self.machine, self._heat_shadow, self._heat_dirty)
         for i in range(256):
             if self._heat_dirty[i]:
                 self._heat_levels[i] = 1.0
