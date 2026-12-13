@@ -290,16 +290,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_step_over = QtWidgets.QPushButton("OVER")
         btn_step_over.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_step_over.clicked.connect(self.on_step_over)
-        btn_reload = QtWidgets.QPushButton("Reload App")
-        btn_reload.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_reload.setToolTip("Restart Back Console to reload updated Python/C code")
-        btn_reload.clicked.connect(self.on_reload_app)
         tb.addWidget(btn_boot)
         tb.addWidget(btn_reset)
         tb.addWidget(self.btn_stop)
         tb.addWidget(btn_step_in)
         tb.addWidget(btn_step_over)
-        tb.addWidget(btn_reload)
         tb.addSeparator()
 
         self.btn_fdd1 = QtWidgets.QPushButton(
