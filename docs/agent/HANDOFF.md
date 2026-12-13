@@ -1,0 +1,1 @@
+2026-12-13 09:14 +09:00 #18 Local WSL develop. Original 15 MiB image MEM 15199 KiB + DIR passed. --probe-xms --timer-irq also passed (15296 KiB before shell, zero ticks). Minimal DIR passed. No publishing. See tests/freedos-boot/README.md.

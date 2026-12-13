@@ -115,3 +115,19 @@ kernel and FreeCOM inside it are GPLv2, the `COPYING` file is part
 of the generated image, and anyone redistributing a built fixture
 must honour the GPL for those components. Keeping the image out of
 git does not change its licence.
+
+## XMS acceptance (#18)
+
+The 15 MiB run executes MEM on the unmodified distribution disk, requires
+the Extended (XMS) row and a fresh prompt, then runs DIR. The 20220123
+image reports 15,199 KiB at this stage.
+
+Add --probe-xms for the earlier direct query (GNU x86 as and ELF i386 ld).
+This option checks the original 20220123 image digest before using
+fixed FAT12 offsets. Only a temporary copy reuses DEBUG.COM storage and
+a commented FDCONFIG line to INSTALL XMS.COM before FreeCom starts.
+Other memory sizes retain the original boot checks.
+
+The probe uses INT 2Fh AX=4300h/4310h and XMS AH=08h. DX must report
+3BC0h KiB free (15360 minus 64 for HMA), followed by the shell prompt.
+The same MEM and DIR checks follow. Run python3 test_xms.py for screen checks.
