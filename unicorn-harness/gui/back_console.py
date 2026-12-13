@@ -680,6 +680,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         dlg = QtWidgets.QFileDialog(self, f"Select {prefix} Image", self._last_media_dir)
         dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
         dlg.setNameFilters([
             "PC-98 Floppy (*.img *.fdi *.d88 *.nfd *.hdm *.xdf)",
             "All Files (*)",
@@ -984,6 +985,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         dlg = QtWidgets.QFileDialog(self, "Upload File to COM1 RX", self._last_media_dir)
         dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
         dlg.setNameFilters(["BASIC / Text (*.bas *.txt)", "All Files (*)"])
         if dlg.exec() == QtWidgets.QDialog.Accepted and dlg.selectedFiles():
             path = dlg.selectedFiles()[0]
