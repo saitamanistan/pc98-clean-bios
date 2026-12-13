@@ -70,6 +70,22 @@ bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --scree
 
 ![Mexican Hat 3D plot](bios/basic/examples/mexican_hat.png)
 
+### GUI Back Console & Debugger
+
+An interactive PySide6 debugger and emulator front-end (`unicorn-harness/gui/back_console.py`) built on top of `libunicorn_pc98.so`:
+
+- **Display**: Live 640×400 **Composite / TVRAM / GVRAM** views with 1:1 pixel toggle and CRT mode indicator (`Digital8`/`Analog16`, `200L`/`400L`, `68h`, `053Ch`/`054Ch`, keyboard LEDs/repeat).
+- **CPU Debugger**: Pause/Resume, Step Into/Over, live register & disassembly view (`capstone`), execution and I/O breakpoints.
+- **Mem / I/O Map**: Real-time 1 MiB (4 KiB/cell) memory write heatmap and `00h–FFh` I/O R/W heatmap with decaying hotspots, PC-98 port descriptions on hover, 4 KiB live HEX dump with per-byte heat colors, and optional CSV I/O history export (`File -> I/O R/W History`).
+- **Disk & File Tools**: FDD1/FDD2 mount/eject, FAT12 Disk Explorer & File View (CP932 / Hex), Serial COM1 dump, and an embedded MCP server (`http://127.0.0.1:9898/mcp`).
+
+```sh
+make -C unicorn-harness/core
+.venv/bin/python unicorn-harness/gui/back_console.py
+```
+
+![pc98-clean-bios Back Console booting FreeDOS(98) with live Mem/IO heatmap](docs/images/back-console-freedos-boot.gif)
+
 ### FFT / Spectrum Demo Comparison (Clean-ROM vs Genuine ROM)
 
 Side-by-side output comparison of `FFT001.BAS`–`FFT009.BAS` (by SimK, from
