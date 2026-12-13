@@ -572,12 +572,13 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
     /* Layer 1: GVRAM (lm 0 = Composite, 2 = GVRAM only) */
     if (g && (lm == 0 || lm == 2)) {
         int analog16 = (g->mode_6a & 0x01u) != 0;
+        int is_200 = (lm == 0 && low_mem && (low_mem[0x054Cu] & 0x40u) != 0);
         int pal_nonzero = (g->palette[0] | g->palette[1] | g->palette[2] | g->palette[3]) != 0;
         for (p = 0; p < N_PLANES; p++)
             gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
 
         for (y = 0; y < 400u; y++) {
-            uint32_t row_off = y * 80u;
+            uint32_t row_off = (is_200 ? (y >> 1) : y) * 80u;
             uint8_t *dst = out_rgb24 + y * 640u * 3u;
             for (x = 0; x < 640u; x++) {
                 uint32_t boff = row_off + (x >> 3);
@@ -594,7 +595,7 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                     cb = (uint8_t)(g->analog_pal[idx][2] * 17u);
                 } else if (pal_nonzero) {
                     uint8_t reg = g->palette[3u - (idx & 3u)];
-                    uint8_t nib = (idx & 4u) ? (reg & 0x0Fu) : ((reg >> 4) & 0x0Fu);
+                    uint8_t nib = (idx & 4u) ? ((reg >> 4) & 0x0Fu) : (reg & 0x0Fu);
                     rgb_from_grb3(nib, &cr, &cg, &cb);
                 } else {
                     uint8_t hi = (idx & 8u) ? 255u : 170u;
