@@ -849,9 +849,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_open_host = QtWidgets.QPushButton("Host File...")
         btn_open_host.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_open_host.clicked.connect(self._open_host_file)
+        self.btn_fv_hex = QtWidgets.QPushButton("HEX")
+        self.btn_fv_hex.setCheckable(True)
+        self.btn_fv_hex.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_fv_hex.toggled.connect(lambda _: self._render_file_view())
+        self._file_raw_bytes = b""
+        self._file_encoding = "cp932"
         fmedia.addWidget(self.btn_fv_fdd1)
         fmedia.addWidget(self.btn_fv_fdd2)
         fmedia.addStretch(1)
+        fmedia.addWidget(self.btn_fv_hex)
         fmedia.addWidget(btn_open_host)
         fl.addLayout(fmedia)
         self.file_title_lbl = QtWidgets.QLabel("No file selected")
@@ -1066,14 +1073,32 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if chosen and chosen.data():
             self._show_fat_entry(drv, chosen.data())
 
+    def _render_file_view(self):
+        data = self._file_raw_bytes
+        if self.btn_fv_hex.isChecked():
+            view = data[:65536]
+            lines = []
+            for off in range(0, len(view), 16):
+                chunk = view[off:off + 16]
+                hp = " ".join(f"{b:02X}" for b in chunk)
+                ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+                lines.append(f"{off:06X}: {hp:<47} | {ap}")
+            if len(data) > len(view):
+                lines.append(f"... ({len(data) - len(view)} more bytes)")
+            self.file_view.setPlainText("\n".join(lines))
+        else:
+            try:
+                text = data.decode(self._file_encoding, errors="replace")
+            except Exception:
+                text = data.decode("latin1", errors="replace")
+            self.file_view.setPlainText(text)
+
     def _show_fat_entry(self, drv, ent):
         data = fat_reader.read_fat12_file(self._fat_cache.get(drv), ent)
         self.file_title_lbl.setText(f"{drv}: {ent['name']} ({len(data)} bytes, read-only)")
-        try:
-            text = data.decode("cp932", errors="replace")
-        except Exception:
-            text = data.decode("latin1", errors="replace")
-        self.file_view.setPlainText(text)
+        self._file_raw_bytes = data
+        self._file_encoding = "cp932"
+        self._render_file_view()
 
     def _open_host_file(self):
         dlg = QtWidgets.QFileDialog(self, "Open Host File (Read-Only)", self._last_media_dir)
@@ -1086,7 +1111,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             with open(path, "rb") as fh:
                 data = fh.read(262144)
             self.file_title_lbl.setText(f"HOST: {os.path.basename(path)} ({len(data)} bytes)")
-            self.file_view.setPlainText(data.decode("utf-8", errors="replace"))
+            self._file_raw_bytes = data
+            self._file_encoding = "utf-8"
+            self._render_file_view()
 
     def _on_disk_item_open(self, item, _col):
         payload = item.data(0, QtCore.Qt.UserRole)
