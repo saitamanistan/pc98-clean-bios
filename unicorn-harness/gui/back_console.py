@@ -1832,9 +1832,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self.screen_lbl.size(), QtCore.Qt.KeepAspectRatio, QtCore.Qt.FastTransformation
                 )
             self.screen_lbl.setPixmap(pix)
+            self.frame_count += 1
 
     def _update_status(self):
-        self.frame_count += 1
         now = time.monotonic()
         if now - self.last_fps_t >= 1.0:
             self.fps = self.frame_count / (now - self.last_fps_t)
