@@ -2705,3 +2705,198 @@ int pc98_basic_ctx_run(pc98_basic_ctx_t *ctx, const pc98_basic_run_req_t *req,
     }
     return 0;
 }
+
+/* ---- Machine snapshot (fork-safe) --------------------------- */
+struct pc98_snapshot {
+    uint8_t low_buf[LOW_MEM_SIZE];
+    uint16_t regs[14];
+    int window;
+    int a20_open;
+    pc98_pic_state_t pic[2];
+    uint64_t timer_ticks;
+    uint32_t pit_divisor;
+    uint8_t pit_access;
+    int pit_has_latch;
+    uint8_t pit_latch;
+    uint64_t pit_elapsed;
+    int irq0_in_service;
+    int irq0_pending;
+    uint8_t cal_mode, cal_port, cal_cmd;
+    uint64_t cal_out, cal_shift;
+    int cal_shift_count;
+    uint8_t cal_cmd_shift, cal_time[7];
+    int gdc_vsync_high[2], gdc_status_reads[2];
+    uint8_t mode1[8], gaiji[GAIJI_SIZE];
+    uint16_t cg_code;
+    uint8_t cg_line, cg_right, kcg_dot;
+    dmac_t dmac;
+    uint8_t fdc_mode, fdc_ctrl;
+    int fdc_ndma, fdc_dma_stalled, fdc_has_cmd;
+    uint8_t fdc_cmd, fdc_params[8];
+    int fdc_nparams, fdc_need;
+    uint8_t fdc_result[8];
+    int fdc_res_len, fdc_res_pos;
+    uint8_t fdc_cyl[4], fdc_last_unit;
+    int fdc_seek_done;
+    pc98_port_log_entry_t *port_log;
+    uint32_t port_log_len;
+};
+
+static const int k_snap_regs[14] = {
+    UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX, UC_X86_REG_DX,
+    UC_X86_REG_SI, UC_X86_REG_DI, UC_X86_REG_BP, UC_X86_REG_SP,
+    UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_SS,
+    UC_X86_REG_IP, UC_X86_REG_EFLAGS,
+};
+
+pc98_snapshot_t *pc98_snapshot_capture(pc98_machine_t *m)
+{
+    pc98_snapshot_t *s;
+    int i;
+    if (!m || !m->low_buf)
+        return NULL;
+    s = calloc(1, sizeof(*s));
+    if (!s)
+        return NULL;
+    memcpy(s->low_buf, m->low_buf, LOW_MEM_SIZE);
+    for (i = 0; i < 14; i++) {
+        uint32_t v = 0;
+        uc_reg_read(m->uc, k_snap_regs[i], &v);
+        s->regs[i] = (uint16_t)v;
+    }
+    s->window = m->window;
+    s->a20_open = m->a20_open;
+    memcpy(s->pic, m->pic, sizeof(s->pic));
+    s->timer_ticks = m->timer_ticks;
+    s->pit_divisor = m->pit_divisor;
+    s->pit_access = m->pit_access;
+    s->pit_has_latch = m->pit_has_latch;
+    s->pit_latch = m->pit_latch;
+    s->pit_elapsed = m->pit_elapsed;
+    s->irq0_in_service = m->irq0_in_service;
+    s->irq0_pending = m->irq0_pending;
+    s->cal_mode = m->cal_mode;
+    s->cal_port = m->cal_port;
+    s->cal_cmd = m->cal_cmd;
+    s->cal_out = m->cal_out;
+    s->cal_shift = m->cal_shift;
+    s->cal_shift_count = m->cal_shift_count;
+    s->cal_cmd_shift = m->cal_cmd_shift;
+    memcpy(s->cal_time, m->cal_time, 7);
+    memcpy(s->gdc_vsync_high, m->gdc_vsync_high, sizeof(s->gdc_vsync_high));
+    memcpy(s->gdc_status_reads, m->gdc_status_reads, sizeof(s->gdc_status_reads));
+    memcpy(s->mode1, m->mode1, sizeof(s->mode1));
+    memcpy(s->gaiji, m->gaiji, sizeof(s->gaiji));
+    s->cg_code = m->cg_code;
+    s->cg_line = m->cg_line;
+    s->cg_right = m->cg_right;
+    s->kcg_dot = m->kcg_dot;
+    s->dmac = m->dmac;
+    s->fdc_mode = m->fdc.mode;
+    s->fdc_ctrl = m->fdc.ctrl;
+    s->fdc_ndma = m->fdc.ndma;
+    s->fdc_dma_stalled = m->fdc.dma_stalled;
+    s->fdc_has_cmd = m->fdc.has_cmd;
+    s->fdc_cmd = m->fdc.cmd;
+    memcpy(s->fdc_params, m->fdc.params, 8);
+    s->fdc_nparams = m->fdc.nparams;
+    s->fdc_need = m->fdc.need;
+    memcpy(s->fdc_result, m->fdc.result, 8);
+    s->fdc_res_len = m->fdc.res_len;
+    s->fdc_res_pos = m->fdc.res_pos;
+    memcpy(s->fdc_cyl, m->fdc.cyl, 4);
+    s->fdc_last_unit = m->fdc.last_unit;
+    s->fdc_seek_done = m->fdc.seek_done;
+    if (m->port_log_len > 0) {
+        s->port_log = malloc(m->port_log_len * sizeof(*s->port_log));
+        if (s->port_log) {
+            memcpy(s->port_log, m->port_log,
+                   m->port_log_len * sizeof(*s->port_log));
+            s->port_log_len = m->port_log_len;
+        }
+    }
+    return s;
+}
+
+int pc98_snapshot_restore(pc98_machine_t *m, const pc98_snapshot_t *s)
+{
+    int i;
+    if (!m || !s || !m->low_buf)
+        return -1;
+    memcpy(m->low_buf, s->low_buf, LOW_MEM_SIZE);
+    pc98_set_window(m, s->window);
+    pc98_set_a20(m, s->a20_open);
+    for (i = 0; i < 14; i++) {
+        uint32_t v = s->regs[i];
+        uc_reg_write(m->uc, k_snap_regs[i], &v);
+    }
+    memcpy(m->pic, s->pic, sizeof(s->pic));
+    m->timer_ticks = s->timer_ticks;
+    m->pit_divisor = s->pit_divisor;
+    m->pit_access = s->pit_access;
+    m->pit_has_latch = s->pit_has_latch;
+    m->pit_latch = s->pit_latch;
+    m->pit_elapsed = s->pit_elapsed;
+    m->irq0_in_service = s->irq0_in_service;
+    m->irq0_pending = s->irq0_pending;
+    m->cal_mode = s->cal_mode;
+    m->cal_port = s->cal_port;
+    m->cal_cmd = s->cal_cmd;
+    m->cal_out = s->cal_out;
+    m->cal_shift = s->cal_shift;
+    m->cal_shift_count = s->cal_shift_count;
+    m->cal_cmd_shift = s->cal_cmd_shift;
+    memcpy(m->cal_time, s->cal_time, 7);
+    memcpy(m->gdc_vsync_high, s->gdc_vsync_high, sizeof(s->gdc_vsync_high));
+    memcpy(m->gdc_status_reads, s->gdc_status_reads, sizeof(s->gdc_status_reads));
+    memcpy(m->mode1, s->mode1, sizeof(s->mode1));
+    memcpy(m->gaiji, s->gaiji, sizeof(s->gaiji));
+    m->cg_code = s->cg_code;
+    m->cg_line = s->cg_line;
+    m->cg_right = s->cg_right;
+    m->kcg_dot = s->kcg_dot;
+    m->dmac = s->dmac;
+    m->fdc.mode = s->fdc_mode;
+    m->fdc.ctrl = s->fdc_ctrl;
+    m->fdc.ndma = s->fdc_ndma;
+    m->fdc.dma_stalled = s->fdc_dma_stalled;
+    m->fdc.has_cmd = s->fdc_has_cmd;
+    m->fdc.cmd = s->fdc_cmd;
+    memcpy(m->fdc.params, s->fdc_params, 8);
+    m->fdc.nparams = s->fdc_nparams;
+    m->fdc.need = s->fdc_need;
+    memcpy(m->fdc.result, s->fdc_result, 8);
+    m->fdc.res_len = s->fdc_res_len;
+    m->fdc.res_pos = s->fdc_res_pos;
+    memcpy(m->fdc.cyl, s->fdc_cyl, 4);
+    m->fdc.last_unit = s->fdc_last_unit;
+    m->fdc.seek_done = s->fdc_seek_done;
+    if (m->gfx)
+        gfx_reset(m->gfx);
+    if (s->port_log_len > 0) {
+        if (m->port_log_cap < s->port_log_len) {
+            pc98_port_log_entry_t *p = realloc(
+                m->port_log, s->port_log_len * sizeof(*p));
+            if (p) {
+                m->port_log = p;
+                m->port_log_cap = s->port_log_len;
+            }
+        }
+        if (m->port_log_cap >= s->port_log_len) {
+            memcpy(m->port_log, s->port_log,
+                   s->port_log_len * sizeof(*m->port_log));
+            m->port_log_len = s->port_log_len;
+        }
+    } else {
+        m->port_log_len = 0;
+    }
+    return 0;
+}
+
+void pc98_snapshot_free(pc98_snapshot_t *s)
+{
+    if (!s)
+        return;
+    free(s->port_log);
+    free(s);
+}

@@ -9,3 +9,5 @@
 2026-12-13T11:14+09:00 #34 Phase 2 on refactor/unicorn-harness-c-core-phase2: wired basic/harness.py (C UC_HOOK_INTR + INT A8h GCIRCLE + OUT_LEN stop + ranged break_at), deduplicated diff/unicorn_pc98_c.c to share core/pc98_gfx.c (-296 lines), added C .fdi/.d88/raw FD loaders and wired run_freedos_boot_unicorn.py. make test: 33.91s ([basic] 32.2s, [core] 25.2s); rom_test_suite 330/330 passed.
 
 2026-12-13T11:24+09:00 #34 Phase 3 on refactor/unicorn-harness-c-core-phase3: added reusable C BASIC context (pc98_basic_ctx_t) + gfx_reset() in core/, eliminating 423x Uc creation and repeated 1 MB font/ROM loads in harness.py. harness.py: 11.654s -> 3.136s (3.7x); make test: 27.85s ([basic] 26.3s, [core] 23.0s).
+
+2026-12-13T11:31+09:00 #34 Phase 4 on perf/post-snapshot-reuse: added fork-safe pc98_snapshot_t (pc98_snapshot_capture/restore/free) in core/ and wired _fd_machine() in bios_harness.py to capture POST once before ProcessPoolExecutor forks. make test user CPU dropped 4m48.67s -> 2m40.83s (overall 5.7x less CPU vs 15m23.57s baseline; wall 30.15s).
