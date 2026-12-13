@@ -136,6 +136,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.running = False
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.pixel_1to1 = False
+        self._last_media_dir = ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
         self.prev_counters = Pc98AccessCounters()
         self.last_fps_t = time.monotonic()
@@ -389,14 +390,21 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_status()
 
     def _swap_dialog(self, drive_id, btn, prefix):
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, f"Select {prefix} Image", "",
-            "PC-98 Floppy (*.img *.fdi *.d88 *.nfd);;All Files (*)",
-        )
-        if path:
-            rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode())
-            if rc == 0:
-                btn.setText(f"{prefix}: {os.path.basename(path)}")
+        dlg = QtWidgets.QFileDialog(self, f"Select {prefix} Image", self._last_media_dir)
+        dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
+        dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dlg.setNameFilters([
+            "PC-98 Floppy (*.img *.fdi *.d88 *.nfd)",
+            "All Files (*)",
+        ])
+        if dlg.exec() == QtWidgets.QDialog.Accepted:
+            files = dlg.selectedFiles()
+            if files:
+                path = files[0]
+                self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+                rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode())
+                if rc == 0:
+                    btn.setText(f"{prefix}: {os.path.basename(path)}")
 
     def _hdd_info(self):
         QtWidgets.QMessageBox.information(
