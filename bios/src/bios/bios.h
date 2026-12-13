@@ -208,6 +208,7 @@ void post_main(uint16_t seg);
 int  display_dispatch(struct saved_regs __far *r, uint16_t seg);
 void disp_mode_set(uint8_t al, uint16_t seg);
 void disp_vram_clear(uint8_t ch, uint8_t at);
+void disp_vram_clear_n(uint8_t ch, uint8_t at, uint16_t words);
 void disp_start(void);
 void disp_cursor_start(void);
 void disp_cursor_pos(uint16_t addr);
