@@ -101,6 +101,8 @@ uint32_t pc98_cmt_get_latches(const pc98_machine_t *m, uint8_t *out,
 void pc98_kbd_push(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 void pc98_kbd_clear(pc98_machine_t *m);
 uint32_t pc98_kbd_len(const pc98_machine_t *m);
+void pc98_kbd_get_state(const pc98_machine_t *m, uint8_t *out_repeat_cfg,
+                        uint8_t *out_leds);
 void pc98_com_push(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 void pc98_com_clear(pc98_machine_t *m);
 uint32_t pc98_prt_get_data(const pc98_machine_t *m, uint8_t *out, uint32_t cap);

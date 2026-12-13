@@ -954,6 +954,10 @@ struct pc98_machine {
     /* Keyboard / COM1 / Printer */
     uint8_t *kbd_rx;
     uint32_t kbd_head, kbd_len, kbd_cap;
+    uint8_t kbd_cmd_wait;
+    uint8_t kbd_repeat_cfg;
+    uint8_t kbd_leds;
+    uint8_t kbd_8251_cmd;
     uint8_t *com_rx;
     uint32_t com_head, com_len, com_cap;
     uint8_t *prt_data;
@@ -1499,6 +1503,33 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     } else if (port == 0x43F) {
         if ((b & 0xF0u) == 0xE0u)
             pc98_set_window(m, (b >> 1) & 7u);
+    } else if (port == 0x43) {
+        m->kbd_8251_cmd = b;
+        if (b & 0x40u) { /* 8251A internal reset */
+            m->kbd_cmd_wait = 0;
+        }
+    } else if (port == 0x41) {
+        uint8_t ack = 0xFAu;
+        if (m->kbd_cmd_wait == 0x9Cu) {
+            m->kbd_repeat_cfg = b;
+            m->kbd_cmd_wait = 0;
+            pc98_kbd_push(m, &ack, 1);
+        } else if (m->kbd_cmd_wait == 0x9Du) {
+            m->kbd_leds = b;
+            m->kbd_cmd_wait = 0;
+            pc98_kbd_push(m, &ack, 1);
+        } else if (b == 0x9Cu || b == 0x9Du) {
+            m->kbd_cmd_wait = b;
+            pc98_kbd_push(m, &ack, 1);
+        } else if (b == 0x96u) {
+            m->kbd_cmd_wait = 0;
+            m->kbd_repeat_cfg = 0;
+            m->kbd_leds = 0;
+            pc98_kbd_clear(m);
+            pc98_kbd_push(m, &ack, 1);
+        } else {
+            pc98_kbd_push(m, &ack, 1);
+        }
     } else if (port == 0x40) {
         if (m->prt_len == m->prt_cap) {
             uint32_t ncap = m->prt_cap ? m->prt_cap * 2 : 64;
@@ -2123,6 +2154,15 @@ void pc98_kbd_clear(pc98_machine_t *m)
 }
 
 uint32_t pc98_kbd_len(const pc98_machine_t *m) { return m ? m->kbd_len : 0; }
+
+void pc98_kbd_get_state(const pc98_machine_t *m, uint8_t *out_repeat_cfg,
+                        uint8_t *out_leds)
+{
+    if (out_repeat_cfg)
+        *out_repeat_cfg = m ? m->kbd_repeat_cfg : 0;
+    if (out_leds)
+        *out_leds = m ? m->kbd_leds : 0;
+}
 
 void pc98_com_push(pc98_machine_t *m, const uint8_t *data, uint32_t len)
 {
