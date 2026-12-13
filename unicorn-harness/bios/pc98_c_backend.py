@@ -65,6 +65,43 @@ class Pc98PicState(ctypes.Structure):
     ]
 
 
+class Pc98BasicRunReq(ctypes.Structure):
+    _fields_ = [
+        ("image", ctypes.c_char_p),
+        ("image_len", ctypes.c_uint32),
+        ("entry_off", ctypes.c_uint32),
+        ("halt_off", ctypes.c_uint32),
+        ("break_at", ctypes.c_uint32),
+        ("count", ctypes.c_uint64),
+        ("keys", ctypes.c_char_p),
+        ("keys_len", ctypes.c_uint32),
+        ("has_keys", ctypes.c_int),
+        ("serial_in", ctypes.c_char_p),
+        ("serial_in_len", ctypes.c_uint32),
+        ("has_serial_in", ctypes.c_int),
+        ("patch_addrs", ctypes.POINTER(ctypes.c_uint32)),
+        ("patch_vals", ctypes.POINTER(ctypes.c_uint8)),
+        ("n_patches", ctypes.c_uint32),
+        ("capture_vram", ctypes.c_int),
+    ]
+
+
+class Pc98BasicRunRes(ctypes.Structure):
+    _fields_ = [
+        ("out_buf", ctypes.c_char_p),
+        ("out_cap", ctypes.c_uint32),
+        ("out_len", ctypes.c_uint32),
+        ("ser_buf", ctypes.c_char_p),
+        ("ser_cap", ctypes.c_uint32),
+        ("ser_len", ctypes.c_uint32),
+        ("vram_buf", ctypes.c_char_p),
+        ("c0002", ctypes.c_uint8),
+        ("regs", ctypes.c_uint16 * 8),
+        ("has_break", ctypes.c_int),
+        ("halted", ctypes.c_int),
+    ]
+
+
 _lib = None
 _lib_checked = False
 
@@ -141,6 +178,16 @@ def load_core_library():
     lib.pc98_basic_attach_intr.restype = ctypes.c_int
     lib.pc98_basic_set_out_stop.argtypes = [c_vp, ctypes.c_uint32, ctypes.c_uint16]
     lib.pc98_basic_set_out_stop.restype = ctypes.c_int
+    lib.pc98_basic_ctx_create.argtypes = []
+    lib.pc98_basic_ctx_create.restype = c_vp
+    lib.pc98_basic_ctx_destroy.argtypes = [c_vp]
+    lib.pc98_basic_ctx_destroy.restype = None
+    lib.pc98_basic_ctx_write_rom.argtypes = [
+        c_vp, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_basic_ctx_write_rom.restype = ctypes.c_int
+    lib.pc98_basic_ctx_run.argtypes = [
+        c_vp, ctypes.POINTER(Pc98BasicRunReq), ctypes.POINTER(Pc98BasicRunRes)]
+    lib.pc98_basic_ctx_run.restype = ctypes.c_int
     lib.pc98_cmt_set_stream.argtypes = [c_vp, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_cmt_set_stream.restype = None
     lib.pc98_cmt_get_tx.argtypes = [c_vp, ctypes.c_char_p, ctypes.c_uint32]

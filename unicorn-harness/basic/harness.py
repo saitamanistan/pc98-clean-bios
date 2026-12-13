@@ -14,7 +14,7 @@ and assert the published work-area cells, the captured output and,
 for the resident-system case, the INT C6h/INT B4h call sequence
 recorded by fake in-RAM handlers (log count word at linear 40000h,
 entries from 40010h)."""
-import json, os, re, signal, struct, sys, threading
+import atexit, ctypes, json, os, re, signal, struct, sys, threading
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _BASIC_TOOLS_DIR = os.path.join(_REPO_ROOT, "bios", "basic", "tools")
 if _BASIC_TOOLS_DIR not in sys.path:
@@ -23,7 +23,11 @@ _BIOS_HARNESS_DIR = os.path.join(_REPO_ROOT, "unicorn-harness", "bios")
 if _BIOS_HARNESS_DIR not in sys.path:
     sys.path.insert(0, _BIOS_HARNESS_DIR)
 from case_loader import load_cases
-from pc98_c_backend import load_core_library as _load_core_lib
+from pc98_c_backend import (
+    load_core_library as _load_core_lib,
+    Pc98BasicRunReq as _BasicReq,
+    Pc98BasicRunRes as _BasicRes,
+)
 from pc98_gfx_hw import Pc98GfxDevice
 from tokenize import tokenize
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INTR, \
@@ -113,10 +117,106 @@ def symbols(map_path=MAPF):
         if m: syms[m.group(2)] = int(m.group(1), 16)
     return syms
 
+_CTX_CACHE = {}
+_STATIC_ASSETS = None
+
+
+def _get_static_assets():
+    global _STATIC_ASSETS
+    if _STATIC_ASSETS is None:
+        kanji = open(KANJI_EXT_BANK, "rb").read() if os.path.exists(KANJI_EXT_BANK) else None
+        num = open(NUM_EXT_BANK, "rb").read() if os.path.exists(NUM_EXT_BANK) else None
+        font = open(FONT_IMAGE, "rb").read() if os.path.exists(FONT_IMAGE) else None
+        _STATIC_ASSETS = (kanji, num, font)
+    return _STATIC_ASSETS
+
+
+def _get_basic_ctx(core_lib, bank, gfx_ext_image, cold_image):
+    key = (bank, gfx_ext_image, cold_image)
+    entry = _CTX_CACHE.get(key)
+    if entry is not None:
+        return entry
+    ctx = core_lib.pc98_basic_ctx_create()
+    if not ctx:
+        return None
+    kanji, num, font = _get_static_assets()
+    core_lib.pc98_basic_ctx_write_rom(ctx, 0xE8000, bank, len(bank))
+    if kanji is not None:
+        core_lib.pc98_basic_ctx_write_rom(ctx, 0xF8000 + 0x3000, kanji, len(kanji))
+    if num is not None:
+        core_lib.pc98_basic_ctx_write_rom(ctx, 0xF8000, num, len(num))
+    core_lib.pc98_basic_ctx_write_rom(ctx, 0xFC000, cold_image, len(cold_image))
+    if gfx_ext_image is not None:
+        core_lib.pc98_basic_ctx_write_rom(ctx, 0xF0000, gfx_ext_image, len(gfx_ext_image))
+    if font is not None:
+        core_lib.pc98_basic_ctx_write_rom(ctx, FONT_PHYS, font, len(font))
+    atexit.register(core_lib.pc98_basic_ctx_destroy, ctx)
+    _CTX_CACHE[key] = ctx
+    return ctx
+
+
 def run_case(bank, syms, image, entry, break_at=None, count=4000000,
              memory=None, keys=None, serial_input=None, gfx_ext_path=GFX_EXT,
              gfx_ext_image=None, capture_vram=False, execute=None,
              cold_image=None):
+    core_lib = _load_core_lib()
+    if execute is None and core_lib is not None:
+        if cold_image is None:
+            with open(COLD_BANK, "rb") as cold:
+                cold_image = cold.read()
+        if len(bank) <= 0x8000 and gfx_ext_image is None:
+            with open(gfx_ext_path, "rb") as gfx_f:
+                gfx_ext_image = gfx_f.read()
+        ctx = _get_basic_ctx(core_lib, bank, gfx_ext_image, cold_image)
+        if ctx is not None:
+            req = _BasicReq()
+            req.image = image
+            req.image_len = len(image)
+            req.entry_off = entry
+            req.halt_off = syms["mdl_halt"]
+            req.break_at = break_at or 0
+            req.count = count
+            if keys is not None:
+                kb = keys.encode("latin-1")
+                req.keys = kb
+                req.keys_len = len(kb)
+                req.has_keys = 1
+            if serial_input is not None:
+                req.serial_in = serial_input
+                req.serial_in_len = len(serial_input)
+                req.has_serial_in = 1
+            if memory:
+                n_p = len(memory)
+                addrs = (ctypes.c_uint32 * n_p)(*(a for a, _ in memory))
+                vals = (ctypes.c_uint8 * n_p)(*(v & 0xFF for _, v in memory))
+                req.patch_addrs = addrs
+                req.patch_vals = vals
+                req.n_patches = n_p
+            req.capture_vram = 1 if capture_vram else 0
+
+            out_buf = ctypes.create_string_buffer(0x8000)
+            ser_buf = ctypes.create_string_buffer(0x2000)
+            vram_buf = ctypes.create_string_buffer(0x20000) if capture_vram else None
+            res = _BasicRes()
+            res.out_buf = ctypes.cast(out_buf, ctypes.c_char_p)
+            res.out_cap = 0x8000
+            res.ser_buf = ctypes.cast(ser_buf, ctypes.c_char_p)
+            res.ser_cap = 0x2000
+            if capture_vram:
+                res.vram_buf = ctypes.cast(vram_buf, ctypes.c_char_p)
+
+            core_lib.pc98_basic_ctx_run(ctx, ctypes.byref(req), ctypes.byref(res))
+            state = {}
+            if res.has_break:
+                for idx, name in enumerate(("AX", "BX", "CX", "DX", "SI", "DI", "BP", "IP")):
+                    state[name] = res.regs[idx]
+            state["halted"] = bool(res.halted)
+            out_bytes = out_buf.raw[:res.out_len]
+            ser_bytes = ser_buf.raw[:res.ser_len]
+            if capture_vram:
+                return (out_bytes, state, ser_bytes, vram_buf.raw, res.c0002)
+            return (out_bytes, state, ser_bytes)
+
     uc = Uc(UC_ARCH_X86, UC_MODE_16)
     uc.mem_map(0, 0x180000)
     uc.mem_write(0xE8000, bank)
