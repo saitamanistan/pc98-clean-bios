@@ -2530,3 +2530,178 @@ int pc98_basic_set_out_stop(void *uc_engine_handle, uint32_t out_len_phys,
                        (void *)cb_basic_out_stop, (void *)(uintptr_t)target_len,
                        out_len_phys, out_len_phys + 1u) == UC_ERR_OK ? 0 : -1;
 }
+
+struct pc98_basic_ctx {
+    uc_engine *uc;
+    uint8_t *mem;
+    void *gfx;
+    uint16_t break_regs[8];
+    int has_break;
+};
+
+static void cb_basic_break(uc_engine *uc, uint64_t address, uint32_t size,
+                           void *user_data)
+{
+    static const int reg_ids[8] = {
+        UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX, UC_X86_REG_DX,
+        UC_X86_REG_SI, UC_X86_REG_DI, UC_X86_REG_BP, UC_X86_REG_IP,
+    };
+    pc98_basic_ctx_t *ctx = user_data;
+    int i;
+    (void)address; (void)size;
+    for (i = 0; i < 8; i++) {
+        uint32_t v = 0;
+        uc_reg_read(uc, reg_ids[i], &v);
+        ctx->break_regs[i] = (uint16_t)v;
+    }
+    ctx->has_break = 1;
+    uc_emu_stop(uc);
+}
+
+pc98_basic_ctx_t *pc98_basic_ctx_create(void)
+{
+    pc98_basic_ctx_t *ctx = calloc(1, sizeof(*ctx));
+    uc_hook h;
+    if (!ctx)
+        return NULL;
+    ctx->mem = calloc(1, 0x180000u);
+    if (!ctx->mem) {
+        free(ctx);
+        return NULL;
+    }
+    if (uc_open(UC_ARCH_X86, UC_MODE_16, &ctx->uc) != UC_ERR_OK || !ctx->uc) {
+        free(ctx->mem);
+        free(ctx);
+        return NULL;
+    }
+    if (uc_mem_map_ptr(ctx->uc, 0, 0x180000u, UC_PROT_ALL, ctx->mem) != UC_ERR_OK) {
+        uc_close(ctx->uc);
+        free(ctx->mem);
+        free(ctx);
+        return NULL;
+    }
+    uc_hook_add(ctx->uc, &h, UC_HOOK_INTR, (void *)cb_basic_intr, NULL, 1, 0);
+    ctx->gfx = gfx_create();
+    if (!ctx->gfx) {
+        uc_close(ctx->uc);
+        free(ctx->mem);
+        free(ctx);
+        return NULL;
+    }
+    gfx_attach(ctx->gfx, ctx->uc, 1);
+    return ctx;
+}
+
+void pc98_basic_ctx_destroy(pc98_basic_ctx_t *ctx)
+{
+    if (!ctx)
+        return;
+    if (ctx->uc)
+        uc_close(ctx->uc);
+    if (ctx->gfx)
+        gfx_destroy(ctx->gfx);
+    free(ctx->mem);
+    free(ctx);
+}
+
+int pc98_basic_ctx_write_rom(pc98_basic_ctx_t *ctx, uint32_t phys,
+                             const uint8_t *data, uint32_t len)
+{
+    if (!ctx || !data || (uint64_t)phys + len > 0x180000u)
+        return -1;
+    memcpy(ctx->mem + phys, data, len);
+    return 0;
+}
+
+int pc98_basic_ctx_run(pc98_basic_ctx_t *ctx, const pc98_basic_run_req_t *req,
+                       pc98_basic_run_res_t *res)
+{
+    uint32_t zero = 0, cs = 0xE800u, ds = 0x0060u, ss = 0x0060u, sp = 0xF000u;
+    uint32_t eflags = 2u, cur_cs = 0, cur_ip = 0;
+    uint32_t i, out_n, ser_n;
+    uint64_t start, end;
+    uc_hook h_brk = 0;
+    int brk_armed = 0;
+
+    if (!ctx || !req || !res)
+        return -1;
+    memset(ctx->mem, 0, 0xE8000u);
+    gfx_reset(ctx->gfx);
+    ctx->has_break = 0;
+    memset(ctx->break_regs, 0, sizeof(ctx->break_regs));
+
+    if (req->image && req->image_len && 0x10000u + req->image_len <= 0xE8000u)
+        memcpy(ctx->mem + 0x10000u, req->image, req->image_len);
+    if (req->has_keys) {
+        ctx->mem[0xC8000u] = 0;
+        ctx->mem[0xC8001u] = 0;
+        if (req->keys && req->keys_len && 0xC8010u + req->keys_len < 0xCA000u)
+            memcpy(ctx->mem + 0xC8010u, req->keys, req->keys_len);
+        ctx->mem[0xC8010u + req->keys_len] = 0;
+    }
+    if (req->has_serial_in) {
+        ctx->mem[0xCE000u] = 0;
+        ctx->mem[0xCE001u] = 0;
+        ctx->mem[0xCE002u] = (uint8_t)(req->serial_in_len & 0xFFu);
+        ctx->mem[0xCE003u] = (uint8_t)((req->serial_in_len >> 8) & 0xFFu);
+        if (req->serial_in && req->serial_in_len &&
+            0xCE010u + req->serial_in_len <= 0xE8000u)
+            memcpy(ctx->mem + 0xCE010u, req->serial_in, req->serial_in_len);
+    }
+    for (i = 0; i < req->n_patches; i++) {
+        uint32_t addr = req->patch_addrs[i];
+        if (addr < 0x180000u)
+            ctx->mem[addr] = req->patch_vals[i];
+    }
+
+    uc_reg_write(ctx->uc, UC_X86_REG_AX, &zero);
+    uc_reg_write(ctx->uc, UC_X86_REG_BX, &zero);
+    uc_reg_write(ctx->uc, UC_X86_REG_CX, &zero);
+    uc_reg_write(ctx->uc, UC_X86_REG_DX, &zero);
+    uc_reg_write(ctx->uc, UC_X86_REG_SI, &zero);
+    uc_reg_write(ctx->uc, UC_X86_REG_DI, &zero);
+    uc_reg_write(ctx->uc, UC_X86_REG_BP, &zero);
+    uc_reg_write(ctx->uc, UC_X86_REG_ES, &zero);
+    uc_reg_write(ctx->uc, UC_X86_REG_EFLAGS, &eflags);
+    uc_reg_write(ctx->uc, UC_X86_REG_CS, &cs);
+    uc_reg_write(ctx->uc, UC_X86_REG_DS, &ds);
+    uc_reg_write(ctx->uc, UC_X86_REG_SS, &ss);
+    uc_reg_write(ctx->uc, UC_X86_REG_SP, &sp);
+
+    if (req->break_at != 0) {
+        uc_hook_add(ctx->uc, &h_brk, UC_HOOK_CODE, (void *)cb_basic_break, ctx,
+                    req->break_at, req->break_at);
+        brk_armed = 1;
+    }
+
+    start = 0xE8000ULL + req->entry_off;
+    end = 0xE8000ULL + req->halt_off;
+    uc_emu_start(ctx->uc, start, end, 0, req->count);
+
+    if (brk_armed)
+        uc_hook_del(ctx->uc, h_brk);
+
+    uc_reg_read(ctx->uc, UC_X86_REG_CS, &cur_cs);
+    uc_reg_read(ctx->uc, UC_X86_REG_IP, &cur_ip);
+    res->halted = ((uint64_t)cur_cs * 16ULL + cur_ip == end) ? 1 : 0;
+    res->has_break = ctx->has_break;
+    memcpy(res->regs, ctx->break_regs, sizeof(res->regs));
+
+    out_n = (uint32_t)(ctx->mem[0xC0000u] | (ctx->mem[0xC0001u] << 8));
+    res->out_len = out_n;
+    if (res->out_buf && res->out_cap) {
+        uint32_t cpy = out_n < res->out_cap ? out_n : res->out_cap;
+        memcpy(res->out_buf, ctx->mem + 0xC0010u, cpy);
+    }
+    ser_n = (uint32_t)(ctx->mem[0xCC000u] | (ctx->mem[0xCC001u] << 8));
+    res->ser_len = ser_n;
+    if (res->ser_buf && res->ser_cap) {
+        uint32_t cpy = ser_n < res->ser_cap ? ser_n : res->ser_cap;
+        memcpy(res->ser_buf, ctx->mem + 0xCC010u, cpy);
+    }
+    if (req->capture_vram && res->vram_buf) {
+        memcpy(res->vram_buf, ctx->mem + 0xA0000u, 0x20000u);
+        res->c0002 = ctx->mem[0xC0002u];
+    }
+    return 0;
+}

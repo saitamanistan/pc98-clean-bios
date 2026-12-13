@@ -158,6 +158,49 @@ int pc98_basic_attach_intr(void *uc_engine_handle);
 int pc98_basic_set_out_stop(void *uc_engine_handle, uint32_t out_len_phys,
                             uint16_t target_len);
 
+/* Reusable BASIC CPU harness context (maps 1.5 MiB + ROM/font once) */
+typedef struct pc98_basic_ctx pc98_basic_ctx_t;
+
+typedef struct {
+    const uint8_t *image;
+    uint32_t image_len;
+    uint32_t entry_off;
+    uint32_t halt_off;
+    uint32_t break_at;
+    uint64_t count;
+    const uint8_t *keys;
+    uint32_t keys_len;
+    int has_keys;
+    const uint8_t *serial_in;
+    uint32_t serial_in_len;
+    int has_serial_in;
+    const uint32_t *patch_addrs;
+    const uint8_t *patch_vals;
+    uint32_t n_patches;
+    int capture_vram;
+} pc98_basic_run_req_t;
+
+typedef struct {
+    uint8_t *out_buf;
+    uint32_t out_cap;
+    uint32_t out_len;
+    uint8_t *ser_buf;
+    uint32_t ser_cap;
+    uint32_t ser_len;
+    uint8_t *vram_buf;   /* optional 0x20000 bytes */
+    uint8_t c0002;
+    uint16_t regs[8];    /* AX, BX, CX, DX, SI, DI, BP, IP */
+    int has_break;
+    int halted;
+} pc98_basic_run_res_t;
+
+pc98_basic_ctx_t *pc98_basic_ctx_create(void);
+void pc98_basic_ctx_destroy(pc98_basic_ctx_t *ctx);
+int pc98_basic_ctx_write_rom(pc98_basic_ctx_t *ctx, uint32_t phys,
+                             const uint8_t *data, uint32_t len);
+int pc98_basic_ctx_run(pc98_basic_ctx_t *ctx, const pc98_basic_run_req_t *req,
+                       pc98_basic_run_res_t *res);
+
 #ifdef __cplusplus
 }
 #endif

@@ -14,6 +14,7 @@ extern "C" {
 
 void *gfx_create(void);
 void gfx_destroy(void *vg);
+void gfx_reset(void *vg);
 void gfx_attach(void *vg, void *uc_engine_handle, int attach_io);
 int gfx_port_in(void *vg, uint32_t port, uint32_t *value);
 int gfx_port_out(void *vg, uint32_t port, uint32_t value);
