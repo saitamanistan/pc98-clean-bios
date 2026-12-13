@@ -133,6 +133,14 @@ def load_core_library():
     lib.pc98_fdc_set_default_n.restype = None
     lib.pc98_fdc_set_drives_mask.argtypes = [c_vp, ctypes.c_uint32]
     lib.pc98_fdc_set_drives_mask.restype = None
+    lib.pc98_fdc_load_file.argtypes = [c_vp, ctypes.c_char_p]
+    lib.pc98_fdc_load_file.restype = ctypes.c_int
+    lib.pc98_render_tvram_ascii.argtypes = [c_vp, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_render_tvram_ascii.restype = ctypes.c_uint32
+    lib.pc98_basic_attach_intr.argtypes = [c_vp]
+    lib.pc98_basic_attach_intr.restype = ctypes.c_int
+    lib.pc98_basic_set_out_stop.argtypes = [c_vp, ctypes.c_uint32, ctypes.c_uint16]
+    lib.pc98_basic_set_out_stop.restype = ctypes.c_int
     lib.pc98_cmt_set_stream.argtypes = [c_vp, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_cmt_set_stream.restype = None
     lib.pc98_cmt_get_tx.argtypes = [c_vp, ctypes.c_char_p, ctypes.c_uint32]

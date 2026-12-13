@@ -76,6 +76,105 @@ class RawFdLoaderTests(unittest.TestCase):
             self._load(b"\x00" * 100)
 
 
+class ContainerFdLoaderTests(unittest.TestCase):
+    def _load_into_machine(self, suffix, data):
+        m = bios_harness.Machine(_banks())
+        if not hasattr(m, "load_fd_file"):
+            self.skipTest("C core backend required")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "disk" + suffix)
+            with open(path, "wb") as fh:
+                fh.write(data)
+            m.load_fd_file(path)
+        return m
+
+    def test_fdi_loader(self):
+        bps, spt, heads, cyls = 1024, 4, 2, 2
+        hdr = bytearray(4096)
+        struct.pack_into("<IIIIII", hdr, 0x08, 4096, cyls * heads * spt * bps,
+                         bps, spt, heads, cyls)
+        body = bytearray(cyls * heads * spt * bps)
+        for idx in range(cyls * heads * spt):
+            struct.pack_into("<I", body, idx * bps, idx + 0x100)
+        m = self._load_into_machine(".fdi", bytes(hdr + body))
+        secs = m.fdc.media["sectors"]
+        self.assertEqual(struct.unpack("<I", secs[(0, 0, 1)][:4])[0], 0x100)
+        self.assertEqual(struct.unpack("<I", secs[(0, 1, 4)][:4])[0], 0x107)
+        self.assertEqual(struct.unpack("<I", secs[(1, 1, 4)][:4])[0], 0x10F)
+
+    def test_d88_mixed_sector_sizes(self):
+        hdr = bytearray(0x2B0)
+        t0_off = 0x2B0
+        t0 = bytearray()
+        for r, tag in ((1, 0xAA01), (2, 0xAA02)):
+            sh = bytearray(16)
+            sh[0], sh[1], sh[2], sh[3] = 0, 0, r, 0  # 128 bytes (N=0)
+            struct.pack_into("<H", sh, 4, 2)
+            struct.pack_into("<H", sh, 14, 128)
+            sec = bytearray(128)
+            struct.pack_into("<I", sec, 0, tag)
+            t0 += sh + sec
+        t1_off = t0_off + len(t0)
+        sh1 = bytearray(16)
+        sh1[0], sh1[1], sh1[2], sh1[3] = 0, 1, 1, 3  # 1024 bytes (N=3)
+        struct.pack_into("<H", sh1, 4, 1)
+        struct.pack_into("<H", sh1, 14, 1024)
+        sec1 = bytearray(1024)
+        struct.pack_into("<I", sec1, 0, 0xBB01)
+        t1 = sh1 + sec1
+        img = hdr + t0 + t1
+        struct.pack_into("<I", img, 0x1C, len(img))
+        struct.pack_into("<I", img, 0x20, t0_off)
+        struct.pack_into("<I", img, 0x24, t1_off)
+        m = self._load_into_machine(".d88", bytes(img))
+        secs = m.fdc.media["sectors"]
+        self.assertEqual(len(secs[(0, 0, 1)]), 128)
+        self.assertEqual(struct.unpack("<I", secs[(0, 0, 2)][:4])[0], 0xAA02)
+        self.assertEqual(len(secs[(0, 1, 1)]), 1024)
+        self.assertEqual(struct.unpack("<I", secs[(0, 1, 1)][:4])[0], 0xBB01)
+
+    def test_nfd_r0_loader(self):
+        hdr_size = 0x120 + 3 * 16
+        hdr = bytearray(hdr_size)
+        hdr[0:15] = b"T98FDDIMAGE.R0\x00"
+        struct.pack_into("<I", hdr, 0x110, hdr_size)
+        hdr[0x120:0x124] = bytes([0, 0, 1, 2])      # 512B
+        hdr[0x130:0x134] = bytes([0xFF, 0, 0, 0])   # unused slot
+        hdr[0x140:0x144] = bytes([1, 1, 3, 3])      # 1024B
+        s0 = bytearray(512)
+        s1 = bytearray(1024)
+        struct.pack_into("<I", s0, 0, 0xC001)
+        struct.pack_into("<I", s1, 0, 0xC002)
+        m = self._load_into_machine(".nfd", bytes(hdr + s0 + s1))
+        secs = m.fdc.media["sectors"]
+        self.assertEqual(len(secs[(0, 0, 1)]), 512)
+        self.assertEqual(struct.unpack("<I", secs[(0, 0, 1)][:4])[0], 0xC001)
+        self.assertEqual(len(secs[(1, 1, 3)]), 1024)
+        self.assertEqual(struct.unpack("<I", secs[(1, 1, 3)][:4])[0], 0xC002)
+
+    def test_nfd_r1_loader(self):
+        hdr_size = 0x120 + 164 * 4
+        hdr = bytearray(hdr_size)
+        hdr[0:15] = b"T98FDDIMAGE.R1\x00"
+        struct.pack_into("<I", hdr, 0x110, hdr_size)
+        toff = hdr_size
+        struct.pack_into("<I", hdr, 0x120, toff)
+        thdr = bytearray(16 + 2 * 16)  # 1 sector + 1 diag
+        struct.pack_into("<HH", thdr, 0, 1, 1)
+        thdr[16:20] = bytes([2, 0, 5, 2])  # 512B
+        s0 = bytearray(512)
+        struct.pack_into("<I", s0, 0, 0xD005)
+        m = self._load_into_machine(".nfd", bytes(hdr + thdr + s0))
+        secs = m.fdc.media["sectors"]
+        self.assertEqual(len(secs[(2, 0, 5)]), 512)
+        self.assertEqual(struct.unpack("<I", secs[(2, 0, 5)][:4])[0], 0xD005)
+
+    def test_invalid_containers_rejected(self):
+        for suffix in (".fdi", ".d88", ".nfd"):
+            with self.assertRaises(ValueError):
+                self._load_into_machine(suffix, b"\x00" * 64)
+
+
 class TimerIrqTests(unittest.TestCase):
     def _machine(self):
         return bios_harness.Machine(

@@ -265,15 +265,11 @@ int main(int argc, char **argv)
     }
 
     if (fd_path) {
-        uint32_t len = 0;
-        uint8_t *buf = read_file_bytes(fd_path, &len);
-        if (!buf || pc98_fdc_load_raw(m, buf, len, NULL, NULL, NULL, NULL) != 0) {
-            fprintf(stderr, "error: cannot load raw FD image %s\n", fd_path);
-            free(buf);
+        if (pc98_fdc_load_file(m, fd_path) != 0) {
+            fprintf(stderr, "error: cannot load FD image %s\n", fd_path);
             pc98_destroy(m);
             return 1;
         }
-        free(buf);
     }
 
     {
