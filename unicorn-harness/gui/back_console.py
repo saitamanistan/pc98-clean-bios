@@ -235,6 +235,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_levels = [0.0] * 256
         self._heat_sel_cell = 0x00  # default 00000h
         self._heat_hex_off = 0
+        self._heat_hex_prev = None
         self._io_rw_buf = (ctypes.c_uint8 * 256)()
         self._io_val_buf = (ctypes.c_uint8 * 256)()
         self._io_r_levels = [0.0] * 256
@@ -989,10 +990,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         hinfo.addWidget(btn_hprev)
         hinfo.addWidget(btn_hnext)
         ml.addLayout(hinfo)
-        self.heatmap_hex_view = QtWidgets.QPlainTextEdit()
+        self.heatmap_hex_view = QtWidgets.QTextEdit()
         self.heatmap_hex_view.setReadOnly(True)
+        self.heatmap_hex_view.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
         self.heatmap_hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px;")
+        self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px; background: #11151c;")
         ml.addWidget(self.heatmap_hex_view, 1)
         self.heatmap_dock.setWidget(mw)
         self.tabifyDockWidget(self.disk_dock, self.heatmap_dock)
@@ -1273,11 +1275,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         gy = max(0, min(15, int(pos.y()) // 9))
         self._heat_sel_cell = gy * 16 + gx
         self._heat_hex_off = 0
+        self._heat_hex_prev = None
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
 
     def _step_heatmap_hex(self, delta):
         self._heat_hex_off = (self._heat_hex_off + delta) & 0xF00
+        self._heat_hex_prev = None
         self._refresh_heatmap_hex()
 
     def _refresh_heatmap_hex(self):
@@ -1289,13 +1293,29 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         buf = (ctypes.c_uint8 * 256)()
         self.lib.pc98_mem_read(self.machine, addr, buf, 256)
         data = bytes(buf)
+        prev = self._heat_hex_prev
         lines = []
         for off in range(0, 256, 16):
-            chunk = data[off:off + 16]
-            hp = " ".join(f"{b:02X}" for b in chunk)
-            ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
-            lines.append(f"{addr + off:05X}: {hp:<47} | {ap}")
-        self.heatmap_hex_view.setPlainText("\n".join(lines))
+            hex_cells = []
+            asc_chars = []
+            for j in range(16):
+                b = data[off + j]
+                changed = prev is not None and b != prev[off + j]
+                hx = f"{b:02X}"
+                ch = chr(b) if 32 <= b < 127 else "."
+                ch_esc = ch.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                if changed:
+                    hex_cells.append(f'<span style="color:#ff9f43;font-weight:bold;">{hx}</span>')
+                    asc_chars.append(f'<span style="color:#ff9f43;font-weight:bold;">{ch_esc}</span>')
+                else:
+                    hex_cells.append(hx)
+                    asc_chars.append(ch_esc)
+            lines.append(f"{addr + off:05X}: {' '.join(hex_cells)} | {''.join(asc_chars)}")
+        self._heat_hex_prev = data
+        self.heatmap_hex_view.setHtml(
+            '<pre style="margin:0;color:#dbe2ea;font-family:monospace;font-size:11px;">'
+            + "\n".join(lines) + "</pre>"
+        )
 
     def _eject_drive(self, drive_id, btn, prefix):
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
