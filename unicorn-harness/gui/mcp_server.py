@@ -115,6 +115,33 @@ TOOLS = [
         },
     },
     {
+        "name": "pc98_wp",
+        "description": "Manage memory write watchpoints and read last watchpoint hit.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["add", "remove", "clear", "last_hit"]},
+                "phys_start": {"type": "integer"},
+                "phys_end": {"type": "integer"},
+                "wp_id": {"type": "integer"},
+            },
+            "required": ["op"],
+        },
+    },
+    {
+        "name": "pc98_trace",
+        "description": "Control on-demand execution & INT ring-buffer tracing and dump recent history.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["enable", "disable", "clear", "dump"]},
+                "max_trace": {"type": "integer"},
+                "max_int": {"type": "integer"},
+            },
+            "required": ["op"],
+        },
+    },
+    {
         "name": "pc98_send_key",
         "description": "Send keyboard input to PC-98: ASCII text string, named special key (STOP, RETURN, ESC, F1..F10, CTRL+C, etc.), or raw scancode.",
         "inputSchema": {
