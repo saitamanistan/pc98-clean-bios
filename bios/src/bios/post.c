@@ -419,6 +419,9 @@ void post_main(uint16_t seg)
     for (i = 0; i < 6; i++)
         wa_wr8((uint16_t)(0x04F8 + i), tramp[i]);
     wa_wr8(0x0597, itf_crtbios);
+    /* Publish SYS_TYPE (0480h = 53h, low 2 bits = 3) so 386+ software
+     * sees a 386+ system instead of 00h (8086/286). */
+    wa_wr8(0x0480, 0x53);
 
     uint16_t conv_blocks = 0;
     uint16_t ext_units = size_memory(&conv_blocks);
