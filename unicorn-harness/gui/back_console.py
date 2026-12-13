@@ -273,10 +273,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addWidget(btn_reload)
         tb.addSeparator()
 
-        self.btn_fdd1 = QtWidgets.QPushButton("FDD1: [Empty]")
+        self.btn_fdd1 = QtWidgets.QPushButton(
+            f"FDD1: {os.path.basename(self._fdd1_path)}" if self._fdd1_path else "FDD1: [Empty]"
+        )
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd1.clicked.connect(lambda: self._fdd_menu(1, self.btn_fdd1, "FDD1"))
-        self.btn_fdd2 = QtWidgets.QPushButton("FDD2: [Empty]")
+        self.btn_fdd2 = QtWidgets.QPushButton(
+            f"FDD2: {os.path.basename(self._fdd2_path)}" if self._fdd2_path else "FDD2: [Empty]"
+        )
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
         self.btn_hdd1 = QtWidgets.QPushButton("HDD1: [None]")
@@ -468,27 +472,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_status()
         self._refresh_debugger()
 
-    def on_reload_app(self):
-        self.running = False
-        self.timer.stop()
-        if self.mcp_srv:
-            self.mcp_srv.shutdown()
-            self.mcp_srv.server_close()
-            self.mcp_srv = None
-        if self.machine:
-            self.lib.pc98_destroy(self.machine)
-            self.machine = None
-        argv = [sys.executable, os.path.abspath(__file__)]
-        if self._fdd1_path:
-            argv.extend(["--fdd1", self._fdd1_path])
-        if self._fdd2_path:
-            argv.extend(["--fdd2", self._fdd2_path])
-        if self.args.no_mcp:
-            argv.append("--no-mcp")
-        elif self.args.mcp_port != 9800:
-            argv.extend(["--mcp-port", str(self.args.mcp_port)])
-        os.execv(sys.executable, argv)
-
     def on_step_over(self):
         self.running = False
         regs = Pc98Regs()
@@ -505,27 +488,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()
-
-    def on_reload_app(self):
-        self.running = False
-        self.timer.stop()
-        if self.mcp_srv:
-            self.mcp_srv.shutdown()
-            self.mcp_srv.server_close()
-            self.mcp_srv = None
-        if self.machine:
-            self.lib.pc98_destroy(self.machine)
-            self.machine = None
-        argv = [sys.executable, os.path.abspath(__file__)]
-        if self._fdd1_path:
-            argv.extend(["--fdd1", self._fdd1_path])
-        if self._fdd2_path:
-            argv.extend(["--fdd2", self._fdd2_path])
-        if self.args.no_mcp:
-            argv.append("--no-mcp")
-        elif self.args.mcp_port != 9800:
-            argv.extend(["--mcp-port", str(self.args.mcp_port)])
-        os.execv(sys.executable, argv)
 
     def on_reset(self):
         if self.machine:
