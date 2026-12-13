@@ -1335,23 +1335,228 @@ static bool cb_mem_invalid(uc_engine *uc, uc_mem_type type, uint64_t address,
     return true;
 }
 
+static int x86_lin_to_phys(uc_engine *uc, uint32_t cr0, uint32_t cr3,
+                           uint32_t lin, uint32_t *out_phys)
+{
+    uint32_t pd_addr, pde = 0, pt_addr, pte = 0;
+    if (!(cr0 & 0x80000000u)) {
+        *out_phys = lin;
+        return 0;
+    }
+    pd_addr = (cr3 & 0xFFFFF000u) + ((lin >> 22) * 4u);
+    if (uc_mem_read(uc, pd_addr, &pde, 4) != UC_ERR_OK || !(pde & 1u))
+        return -1;
+    if (pde & 0x80u) { /* 4 MiB page */
+        *out_phys = (pde & 0xFFC00000u) | (lin & 0x003FFFFFu);
+        return 0;
+    }
+    pt_addr = (pde & 0xFFFFF000u) + (((lin >> 12) & 0x3FFu) * 4u);
+    if (uc_mem_read(uc, pt_addr, &pte, 4) != UC_ERR_OK || !(pte & 1u))
+        return -1;
+    *out_phys = (pte & 0xFFFFF000u) | (lin & 0xFFFu);
+    return 0;
+}
+
+static int x86_mem_rw_lin(uc_engine *uc, uint32_t cr0, uint32_t cr3,
+                          uint32_t lin, void *buf, uint32_t len, int is_write)
+{
+    uint8_t *p = (uint8_t *)buf;
+    while (len > 0) {
+        uint32_t phys = 0;
+        uint32_t page_rem = 0x1000u - (lin & 0xFFFu);
+        uint32_t chunk = len < page_rem ? len : page_rem;
+        if (x86_lin_to_phys(uc, cr0, cr3, lin, &phys) != 0)
+            return -1;
+        if (is_write) {
+            if (uc_mem_write(uc, phys, p, chunk) != UC_ERR_OK)
+                return -1;
+        } else {
+            if (uc_mem_read(uc, phys, p, chunk) != UC_ERR_OK)
+                return -1;
+        }
+        lin += chunk;
+        p += chunk;
+        len -= chunk;
+    }
+    return 0;
+}
+
+static int x86_read_desc_base(uc_engine *uc, uint32_t cr0, uint32_t cr3,
+                              uint16_t sel, uint32_t *out_base)
+{
+    struct uc_x86_mmr dt;
+    uint8_t desc[8];
+    uint32_t idx = (uint32_t)(sel & ~7u);
+    if (sel & 4u) {
+        uc_reg_read(uc, UC_X86_REG_LDTR, &dt);
+    } else {
+        uc_reg_read(uc, UC_X86_REG_GDTR, &dt);
+    }
+    if (idx + 7u > dt.limit)
+        return -1;
+    if (x86_mem_rw_lin(uc, cr0, cr3, (uint32_t)dt.base + idx, desc, 8, 0) != 0)
+        return -1;
+    *out_base = (uint32_t)desc[2] | ((uint32_t)desc[3] << 8) |
+                ((uint32_t)desc[4] << 16) | ((uint32_t)desc[7] << 24);
+    return 0;
+}
+
+static uint64_t pc98_current_pc(pc98_machine_t *m)
+{
+    uint32_t cr0 = 0, cr3 = 0, eflags = 0, eip = 0, base = 0;
+    uint16_t cs = 0;
+    uc_reg_read(m->uc, UC_X86_REG_CR0, &cr0);
+    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
+    uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
+    uc_reg_read(m->uc, UC_X86_REG_EIP, &eip);
+    if (!(cr0 & 1u) || (eflags & 0x20000u))
+        return ((uint64_t)cs << 4) + (eip & 0xFFFFu);
+    uc_reg_read(m->uc, UC_X86_REG_CR3, &cr3);
+    if (x86_read_desc_base(m->uc, cr0, cr3, cs, &base) == 0)
+        return (uint64_t)base + eip;
+    return (uint64_t)eip;
+}
+
+static void cb_intr_pm(uc_engine *uc, uint32_t intno, uint32_t cr0,
+                       uint32_t cr3, uint32_t eflags, uint16_t cs, uint32_t eip)
+{
+    struct uc_x86_mmr idtr, gdtr;
+    uint8_t gate[8];
+    uint16_t sel, new_cpl, cur_cpl;
+    uint32_t offset, ss_base = 0;
+    uint8_t type_attr, gate_type;
+    uint16_t ss = 0;
+    uint32_t esp = 0;
+
+    uc_reg_read(uc, UC_X86_REG_IDTR, &idtr);
+    if (intno * 8u + 7u > idtr.limit)
+        return;
+    if (x86_mem_rw_lin(uc, cr0, cr3, (uint32_t)idtr.base + intno * 8u,
+                       gate, 8, 0) != 0)
+        return;
+    type_attr = gate[5];
+    if (!(type_attr & 0x80u))
+        return;
+    gate_type = type_attr & 0x0Fu;
+    if (gate_type != 0x0Eu && gate_type != 0x0Fu &&
+        gate_type != 0x06u && gate_type != 0x07u)
+        return;
+
+    sel = (uint16_t)(gate[2] | ((uint16_t)gate[3] << 8));
+    offset = (uint32_t)gate[0] | ((uint32_t)gate[1] << 8) |
+             ((uint32_t)gate[6] << 16) | ((uint32_t)gate[7] << 24);
+    new_cpl = sel & 3u;
+    cur_cpl = (eflags & 0x20000u) ? 3u : (cs & 3u);
+
+    uc_reg_read(uc, UC_X86_REG_SS, &ss);
+    uc_reg_read(uc, UC_X86_REG_ESP, &esp);
+
+    if ((eflags & 0x20000u) || new_cpl < cur_cpl) {
+        uint16_t tr = 0, ss0 = 0;
+        uint32_t esp0 = 0, tss_base = 0;
+        uint8_t tss_buf[12];
+        uc_reg_read(uc, UC_X86_REG_TR, &tr);
+        uc_reg_read(uc, UC_X86_REG_GDTR, &gdtr);
+        if (x86_read_desc_base(uc, cr0, cr3, tr, &tss_base) != 0)
+            return;
+        if (x86_mem_rw_lin(uc, cr0, cr3, tss_base, tss_buf, 12, 0) != 0)
+            return;
+        esp0 = (uint32_t)tss_buf[4] | ((uint32_t)tss_buf[5] << 8) |
+               ((uint32_t)tss_buf[6] << 16) | ((uint32_t)tss_buf[7] << 24);
+        ss0 = (uint16_t)(tss_buf[8] | ((uint16_t)tss_buf[9] << 8));
+        if (x86_read_desc_base(uc, cr0, cr3, ss0, &ss_base) != 0)
+            return;
+
+        if (eflags & 0x20000u) {
+            uint16_t ds = 0, es = 0, fs = 0, gs = 0;
+            uint32_t frame[9];
+            uint16_t z = 0;
+            uc_reg_read(uc, UC_X86_REG_DS, &ds);
+            uc_reg_read(uc, UC_X86_REG_ES, &es);
+            uc_reg_read(uc, UC_X86_REG_FS, &fs);
+            uc_reg_read(uc, UC_X86_REG_GS, &gs);
+            frame[0] = eip;
+            frame[1] = cs;
+            frame[2] = eflags;
+            frame[3] = esp;
+            frame[4] = ss;
+            frame[5] = es;
+            frame[6] = ds;
+            frame[7] = fs;
+            frame[8] = gs;
+            esp0 -= 36u;
+            x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp0, frame, 36, 1);
+            uc_reg_write(uc, UC_X86_REG_DS, &z);
+            uc_reg_write(uc, UC_X86_REG_ES, &z);
+            uc_reg_write(uc, UC_X86_REG_FS, &z);
+            uc_reg_write(uc, UC_X86_REG_GS, &z);
+        } else {
+            uint32_t frame[5];
+            frame[0] = eip;
+            frame[1] = cs;
+            frame[2] = eflags;
+            frame[3] = esp;
+            frame[4] = ss;
+            esp0 -= 20u;
+            x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp0, frame, 20, 1);
+        }
+        uint32_t new_ef = eflags & ~0x00034100u; /* clear VM, RF, NT, TF */
+        if (gate_type == 0x0Eu || gate_type == 0x06u)
+            new_ef &= ~0x200u; /* clear IF */
+        uc_reg_write(uc, UC_X86_REG_EFLAGS, &new_ef);
+        uc_reg_write(uc, UC_X86_REG_SS, &ss0);
+        uc_reg_write(uc, UC_X86_REG_ESP, &esp0);
+        uc_reg_write(uc, UC_X86_REG_CS, &sel);
+        uc_reg_write(uc, UC_X86_REG_EIP, &offset);
+        return;
+    }
+
+    if (x86_read_desc_base(uc, cr0, cr3, ss, &ss_base) != 0)
+        return;
+    if (gate_type == 0x0Eu || gate_type == 0x0Fu) {
+        uint32_t frame[3];
+        frame[0] = eip;
+        frame[1] = cs;
+        frame[2] = eflags;
+        esp -= 12u;
+        x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp, frame, 12, 1);
+    } else {
+        uint16_t frame16[3];
+        frame16[0] = (uint16_t)(eip & 0xFFFFu);
+        frame16[1] = cs;
+        frame16[2] = (uint16_t)(eflags & 0xFFFFu);
+        esp = (esp & ~0xFFFFu) | ((esp - 6u) & 0xFFFFu);
+        x86_mem_rw_lin(uc, cr0, cr3, ss_base + (esp & 0xFFFFu), frame16, 6, 1);
+        offset &= 0xFFFFu;
+    }
+    {
+        uint32_t new_ef = eflags & ~0x00014100u; /* clear RF, NT, TF */
+        if (gate_type == 0x0Eu || gate_type == 0x06u)
+            new_ef &= ~0x200u;
+        uc_reg_write(uc, UC_X86_REG_EFLAGS, &new_ef);
+    }
+    uc_reg_write(uc, UC_X86_REG_ESP, &esp);
+    uc_reg_write(uc, UC_X86_REG_CS, &sel);
+    uc_reg_write(uc, UC_X86_REG_EIP, &offset);
+}
+
 static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
 {
     pc98_machine_t *m = user_data;
+    uint32_t cr0 = 0, cr3 = 0, eflags = 0, eip = 0;
     uint16_t ss = 0, sp = 0, cs = 0, ip = 0, flags = 0;
     uint16_t ivt[2];
     uint8_t stk[6];
-    uc_reg_read(uc, UC_X86_REG_SS, &ss);
-    uc_reg_read(uc, UC_X86_REG_SP, &sp);
-    uc_reg_read(uc, UC_X86_REG_EFLAGS, &flags);
+    uc_reg_read(uc, UC_X86_REG_CR0, &cr0);
+    uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags);
     uc_reg_read(uc, UC_X86_REG_CS, &cs);
-    uc_reg_read(uc, UC_X86_REG_IP, &ip);
+    uc_reg_read(uc, UC_X86_REG_EIP, &eip);
 
     if (m && m->trace_enabled && m->int_ring) {
         pc98_int_log_entry_t *e = &m->int_ring[m->int_head];
         e->ticks = m->timer_ticks;
         e->cs = cs;
-        e->ip = ip;
+        e->ip = (uint16_t)(eip & 0xFFFFu);
         uc_reg_read(uc, UC_X86_REG_AX, &e->ax);
         uc_reg_read(uc, UC_X86_REG_BX, &e->bx);
         uc_reg_read(uc, UC_X86_REG_CX, &e->cx);
@@ -1361,6 +1566,17 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
         if (m->int_len < 512u)
             m->int_len++;
     }
+
+    if (cr0 & 1u) {
+        uc_reg_read(uc, UC_X86_REG_CR3, &cr3);
+        cb_intr_pm(uc, intno, cr0, cr3, eflags, cs, eip);
+        return;
+    }
+
+    uc_reg_read(uc, UC_X86_REG_SS, &ss);
+    uc_reg_read(uc, UC_X86_REG_SP, &sp);
+    ip = (uint16_t)(eip & 0xFFFFu);
+    flags = (uint16_t)(eflags & 0xFFFFu);
 
     sp = (uint16_t)(sp - 6);
     stk[0] = (uint8_t)(ip & 0xFF); stk[1] = (uint8_t)(ip >> 8);
@@ -2652,17 +2868,11 @@ static void apply_soft_reset(pc98_machine_t *m)
     uc_reg_write(m->uc, UC_X86_REG_EFLAGS, &flags);
 }
 
-void pc98_run(pc98_machine_t *m, uint16_t cs, uint16_t ip, uint64_t budget)
+static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
 {
     uint64_t remaining;
-    if (!m) return;
-    m->was_stopped = 0;
-    m->stopped_addr = 0;
-    m->stopped_magic = 0;
-    uc_reg_write(m->uc, UC_X86_REG_CS, &cs);
-    uc_reg_write(m->uc, UC_X86_REG_IP, &ip);
     if (!m->cfg.timer_irq || m->timer_suspend) {
-        uc_emu_start(m->uc, (uint64_t)cs * 16ULL + ip, 0, 0, budget);
+        uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, budget);
         if (m->soft_reset_pending)
             apply_soft_reset(m);
         return;
@@ -2671,10 +2881,7 @@ void pc98_run(pc98_machine_t *m, uint16_t cs, uint16_t ip, uint64_t budget)
     while (remaining > 0) {
         uint64_t iv = timer_interval(m);
         uint64_t chunk = remaining < iv ? remaining : iv;
-        uint16_t cur_cs = 0, cur_ip = 0;
-        uc_reg_read(m->uc, UC_X86_REG_CS, &cur_cs);
-        uc_reg_read(m->uc, UC_X86_REG_IP, &cur_ip);
-        uc_emu_start(m->uc, (uint64_t)cur_cs * 16ULL + cur_ip, 0, 0, chunk);
+        uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, chunk);
         if (m->soft_reset_pending) {
             apply_soft_reset(m);
             continue;
@@ -2684,6 +2891,17 @@ void pc98_run(pc98_machine_t *m, uint16_t cs, uint16_t ip, uint64_t budget)
         if (m->was_stopped)
             break;
     }
+}
+
+void pc98_run(pc98_machine_t *m, uint16_t cs, uint16_t ip, uint64_t budget)
+{
+    if (!m) return;
+    m->was_stopped = 0;
+    m->stopped_addr = 0;
+    m->stopped_magic = 0;
+    uc_reg_write(m->uc, UC_X86_REG_CS, &cs);
+    uc_reg_write(m->uc, UC_X86_REG_IP, &ip);
+    pc98_run_loop(m, budget);
 }
 
 void pc98_invoke(pc98_machine_t *m, uint16_t seg, uint16_t off, uint64_t budget)
@@ -3382,26 +3600,36 @@ void pc98_stop_emu(pc98_machine_t *m)
 
 void pc98_run_continue(pc98_machine_t *m, uint64_t budget)
 {
-    uint16_t cs = 0, ip = 0;
-    uint32_t eflags = 0;
+    uint32_t cr0 = 0, cr3 = 0, eflags = 0, eip = 0;
+    uint16_t ip = 0;
     uint8_t op = 0;
+    uint64_t pc;
     if (!m || !m->uc)
         return;
-    uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
-    uc_reg_read(m->uc, UC_X86_REG_IP, &ip);
+    pc = pc98_current_pc(m);
+    uc_reg_read(m->uc, UC_X86_REG_CR0, &cr0);
+    uc_reg_read(m->uc, UC_X86_REG_CR3, &cr3);
     uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-    uc_mem_read(m->uc, ((uint32_t)cs << 4) + ip, &op, 1);
-    if (op == 0xF4u) { /* HLT: wake on slice/interrupt */
-        ip = (uint16_t)(ip + 1u);
-        uc_reg_write(m->uc, UC_X86_REG_IP, &ip);
+    if (x86_mem_rw_lin(m->uc, cr0, cr3, (uint32_t)pc, &op, 1, 0) == 0 &&
+        op == 0xF4u) { /* HLT: wake on slice/interrupt */
+        if (cr0 & 1u) {
+            uc_reg_read(m->uc, UC_X86_REG_EIP, &eip);
+            eip += 1u;
+            uc_reg_write(m->uc, UC_X86_REG_EIP, &eip);
+        } else {
+            uc_reg_read(m->uc, UC_X86_REG_IP, &ip);
+            ip = (uint16_t)(ip + 1u);
+            uc_reg_write(m->uc, UC_X86_REG_IP, &ip);
+        }
     }
     if (m->kbd_len > 0 && !(m->pic[0].mask & 0x02u) && (eflags & 0x200u)) {
         cb_intr(m->uc, 0x09u, m);
-        uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
-        uc_reg_read(m->uc, UC_X86_REG_IP, &ip);
     }
+    m->was_stopped = 0;
+    m->stopped_addr = 0;
+    m->stopped_magic = 0;
     memset(&m->last_stop, 0, sizeof(m->last_stop));
-    pc98_run(m, cs, ip, budget);
+    pc98_run_loop(m, budget);
     if (m->was_stopped && m->last_stop.reason == PC98_STOP_NONE) {
         m->last_stop.reason = m->stopped_magic ? PC98_STOP_MAGIC : PC98_STOP_USER;
         m->last_stop.phys_addr = m->stopped_addr;
@@ -3417,9 +3645,7 @@ int pc98_step_into(pc98_machine_t *m)
     m->stopped_addr = 0;
     m->stopped_magic = 0;
     memset(&m->last_stop, 0, sizeof(m->last_stop));
-    uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
-    uc_reg_read(m->uc, UC_X86_REG_IP, &ip);
-    uc_emu_start(m->uc, ((uint64_t)cs << 4) + ip, 0, 0, 1);
+    uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, 1);
     if (m->cfg.timer_irq && !m->timer_suspend)
         timer_advance(m, 1);
     if (m->last_stop.reason == PC98_STOP_NONE) {
