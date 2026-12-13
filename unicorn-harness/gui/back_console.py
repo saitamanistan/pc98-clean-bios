@@ -143,6 +143,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.setWindowTitle("pc98-clean-bios Back Console (Stage 1)")
         self.setDockNestingEnabled(True)
+        self.setFocusPolicy(QtCore.Qt.StrongFocus)
         self.resize(1120, 680)
         self.setStyleSheet(
             "QMainWindow, QWidget { background-color: #181c24; color: #dbe2ea; }"
@@ -187,10 +188,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.addToolBar(tb)
 
         btn_boot = QtWidgets.QPushButton("BOOT")
+        btn_boot.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_boot.clicked.connect(self.on_boot)
         btn_reset = QtWidgets.QPushButton("RESET")
+        btn_reset.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_reset.clicked.connect(self.on_reset)
         btn_stop = QtWidgets.QPushButton("STOP / PAUSE")
+        btn_stop.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_stop.clicked.connect(self.on_stop)
         tb.addWidget(btn_boot)
         tb.addWidget(btn_reset)
@@ -198,10 +202,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addSeparator()
 
         self.btn_fdd1 = QtWidgets.QPushButton("FDD1: [Empty]")
+        self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd1.clicked.connect(lambda: self._swap_dialog(1, self.btn_fdd1, "FDD1"))
         self.btn_fdd2 = QtWidgets.QPushButton("FDD2: [Empty]")
+        self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
         self.btn_hdd1 = QtWidgets.QPushButton("HDD1: [None]")
+        self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(self._hdd_info)
         tb.addWidget(self.btn_fdd1)
         tb.addWidget(self.btn_fdd2)
@@ -274,6 +281,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             h.setSpacing(4)
             for label, scancode in row_keys:
                 btn = QtWidgets.QPushButton(label)
+                btn.setFocusPolicy(QtCore.Qt.NoFocus)
                 btn.setStyleSheet(
                     "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
                 )
@@ -287,6 +295,65 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _send_key(self, scancode, is_break):
         self.lib.pc98_inject_key(self.machine, scancode, is_break)
         self.lamps["kbd"].pulse()
+
+    _QT_TO_PC98 = {
+        QtCore.Qt.Key_Escape: 0x00,
+        QtCore.Qt.Key_1: 0x01, QtCore.Qt.Key_2: 0x02, QtCore.Qt.Key_3: 0x03,
+        QtCore.Qt.Key_4: 0x04, QtCore.Qt.Key_5: 0x05, QtCore.Qt.Key_6: 0x06,
+        QtCore.Qt.Key_7: 0x07, QtCore.Qt.Key_8: 0x08, QtCore.Qt.Key_9: 0x09,
+        QtCore.Qt.Key_0: 0x0A, QtCore.Qt.Key_Minus: 0x0B,
+        QtCore.Qt.Key_Equal: 0x0C, QtCore.Qt.Key_AsciiCircum: 0x0C,
+        QtCore.Qt.Key_Backslash: 0x0D, QtCore.Qt.Key_Backspace: 0x0E,
+        QtCore.Qt.Key_Tab: 0x0F,
+        QtCore.Qt.Key_Q: 0x10, QtCore.Qt.Key_W: 0x11, QtCore.Qt.Key_E: 0x12,
+        QtCore.Qt.Key_R: 0x13, QtCore.Qt.Key_T: 0x14, QtCore.Qt.Key_Y: 0x15,
+        QtCore.Qt.Key_U: 0x16, QtCore.Qt.Key_I: 0x17, QtCore.Qt.Key_O: 0x18,
+        QtCore.Qt.Key_P: 0x19, QtCore.Qt.Key_At: 0x1A,
+        QtCore.Qt.Key_BracketLeft: 0x1B,
+        QtCore.Qt.Key_Return: 0x1C, QtCore.Qt.Key_Enter: 0x1C,
+        QtCore.Qt.Key_A: 0x1D, QtCore.Qt.Key_S: 0x1E, QtCore.Qt.Key_D: 0x1F,
+        QtCore.Qt.Key_F: 0x20, QtCore.Qt.Key_G: 0x21, QtCore.Qt.Key_H: 0x22,
+        QtCore.Qt.Key_J: 0x23, QtCore.Qt.Key_K: 0x24, QtCore.Qt.Key_L: 0x25,
+        QtCore.Qt.Key_Semicolon: 0x26, QtCore.Qt.Key_Colon: 0x27,
+        QtCore.Qt.Key_Apostrophe: 0x27, QtCore.Qt.Key_BracketRight: 0x28,
+        QtCore.Qt.Key_Z: 0x29, QtCore.Qt.Key_X: 0x2A, QtCore.Qt.Key_C: 0x2B,
+        QtCore.Qt.Key_V: 0x2C, QtCore.Qt.Key_B: 0x2D, QtCore.Qt.Key_N: 0x2E,
+        QtCore.Qt.Key_M: 0x2F, QtCore.Qt.Key_Comma: 0x30,
+        QtCore.Qt.Key_Period: 0x31, QtCore.Qt.Key_Slash: 0x32,
+        QtCore.Qt.Key_Underscore: 0x33, QtCore.Qt.Key_Space: 0x34,
+        QtCore.Qt.Key_PageDown: 0x36, QtCore.Qt.Key_PageUp: 0x37,
+        QtCore.Qt.Key_Insert: 0x38, QtCore.Qt.Key_Delete: 0x39,
+        QtCore.Qt.Key_Up: 0x3A, QtCore.Qt.Key_Left: 0x3B,
+        QtCore.Qt.Key_Right: 0x3C, QtCore.Qt.Key_Down: 0x3D,
+        QtCore.Qt.Key_Home: 0x3E,
+        QtCore.Qt.Key_F1: 0x62, QtCore.Qt.Key_F2: 0x63, QtCore.Qt.Key_F3: 0x64,
+        QtCore.Qt.Key_F4: 0x65, QtCore.Qt.Key_F5: 0x66, QtCore.Qt.Key_F6: 0x67,
+        QtCore.Qt.Key_F7: 0x68, QtCore.Qt.Key_F8: 0x69, QtCore.Qt.Key_F9: 0x6A,
+        QtCore.Qt.Key_F10: 0x6B,
+        QtCore.Qt.Key_Shift: 0x70,
+    }
+
+    def _handle_host_key(self, event, is_break):
+        mods = event.modifiers()
+        if mods & (QtCore.Qt.ControlModifier | QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier):
+            return False
+        sc = self._QT_TO_PC98.get(event.key())
+        if sc is None:
+            return False
+        self._send_key(sc, is_break)
+        return True
+
+    def keyPressEvent(self, event):
+        if not event.isAutoRepeat() and self._handle_host_key(event, 0):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        if not event.isAutoRepeat() and self._handle_host_key(event, 1):
+            event.accept()
+            return
+        super().keyReleaseEvent(event)
 
     def _on_layer_changed(self, idx):
         self.layer_mode = idx
