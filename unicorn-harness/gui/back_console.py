@@ -2001,6 +2001,150 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self.lib.pc98_io_bp_clear(self.machine)
             return {"ok": True}
 
+        if name == "pc98_send_key":
+            sent = 0
+            act = args.get("action", "tap")
+            special_map = {
+                "ESC": 0x00, "BS": 0x0E, "TAB": 0x0F, "RETURN": 0x1C, "ENTER": 0x1C,
+                "SPACE": 0x34, "XFER": 0x35, "ROLL_UP": 0x36, "ROLL_DN": 0x37,
+                "INS": 0x38, "DEL": 0x39, "UP": 0x3A, "LEFT": 0x3B, "RIGHT": 0x3C,
+                "DOWN": 0x3D, "HOME": 0x3E, "HELP": 0x3F, "NFER": 0x51,
+                "VF1": 0x52, "VF2": 0x53, "VF3": 0x54, "VF4": 0x55, "VF5": 0x56,
+                "STOP": 0x60, "COPY": 0x61,
+                "F1": 0x62, "F2": 0x63, "F3": 0x64, "F4": 0x65, "F5": 0x66,
+                "F6": 0x67, "F7": 0x68, "F8": 0x69, "F9": 0x6A, "F10": 0x6B,
+            }
+            if "scancode" in args and args["scancode"] is not None:
+                sc = int(args["scancode"]) & 0x7F
+                if act in ("tap", "make"):
+                    self._send_key(sc, 0)
+                if act in ("tap", "break"):
+                    self._send_key(sc, 1)
+                sent += 1
+            if args.get("key"):
+                kname = str(args["key"]).strip().upper()
+                if kname == "CTRL+C":
+                    self._send_key(0x74, 0)
+                    self._send_key(0x2B, 0)
+                    self._send_key(0x2B, 1)
+                    self._send_key(0x74, 1)
+                    sent += 1
+                elif kname in special_map:
+                    sc = special_map[kname]
+                    if act in ("tap", "make"):
+                        self._send_key(sc, 0)
+                    if act in ("tap", "break"):
+                        self._send_key(sc, 1)
+                    sent += 1
+                else:
+                    raise ValueError(f"Unknown key: {kname}")
+            if args.get("text"):
+                for ch in str(args["text"]):
+                    if ch in ("\n", "\r"):
+                        self._send_key(0x1C, 0)
+                        self._send_key(0x1C, 1)
+                        sent += 1
+                    elif ch == "\t":
+                        self._send_key(0x0F, 0)
+                        self._send_key(0x0F, 1)
+                        sent += 1
+                    elif ch == "\b":
+                        self._send_key(0x0E, 0)
+                        self._send_key(0x0E, 1)
+                        sent += 1
+                    elif "a" <= ch <= "z":
+                        sc = self._QT_TO_PC98.get(getattr(QtCore.Qt, f"Key_{ch.upper()}", None))
+                        if sc is not None:
+                            self._send_key(0x70, 1)
+                            self._send_key(sc, 0)
+                            self._send_key(sc, 1)
+                            sent += 1
+                    elif "A" <= ch <= "Z":
+                        sc = self._QT_TO_PC98.get(getattr(QtCore.Qt, f"Key_{ch}", None))
+                        if sc is not None:
+                            self._send_key(0x70, 0)
+                            self._send_key(sc, 0)
+                            self._send_key(sc, 1)
+                            self._send_key(0x70, 1)
+                            sent += 1
+                    elif "0" <= ch <= "9":
+                        sc = self._QT_TO_PC98.get(getattr(QtCore.Qt, f"Key_{ch}", None))
+                        if sc is not None:
+                            self._send_key(0x70, 1)
+                            self._send_key(sc, 0)
+                            self._send_key(sc, 1)
+                            sent += 1
+                    elif ch in self._CHAR_TO_PC98:
+                        sc, need_shift = self._CHAR_TO_PC98[ch]
+                        if need_shift:
+                            self._send_key(0x70, 0)
+                        self._send_key(sc, 0)
+                        self._send_key(sc, 1)
+                        if need_shift:
+                            self._send_key(0x70, 1)
+                        sent += 1
+            return {"ok": True, "sent": sent}
+
+        if name == "pc98_get_crt_info":
+            crt = Pc98CrtInfo()
+            self.lib.pc98_get_crt_info(self.machine, ctypes.byref(crt))
+            io_ports = [
+                {
+                    "port": f"0x{p:02X}",
+                    "name": PC98_IO_PORT_NAMES.get(p, "Reserved / Other"),
+                    "reads": self._io_r_counts[p],
+                    "writes": self._io_w_counts[p],
+                    "last": f"0x{self._io_last_vals[p]:02X}",
+                }
+                for p in range(256)
+                if self._io_r_counts[p] or self._io_w_counts[p]
+            ]
+            io_ports.sort(key=lambda x: x["reads"] + x["writes"], reverse=True)
+            return {
+                "txt": {
+                    "cols": "40x25" if (crt.mode_68 & 0x08) else "80x25",
+                    "attr": "GraphAttr" if (crt.mode_68 & 0x01) else "VertAttr",
+                    "kcg": "Code" if (crt.mode_68 & 0x20) else "Dot",
+                    "mode_68": f"0x{crt.mode_68:02X}",
+                },
+                "gfx": {
+                    "color_mode": "Analog16" if (crt.mode_6a & 0x01) else "Digital8",
+                    "lines": "200L" if crt.is_200 else "400L",
+                    "mode_6a": f"0x{crt.mode_6a:02X}",
+                    "disp_bank": crt.disp_bank,
+                    "draw_bank": crt.draw_bank,
+                    "grcg_mode": f"0x{crt.grcg_mode:02X}",
+                },
+                "work_area": {
+                    "053C": f"0x{crt.wa_crt_mode:02X}",
+                    "054C": f"0x{crt.wa_prxcrt:02X}",
+                    "054D": f"0x{crt.wa_prxdupd:02X}",
+                },
+                "io_top": io_ports[:20],
+            }
+
+        if name == "pc98_swap_media":
+            drv = int(args["drive"])
+            if drv not in (1, 2):
+                raise ValueError("drive must be 1 or 2")
+            path = args.get("path") or None
+            btn = self.btn_fdd1 if drv == 1 else self.btn_fdd2
+            prefix = f"FDD{drv}"
+            if path:
+                rc = self.lib.pc98_swap_media(self.machine, drv, str(path).encode())
+                if rc != 0:
+                    return {"ok": False, "rc": rc, "drive": drv, "path": path}
+                if drv == 1:
+                    self._fdd1_path = path
+                else:
+                    self._fdd2_path = path
+                btn.setText(f"{prefix}: {os.path.basename(path)}")
+                self._refresh_disk_explorer()
+                return {"ok": True, "drive": drv, "path": path}
+            self._eject_drive(drv, btn, prefix)
+            self._refresh_disk_explorer()
+            return {"ok": True, "drive": drv, "path": None}
+
         raise ValueError(f"Unknown tool: {name}")
 
 

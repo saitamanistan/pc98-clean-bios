@@ -114,6 +114,36 @@ TOOLS = [
             "required": ["op"],
         },
     },
+    {
+        "name": "pc98_send_key",
+        "description": "Send keyboard input to PC-98: ASCII text string, named special key (STOP, RETURN, ESC, F1..F10, CTRL+C, etc.), or raw scancode.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "ASCII text to type (\\n sends Return)"},
+                "key": {"type": "string", "description": "Special key name (STOP, RETURN, ESC, SPACE, TAB, BS, DEL, INS, UP, DOWN, LEFT, RIGHT, F1..F10, VF1..VF5, CTRL+C)"},
+                "scancode": {"type": "integer", "description": "Raw PC-98 scancode (0x00..0x7F)"},
+                "action": {"type": "string", "enum": ["tap", "make", "break"], "description": "For scancode/key: tap (default), make, or break"},
+            },
+        },
+    },
+    {
+        "name": "pc98_get_crt_info",
+        "description": "Get live CRT/GDC mode (Digital8/Analog16, 200L/400L, 68h/6Ah, GRCG, 053Ch/054Ch) and top active I/O port stats.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pc98_swap_media",
+        "description": "Mount or eject a floppy disk image on FDD1 (drive=1) or FDD2 (drive=2).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "drive": {"type": "integer", "enum": [1, 2], "description": "Drive number (1=FDD1, 2=FDD2)"},
+                "path": {"type": "string", "description": "Image file path, or empty/omit to eject"},
+            },
+            "required": ["drive"],
+        },
+    },
 ]
 
 

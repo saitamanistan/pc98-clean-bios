@@ -102,7 +102,7 @@ While the Back Console is running, it exposes a streamable HTTP MCP endpoint at 
 }
 ```
 
-Available MCP tools: `pc98_get_state`, `pc98_read_tvram`, `pc98_read_memory`, `pc98_disassemble`, `pc98_screenshot`, `pc98_control`, and `pc98_bp`.
+Available MCP tools: `pc98_get_state`, `pc98_get_crt_info`, `pc98_read_tvram`, `pc98_read_memory`, `pc98_disassemble`, `pc98_screenshot`, `pc98_control`, `pc98_bp`, `pc98_send_key`, and `pc98_swap_media`.
 
 ### FFT / Spectrum Demo Comparison (Clean-ROM vs Genuine ROM)
 
