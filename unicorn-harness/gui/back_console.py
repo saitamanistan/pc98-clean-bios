@@ -256,6 +256,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_sel_cell = 0x00  # default 00000h
         self._heat_hex_off = 0
         self._heat_hex_prev = None
+        self._heat_hex_hl_rows = set()
         self._io_rw_buf = (ctypes.c_uint8 * 256)()
         self._io_val_buf = (ctypes.c_uint8 * 256)()
         self._io_r_levels = [0.0] * 256
@@ -1047,9 +1048,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         hinfo.addWidget(btn_hprev)
         hinfo.addWidget(btn_hnext)
         ml.addLayout(hinfo)
-        self.heatmap_hex_view = QtWidgets.QTextEdit()
+        self.heatmap_hex_view = QtWidgets.QPlainTextEdit()
         self.heatmap_hex_view.setReadOnly(True)
-        self.heatmap_hex_view.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
+        self.heatmap_hex_view.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
         self.heatmap_hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
         self.heatmap_hex_view.setMouseTracking(True)
         self.heatmap_hex_view.viewport().setMouseTracking(True)
@@ -1448,6 +1449,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_sel_cell = gy * 16 + gx
         self._heat_hex_off = 0
         self._heat_hex_prev = None
+        self._heat_hex_hl_rows = set()
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
 
@@ -1465,35 +1467,62 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lib.pc98_mem_read(self.machine, base, buf, 4096)
         data = bytes(buf)
         prev = self._heat_hex_prev
-        has_diff = prev is not None and data != prev
-        if prev is not None and not has_diff and not getattr(self, "_heat_hex_had_diff", False):
+        doc = self.heatmap_hex_view.document()
+
+        def _fmt_row(off):
+            chunk = data[off:off + 16]
+            hp = " ".join(f"{b:02X}" for b in chunk)
+            ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+            return f"{base + off:05X}: {hp} | {ap}"
+
+        if prev is None or doc.blockCount() != 256:
+            lines = [_fmt_row(off) for off in range(0, 4096, 16)]
+            self.heatmap_hex_view.setPlainText("\n".join(lines))
+            self._heat_hex_prev = data
+            self._heat_hex_hl_rows = set()
             return
-        self._heat_hex_had_diff = has_diff
-        lines = []
-        for off in range(0, 4096, 16):
-            hex_cells = []
-            asc_chars = []
-            for j in range(16):
-                b = data[off + j]
-                changed = prev is not None and b != prev[off + j]
-                hx = f"{b:02X}"
-                ch = chr(b) if 32 <= b < 127 else "."
-                ch_esc = ch.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                if changed:
-                    hex_cells.append(f'<span style="color:#ff9f43;font-weight:bold;">{hx}</span>')
-                    asc_chars.append(f'<span style="color:#ff9f43;font-weight:bold;">{ch_esc}</span>')
-                else:
-                    hex_cells.append(hx)
-                    asc_chars.append(ch_esc)
-            lines.append(f"{base + off:05X}: {' '.join(hex_cells)} | {''.join(asc_chars)}")
+
+        hl_rows = getattr(self, "_heat_hex_hl_rows", set())
+        dirty_rows = [
+            r for r in range(256)
+            if (r in hl_rows) or (data[r * 16:(r + 1) * 16] != prev[r * 16:(r + 1) * 16])
+        ]
+        if not dirty_rows:
+            return
+
+        fmt_norm = QtGui.QTextCharFormat()
+        fmt_norm.setForeground(QtGui.QColor("#dbe2ea"))
+        fmt_norm.setFontWeight(QtGui.QFont.Normal)
+        fmt_hl = QtGui.QTextCharFormat()
+        fmt_hl.setForeground(QtGui.QColor("#ff9f43"))
+        fmt_hl.setFontWeight(QtGui.QFont.Bold)
+
+        new_hl_rows = set()
+        edit_cur = QtGui.QTextCursor(doc)
+        edit_cur.beginEditBlock()
+        for r in dirty_rows:
+            off = r * 16
+            blk = doc.findBlockByNumber(r)
+            if not blk.isValid():
+                continue
+            p0 = blk.position()
+            edit_cur.setPosition(p0)
+            edit_cur.setPosition(p0 + len(blk.text()), QtGui.QTextCursor.KeepAnchor)
+            edit_cur.setCharFormat(fmt_norm)
+            edit_cur.insertText(_fmt_row(off), fmt_norm)
+            if data[off:off + 16] != prev[off:off + 16]:
+                new_hl_rows.add(r)
+                for j in range(16):
+                    if data[off + j] != prev[off + j]:
+                        edit_cur.setPosition(p0 + 7 + j * 3)
+                        edit_cur.setPosition(p0 + 9 + j * 3, QtGui.QTextCursor.KeepAnchor)
+                        edit_cur.setCharFormat(fmt_hl)
+                        edit_cur.setPosition(p0 + 57 + j)
+                        edit_cur.setPosition(p0 + 58 + j, QtGui.QTextCursor.KeepAnchor)
+                        edit_cur.setCharFormat(fmt_hl)
+        edit_cur.endEditBlock()
+        self._heat_hex_hl_rows = new_hl_rows
         self._heat_hex_prev = data
-        sb = self.heatmap_hex_view.verticalScrollBar()
-        scroll_pos = sb.value()
-        self.heatmap_hex_view.setHtml(
-            '<pre style="margin:0;color:#dbe2ea;font-family:monospace;font-size:11px;">'
-            + "\n".join(lines) + "</pre>"
-        )
-        sb.setValue(scroll_pos)
 
     def _eject_drive(self, drive_id, btn, prefix):
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
