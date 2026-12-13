@@ -28,6 +28,8 @@ typedef struct {
     uint8_t mode_68;
     uint8_t mode_6a;
     uint8_t palette[4];
+    uint8_t analog_idx;
+    uint8_t analog_pal[16][3];
     uint8_t gdc_cmd;
     uint8_t gdc_params[16];
     uint8_t gdc_param_cnt;
@@ -382,6 +384,18 @@ void gfx_reset(void *vg)
     g->gdc_pitch = 40;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
+    for (p = 0; p < 16; p++) {
+        uint8_t lv = (p == 0) ? 0u : ((p < 8) ? 10u : ((p == 8) ? 7u : 15u));
+        if (p == 8) {
+            g->analog_pal[p][0] = lv;
+            g->analog_pal[p][1] = lv;
+            g->analog_pal[p][2] = lv;
+        } else {
+            g->analog_pal[p][0] = (p & 2) ? lv : 0u;
+            g->analog_pal[p][1] = (p & 4) ? lv : 0u;
+            g->analog_pal[p][2] = (p & 1) ? lv : 0u;
+        }
+    }
 }
 
 void gfx_attach(void *vg, void *uc_engine_handle, int attach_io)
@@ -411,13 +425,24 @@ int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
     return 0;
 }
 
+static void mode_ff_write(uint8_t *reg, uint8_t b)
+{
+    if (b <= 0x0Fu) {
+        uint8_t bit = (uint8_t)((b >> 1) & 7u);
+        if (b & 1u)
+            *reg |= (uint8_t)(1u << bit);
+        else
+            *reg &= (uint8_t)~(1u << bit);
+    }
+}
+
 int gfx_port_out(void *vg, uint32_t port, uint32_t value)
 {
     uint8_t b = (uint8_t)value;
     gfx_dev *g = vg;
     switch (port) {
-    case 0x68: g->mode_68 = b; return 1;
-    case 0x6A: g->mode_6a = b; return 1;
+    case 0x68: mode_ff_write(&g->mode_68, b); return 1;
+    case 0x6A: mode_ff_write(&g->mode_6a, b); return 1;
     case 0x7C:
         g->grcg_mode = b;
         g->grcg_tile_idx = 0;
@@ -438,10 +463,30 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
         }
         return 1;
     }
-    case 0xA8: g->palette[0] = b; return 1;
-    case 0xAA: g->palette[1] = b; return 1;
-    case 0xAC: g->palette[2] = b; return 1;
-    case 0xAE: g->palette[3] = b; return 1;
+    case 0xA8:
+        if (g->mode_6a & 0x01u)
+            g->analog_idx = (uint8_t)(b & 0x0Fu);
+        else
+            g->palette[0] = b;
+        return 1;
+    case 0xAA:
+        if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx][1] = (uint8_t)(b & 0x0Fu);
+        else
+            g->palette[1] = b;
+        return 1;
+    case 0xAC:
+        if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx][0] = (uint8_t)(b & 0x0Fu);
+        else
+            g->palette[2] = b;
+        return 1;
+    case 0xAE:
+        if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx][2] = (uint8_t)(b & 0x0Fu);
+        else
+            g->palette[3] = b;
+        return 1;
     default: return 0;
     }
 }
@@ -526,6 +571,7 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
 
     /* Layer 1: GVRAM (lm 0 = Composite, 2 = GVRAM only) */
     if (g && (lm == 0 || lm == 2)) {
+        int analog16 = (g->mode_6a & 0x01u) != 0;
         int pal_nonzero = (g->palette[0] | g->palette[1] | g->palette[2] | g->palette[3]) != 0;
         for (p = 0; p < N_PLANES; p++)
             gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
@@ -542,7 +588,11 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                 if (planes[1][boff] & mask) idx |= 2u;
                 if (planes[2][boff] & mask) idx |= 4u;
                 if (planes[3][boff] & mask) idx |= 8u;
-                if (pal_nonzero) {
+                if (analog16) {
+                    cr = (uint8_t)(g->analog_pal[idx][0] * 17u);
+                    cg = (uint8_t)(g->analog_pal[idx][1] * 17u);
+                    cb = (uint8_t)(g->analog_pal[idx][2] * 17u);
+                } else if (pal_nonzero) {
                     uint8_t reg = g->palette[3u - (idx & 3u)];
                     uint8_t nib = (idx & 4u) ? (reg & 0x0Fu) : ((reg >> 4) & 0x0Fu);
                     rgb_from_grb3(nib, &cr, &cg, &cb);
