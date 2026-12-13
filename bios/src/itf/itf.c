@@ -182,11 +182,18 @@ static void itf_clear_screen(void)
         (volatile uint16_t __far *)0xA0000000UL;
     volatile uint16_t __far *attrp =
         (volatile uint16_t __far *)0xA0002000UL;
+    volatile uint8_t __far *memsw =
+        (volatile uint8_t __far *)0xA0002000UL;
+    uint8_t saved[8];
     int i;
+    for (i = 0; i < 8; i++)
+        saved[i] = memsw[0x1FE2 + 4 * i];
     for (i = 0; i < 4096; i++) {
         charp[i] = 0x20;
         attrp[i] = 0xE1;
     }
+    for (i = 0; i < 8; i++)
+        memsw[0x1FE2 + 4 * i] = saved[i];
 }
 
 /* ---- text GDC bring-up ----

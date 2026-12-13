@@ -217,17 +217,22 @@ void disp_mode_set(uint8_t al, uint16_t seg)
         gdc_cmd(GDC_START);
 }
 
-void disp_vram_clear(uint8_t ch, uint8_t at)
+void disp_vram_clear_n(uint8_t ch, uint8_t at, uint16_t words)
 {
     volatile uint16_t __far *charp =
         (volatile uint16_t __far *)0xA0000000UL;
     volatile uint16_t __far *attrp =
         (volatile uint16_t __far *)0xA0002000UL;
-    int i;
-    for (i = 0; i < TVRAM_WORDS; i++)
+    uint16_t i;
+    for (i = 0; i < words; i++) {
         charp[i] = ch;
-    for (i = 0; i < TVRAM_WORDS; i++)
         attrp[i] = at;
+    }
+}
+
+void disp_vram_clear(uint8_t ch, uint8_t at)
+{
+    disp_vram_clear_n(ch, at, TVRAM_WORDS);
 }
 
 void disp_start(void)

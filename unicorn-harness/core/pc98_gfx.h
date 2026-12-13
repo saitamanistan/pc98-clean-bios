@@ -28,6 +28,9 @@ int gfx_mode_68(void *vg);
 int gfx_mode_6a(void *vg);
 void gfx_palette(void *vg, uint8_t *out);
 int gfx_vram_dirty(void *vg, int plane);
+uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
+                          uint32_t font_len, uint8_t *out_rgb24, uint32_t cap,
+                          int layer_mode);
 
 #ifdef __cplusplus
 }
