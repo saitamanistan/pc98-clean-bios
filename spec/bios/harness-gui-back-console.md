@@ -1,0 +1,77 @@
+# SPEC: Unicorn Harness GUI Back Console & Interactive Debugger
+
+Updated: 2026-12-13
+Tracking issue: [#43](https://github.com/saitamanistan/pc98-clean-bios/issues/43)
+Companion specs: [`harness-fm-sound.md`](harness-fm-sound.md) ([#41](https://github.com/saitamanistan/pc98-clean-bios/issues/41)), [`harness-video-capture.md`](harness-video-capture.md) ([#42](https://github.com/saitamanistan/pc98-clean-bios/issues/42))
+
+Status: **test-system specification** (specification & UI mockup; implementation pending).
+
+## Scope & Constraints
+
+- **All emulation stays in C (`unicorn-harness/core/libunicorn_pc98.so`):** The GUI runs as a separate frontend (e.g. Python + SDL2/PySide or C + Dear ImGui/SDL2) calling lightweight inspection, control, and debug C APIs.
+- **Zero headless overhead:** Heatmap, breakpoint, and activity-counter hooks are opt-in (`debug_enabled` / `heatmap_enabled`) so headless `make test` runs suffer no performance regression.
+
+## 1. Main Screen, Machine Controls & PC-98 Special Keys
+
+- **Live View (`640×400`):** Renders `RGB24` frames from `TVRAM` + `GVRAM` + palette via `pc98_render_frame_rgb24()` at ~56.4–60 Hz.
+- **Machine Controls:** `BOOT`, `RESET`, `STOP / PAUSE`, `RESUME`.
+- **Single-Step Execution:**
+  - **Step Into (`STEP IN`):** Execute exactly 1 instruction (`uc_emu_start(..., count=1)`).
+  - **Step Over (`OVER`):** For `CALL`, `INT`, or `REP` instructions, place a temporary execution breakpoint at the next sequential instruction and run; otherwise behaves as Step Into.
+  - **Step Out (`OUT`):** Place a temporary execution breakpoint at the return address on the stack (`RET` / `IRET` target) and run.
+- **Media Swap:** Insert, eject, and hot-swap floppy (`.img` / `.fdi` / `.d88` / `.nfd`) and HDD (`.hdi` / `.nhd`) images at runtime.
+- **PC-98 Special Keys:** Clickable buttons & keyboard shortcuts injecting PC-98 scan codes:
+  `STOP`, `COPY`, `VF1`–`VF5`, `F1`–`F10`, `HELP`, `XFER`, `NFER`, `KANA`, `CAPS`, `GRPH`, `ROLL UP`, `ROLL DOWN`, `HOME CLR`, `INS`, `DEL`.
+
+## 2. Access Lamps (Activity Counters)
+
+The C core maintains monotonic activity counters polled by the GUI each frame (with visual decay):
+- **Storage:** `FDD0`, `FDD1`, `IDE/HDD`, `CMT`
+- **Serial (RS-232C / COM1):** `TX` and `RX`
+- **Audio:** `FM OPN/OPNA` (port `0x188`–`0x18E` register writes & `IRQ12`)
+- **Input:** `KBD` (scan code / `IRQ1`)
+
+## 3. Live Memory Map (Write Heatmap)
+
+- Tracks memory Read / Write / Execute activity across `1 MiB` (`0x00000`–`0xFFFFF`, including `VRAM` `A0000h–E7FFFh` and `ROM` `E8000h–FFFFFh`) and extended RAM in fixed-size blocks (e.g., `4 KiB` or `1 KiB` cells).
+- Each cell changes color on write/read/exec and decays over frames in the GUI.
+
+## 4. Debugger & Breakpoints
+
+- **CPU Registers & Disassembly (`CS:IP`):**
+  - Displays `AX..DX`, `SI`, `DI`, `BP`, `SP`, `CS..SS`, `IP`, `FLAGS`, and live 16-bit x86 disassembly around `CS:IP`.
+  - Disassembly gutter supports click-to-toggle red breakpoint dots (`●`).
+- **Execution Breakpoints:**
+  - Implemented via address-scoped `UC_HOOK_CODE` (`[addr, addr]`) for minimal overhead when not hit.
+- **Memory Watchpoints:**
+  - Implemented via `UC_HOOK_MEM_READ` / `UC_HOOK_MEM_WRITE` on a specified physical address range.
+- **I/O Port Breakpoints:**
+  - Checked inside the existing `UC_HOOK_INSN` (`IN` / `OUT`) dispatch handler in `unicorn-harness/core/` (no extra per-instruction hook needed).
+  - Supports **port / port range** (e.g., `0x90`/`0x92` FDC, `0x188` FM OPNA, `0x30` RS-232C), **direction** (`IN`, `OUT`, or `RW`), and **optional value + mask filter**.
+  - On match, stops emulation via `uc_emu_stop()` with `CS:IP`, `DX` (port), and `AL`/`AX` (value) preserved for immediate single-step inspection.
+
+## 5. Tabbed HEX Dump / File View & Edit + Disk Explorer
+
+- **Middle-Right Tabbed Pane:**
+  - **Tab 1 — `HEX Dump`:** Live memory (or disk sector/file) hex + ASCII viewer with `seg:off` / physical address jump.
+  - **Tab 2 — `File View / Edit`:** Monospaced text/binary viewer and in-place editor (`Save` / `Revert`) for files selected in Disk Explorer (e.g., `AUTOEXEC.BAT`, `CONFIG.SYS`) on FAT12/FAT16 images.
+- **Disk Explorer:**
+  - Inspects attached `FDD0`/`FDD1`/`HDD0` images: MBR/partitions, FAT12/FAT16 directory tree, file size, start sector/cluster metadata, raw CHS/LBA sector viewer, and double-click to open in `File View / Edit`.
+
+## 6. Proposed C Core API Surface (`unicorn-harness/core/pc98_core.h`)
+
+- Execution & Stepping:
+  - `pc98_pause(m)`, `pc98_resume(m)`, `pc98_reset(m)`
+  - `pc98_step_into(m)`, `pc98_step_over(m)`, `pc98_step_out(m)`
+- Breakpoints & Watchpoints:
+  - `pc98_bp_add(m, phys_addr)`, `pc98_bp_remove(m, phys_addr)`
+  - `pc98_watch_add(m, start_addr, end_addr, flags)`
+  - `pc98_io_bp_add(m, port_start, port_end, dir_mask, value, value_mask)`
+  - `pc98_io_bp_remove(m, bp_id)`
+  - `pc98_last_stop_reason(m, out_info)`
+- Inspection & Control:
+  - `pc98_get_regs(m, out_regs)`
+  - `pc98_get_access_counters(m, out_counters)`
+  - `pc98_read_heatmap(m, out_cells, max_cells)`
+  - `pc98_swap_media(m, drive_id, path_or_null)`
+  - `pc98_inject_key(m, scancode, is_break)`
