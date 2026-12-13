@@ -225,6 +225,15 @@ run = ''' 4
 '''
 
 [[case]]
+name = "gfx_screen3_line_word_pitch"
+source = '''10 SCREEN 3:CLS 3
+20 LINE (36,199)-(36,328),6
+30 PRINT HEX$(POINT(36,199));HEX$(POINT(36,328));HEX$(POINT(36,198))
+40 END'''
+run = '''660
+'''
+
+[[case]]
 name = "gfx_screen_modes_set_graphics_bounds"
 source = '''10 SCREEN 0
 20 PSET (10,199),3

@@ -163,10 +163,15 @@ result bytes recovered by probe):
   half-ulp tie the magnitude always increases, for positive and
   negative results alike (e.g. 1 + 2^-24 → 1 + 2^-23, where
   ties-to-even and truncation would both give 1.0).
-- Add/subtract alignment is **sticky-exact**: 1 + (2^-24 + 2^-47)
+- For addition, 1 + (2^-24 + 2^-47)
   rounds up and 1 + (2^-24 − 2^-47) rounds down to 1.0, so the
-  adder rounds the true sum to nearest; alignment does not
-  fabricate a tie from shifted-out bits.
+  sampled positive sums round to nearest. Opposite signs can instead
+  produce a tie after alignment to an eight-bit guard field. MEASURED
+  (2026-12-13): subtracting MBF32 6900FFFF from 1.5 gives 81400000,
+  while subtracting 69010000 gives 813FFFFF. In FFT004's inverse
+  transform, 7F47C5C1 minus 67008B02 remains 7F47C5C1. At an exponent
+  gap of 25, the smaller input is ignored even at a power of two:
+  82800000 plus 6927F344 stays 82800000 (FFT004 sample 56).
 - Divide: exact half-ulp ties cannot occur for a quotient of two
   singles (a tie would require an odd factor ≥ 2^24+1 in the
   dividend significand's odd part, which is < 2^24 — INFERRED by
@@ -318,6 +323,28 @@ confirmation, 2026-12-08, 2,189/2,189 bit-exact points):
    zero-extend the low 4 bytes.
 6. **Overflow threshold:** `0x87300F33` (`88.029686`) returns `0xFF7F82A8`;
    `0x87300F34` (`88.029694`) raises Overflow (`ERR 6`).
+
+## LOG and FFT normalization
+
+MEASURED (Unicorn, genuine ROM, 2026-12-13, FFT001 bin 4). With single
+`X = 80:10:05:88` (MKS$ byte order), `LOG(X)` gives `B5:81:1C:83`,
+`X^2` gives `49:54:0A:8F`, and `SQR(X^2)` gives `7F:10:05:88`.
+Both the normalized imaginary component and the spectral power are
+`01:00:00:81`. Thus `INT((1-D2)*128)` is -1. See
+`accuracy_fft_peak_log_normalization`.
+
+The independent implementation reduces x to m × 2^e with 0.5 ≤ m < 1.
+For m below 15/16 it uses center c = 53/64. Otherwise c = 2659/4096.
+These dyadic centers were selected by comparing candidate series against
+measured BASIC outputs. With z = (m − c)/(m + c), sum the odd terms
+z^k/k through k = 21. Divide twice the sum by ln(2), add the rounded
+log2(c), add e, and multiply by ln(2), rounding each operation to MBF32.
+
+The [boundary probe](../../bios/basic/examples/log_boundary.bas) writes
+three MKS$ values per input pair over COM1. The [65 measured rows](../../bios/basic/examples/log_boundary_genuine.csv)
+cover offsets −32 through +32 ULP around both FFT samples. In FFT005 the
+first normalization maximum and all 512 integer intensity coordinates
+match. The underlying squared intensities differ at 200 points.
 
 ## SQR and power (^)
 

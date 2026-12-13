@@ -373,6 +373,10 @@ static void gdc_exec_figd(gr_session *s)
     uint16_t pat = (uint16_t)(s->gdc_pram[8] | (s->gdc_pram[9] << 8));
     uint32_t word_off = s->gdc_ead & 0x3FFFu;
     int pitch = s->gdc_pitch ? (int)s->gdc_pitch : 40;
+    /* SCREEN 3 programs PITCH 80 in the 400-line clock mode (INT 18h
+       AH=42h). CURS addresses still index 16-bit words in 80-byte rows. */
+    if (pitch == 80)
+        pitch = 40;
     int x = (int)((word_off % (uint32_t)pitch) * 16u + (s->gdc_dad & 0x0Fu));
     int y = (int)(word_off / (uint32_t)pitch);
 
