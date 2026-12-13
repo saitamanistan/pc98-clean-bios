@@ -79,7 +79,7 @@ See [../bios/basic/STATUS.md](../bios/basic/STATUS.md) for the build and feature
 
 | Area / Item | Status | Details |
 | --- | --- | --- |
-| `FFT001.BAS`–`FFT009.BAS` | Open (`?SN`) | Stops at `CONSOLE ,,,1` (omitting that clause prints `REAL SIGNAL` before a later unverified `?SN`) |
+| `FFT001.BAS`–`FFT009.BAS` | 9/9 graphics matches | Both ROMs completed in Unicorn on 2026-12-13. See the [gallery](../README.md#fft--spectrum-demo-comparison-clean-rom-vs-genuine-rom) for full-screen results. |
 | `DRAW` | Out of scope | DISK BASIC feature; genuine ROM BASIC returns `Feature not available` in all modes (removed from clean-room ROM) |
 | `AKCNV$` | Out of scope | DISK BASIC feature; genuine ROM BASIC returns `Feature not available in 10` |
 
@@ -90,7 +90,6 @@ See [../bios/basic/STATUS.md](../bios/basic/STATUS.md) for the build and feature
 | Priority | Item | Area / Target | Status / Next Step |
 | --- | --- | --- | --- |
 | **P2** | Fix `test_run_basic.py` / `rom_test_suite.py` | `basic/tests/test_run_basic.py`, `basic/tools/rom_test_suite.py` | Update 3 `test_run_basic.py` tests that still read removed `basic_gfx_ext.bin` (8/11 pass); debug `f800:7ff0` ITF boot fault in `rom_test_suite.py` |
-| **P2** | Support `CONSOLE ,,,1` for FFT demos | `FFT001.BAS`–`FFT009.BAS` | Measure `CONSOLE ,,,1` on genuine ROM, update spec/tests, and check subsequent statements in `FFT001` |
 
 ---
 

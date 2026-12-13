@@ -229,6 +229,28 @@ Output:
 Received bytes: HELLO
 ```
 
+## FFT spectrum comparison
+
+The [nine FFT comparisons](README.md#fft--spectrum-demo-comparison-clean-rom-vs-genuine-rom)
+use the packaged ROMs in Unicorn. The comparison runner loads Clean-ROM
+over CAS2 and Genuine ROM over COM. It needs local copies of SimK's
+`FFT001.BAS` through `FFT009.BAS` and the genuine ROM files.
+
+From the repository root after building the banks, set `DEMOS` and
+`PC98_GENUINE_DIR` to those directories and run:
+
+```sh
+make -C unicorn-harness/diff
+.venv/bin/python bios/basic/examples/compare_fft_demos.py \
+  --demos-dir "$DEMOS" --genuine-dir "$PC98_GENUINE_DIR" --out-dir build/fft-full
+.venv/bin/python bios/basic/examples/compare_fft_demos.py \
+  --demos-dir "$DEMOS" --genuine-dir "$PC98_GENUINE_DIR" --out-dir build/fft-graph --graphics-only
+```
+
+Check that both runs reach `ok=True`. The second command excludes the
+text layer so that different fonts cannot mask a one-pixel peak shift.
+Use the integer `diff` count because percentages round to two decimals.
+
 ## Limitations and notes
 
 - The execution environment is the Unicorn harness. Waiting

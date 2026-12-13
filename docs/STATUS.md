@@ -4,6 +4,8 @@ Updated: 2026-12-11
 
 ## Current State
 
+- **BASIC FFT (2026-12-13)** — [All nine graphics layers](../README.md#fft--spectrum-demo-comparison-clean-rom-vs-genuine-rom) match in Unicorn. CPU 423/423 and ROM 330/330 passed.
+
 - **IDE BIOS (`spec/bios/spec-1b-ide.md`, `src/bios/ide.c`):** POST primary-master `IDENTIFY` detection (geometry cached at `0000:05F0..05F5h`), `INT 1Bh` services (`INITIALIZE`, `SENSE`, extended `SENSE`, 512-byte LBA/CHS PIO `READ`/`WRITE` for classes `00h`/`80h` unit 0), and primary-master fixed-disk IPL boot (`1FC0:0000`, `0584h=80h`, `"IPL1"` signature check). `FORMAT` is not implemented.
 - **FDD / Display / Keyboard / RTC (`src/bios/fd.c`, `keyboard.c`, `int1b.c`):**
   - FDD: DMAC ch.2 DMA transfer with TC wait (`11h` bit 2) and 64 KiB bounce buffer (`9E00:0000`), MFM `READ ID (4Ah)` with `0Ah` fallback, `0x5F`-paced `fdc_sense_int` polling, cylinder-boundary seek in `fd_walk`, `N > 3` validation restricted to transfer/format commands.
@@ -22,9 +24,6 @@ Updated: 2026-12-11
 
 - **P0 — POST extended memory check:** Specify, test, and implement A20 enable + protected-mode extended memory probe above 1 MiB (`0000:0401h` / `0000:0594h`, `MEMORY 640KB + xxxxKB OK`) in `src/bios/post.c` (+ `.S` helper) and verify in NP21W real-ROM mode.
 - **P1 — IDE / DOS / FORMAT:** Diagnose DOS startup under QEMU TCG to a verified prompt; measure `FORMAT` `INT 1Bh` calls and verify target listing on cloned media (no formatting writes).
-- **P2 — BASIC harness & FFT demos:**
-  - `FFT001.BAS`–`FFT009.BAS` emit `?SN` at `CONSOLE ,,,1` (`FFT001` without that clause prints `REAL SIGNAL` before a later unverified `?SN`). Measure `CONSOLE ,,,1` on genuine ROM.
-  - Update 3 `test_run_basic.py` tests referencing removed `basic_gfx_ext.bin` and debug `f800:7ff0` ITF boot fault in `rom_test_suite.py`.
 
 ## Technical Notes & Conventions
 

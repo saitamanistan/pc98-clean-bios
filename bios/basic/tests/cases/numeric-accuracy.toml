@@ -73,6 +73,36 @@ run = ''' .841471  .540302  1.55741  .785398
 '''
 
 [[case]]
+name = "accuracy_fft_inverse_sub_guard_byte"
+source = '''10 A = CVS(CHR$(&HFF)+CHR$(&HFF)+CHR$(0)+CHR$(&H69))
+20 B = CVS(CHR$(0)+CHR$(0)+CHR$(1)+CHR$(&H69))
+30 PRINT HEX$(ASC(MKS$(1.5-A)));":";HEX$(ASC(MKS$(1.5-B)))
+40 C = CVS(CHR$(68)+CHR$(243)+CHR$(39)+CHR$(&H69))
+50 PRINT HEX$(ASC(MKS$(-2+C)))
+60 END'''
+run = '''0:FF
+0
+'''
+
+[[case]]
+name = "accuracy_fft_peak_log_normalization"
+source = '''10 X = CVS(CHR$(&H80)+CHR$(&H10)+CHR$(&H05)+CHR$(&H88))
+20 V = LOG(X) : GOSUB 100
+30 V = X^2 : GOSUB 100
+40 V = SQR(V) : GOSUB 100
+50 V = X/V : GOSUB 100
+60 V = V^2 : GOSUB 100
+70 PRINT HEX$(INT((1-V)*128)) : END
+100 FOR I%=1 TO 4 : PRINT HEX$(ASC(MID$(MKS$(V),I%,1)));":"; : NEXT : PRINT : RETURN'''
+run = '''B5:81:1C:83:
+49:54:A:8F:
+7F:10:5:88:
+1:0:0:81:
+1:0:0:81:
+FFFF
+'''
+
+[[case]]
 name = "accuracy_fft_norm_sqr_and_pow2_ulp"
 source = '''10 X = CVS(CHR$(&HB0)+CHR$(&H41)+CHR$(&HF6)+CHR$(&H81))
 20 M = X * X : P = X ^ 2 : S = SQR(M)

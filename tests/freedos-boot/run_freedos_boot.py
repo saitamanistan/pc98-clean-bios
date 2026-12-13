@@ -8,11 +8,13 @@
 
 """FreeDOS boot regression test for the built ROM set.
 
-This is the project's one end-to-end boot test.  The in-house suites
-are Unicorn-only; this test exists because FreeDOS is free software,
-so a real DOS boot image may be built and used locally by the test
-(see README.md in this directory for the image's provenance).  The
-boot image itself is NOT kept in git (decision, 2026-12-10): when
+This is the project's end-to-end boot test on qemu-pc98; the
+CPU-only Unicorn counterpart is run_freedos_boot_unicorn.py.  The
+in-house matrix suites are Unicorn-only; this directory holds the
+FreeDOS fixtures because FreeDOS is free software, so a real DOS boot
+image may be built and used locally by the tests (see README.md in
+this directory for the image's provenance).  The boot image itself
+is NOT kept in git (decision, 2026-12-10): when
 it is missing, this script builds it with make_image.py from the
 public FreeDOS(98) distribution image, located via --fd98-source
 or the FD98_SOURCE_IMAGE environment variable (default: the bench

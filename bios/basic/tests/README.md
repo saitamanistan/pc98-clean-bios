@@ -1,5 +1,17 @@
 # BASIC test suite
 
+For the FFT regressions, `cases/numeric-accuracy.toml` checks the MBF32
+bytes from LOG through normalization and the guard-byte and exponent-gap
+boundaries in inverse FFT subtraction. `cases/graphics/view.toml` checks
+the SCREEN 3 line endpoints with POINT. To exercise the same backend as
+the [demo comparison](../../../README_BASIC.md#fft-spectrum-comparison),
+build the banks and run from the repository root:
+
+```sh
+make -C unicorn-harness/diff
+PC98_BASIC_MACHINE=c .venv/bin/python unicorn-harness/basic/rom_test_suite.py
+```
+
 Use `rom_run` when the packaged ROM's COM1 capture has a different
 expectation from the CPU harness's console `run` output.
 Use `rom_screen_contains` for a console message, with optional
