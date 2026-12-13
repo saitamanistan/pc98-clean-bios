@@ -86,6 +86,7 @@ int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_file(pc98_machine_t *m, const char *path);
+int pc98_ide_load_file(pc98_machine_t *m, const char *path);
 int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
                         const uint8_t *data, uint32_t len);
 int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
