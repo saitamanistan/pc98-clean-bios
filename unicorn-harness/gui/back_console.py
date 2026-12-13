@@ -210,7 +210,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.setWindowTitle("pc98-clean-bios Back Console")
         self.setDockNestingEnabled(True)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.resize(1340, 720)
+        self.resize(1180, 720)
         self.setStyleSheet(
             "QMainWindow, QWidget { background-color: #181c24; color: #dbe2ea; }"
             "QPushButton { background-color: #262d3b; border: 1px solid #3a4458; "
@@ -828,7 +828,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
         hl.addWidget(self.hex_view, 1)
         self.hex_dock.setWidget(hw)
-        self.splitDockWidget(self.debugger_dock, self.hex_dock, QtCore.Qt.Horizontal)
+        self.tabifyDockWidget(self.debugger_dock, self.hex_dock)
 
         # 2. File View dock (tabified with HEX Dump)
         self.file_dock = QtWidgets.QDockWidget("File View", self)
@@ -862,7 +862,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.file_view.setFocusPolicy(QtCore.Qt.NoFocus)
         fl.addWidget(self.file_view, 1)
         self.file_dock.setWidget(fw)
-        self.tabifyDockWidget(self.hex_dock, self.file_dock)
+        self.tabifyDockWidget(self.debugger_dock, self.file_dock)
 
         # 3. Serial Dump (COM1) dock (tabified with HEX Dump / File View)
         self.serial_dock = QtWidgets.QDockWidget("Serial Dump (COM1)", self)
@@ -898,8 +898,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         stx_row.addWidget(btn_ssend)
         sl.addLayout(stx_row)
         self.serial_dock.setWidget(sw)
-        self.tabifyDockWidget(self.hex_dock, self.serial_dock)
-        self.hex_dock.raise_()
+        self.tabifyDockWidget(self.debugger_dock, self.serial_dock)
 
         # 4. Disk Explorer (FDD1 / FDD2) dock (split vertically below HEX Dump)
         self.disk_dock = QtWidgets.QDockWidget("Disk Explorer (FDD1/FDD2)", self)
@@ -915,7 +914,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.disk_tree.itemDoubleClicked.connect(self._on_disk_item_open)
         dl.addWidget(self.disk_tree, 1)
         self.disk_dock.setWidget(dw)
-        self.splitDockWidget(self.hex_dock, self.disk_dock, QtCore.Qt.Vertical)
+        self.splitDockWidget(self.debugger_dock, self.disk_dock, QtCore.Qt.Vertical)
 
         # 5. Memory Map (1 MiB Write Heatmap) dock (tabified with Disk Explorer)
         self.heatmap_dock = QtWidgets.QDockWidget("Memory Map (1 MiB Write)", self)
@@ -938,7 +937,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_hex_dump()
         self._refresh_disk_explorer()
         self._refresh_heatmap()
-        QtCore.QTimer.singleShot(0, lambda: (self.hex_dock.raise_(), self.disk_dock.raise_()))
+        QtCore.QTimer.singleShot(0, lambda: (self.debugger_dock.raise_(), self.disk_dock.raise_()))
 
     def _jump_hex_addr(self):
         txt = self.hex_addr_edit.text().strip()
