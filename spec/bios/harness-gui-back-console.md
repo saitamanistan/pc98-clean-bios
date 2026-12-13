@@ -14,7 +14,11 @@ Status: **test-system specification** (specification & UI mockup; implementation
 
 ## 1. Main Screen, Machine Controls & PC-98 Special Keys
 
-- **Live View (`640×400`):** Renders `RGB24` frames from `TVRAM` + `GVRAM` + palette via `pc98_render_frame_rgb24()` at ~56.4–60 Hz.
+- **Live View (`640×400`) with Display Layer Tabs:**
+  - Tabs directly above the screen switch the live view mode without moving the screen pane:
+    - **`Composite (Default)`:** Standard TVRAM + GVRAM + palette composited output via `pc98_render_frame_rgb24(m, ..., include_tvram=true)`.
+    - **`TVRAM`:** Text VRAM layer (`0xA0000–0xA3FFF`, 80×25 characters & attributes) only.
+    - **`GVRAM`:** Graphics VRAM layer (`A8000h/B0000h/B8000h/E0000h`, `disp_bank` 0/1) only (`include_tvram=false`).
 - **Machine Controls:** `BOOT`, `RESET`, `STOP / PAUSE`, `RESUME`.
 - **Single-Step Execution:**
   - **Step Into (`STEP IN`):** Execute exactly 1 instruction (`uc_emu_start(..., count=1)`).
