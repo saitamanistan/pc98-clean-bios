@@ -1180,6 +1180,23 @@ struct pc98_machine {
     } *io_bps;
     uint32_t n_io_bps, cap_io_bps;
     int next_io_bp_id;
+
+    /* Memory write watchpoints & trace/INT ring buffers (#59) */
+    struct {
+        int id;
+        uint32_t start;
+        uint32_t end;
+        uc_hook hook;
+    } *wps;
+    uint32_t n_wps, cap_wps;
+    int next_wp_id;
+    pc98_wp_hit_t last_wp_hit;
+    uc_hook h_trace;
+    int trace_enabled;
+    pc98_trace_entry_t *trace_ring;
+    uint32_t trace_head, trace_len;
+    pc98_int_log_entry_t *int_ring;
+    uint32_t int_head, int_len;
 };
 
 static void record_port(pc98_machine_t *m, int is_out, uint16_t port,
@@ -1320,15 +1337,30 @@ static bool cb_mem_invalid(uc_engine *uc, uc_mem_type type, uint64_t address,
 
 static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
 {
+    pc98_machine_t *m = user_data;
     uint16_t ss = 0, sp = 0, cs = 0, ip = 0, flags = 0;
     uint16_t ivt[2];
     uint8_t stk[6];
-    (void)user_data;
     uc_reg_read(uc, UC_X86_REG_SS, &ss);
     uc_reg_read(uc, UC_X86_REG_SP, &sp);
     uc_reg_read(uc, UC_X86_REG_EFLAGS, &flags);
     uc_reg_read(uc, UC_X86_REG_CS, &cs);
     uc_reg_read(uc, UC_X86_REG_IP, &ip);
+
+    if (m && m->trace_enabled && m->int_ring) {
+        pc98_int_log_entry_t *e = &m->int_ring[m->int_head];
+        e->ticks = m->timer_ticks;
+        e->cs = cs;
+        e->ip = ip;
+        uc_reg_read(uc, UC_X86_REG_AX, &e->ax);
+        uc_reg_read(uc, UC_X86_REG_BX, &e->bx);
+        uc_reg_read(uc, UC_X86_REG_CX, &e->cx);
+        uc_reg_read(uc, UC_X86_REG_DX, &e->dx);
+        e->intno = (uint8_t)(intno & 0xFFu);
+        m->int_head = (m->int_head + 1u) % 512u;
+        if (m->int_len < 512u)
+            m->int_len++;
+    }
 
     sp = (uint16_t)(sp - 6);
     stk[0] = (uint8_t)(ip & 0xFF); stk[1] = (uint8_t)(ip >> 8);
@@ -1942,6 +1974,9 @@ void pc98_destroy(pc98_machine_t *m)
     free(m->bp_addrs);
     free(m->bp_hooks);
     free(m->io_bps);
+    free(m->wps);
+    free(m->trace_ring);
+    free(m->int_ring);
     free(m->hole_pages);
     free(m->hole_buf);
     free(m->ext_buf);
@@ -3575,6 +3610,181 @@ void pc98_last_stop_reason(const pc98_machine_t *m, pc98_stop_info_t *out)
         return;
     }
     *out = m->last_stop;
+}
+
+#define PC98_TRACE_RING_CAP 4096u
+#define PC98_INT_LOG_CAP 512u
+
+static void cb_mem_wp(uc_engine *uc, uc_mem_type type, uint64_t address,
+                      int size, int64_t value, void *user_data)
+{
+    pc98_machine_t *m = user_data;
+    uint16_t cs = 0, ip = 0;
+    (void)type;
+    uc_reg_read(uc, UC_X86_REG_CS, &cs);
+    uc_reg_read(uc, UC_X86_REG_IP, &ip);
+    m->last_wp_hit.phys_addr = (uint32_t)address;
+    m->last_wp_hit.value = (uint32_t)value;
+    m->last_wp_hit.cs = cs;
+    m->last_wp_hit.ip = ip;
+    m->last_wp_hit.size = (uint8_t)(size & 0xFF);
+    m->was_stopped = 1;
+    m->stopped_addr = ((uint32_t)cs << 4) + ip;
+    m->stopped_magic = 0;
+    m->last_stop.reason = PC98_STOP_MEM_WP;
+    m->last_stop.phys_addr = (uint32_t)address;
+    m->last_stop.port = 0;
+    m->last_stop.value = (uint16_t)(value & 0xFFFFu);
+    m->last_stop.is_out = 0;
+    uc_emu_stop(uc);
+}
+
+static void cb_trace_code(uc_engine *uc, uint64_t address, uint32_t size,
+                          void *user_data)
+{
+    pc98_machine_t *m = user_data;
+    pc98_trace_entry_t *e;
+    (void)address;
+    (void)size;
+    if (!m || !m->trace_enabled || !m->trace_ring)
+        return;
+    e = &m->trace_ring[m->trace_head];
+    uc_reg_read(uc, UC_X86_REG_CS, &e->cs);
+    uc_reg_read(uc, UC_X86_REG_IP, &e->ip);
+    uc_reg_read(uc, UC_X86_REG_AX, &e->ax);
+    uc_reg_read(uc, UC_X86_REG_BX, &e->bx);
+    uc_reg_read(uc, UC_X86_REG_CX, &e->cx);
+    uc_reg_read(uc, UC_X86_REG_DX, &e->dx);
+    uc_reg_read(uc, UC_X86_REG_SS, &e->ss);
+    uc_reg_read(uc, UC_X86_REG_SP, &e->sp);
+    m->trace_head = (m->trace_head + 1u) % PC98_TRACE_RING_CAP;
+    if (m->trace_len < PC98_TRACE_RING_CAP)
+        m->trace_len++;
+}
+
+int pc98_wp_add(pc98_machine_t *m, uint32_t phys_start, uint32_t phys_end)
+{
+    uc_hook h = 0;
+    int id;
+    if (!m || !m->uc || phys_end < phys_start)
+        return -1;
+    if (m->n_wps == m->cap_wps) {
+        uint32_t ncap = m->cap_wps ? m->cap_wps * 2u : 8u;
+        void *np = realloc(m->wps, ncap * sizeof(*m->wps));
+        if (!np)
+            return -1;
+        m->wps = np;
+        m->cap_wps = ncap;
+    }
+    if (uc_hook_add(m->uc, &h, UC_HOOK_MEM_WRITE, (void *)cb_mem_wp, m,
+                    phys_start, phys_end) != UC_ERR_OK)
+        return -1;
+    id = ++m->next_wp_id;
+    m->wps[m->n_wps].id = id;
+    m->wps[m->n_wps].start = phys_start;
+    m->wps[m->n_wps].end = phys_end;
+    m->wps[m->n_wps].hook = h;
+    m->n_wps++;
+    return id;
+}
+
+int pc98_wp_remove(pc98_machine_t *m, int wp_id)
+{
+    uint32_t i;
+    if (!m || !m->uc)
+        return -1;
+    for (i = 0; i < m->n_wps; i++) {
+        if (m->wps[i].id == wp_id) {
+            uc_hook_del(m->uc, m->wps[i].hook);
+            m->wps[i] = m->wps[m->n_wps - 1u];
+            m->n_wps--;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+void pc98_wp_clear(pc98_machine_t *m)
+{
+    uint32_t i;
+    if (!m || !m->uc)
+        return;
+    for (i = 0; i < m->n_wps; i++)
+        uc_hook_del(m->uc, m->wps[i].hook);
+    m->n_wps = 0;
+}
+
+void pc98_wp_last_hit(const pc98_machine_t *m, pc98_wp_hit_t *out)
+{
+    if (!out)
+        return;
+    if (!m) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    *out = m->last_wp_hit;
+}
+
+void pc98_trace_enable(pc98_machine_t *m, int enable)
+{
+    if (!m || !m->uc)
+        return;
+    if (enable) {
+        if (!m->trace_ring)
+            m->trace_ring = calloc(PC98_TRACE_RING_CAP, sizeof(*m->trace_ring));
+        if (!m->int_ring)
+            m->int_ring = calloc(PC98_INT_LOG_CAP, sizeof(*m->int_ring));
+        if (!m->trace_ring || !m->int_ring)
+            return;
+        if (!m->h_trace) {
+            if (uc_hook_add(m->uc, &m->h_trace, UC_HOOK_CODE,
+                            (void *)cb_trace_code, m, 1, 0) != UC_ERR_OK)
+                return;
+        }
+        m->trace_enabled = 1;
+    } else {
+        m->trace_enabled = 0;
+        if (m->h_trace) {
+            uc_hook_del(m->uc, m->h_trace);
+            m->h_trace = 0;
+        }
+    }
+}
+
+void pc98_trace_clear(pc98_machine_t *m)
+{
+    if (!m)
+        return;
+    m->trace_head = 0;
+    m->trace_len = 0;
+    m->int_head = 0;
+    m->int_len = 0;
+}
+
+uint32_t pc98_trace_read(const pc98_machine_t *m, pc98_trace_entry_t *out,
+                         uint32_t cap)
+{
+    uint32_t count, start, i;
+    if (!m || !out || !m->trace_ring || cap == 0 || m->trace_len == 0)
+        return 0;
+    count = m->trace_len < cap ? m->trace_len : cap;
+    start = (m->trace_head + PC98_TRACE_RING_CAP - count) % PC98_TRACE_RING_CAP;
+    for (i = 0; i < count; i++)
+        out[i] = m->trace_ring[(start + i) % PC98_TRACE_RING_CAP];
+    return count;
+}
+
+uint32_t pc98_int_log_read(const pc98_machine_t *m, pc98_int_log_entry_t *out,
+                           uint32_t cap)
+{
+    uint32_t count, start, i;
+    if (!m || !out || !m->int_ring || cap == 0 || m->int_len == 0)
+        return 0;
+    count = m->int_len < cap ? m->int_len : cap;
+    start = (m->int_head + PC98_INT_LOG_CAP - count) % PC98_INT_LOG_CAP;
+    for (i = 0; i < count; i++)
+        out[i] = m->int_ring[(start + i) % PC98_INT_LOG_CAP];
+    return count;
 }
 
 void pc98_get_access_counters(const pc98_machine_t *m,
