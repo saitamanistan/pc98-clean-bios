@@ -28,6 +28,14 @@ src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 src/%.obj: src/%.c
 	$(WCC_CMD) $(WCC_FLAGS) $< -fo=$@
 
+# The cold PRINT #1 path calls the bank-2 numeric module through the
+# Watcom far-gate helper.  Without traceable stack frames, the 16-bit
+# code generator lets that call corrupt the caller's frame in the
+# logical-operator/IMP case (#25).  Keep the frames for core.c only;
+# the rest of the image keeps the normal optimiser settings.
+src/core.obj: src/core.c
+	$(WCC_CMD) $(WCC_FLAGS) -of+ $< -fo=$@
+
 src/mbf32_k.obj: src/mbf32.c src/mbf.h
 	$(WCC_CMD) $(WCC_FLAGS) -DMBF32_ONLY_FROM_I32 $< -fo=$@
 
@@ -62,10 +70,10 @@ basic_kanji_ext.bin: src/gate_kanji.obj src/kanji_ext.obj src/mbf32_k.obj src/rt
 PYTHON ?= $(abspath ../../.venv/bin/python)
 
 test: basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
+	$(MAKE) -C ../src banks
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tests/test_run_basic.py
 	$(PYTHON) ../../unicorn-harness/basic/harness.py
-	$(MAKE) -C ../src banks
 	$(PYTHON) ../../unicorn-harness/basic/rom_test_suite.py
 
 genuine-diff: basic_harness.bin

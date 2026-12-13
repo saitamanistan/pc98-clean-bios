@@ -74,17 +74,26 @@ bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --scree
 
 Side-by-side output comparison of `FFT001.BAS`–`FFT009.BAS` (by SimK, from
 <https://simk98.github.io/np21w/download.html>) rendered by
-[`bios/basic/examples/compare_fft_demos.py`](bios/basic/examples/compare_fft_demos.py):
+[`bios/basic/examples/compare_fft_demos.py`](bios/basic/examples/compare_fft_demos.py).
+
+On 2026-12-13 all nine demos returned to the BASIC prompt on both ROMs.
+**All nine graphics layers match pixel for pixel.** The gallery includes
+text, so the full-screen scores also reflect font differences. Graph Diff
+compares the 640×400 graphics layers alone. See the [reproduction steps](README_BASIC.md#fft-spectrum-comparison).
+
+The fix covers single-precision LOG rounding during FFT normalization,
+opposite-sign arithmetic during the inverse FFT, and SCREEN 3 row addressing
+in the Unicorn comparison harness.
 
 | Demo | Clean-ROM | Genuine ROM | Graph Diff / Full-Screen (`full_exact` / `fg_IoU`) |
 | --- | --- | --- | --- |
-| `FFT001` | ![FFT001 Clean](bios/basic/examples/fft_compare/FFT001_clean.png) | ![FFT001 Genuine](bios/basic/examples/fft_compare/FFT001_genuine.png) | 6 px / 98.94% / 87.38% |
+| `FFT001` | ![FFT001 Clean](bios/basic/examples/fft_compare/FFT001_clean.png) | ![FFT001 Genuine](bios/basic/examples/fft_compare/FFT001_genuine.png) | **0 px** / 98.94% / 87.39% |
 | `FFT002` | ![FFT002 Clean](bios/basic/examples/fft_compare/FFT002_clean.png) | ![FFT002 Genuine](bios/basic/examples/fft_compare/FFT002_genuine.png) | **0 px** / 98.94% / 87.31% |
-| `FFT003` | ![FFT003 Clean](bios/basic/examples/fft_compare/FFT003_clean.png) | ![FFT003 Genuine](bios/basic/examples/fft_compare/FFT003_genuine.png) | 6 px / 98.88% / 87.04% |
-| `FFT004` | ![FFT004 Clean](bios/basic/examples/fft_compare/FFT004_clean.png) | ![FFT004 Genuine](bios/basic/examples/fft_compare/FFT004_genuine.png) | 10 px / 98.74% / 87.17% |
-| `FFT005` | ![FFT005 Clean](bios/basic/examples/fft_compare/FFT005_clean.png) | ![FFT005 Genuine](bios/basic/examples/fft_compare/FFT005_genuine.png) | 14 px / 98.65% / 89.79% |
+| `FFT003` | ![FFT003 Clean](bios/basic/examples/fft_compare/FFT003_clean.png) | ![FFT003 Genuine](bios/basic/examples/fft_compare/FFT003_genuine.png) | **0 px** / 98.88% / 87.05% |
+| `FFT004` | ![FFT004 Clean](bios/basic/examples/fft_compare/FFT004_clean.png) | ![FFT004 Genuine](bios/basic/examples/fft_compare/FFT004_genuine.png) | **0 px** / 98.74% / 87.19% |
+| `FFT005` | ![FFT005 Clean](bios/basic/examples/fft_compare/FFT005_clean.png) | ![FFT005 Genuine](bios/basic/examples/fft_compare/FFT005_genuine.png) | **0 px** / 98.65% / 89.81% |
 | `FFT006` | ![FFT006 Clean](bios/basic/examples/fft_compare/FFT006_clean.png) | ![FFT006 Genuine](bios/basic/examples/fft_compare/FFT006_genuine.png) | **0 px** / 98.70% / 84.53% |
-| `FFT007` | ![FFT007 Clean](bios/basic/examples/fft_compare/FFT007_clean.png) | ![FFT007 Genuine](bios/basic/examples/fft_compare/FFT007_genuine.png) | 6 px / 98.70% / 85.21% |
+| `FFT007` | ![FFT007 Clean](bios/basic/examples/fft_compare/FFT007_clean.png) | ![FFT007 Genuine](bios/basic/examples/fft_compare/FFT007_genuine.png) | **0 px** / 98.70% / 85.22% |
 | `FFT008` | ![FFT008 Clean](bios/basic/examples/fft_compare/FFT008_clean.png) | ![FFT008 Genuine](bios/basic/examples/fft_compare/FFT008_genuine.png) | **0 px** / 98.70% / 83.01% |
 | `FFT009` | ![FFT009 Clean](bios/basic/examples/fft_compare/FFT009_clean.png) | ![FFT009 Genuine](bios/basic/examples/fft_compare/FFT009_genuine.png) | **0 px** / 98.70% / 86.11% |
 
@@ -121,11 +130,10 @@ area is missing; nothing for this project needs to live in `$HOME`.
     `.env` file (or place `bios.rom` and `itf.rom` in
     `basic/tests/genuine-roms/`, see
     [`basic/tests/genuine-roms/README.md`](basic/tests/genuine-roms/README.md)).
-    This works for `basic/tools/n86basic --rom`, `make -C basic genuine-diff`,
-    and QEMU oracle runs (`make test ARGS="--oracle"` with `PC98_QEMU` set).
-- QEMU layers are skipped automatically unless `PC98_QEMU` is set. WSLg on
-  Windows 11 supports the SDL and GTK4 tools in [`tools/README.md`](tools/README.md)
-  directly.
+    This works for `basic/tools/n86basic --rom` and
+    `make -C basic genuine-diff`.
+- WSLg on Windows 11 supports the SDL and GTK4 tools in
+  [`tools/README.md`](tools/README.md) directly.
 
 ### Building from Windows PowerShell
 
@@ -171,8 +179,7 @@ been built, the loader-ready ROM images are collected in `build/roms/`;
 the source outputs remain in `build/font/` and `build/banks/`. The
 collected directory includes both emulator naming conventions and the
 individual bank images. In PowerShell, check `$LASTEXITCODE` immediately after a
-command to see its exit status. Set `PC98_QEMU` as described above to
-enable the QEMU test layers.
+command to see its exit status.
 
 For test arguments containing spaces, pass the command through Bash to
 preserve the quotes around the `ARGS` value.
@@ -199,9 +206,7 @@ Optional environment variables recognized by `Makefile` and `tools/dev.py`
 | `IA16_BIN` | Directory containing `ia16-elf-gcc` and `ia16-elf-objcopy` | `.tools/ia16/root/usr/bin` if present, otherwise `PATH` |
 | `IA16_LIB` | Directory containing `ia16-elf` target libraries | `.tools/ia16/root/usr/x86_64-linux-gnu/ia16-elf/lib` if present |
 | `UV_LINK_MODE` | Link mode for `uv` package installs | Set to `copy` automatically on WSL `/mnt/<drive>` mounts |
-| `PC98_GENUINE_DIR` | Path to local genuine `bios.rom` / `itf.rom` | Used by `genuine-diff` and `--oracle` verification |
-| `PC98_QEMU` | Path to `qemu-pc98` fork binary | Unset (QEMU test layers skipped) |
-| `PC98_FORK_BUNDLE` | Path to `qemu-pc98` fork bundle | Unset (QEMU test layers skipped) |
+| `PC98_GENUINE_DIR` | Path to local genuine `bios.rom` / `itf.rom` | Used by `genuine-diff` verification |
 
 ## Goal and output
 
@@ -248,6 +253,12 @@ When debugging and verifying ROM behaviour against live emulators:
   SIP tool or utilities such as DISPELL) boot normally; many
   surviving 3.3D images are already patched in this way.
   MS-DOS 6.2 dropped the check entirely and boots unmodified.
+- **FreeDOS(98).** The public FreeDOS(98) 20220123 2HD image boots to
+  FreeCom under both qemu-pc98 and the CPU-only Unicorn harness; the
+  Unicorn leg is exercised by
+  [`tests/freedos-boot/run_freedos_boot_unicorn.py`](tests/freedos-boot/run_freedos_boot_unicorn.py)
+  and covers the INT 1Bh/FDC/DMA and keyboard paths, not A20/extended
+  memory, IDE/HDD, or the periodic timer IRQ.
 
 ## Status
 
