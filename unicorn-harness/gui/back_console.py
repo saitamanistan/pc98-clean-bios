@@ -837,15 +837,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         fw = QtWidgets.QWidget()
         fl = QtWidgets.QVBoxLayout(fw)
         fl.setContentsMargins(6, 6, 6, 6)
-        self.file_title_lbl = QtWidgets.QLabel("No file selected")
-        self.file_title_lbl.setStyleSheet("color: #9aa5b4; font-size: 11px;")
-        frow = QtWidgets.QHBoxLayout()
-        frow.addWidget(self.file_title_lbl, 1)
-        btn_open_host = QtWidgets.QPushButton("Open Host File...")
+        fmedia = QtWidgets.QHBoxLayout()
+        self.btn_fv_fdd1 = QtWidgets.QPushButton("FDD1: [Empty]")
+        self.btn_fv_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_fv_fdd1.setEnabled(False)
+        self.btn_fv_fdd1.clicked.connect(lambda: self._fileview_pick_drive("FDD1"))
+        self.btn_fv_fdd2 = QtWidgets.QPushButton("FDD2: [Empty]")
+        self.btn_fv_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_fv_fdd2.setEnabled(False)
+        self.btn_fv_fdd2.clicked.connect(lambda: self._fileview_pick_drive("FDD2"))
+        btn_open_host = QtWidgets.QPushButton("Host File...")
         btn_open_host.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_open_host.clicked.connect(self._open_host_file)
-        frow.addWidget(btn_open_host)
-        fl.addLayout(frow)
+        fmedia.addWidget(self.btn_fv_fdd1)
+        fmedia.addWidget(self.btn_fv_fdd2)
+        fmedia.addStretch(1)
+        fmedia.addWidget(btn_open_host)
+        fl.addLayout(fmedia)
+        self.file_title_lbl = QtWidgets.QLabel("No file selected")
+        self.file_title_lbl.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+        fl.addWidget(self.file_title_lbl)
         self.file_view = QtWidgets.QPlainTextEdit()
         self.file_view.setReadOnly(True)
         self.file_view.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -1031,6 +1042,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             top.setExpanded(True)
             if auto_open is not None and drv == "FDD1":
                 self._show_fat_entry(drv, auto_open)
+        for drv, path, btn in (
+            ("FDD1", self._fdd1_path, getattr(self, "btn_fv_fdd1", None)),
+            ("FDD2", self._fdd2_path, getattr(self, "btn_fv_fdd2", None)),
+        ):
+            if btn is None:
+                continue
+            has_files = drv in self._fat_cache
+            btn.setEnabled(has_files)
+            btn.setText(f"{drv}: {os.path.basename(path)}" if path else f"{drv}: [Empty]")
+
+    def _fileview_pick_drive(self, drv):
+        info = self._fat_cache.get(drv)
+        btn = self.btn_fv_fdd1 if drv == "FDD1" else self.btn_fv_fdd2
+        if not info:
+            return
+        menu = QtWidgets.QMenu(self)
+        for ent in info["entries"]:
+            if ent["is_dir"]:
+                continue
+            act = menu.addAction(f"{ent['name']}  ({ent['size']} B)")
+            act.setData(ent)
+        chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
+        if chosen and chosen.data():
+            self._show_fat_entry(drv, chosen.data())
 
     def _show_fat_entry(self, drv, ent):
         data = fat_reader.read_fat12_file(self._fat_cache.get(drv), ent)
