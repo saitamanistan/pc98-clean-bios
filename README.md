@@ -88,6 +88,22 @@ make -C unicorn-harness/core
 
 ![pc98-clean-bios Back Console booting FreeDOS(98) with live Mem/IO heatmap](docs/images/back-console-freedos-boot.gif)
 
+#### Embedded MCP Server
+
+While the Back Console is running, it exposes a streamable HTTP MCP endpoint at `http://127.0.0.1:9898/mcp` so an AI agent can inspect live emulator state side by side:
+
+```json
+{
+  "mcpServers": {
+    "pc98-back-console": {
+      "url": "http://127.0.0.1:9898/mcp"
+    }
+  }
+}
+```
+
+Available MCP tools: `pc98_get_state`, `pc98_read_tvram`, `pc98_read_memory`, `pc98_disassemble`, `pc98_screenshot`, `pc98_control`, and `pc98_bp`.
+
 ### FFT / Spectrum Demo Comparison (Clean-ROM vs Genuine ROM)
 
 Side-by-side output comparison of `FFT001.BAS`–`FFT009.BAS` (by SimK, from
