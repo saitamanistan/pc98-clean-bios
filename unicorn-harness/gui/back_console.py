@@ -332,16 +332,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_dirty = (ctypes.c_uint8 * 256)()
         self._heat_changes = (Pc98MemChange * 8)()
         self._heat_levels = [0.0] * 256
+        self._heat_score = [0.0] * 256
         self._heat_counts = [0] * 256
         self._heat_sel_cell = 0x00  # default 00000h
         self._heat_hex_off = 0
         self._heat_hex_prev = None
-        self._heat_hex_hl_rows = set()
+        self._heat_hex_row_tiers = {}
         self._heat_byte_counts = [0] * 4096
+        self._heat_byte_heat = [0.0] * 4096
         self._io_rw_buf = (ctypes.c_uint8 * 256)()
         self._io_val_buf = (ctypes.c_uint8 * 256)()
         self._io_r_levels = [0.0] * 256
         self._io_w_levels = [0.0] * 256
+        self._io_r_score = [0.0] * 256
+        self._io_w_score = [0.0] * 256
         self._io_r_counts = [0] * 256
         self._io_w_counts = [0] * 256
         self._io_last_vals = [0] * 256
@@ -1335,9 +1339,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         for i in range(256):
             if self._heat_dirty[i]:
                 self._heat_levels[i] = 1.0
+                self._heat_score[i] = min(1.0, self._heat_score[i] + 0.18)
                 self._heat_counts[i] += 1
-            elif self._heat_levels[i] > 0.0:
-                self._heat_levels[i] = max(0.0, self._heat_levels[i] - 0.06)
+            else:
+                if self._heat_levels[i] > 0.0:
+                    self._heat_levels[i] = max(0.0, self._heat_levels[i] - 0.06)
+                if self._heat_score[i] > 0.0:
+                    self._heat_score[i] = max(0.0, self._heat_score[i] - 0.008)
         w, h = 208, 144
         img = QtGui.QImage(w, h, QtGui.QImage.Format_RGB888)
         img.fill(QtGui.QColor("#11151c"))
@@ -1345,8 +1353,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         cw, ch = w // 16, h // 16
         for i in range(256):
             gx, gy = i % 16, i // 16
-            m_base = min(0.55, math.log1p(self._heat_counts[i]) * 0.08) if self._heat_counts[i] else 0.0
-            lvl = max(self._heat_levels[i], m_base)
+            lvl = max(self._heat_levels[i], self._heat_score[i])
             if lvl > 0.02:
                 col = QtGui.QColor(int(40 + 215 * lvl), int(30 + 130 * lvl), 20)
             elif 0xA0 <= i <= 0xE7:
@@ -1373,14 +1380,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 rw = self._io_rw_buf[i]
                 if rw & 1:
                     self._io_r_levels[i] = 1.0
+                    self._io_r_score[i] = min(1.0, self._io_r_score[i] + 0.18)
                     self._io_r_counts[i] += 1
-                elif self._io_r_levels[i] > 0.0:
-                    self._io_r_levels[i] = max(0.0, self._io_r_levels[i] - 0.06)
+                else:
+                    if self._io_r_levels[i] > 0.0:
+                        self._io_r_levels[i] = max(0.0, self._io_r_levels[i] - 0.06)
+                    if self._io_r_score[i] > 0.0:
+                        self._io_r_score[i] = max(0.0, self._io_r_score[i] - 0.008)
                 if rw & 2:
                     self._io_w_levels[i] = 1.0
+                    self._io_w_score[i] = min(1.0, self._io_w_score[i] + 0.18)
                     self._io_w_counts[i] += 1
-                elif self._io_w_levels[i] > 0.0:
-                    self._io_w_levels[i] = max(0.0, self._io_w_levels[i] - 0.06)
+                else:
+                    if self._io_w_levels[i] > 0.0:
+                        self._io_w_levels[i] = max(0.0, self._io_w_levels[i] - 0.06)
+                    if self._io_w_score[i] > 0.0:
+                        self._io_w_score[i] = max(0.0, self._io_w_score[i] - 0.008)
                 if rw:
                     val = int(self._io_val_buf[i])
                     self._io_last_vals[i] = val
@@ -1391,10 +1406,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                             self.statusBar().showMessage(
                                 f"I/O capture complete ({self._io_max_entries} entries)", 4000
                             )
-                r_base = min(0.55, math.log1p(self._io_r_counts[i]) * 0.08) if self._io_r_counts[i] else 0.0
-                w_base = min(0.55, math.log1p(self._io_w_counts[i]) * 0.08) if self._io_w_counts[i] else 0.0
-                rl = max(self._io_r_levels[i], r_base)
-                wl = max(self._io_w_levels[i], w_base)
+                rl = max(self._io_r_levels[i], self._io_r_score[i])
+                wl = max(self._io_w_levels[i], self._io_w_score[i])
                 if rl > 0.02 and wl > 0.02:
                     col = QtGui.QColor(int(60 + 195 * max(rl, wl)), int(60 + 165 * max(rl, wl)), 30)  # Yellow (R+W)
                 elif wl > 0.02:
@@ -1437,6 +1450,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _clear_io_history(self):
         self._io_r_levels = [0.0] * 256
         self._io_w_levels = [0.0] * 256
+        self._io_r_score = [0.0] * 256
+        self._io_w_score = [0.0] * 256
         self._io_r_counts = [0] * 256
         self._io_w_counts = [0] * 256
         self._io_history.clear()
@@ -1538,8 +1553,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_sel_cell = gy * 16 + gx
         self._heat_hex_off = 0
         self._heat_hex_prev = None
-        self._heat_hex_hl_rows = set()
+        self._heat_hex_row_tiers = {}
         self._heat_byte_counts = [0] * 4096
+        self._heat_byte_heat = [0.0] * 4096
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
 
@@ -1569,15 +1585,44 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             lines = [_fmt_row(off) for off in range(0, 4096, 16)]
             self.heatmap_hex_view.setPlainText("\n".join(lines))
             self._heat_hex_prev = data
-            self._heat_hex_hl_rows = set()
+            self._heat_hex_row_tiers = {}
             return
 
-        hl_rows = getattr(self, "_heat_hex_hl_rows", set())
-        dirty_rows = [
-            r for r in range(256)
-            if (r in hl_rows) or (data[r * 16:(r + 1) * 16] != prev[r * 16:(r + 1) * 16])
-        ]
+        row_tiers = self._heat_hex_row_tiers
+        dirty_rows = []
+        for r in range(256):
+            off = r * 16
+            row_changed = data[off:off + 16] != prev[off:off + 16]
+            if not row_changed and r not in row_tiers:
+                continue
+            new_t = []
+            for j in range(16):
+                b_changed = data[off + j] != prev[off + j]
+                if b_changed:
+                    self._heat_byte_counts[off + j] += 1
+                    self._heat_byte_heat[off + j] = min(1.0, self._heat_byte_heat[off + j] + 0.28)
+                    new_t.append(4)
+                else:
+                    h = max(0.0, self._heat_byte_heat[off + j] - 0.06)
+                    self._heat_byte_heat[off + j] = h
+                    if h >= 0.70:
+                        new_t.append(3)
+                    elif h >= 0.35:
+                        new_t.append(2)
+                    elif h > 0.02:
+                        new_t.append(1)
+                    else:
+                        new_t.append(0)
+            new_tup = tuple(new_t)
+            if row_changed or new_tup != row_tiers.get(r):
+                dirty_rows.append((r, row_changed, new_tup))
+            if any(new_tup):
+                row_tiers[r] = new_tup
+            else:
+                row_tiers.pop(r, None)
+
         if not dirty_rows:
+            self._heat_hex_prev = data
             return
 
         fmt_norm = QtGui.QTextCharFormat()
@@ -1592,11 +1637,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         fmt_mid.setForeground(QtGui.QColor("#e5984b"))
         fmt_hot = QtGui.QTextCharFormat()
         fmt_hot.setForeground(QtGui.QColor("#ff6b6b"))
+        tier_fmts = (None, fmt_low, fmt_mid, fmt_hot, fmt_flash)
 
-        new_hl_rows = set()
         edit_cur = QtGui.QTextCursor(doc)
         edit_cur.beginEditBlock()
-        for r in dirty_rows:
+        for r, row_changed, tiers in dirty_rows:
             off = r * 16
             blk = doc.findBlockByNumber(r)
             if not blk.isValid():
@@ -1605,25 +1650,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             edit_cur.setPosition(p0)
             edit_cur.setPosition(p0 + len(blk.text()), QtGui.QTextCursor.KeepAnchor)
             edit_cur.setCharFormat(fmt_norm)
-            edit_cur.insertText(_fmt_row(off), fmt_norm)
-            row_changed = data[off:off + 16] != prev[off:off + 16]
             if row_changed:
-                new_hl_rows.add(r)
-            for j in range(16):
-                b_changed = data[off + j] != prev[off + j]
-                if b_changed:
-                    self._heat_byte_counts[off + j] += 1
-                cnt = self._heat_byte_counts[off + j]
-                if not b_changed and cnt == 0:
+                edit_cur.insertText(_fmt_row(off), fmt_norm)
+            for j, t in enumerate(tiers):
+                fmt = tier_fmts[t]
+                if fmt is None:
                     continue
-                if b_changed:
-                    fmt = fmt_flash
-                elif cnt >= 30:
-                    fmt = fmt_hot
-                elif cnt >= 8:
-                    fmt = fmt_mid
-                else:
-                    fmt = fmt_low
                 edit_cur.setPosition(p0 + 7 + j * 3)
                 edit_cur.setPosition(p0 + 9 + j * 3, QtGui.QTextCursor.KeepAnchor)
                 edit_cur.setCharFormat(fmt)
@@ -1631,7 +1663,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 edit_cur.setPosition(p0 + 58 + j, QtGui.QTextCursor.KeepAnchor)
                 edit_cur.setCharFormat(fmt)
         edit_cur.endEditBlock()
-        self._heat_hex_hl_rows = new_hl_rows
         self._heat_hex_prev = data
 
     def _eject_drive(self, drive_id, btn, prefix):
