@@ -940,8 +940,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         ml.setContentsMargins(6, 6, 6, 6)
         self.heatmap_lbl = QtWidgets.QLabel()
         self.heatmap_lbl.setFixedSize(256, 160)
+        self.heatmap_lbl.setMouseTracking(True)
         self.heatmap_lbl.setCursor(QtCore.Qt.PointingHandCursor)
         self.heatmap_lbl.mousePressEvent = self._on_heatmap_click
+        self.heatmap_lbl.mouseMoveEvent = self._on_heatmap_hover
         ml.addWidget(self.heatmap_lbl, 0, QtCore.Qt.AlignHCenter)
         hinfo = QtWidgets.QHBoxLayout()
         self.heatmap_sel_lbl = QtWidgets.QLabel("Cell: 00000h-00FFFh (+000h)")
@@ -1183,6 +1185,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 painter.drawRect(gx * cw, gy * ch, cw - 1, ch - 1)
         painter.end()
         self.heatmap_lbl.setPixmap(QtGui.QPixmap.fromImage(img))
+
+    def _on_heatmap_hover(self, event):
+        pos = event.position()
+        gx = max(0, min(15, int(pos.x()) // 16))
+        gy = max(0, min(15, int(pos.y()) // 10))
+        idx = gy * 16 + gx
+        base = idx * 0x1000
+        region = "VRAM" if (0xA0 <= idx <= 0xE7) else ("ROM" if idx >= 0xE8 else "RAM")
+        tip = f"0x{base:05X} - 0x{base + 0xFFF:05X} ({region})"
+        self.heatmap_lbl.setToolTip(tip)
+        QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.heatmap_lbl)
 
     def _on_heatmap_click(self, event):
         pos = event.position()
