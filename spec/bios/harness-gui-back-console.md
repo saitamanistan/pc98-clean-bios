@@ -10,7 +10,7 @@ Status: **test-system specification** (specification & UI mockup; implementation
 
 - **All emulation stays in C (`unicorn-harness/core/libunicorn_pc98.so`):** The GUI runs as a separate frontend (e.g. C/C++ + Dear ImGui/SDL2 with Docking, or Python + PySide6 `QDockWidget`) calling lightweight inspection, control, and debug C APIs.
 - **Zero headless overhead:** Heatmap, breakpoint, and activity-counter hooks are opt-in (`debug_enabled` / `heatmap_enabled`) so headless `make test` runs suffer no performance regression.
-- **Dockable, Tabifiable & Draggable Panels:** All inspection/debugger panes (`Live View`, `Special Keys`, `Memory Map`, `Disassembly`, `HEX Dump`, `File View / Edit`, `Serial Dump`, `Disk Explorer`, and `FM FFT`) can be dragged, re-docked, **tabified (merged into arbitrary tab groups by dropping onto another pane)**, floated as separate/PiP windows, resized, and saved/restored as user layouts.
+- **Dockable, Tabifiable & Draggable Panels:** All inspection/debugger panes (`Live View`, `Special Keys`, `Memory Map`, `Disassembly`, `HEX Dump`, `File View / Edit`, `Serial Dump`, `Disk Explorer`, and `FM FFT`) can be dragged, re-docked, **tabified (merged into arbitrary tab groups by dropping onto another pane)**, **split vertically or horizontally (e.g. splitting the right-half dock area vertically or stacking top/bottom while keeping tab groups in each split)**, floated as separate/PiP windows, resized, and saved/restored as user layouts.
 
 ## 1. Main Screen, Machine Controls & PC-98 Special Keys
 
