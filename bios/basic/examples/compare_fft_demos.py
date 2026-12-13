@@ -70,7 +70,8 @@ def compare_pair(gen_png: Path, clean_png: Path) -> tuple[float, float, int, int
     return 100.0 * exact / total_px, 100.0 * iou, fg_same, fg_g
 
 
-def run_demo(gr, banks_dir: Path, demos_dir: Path, out_dir: Path, name: str) -> None:
+def run_demo(gr, banks_dir: Path, demos_dir: Path, out_dir: Path, name: str,
+             *, graphics_only: bool = False) -> None:
     """Run one FFT demo on Clean-ROM and genuine ROM, save PNGs, and print metrics."""
     lib = gr.lib()
     raw_bytes = (demos_dir / f"{name}.BAS").read_bytes().replace(
@@ -105,7 +106,7 @@ def run_demo(gr, banks_dir: Path, demos_dir: Path, out_dir: Path, name: str) -> 
             ok_c = True
             break
     clean_png = out_dir / f"{name}_clean.png"
-    ud.save_screen_png(gr, m._r, clean_png)
+    ud.save_screen_png(gr, m._r, clean_png, include_tvram=not graphics_only)
     dt_c = time.perf_counter() - t0
     m._r.close()
 
@@ -121,20 +122,23 @@ def run_demo(gr, banks_dir: Path, demos_dir: Path, out_dir: Path, name: str) -> 
     ud.inject_keys(rg, "RUN\r")
     ok_g = rg.wait_screen("Ok", cap=15000)
     gen_png = out_dir / f"{name}_genuine.png"
-    ud.save_screen_png(gr, rg, gen_png)
+    ud.save_screen_png(gr, rg, gen_png, include_tvram=not graphics_only)
     dt_g = time.perf_counter() - t0
     rg.close()
 
     full_exact, fg_iou, fg_same, fg_g = compare_pair(gen_png, clean_png)
     print(
         f"{name}: clean({dt_c:.1f}s,ok={ok_c}) genuine({dt_g:.1f}s,ok={ok_g}) | "
-        f"full_exact={full_exact:.2f}% | fg_IoU={fg_iou:.2f}% (same={fg_same}/{fg_g})",
+        f"full_exact={full_exact:.2f}% | diff={round((100 - full_exact) * 640 * 400 / 100)}px | "
+        f"fg_IoU={fg_iou:.2f}% (same={fg_same}/{fg_g})",
         flush=True,
     )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--graphics-only", action="store_true",
+                        help="Compare GVRAM without text or font differences")
     parser.add_argument(
         "--demos-dir", type=Path, required=True,
         help="Directory containing FFT001.BAS..FFT009.BAS",
@@ -158,7 +162,8 @@ def main() -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     gr = ud.load_genuine_mod(args.genuine_dir.resolve())
     for idx in range(1, 10):
-        run_demo(gr, args.banks_dir, args.demos_dir, args.out_dir, f"FFT{idx:03d}")
+        run_demo(gr, args.banks_dir, args.demos_dir, args.out_dir, f"FFT{idx:03d}",
+                 graphics_only=args.graphics_only)
     return 0
 
 

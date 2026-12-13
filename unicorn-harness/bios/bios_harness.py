@@ -21,7 +21,9 @@ what the minimal BIOS touches:
     text GDC status read at 60h (FIFO empty;
     the 62h read is FIFO data and returns 00h when empty),
     graphics GDC status read at A0h (FIFO empty; the A2h
-    read is FIFO data and returns 00h when empty),
+    read is FIFO data and returns 00h when empty; the
+    optional gdc_vsync model toggles status bit 5, which a
+    DOS display delay polls),
     the 8251
     keyboard (a receive queue the case feeds), the 1 MB
     floppy interface as a small command state machine
@@ -93,13 +95,14 @@ ITF_BANNER_ROW0 = "PC-98 Clean-Room ITF  Ver " + PROJECT_VERSION
 BIOS_BANNER_ROW0 = "PC-98 Clean-Room BIOS  Ver " + PROJECT_VERSION
 
 
-def load_banks():
+def load_banks(banks_dir=None):
     banks = []
     for b in range(8):
-        path = os.path.join(BANKS_DIR, "pc98bank%d.bin" % b)
+        path = os.path.join(banks_dir or BANKS_DIR, "pc98bank%d.bin" % b)
         if not os.path.exists(path):
             return None
-        data = open(path, "rb").read()
+        with open(path, "rb") as fh:
+            data = fh.read()
         if len(data) != 32768:
             return None
         banks.append(data)
@@ -127,7 +130,8 @@ def load_font():
     source for the font-access cases; None when unbuilt."""
     if not os.path.exists(FONT_PATH):
         return None
-    data = open(FONT_PATH, "rb").read()
+    with open(FONT_PATH, "rb") as fh:
+        data = fh.read()
     return data if len(data) == 0x46800 else None
 
 
@@ -202,6 +206,39 @@ def load_d88(path):
                 break
     return {"n": 3 if first_n is None else first_n, "sectors": sectors}
 
+
+def load_raw_fd(path):
+    """Load a raw floppy image into the FDStub media dict.
+
+    The image carries a PC-98 BPB in its first sector (bytes per
+    sector at 0Bh, total sectors at 13h, sectors per track at 18h,
+    heads at 1Ah); the FAT12/FAT16 content is opaque to the FDC.
+    Sectors are laid out CHS with the head changing fastest, as the
+    PC-98 2HD format is, and each sector is stored at its
+    (cylinder, head, record) key.
+    """
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    if len(raw) < 512:
+        raise ValueError("%s is not a floppy image (too short)" % path)
+    bps = struct.unpack_from("<H", raw, 0x0B)[0]
+    spt = raw[0x18]
+    heads = struct.unpack_from("<H", raw, 0x1A)[0]
+    total = struct.unpack_from("<H", raw, 0x13)[0]
+    if bps not in (128, 256, 512, 1024) or not spt or not heads:
+        raise ValueError("%s has an unusable BPB (bps=%d spt=%d heads=%d)"
+                         % (path, bps, spt, heads))
+    if total == 0 or total * bps > len(raw):
+        total = len(raw) // bps
+    sectors = {}
+    for idx in range(total):
+        off = idx * bps
+        if off + bps > len(raw):
+            break
+        track, rec = divmod(idx, spt)
+        c, h = divmod(track, heads)
+        sectors[(c, h, rec + 1)] = raw[off:off + bps]
+    return {"n": _sector_n(bps), "sectors": sectors}
 
 
 class _DMAChannel:
@@ -1004,7 +1041,9 @@ class PP1284Stub:
 class Machine:
     def __init__(self, banks, media=None, verbose=False,
                  cmt=None, fd_drives=(0,), ide_present=False,
-                 ext_mib=0, ide_rom=None):
+                 ext_mib=0, ide_rom=None, gdc_vsync=False,
+                 gdc_vsync_period=200, timer_irq=False,
+                 timer_cpu_hz=8_000_000):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -1014,6 +1053,23 @@ class Machine:
         # 03h = mask, and reads return the strap pattern
         # with bit 0 set while the gate is masked.
         self.a20_open = False
+        # Periodic interval timer model (PIT channel 0 at
+        # 77h/71h and the master PIC's IRQ0).  The harness has no
+        # wall clock, so time is counted in emulated instructions:
+        # a tick is due every timer_cpu_hz * divisor / 2457600
+        # instructions (the PIT input is 2.4576 MHz).  The timer
+        # is opt-in so the function-contract cases keep their
+        # direct-invocation semantics.
+        self.timer_irq = bool(timer_irq)
+        self.timer_cpu_hz = max(1, int(timer_cpu_hz))
+        self.timer_ticks = 0
+        self.pit_divisor = 0x10000
+        self.pit_access = 3
+        self.pit_latch = None
+        self.pit_elapsed = 0
+        self.irq0_in_service = False
+        self.irq0_pending = False
+        self._timer_suspend = False
         # 8259 pair model (ports 00h/02h master, 08h/0Ah
         # slave): a command-port write with bit 4 set is
         # ICW1; the next three data-port writes are ICW2,
@@ -1046,9 +1102,26 @@ class Machine:
         self.cal_time = (0x26, 1, 4, 0x01, 0x00, 0x00, 0x00)
         self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
         uc = self.uc
-        uc.mem_map(0, 0x100000)
+        # Conventional memory is a host buffer so the A20 mask can
+        # alias it at 100000h.  Guest RAM and the alias share the
+        # bytes: the mask wraps the real-mode address space at 1 MiB,
+        # and 16-bit code can only reach up to 10FFEFh, so the first
+        # 64 KiB above 1 MiB is the whole observable wrap window.
+        self._low_buf = ctypes.create_string_buffer(0x100000)
+        uc.mem_map_ptr(0, 0x100000, UC_PROT_ALL,
+                       ctypes.addressof(self._low_buf))
+        self._ext_buf = None
+        self._ext_low_mapped = False
         if ext_mib:
-            uc.mem_map(0x100000, ext_mib * 0x100000)
+            self._ext_buf = ctypes.create_string_buffer(
+                ext_mib * 0x100000)
+            ext_base = ctypes.addressof(self._ext_buf)
+            uc.mem_map_ptr(0x110000, ext_mib * 0x100000 - 0x10000,
+                           UC_PROT_ALL, ext_base + 0x10000)
+        # A20 starts masked: 100000h-10FFFFh aliases the low bytes.
+        uc.mem_map_ptr(0x100000, 0x10000, UC_PROT_ALL,
+                       ctypes.addressof(self._low_buf))
+        self._a20_alias_mapped = True
         # Extended-memory hole model: an access above the
         # mapped RAM faults, and the invalid-access hook maps
         # the faulting page as an alias of one shared scratch
@@ -1105,10 +1178,56 @@ class Machine:
         self.stopped = None
         self.gfx = Pc98GfxDevice()
         self.gfx.attach(uc)
+        # GDC status bit 5 (VSYNC): the static 04h status is
+        # enough for the BIOS's own display setup, but a DOS
+        # display delay polls for the bit to fall and rise.
+        # The model has no wall-clock timing, so the bit is a
+        # square wave in status reads: every gdc_vsync_period
+        # reads it flips.  Off by default, so the existing
+        # function-contract cases keep the static status.
+        self.gdc_vsync = bool(gdc_vsync)
+        self.gdc_vsync_period = max(1, int(gdc_vsync_period))
+        self.gdc_vsync_high = [False, False]
+        self.gdc_status_reads = [0, 0]
         uc.hook_add(UC_HOOK_CODE, self._code_hook)
         uc.hook_add(UC_HOOK_INTR, self._intr_hook)
         uc.hook_add(UC_HOOK_INSN, self._in_hook, None, 1, 0, UC_X86_INS_IN)
         uc.hook_add(UC_HOOK_INSN, self._out_hook, None, 1, 0, UC_X86_INS_OUT)
+
+    def _set_a20(self, enable):
+        """Drive the A20 mask, including the 1 MiB wrap alias.
+
+        While masked, 100000h-10FFFFh aliases the first 64 KiB of
+        conventional RAM (the whole real-mode reach above 1 MiB is
+        10FFEFh).  Opening the gate restores real extended RAM when
+        ext_mib is mapped; with no extended RAM the region is left
+        unmapped so the hole model reports it absent.
+        """
+        if enable == self.a20_open:
+            return
+        self.a20_open = enable
+        if enable:
+            if self._a20_alias_mapped:
+                self.uc.mem_unmap(0x100000, 0x10000)
+                self._a20_alias_mapped = False
+            if self._ext_buf is not None and not self._ext_low_mapped:
+                self.uc.mem_map_ptr(0x100000, 0x10000, UC_PROT_ALL,
+                                    ctypes.addressof(self._ext_buf))
+                self._ext_low_mapped = True
+        else:
+            if self._ext_low_mapped:
+                self.uc.mem_unmap(0x100000, 0x10000)
+                self._ext_low_mapped = False
+            # With ext_mib=0 a probe above 1 MiB maps a hole page;
+            # those pages must give way to the wrap alias.
+            for page in [p for p in self.hole_pages
+                         if 0x100000 <= p < 0x110000]:
+                self.uc.mem_unmap(page, 0x1000)
+                self.hole_pages.discard(page)
+            if not self._a20_alias_mapped:
+                self.uc.mem_map_ptr(0x100000, 0x10000, UC_PROT_ALL,
+                                    ctypes.addressof(self._low_buf))
+                self._a20_alias_mapped = True
 
     def _mem_invalid(self, uc, access, address, size, value, _ud):
         if not (0x100000 <= address < 0x10000000):
@@ -1121,6 +1240,22 @@ class Machine:
         return True
 
     # -- ports ------------------------------------------------------
+    def _gdc_status(self, which):
+        """The uPD7220 status byte at 60h (text) / A0h (graphics).
+
+        Bit 2 (FIFO empty) is always set.  With gdc_vsync enabled,
+        bit 5 toggles every gdc_vsync_period reads of that GDC's
+        status port; the guest's polling then advances without a
+        real frame clock (see the class docstring).
+        """
+        if not self.gdc_vsync:
+            return 0x04
+        self.gdc_status_reads[which] += 1
+        if self.gdc_status_reads[which] >= self.gdc_vsync_period:
+            self.gdc_status_reads[which] = 0
+            self.gdc_vsync_high[which] = not self.gdc_vsync_high[which]
+        return 0x04 | (0x20 if self.gdc_vsync_high[which] else 0)
+
     def _set_window(self, bank):
         self.window = bank
         self.uc.mem_write(0xF8000, self.banks[bank])
@@ -1144,11 +1279,11 @@ class Machine:
         if port in (0x430, 0x432):
             return 0x01 if port == 0x430 and self.ide.present else 0x00
         if port == 0x60:
-            return 0x04  # text GDC status: FIFO empty
+            return self._gdc_status(0)  # text GDC status
         if port == 0x62:
             return 0x00  # text GDC FIFO data: empty
         if port == 0xA0:
-            return 0x04  # graphics GDC status: FIFO empty
+            return self._gdc_status(1)  # graphics GDC status
         if port == 0xA2:
             return 0x00  # graphics GDC FIFO data: empty
         if port == 0x43:
@@ -1248,9 +1383,31 @@ class Machine:
 
     def port_out(self, port, value, size=1):
         self.port_log.append(("out", port, value))
+        if port == 0x77:
+            # 8253 control: channel/access/mode.  The BIOS's POST
+            # arm is 36h: channel 0, LSB+MSB, mode 3.
+            self.pit_access = (value >> 4) & 3
+            self.pit_latch = None
+        elif port == 0x71:
+            if self.pit_access == 1:
+                self.pit_divisor = value or 0x10000
+            elif self.pit_access == 2:
+                self.pit_divisor = (value << 8) or 0x10000
+            else:
+                if self.pit_latch is None:
+                    self.pit_latch = value
+                else:
+                    self.pit_divisor = ((self.pit_latch | (value << 8))
+                                        or 0x10000)
+                    self.pit_latch = None
         if port in (0x00, 0x08):
             if value & 0x10:    # ICW1: ICW2/3/4 follow
                 self.pic[port + 2]["stage"] = 1
+            elif port == 0x00 and value & 0x20:
+                # OCW2 end-of-interrupt.  Only IRQ0 uses the
+                # in-service state in this model.
+                if not (value & 0x40) or (value & 0x07) == 0:
+                    self.irq0_in_service = False
         elif port in (0x02, 0x0A):
             pic = self.pic[port]
             if pic["stage"] == 1:
@@ -1277,12 +1434,12 @@ class Machine:
         elif port == 0x20:
             self._cal_serial_write(value)
         if port == 0xF2:
-            self.a20_open = True
+            self._set_a20(True)
         elif port == 0xF6:
             if value == 0x02:
-                self.a20_open = True
+                self._set_a20(True)
             elif value == 0x03:
-                self.a20_open = False
+                self._set_a20(False)
         if port == 0x640:
             if size == 2:
                 self.ide.write_data_word(value)
@@ -1419,14 +1576,76 @@ class Machine:
                 self.stopped = "magic"
                 uc.emu_stop()
 
+    def _timer_interval(self):
+        return max(1, (self.timer_cpu_hz * self.pit_divisor) // 2457600)
+
+    def _timer_advance(self, count):
+        if not self.timer_irq or self._timer_suspend:
+            return
+        self.pit_elapsed += count
+        interval = self._timer_interval()
+        while self.pit_elapsed >= interval:
+            self.pit_elapsed -= interval
+            self.irq0_pending = True
+        self._try_irq0()
+
+    def _try_irq0(self):
+        if (not self.timer_irq or self._timer_suspend
+                or not self.irq0_pending or self.irq0_in_service):
+            return
+        mask = self.pic[0x02]["mask"]
+        if mask is None or (mask & 0x01):
+            return
+        uc = self.uc
+        if not (uc.reg_read(UC_X86_REG_EFLAGS) & 0x200):
+            return
+        off, seg = struct.unpack("<HH", uc.mem_read(4 * 0x08, 4))
+        if off == 0 and seg == 0:
+            return
+        ss = uc.reg_read(UC_X86_REG_SS)
+        sp = uc.reg_read(UC_X86_REG_SP)
+
+        def push(v):
+            nonlocal sp
+            sp = (sp - 2) & 0xFFFF
+            uc.mem_write(ss * 16 + sp, struct.pack("<H", v & 0xFFFF))
+
+        push(uc.reg_read(UC_X86_REG_EFLAGS))
+        push(uc.reg_read(UC_X86_REG_CS))
+        push(uc.reg_read(UC_X86_REG_IP))
+        uc.reg_write(UC_X86_REG_SP, sp)
+        uc.reg_write(UC_X86_REG_EFLAGS,
+                     uc.reg_read(UC_X86_REG_EFLAGS) & ~0x300)
+        uc.reg_write(UC_X86_REG_CS, seg)
+        uc.reg_write(UC_X86_REG_IP, off)
+        self.irq0_in_service = True
+        self.irq0_pending = False
+        self.timer_ticks += 1
+
     def run(self, cs, ip, budget=BUDGET):
         uc = self.uc
         uc.reg_write(UC_X86_REG_CS, cs)
         uc.reg_write(UC_X86_REG_IP, ip)
-        try:
-            uc.emu_start(cs * 16 + ip, 0, count=budget)
-        except Exception:
-            pass  # HLT and friends: the assertions decide
+        if not self.timer_irq or self._timer_suspend:
+            try:
+                uc.emu_start(cs * 16 + ip, 0, count=budget)
+            except Exception:
+                pass  # HLT and friends: the assertions decide
+            return
+        remaining = budget
+        while remaining > 0:
+            chunk = min(remaining, self._timer_interval())
+            try:
+                uc.emu_start(
+                    uc.reg_read(UC_X86_REG_CS) * 16
+                    + uc.reg_read(UC_X86_REG_IP),
+                    0, count=chunk)
+            except Exception:
+                pass
+            remaining -= chunk
+            self._timer_advance(chunk)
+            if self.stopped:
+                break
 
     def invoke(self, seg, off, regs=None, budget=BUDGET):
         """Far-call seg:off as an interrupt handler would be
@@ -1443,7 +1662,12 @@ class Machine:
         for reg, val in (regs or {}).items():
             uc.reg_write(reg, val)
         self.stop_addrs = {ret_seg * 16 + ret_off}
-        self.run(seg, off, budget)
+        suspend = self._timer_suspend
+        self._timer_suspend = True
+        try:
+            self.run(seg, off, budget)
+        finally:
+            self._timer_suspend = suspend
         self.stop_addrs = set()
 
     def word(self, phys):
@@ -6700,6 +6924,45 @@ def case_timer_irq(banks):
     return "pass", "countdown, continue, mask+EOI+callback at expiry"
 
 
+def case_timer_freerun(banks):
+    """spec/bios/harness-timer.md: the PIT/PIC model delivers a
+    free-running IRQ0 to the BIOS INT 08h handler; the handler
+    EOIs, counts [058Ah] down and chains to INT 07h at expiry."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, timer_irq=True)
+    run_post(m)
+    # Callback at 0000:1000h: inc word [0300h]; iret
+    m.uc.mem_write(0x1000, bytes([0xFF, 0x06, 0x00, 0x03, 0xCF]))
+    m.uc.mem_write(0x001C, struct.pack("<HH", 0x1000, 0x0000))
+    m.uc.mem_write(0x0300, b"\x00\x00")
+    m.uc.mem_write(0x058A, struct.pack("<H", 1))
+    mask = m.pic[0x02]["mask"]
+    m.port_out(0x02, (0xFF if mask is None else mask) & 0xFE)
+    m.uc.reg_write(UC_X86_REG_DS, 0)
+    m.uc.reg_write(UC_X86_REG_ES, 0)
+    m.uc.reg_write(UC_X86_REG_SS, 0)
+    m.uc.reg_write(UC_X86_REG_SP, 0x8000)
+    m.uc.mem_write(0x2000, bytes([0xFB, 0xEB, 0xFE]))  # sti; jmp $
+    m.stopped = None
+    m.run(0, 0x2000, budget=1_000_000)
+    problems = []
+    if m.timer_ticks < 1:
+        problems.append("no IRQ0 delivered")
+    if m.word(0x0300) != 1:
+        problems.append("INT 07h callback count %04x, want 1"
+                        % m.word(0x0300))
+    if not (m.pic[0x02]["mask"] is not None
+            and m.pic[0x02]["mask"] & 1):
+        problems.append("IRQ0 not masked at expiry")
+    if (0x00, 0x20) not in _port_outs(m):
+        problems.append("BIOS handler sent no EOI")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "free-running IRQ0 -> INT 08h EOI + INT 07h callback"
+
+
 def case_timer_noop(banks):
     """spec-1c (census): AH>=04h returns at once -- no port
     traffic, no work-area change, registers preserved."""
@@ -7372,6 +7635,7 @@ CASE_FUNCS = {
     "CORE-TIMER-SET": case_timer_set,
     "CORE-TIMER-CONT": case_timer_cont,
     "CORE-TIMER-IRQ": case_timer_irq,
+    "CORE-TIMER-FREERUN": case_timer_freerun,
     "CORE-TIMER-NOOP": case_timer_noop,
     "CORE-POST-BIOSFLAG1": case_post_biosflag1,
     "CORE-POST-EXTMEM-NONE": case_post_extmem_none,
