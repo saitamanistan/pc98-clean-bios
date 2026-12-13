@@ -33,7 +33,12 @@ Usage: run_freedos_boot_unicorn.py [--banks DIR] [--image IMG]
 """
 
 import argparse
+import hashlib
 import os
+from pathlib import Path
+import re
+import struct
+import tempfile
 import subprocess
 import sys
 
@@ -103,6 +108,62 @@ def run_until(machine, done, limit, slice_budget=1_000_000):
     return screen_text(machine), total
 
 
+def xms_ok(text):
+    result = re.search(r"\bXMS=([0-9A-F]{4})\b", text)
+    return bool(result and int(result[1], 16) == 15 * 1024 - 64
+                and PROMPT in text[result.end():])
+
+
+def probe_media(image):
+    """Reuse DEBUG.COM's first cluster in a private copy of the 20220123 FD."""
+    data = bytearray(Path(image).read_bytes())
+    if hashlib.sha256(data).hexdigest() != (
+            "4798d73fc51071e651b853ab30d5b9690db99c7964f546af4907d5f78af3ee38"):
+        raise ValueError("XMS probe requires the original 20220123 fd98_2hd.img")
+    # Run before FreeCom swaps out for external commands.
+    data = data.replace(b"rem DEVICE=386\\HIMEMX.EXE", b"INSTALL=XMS.COM".ljust(25), 1)
+    root = 5 * 1024
+    slot = next((i for i in range(root, 11 * 1024, 32)
+                 if data[i:i+11] == b"DEBUG   COM"), None)
+    if slot is None:
+        raise ValueError("expected the full FD98 20220123 image with DEBUG.COM")
+    cluster = struct.unpack_from("<H", data, slot + 26)[0]
+    start = (11 + cluster - 2) * 1024
+    with tempfile.TemporaryDirectory() as tmp:
+        obj = Path(tmp) / "xms.o"
+        com = Path(tmp) / "xms.com"
+        subprocess.run(["as", "--32", Path(__file__).with_name("xms.s"),
+                        "-o", obj], check=True)
+        subprocess.run(["ld", "-m", "elf_i386", "--oformat", "binary",
+                        "-Ttext", "0x100", obj, "-o", com], check=True)
+        probe = com.read_bytes()
+        if len(probe) > 1024 or not 11*1024 <= start < len(data):
+            raise ValueError("invalid probe or cluster")
+        data[start:start+len(probe)] = probe
+        data[slot:slot+11] = b"XMS     COM"
+        struct.pack_into("<I", data, slot+28, len(probe))
+        disk = Path(tmp) / "probe.img"
+        disk.write_bytes(data)
+        return bios_harness.load_raw_fd(str(disk))
+
+
+def mem_ok(text):
+    row = re.search(r"Extended \(XMS\)\s+([\d,]+)K\s+[\d,]+K\s+[\d,]+K", text)
+    return bool(row and 14 * 1024 < int(row[1].replace(",", "")) <= 15296
+                and PROMPT in text[row.end():])
+
+
+def type_command(machine, command):
+    for ch in command + "\r":
+        for make in bios_harness._key_bytes(ch):
+            # invoke() uses a scratch stack at 0900:8000, inside FreeCom.
+            # Dispatch INT 09h on the live stack and let IRET resume DOS.
+            machine.kbd_rx += bytes([make])
+            machine._intr_hook(machine.uc, 0x09, None)
+            run_slice(machine, 100_000)
+        run_slice(machine, 300_000)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--banks", default=os.path.join(REPO, "dist", "banks"),
@@ -129,7 +190,11 @@ def main():
     ap.add_argument("--timer-irq", action="store_true",
                     help="deliver the periodic IRQ0 timer interrupt "
                          "(default: off; the boot/DIR path does not need it)")
+    ap.add_argument("--probe-xms", action="store_true",
+                    help="also INSTALL the function 08h probe before FreeCom")
     args = ap.parse_args()
+    if args.probe_xms and args.ext_mib != 15:
+        ap.error("--probe-xms requires --ext-mib 15")
 
     banks = bios_harness.load_banks(args.banks)
     if banks is None:
@@ -138,7 +203,12 @@ def main():
     if not ensure_fixture(args.image, args.fd98_source):
         return 1
 
-    media = bios_harness.load_raw_fd(args.image)
+    try:
+        media = (probe_media(args.image) if args.probe_xms
+                 else bios_harness.load_raw_fd(args.image))
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        print("FAIL:", exc)
+        return 1
     machine = bios_harness.Machine(
         banks, media=media, ext_mib=args.ext_mib,
         timer_irq=args.timer_irq,
@@ -166,14 +236,23 @@ def main():
             return 1
         print("XMS driver installed and detected extended memory")
 
-    # Type DIR.  The make codes go through the BIOS keyboard ISR, the
-    # same delivery the keyboard cases use (only the IRQ mechanism is
-    # substituted), then the shell reads the BIOS buffer.
-    for ch in "DIR\r":
-        for make in bios_harness._key_bytes(ch):
-            bios_harness._deliver_make(machine, make)
-            run_slice(machine, 100_000)
-        run_slice(machine, 300_000)
+    if args.probe_xms:
+        if not xms_ok(text):
+            print("FAIL: expected XMS=3BC0 before FreeCom", text[-2000:])
+            return 1
+        print("XMS function 08h: 15296 KiB free (15 MiB minus HMA)")
+    if args.ext_mib == 15:
+        type_command(machine, "MEM")
+        text, consumed = run_until(machine, mem_ok,
+                                   max(0, args.max_instructions - boot_used))
+        if not mem_ok(text):
+            print("FAIL: MEM XMS listing + fresh prompt not seen")
+            print(" ".join(text.split())[-500:])
+            return 1
+        print("MEM:", " ".join(text[text.index("Extended (XMS)"):].split())[:48])
+        boot_used += consumed
+    # Type DIR through the BIOS keyboard ISR.
+    type_command(machine, "DIR")
 
     def listing_ok(text):
         # The minimal fixture lists KERNEL/COMMAND; the full FreeDOS(98)
