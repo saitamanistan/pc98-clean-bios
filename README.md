@@ -84,6 +84,8 @@ make -C unicorn-harness/core
 .venv/bin/python unicorn-harness/gui/back_console.py
 ```
 
+![pc98-clean-bios Back Console with BASIC ROM and Disasm debugger](docs/images/back-console-basic-disasm.png)
+
 ![pc98-clean-bios Back Console booting FreeDOS(98) with live Mem/IO heatmap](docs/images/back-console-freedos-boot.gif)
 
 ### FFT / Spectrum Demo Comparison (Clean-ROM vs Genuine ROM)
