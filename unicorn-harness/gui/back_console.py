@@ -837,9 +837,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         fw = QtWidgets.QWidget()
         fl = QtWidgets.QVBoxLayout(fw)
         fl.setContentsMargins(6, 6, 6, 6)
-        self.file_title_lbl = QtWidgets.QLabel("Double-click a file in Disk Explorer")
+        self.file_title_lbl = QtWidgets.QLabel("No file selected")
         self.file_title_lbl.setStyleSheet("color: #9aa5b4; font-size: 11px;")
-        fl.addWidget(self.file_title_lbl)
+        frow = QtWidgets.QHBoxLayout()
+        frow.addWidget(self.file_title_lbl, 1)
+        btn_open_host = QtWidgets.QPushButton("Open Host File...")
+        btn_open_host.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_open_host.clicked.connect(self._open_host_file)
+        frow.addWidget(btn_open_host)
+        fl.addLayout(frow)
         self.file_view = QtWidgets.QPlainTextEdit()
         self.file_view.setReadOnly(True)
         self.file_view.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -892,6 +898,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         dl = QtWidgets.QVBoxLayout(dw)
         dl.setContentsMargins(6, 6, 6, 6)
         self.disk_tree = QtWidgets.QTreeWidget()
+        self.disk_tree.setMinimumWidth(260)
         self.disk_tree.setFocusPolicy(QtCore.Qt.NoFocus)
         self.disk_tree.setHeaderLabels(["Name", "Size", "Cluster"])
         self.disk_tree.itemDoubleClicked.connect(self._on_disk_item_open)
@@ -920,6 +927,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_hex_dump()
         self._refresh_disk_explorer()
         self._refresh_heatmap()
+        QtCore.QTimer.singleShot(0, lambda: (self.hex_dock.raise_(), self.disk_dock.raise_()))
 
     def _jump_hex_addr(self):
         txt = self.hex_addr_edit.text().strip()
@@ -1012,12 +1020,39 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 top.addChild(QtWidgets.QTreeWidgetItem(["(Non-FAT12 / Unreadable)", "", ""]))
                 continue
             self._fat_cache[drv] = info
+            auto_open = None
             for ent in info["entries"]:
                 sz = "<DIR>" if ent["is_dir"] else f"{ent['size']} B"
                 child = QtWidgets.QTreeWidgetItem([ent["name"], sz, f"{ent['cluster']}"])
                 child.setData(0, QtCore.Qt.UserRole, (drv, ent))
                 top.addChild(child)
+                if auto_open is None and ent["name"] in ("AUTOEXEC.BAT", "FDCONFIG.SYS", "CONFIG.SYS"):
+                    auto_open = ent
             top.setExpanded(True)
+            if auto_open is not None and drv == "FDD1":
+                self._show_fat_entry(drv, auto_open)
+
+    def _show_fat_entry(self, drv, ent):
+        data = fat_reader.read_fat12_file(self._fat_cache.get(drv), ent)
+        self.file_title_lbl.setText(f"{drv}: {ent['name']} ({len(data)} bytes, read-only)")
+        try:
+            text = data.decode("cp932", errors="replace")
+        except Exception:
+            text = data.decode("latin1", errors="replace")
+        self.file_view.setPlainText(text)
+
+    def _open_host_file(self):
+        dlg = QtWidgets.QFileDialog(self, "Open Host File (Read-Only)", self._last_media_dir)
+        dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
+        dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+        dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
+        if dlg.exec() == QtWidgets.QDialog.Accepted and dlg.selectedFiles():
+            path = dlg.selectedFiles()[0]
+            self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+            with open(path, "rb") as fh:
+                data = fh.read(262144)
+            self.file_title_lbl.setText(f"HOST: {os.path.basename(path)} ({len(data)} bytes)")
+            self.file_view.setPlainText(data.decode("utf-8", errors="replace"))
 
     def _on_disk_item_open(self, item, _col):
         payload = item.data(0, QtCore.Qt.UserRole)
@@ -1026,13 +1061,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         drv, ent = payload
         if ent["is_dir"]:
             return
-        data = fat_reader.read_fat12_file(self._fat_cache.get(drv), ent)
-        self.file_title_lbl.setText(f"{drv}: {ent['name']} ({len(data)} bytes, read-only)")
-        try:
-            text = data.decode("cp932", errors="replace")
-        except Exception:
-            text = data.decode("latin1", errors="replace")
-        self.file_view.setPlainText(text)
+        self._show_fat_entry(drv, ent)
         self.file_dock.raise_()
 
     def _refresh_heatmap(self):
