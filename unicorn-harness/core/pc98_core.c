@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <unicorn/unicorn.h>
 #include <unicorn/x86.h>
@@ -945,6 +946,7 @@ struct pc98_machine {
     uint64_t cal_shift;
     int cal_shift_count;
     uint8_t cal_cmd_shift;
+    uint8_t cal_pinned;
     uint8_t cal_time[7];
 
     /* GDC VSYNC */
@@ -1281,8 +1283,26 @@ static void cg_write(pc98_machine_t *m, uint8_t val)
         m->gaiji[off] = val;
 }
 
+static uint8_t to_bcd(int v)
+{
+    return (uint8_t)(((v / 10) << 4) | (v % 10));
+}
+
 static void cal_latch(pc98_machine_t *m)
 {
+    if (!m->cal_pinned && m->cfg.gfx_enabled) {
+        time_t now = time(NULL);
+        struct tm lt;
+        if (localtime_r(&now, &lt)) {
+            m->cal_time[0] = to_bcd(lt.tm_year % 100);
+            m->cal_time[1] = (uint8_t)(lt.tm_mon + 1);
+            m->cal_time[2] = (uint8_t)lt.tm_wday;
+            m->cal_time[3] = to_bcd(lt.tm_mday);
+            m->cal_time[4] = to_bcd(lt.tm_hour);
+            m->cal_time[5] = to_bcd(lt.tm_min);
+            m->cal_time[6] = to_bcd(lt.tm_sec);
+        }
+    }
     uint64_t v = (uint64_t)m->cal_time[6]
                | ((uint64_t)m->cal_time[5] << 8)
                | ((uint64_t)m->cal_time[4] << 16)
@@ -2199,7 +2219,10 @@ void pc98_prt_set_ready(pc98_machine_t *m, int ready)
 
 void pc98_set_cal_time(pc98_machine_t *m, const uint8_t time7[7])
 {
-    if (m && time7) memcpy(m->cal_time, time7, 7);
+    if (m && time7) {
+        memcpy(m->cal_time, time7, 7);
+        m->cal_pinned = 1;
+    }
 }
 
 void pc98_set_cal_mode(pc98_machine_t *m, uint8_t mode)
