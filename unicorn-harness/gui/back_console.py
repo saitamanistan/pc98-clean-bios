@@ -188,6 +188,8 @@ def load_core():
     lib.pc98_create_standalone.restype = ctypes.c_void_p
     lib.pc98_destroy.argtypes = [ctypes.c_void_p]
     lib.pc98_load_bank.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_load_ide_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_load_ide_rom.restype = ctypes.c_int
     lib.pc98_load_font.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_run_continue.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
     lib.pc98_reset_cpu.argtypes = [ctypes.c_void_p]
@@ -288,11 +290,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
         self.cfg.timer_irq = 1
-        self.cfg.ide_present = 1
+        self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
         self.cfg.fd_drives_mask = 0x3
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self._fdd1_path = args.fdd1
         self._fdd2_path = args.fdd2
+        self._hdd1_path = getattr(args, "hdd1", None)
         self._load_initial_roms_and_media()
 
         self.running = False
@@ -390,10 +393,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             fdata = open(font_path, "rb").read()
             fbuf = (ctypes.c_uint8 * len(fdata))(*fdata)
             self.lib.pc98_load_font(self.machine, fbuf, len(fdata))
+        ide_path = os.path.join(roms_dir, "pc98ide.bin")
+        if os.path.isfile(ide_path):
+            idata = open(ide_path, "rb").read()
+            ibuf = (ctypes.c_uint8 * len(idata))(*idata)
+            self.lib.pc98_load_ide_rom(self.machine, ibuf, len(idata))
         if self._fdd1_path and os.path.isfile(self._fdd1_path):
             self.lib.pc98_swap_media(self.machine, 1, self._fdd1_path.encode())
         if self._fdd2_path and os.path.isfile(self._fdd2_path):
             self.lib.pc98_swap_media(self.machine, 2, self._fdd2_path.encode())
+        if self._hdd1_path and os.path.isfile(self._hdd1_path):
+            self.lib.pc98_swap_media(self.machine, 3, self._hdd1_path.encode())
         self.lib.pc98_reset_cpu(self.machine)
 
     def _build_toolbar(self):
@@ -433,9 +443,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         )
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
-        self.btn_hdd1 = QtWidgets.QPushButton("HDD1: [None]")
+        hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
+        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.btn_hdd1.clicked.connect(self._hdd_info)
+        self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
         tb.addWidget(self.btn_fdd1)
         tb.addWidget(self.btn_fdd2)
         tb.addWidget(self.btn_hdd1)
@@ -798,12 +809,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self._fdd2_path = None
                 btn.setText(f"{prefix}: [Empty]")
 
-    def _swap_dialog(self, drive_id, btn, prefix):
+    def _swap_dialog(self, drive_id, btn, prefix, filters=None):
         dlg = QtWidgets.QFileDialog(self, f"Select {prefix} Image", self._last_media_dir)
         dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
         dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
-        dlg.setNameFilters([
+        dlg.setNameFilters(filters or [
             "PC-98 Floppy (*.img *.fdi *.d88 *.nfd *.hdm *.xdf)",
             "All Files (*)",
         ])
@@ -818,6 +829,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._fdd1_path = path
                     elif drive_id == 2:
                         self._fdd2_path = path
+                    elif drive_id == 3:
+                        self._hdd1_path = path
                     btn.setText(f"{prefix}: {os.path.basename(path)}")
                     self._refresh_disk_explorer()
                 else:
@@ -826,21 +839,38 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         f"Failed to load {prefix} image:\n{path}\n(rc={rc})"
                     )
 
-    def _hdd_info(self):
-        QtWidgets.QMessageBox.information(
-            self, "HDD1", "HDD1 hot-swap UI will connect to the IDE backend (#20)."
-        )
+    def _hdd_menu(self, drive_id, btn, prefix):
+        menu = QtWidgets.QMenu(self)
+        act_swap = menu.addAction("Mount / Swap HDD Image...")
+        act_eject = menu.addAction("Unmount")
+        act_eject.setEnabled(not btn.text().endswith("[None]"))
+        chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
+        if chosen == act_swap:
+            self._swap_dialog(
+                drive_id, btn, prefix,
+                filters=["PC-98 HDD (*.hdi *.nhd *.hdd *.img)", "All Files (*)"],
+            )
+        elif chosen == act_eject:
+            if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
+                self._hdd1_path = None
+                btn.setText(f"{prefix}: [None]")
 
     def _on_tick(self):
         if self.running:
-            self.lib.pc98_run_continue(self.machine, 130000)
+            t_start = time.monotonic()
             stop = Pc98StopInfo()
-            self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
-            if stop.reason in (2, 3, 4):  # EXEC_BP, IO_BP, MAGIC
-                self.on_stop()
-        self._update_lamps()
-        self._refresh_screen()
+            for _ in range(4):
+                self.lib.pc98_run_continue(self.machine, 250000)
+                self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
+                if stop.reason in (2, 3, 4):  # EXEC_BP, IO_BP, MAGIC
+                    self.on_stop()
+                    break
+                if time.monotonic() - t_start >= 0.010:
+                    break
         self._tick_div = (self._tick_div + 1) % 30
+        if not self.running or self._tick_div % 2 == 0:
+            self._update_lamps()
+            self._refresh_screen()
         if self._tick_div % 3 == 0:
             self._refresh_heatmap()
         if self._tick_div % 10 == 0:
@@ -2125,23 +2155,33 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         if name == "pc98_swap_media":
             drv = int(args["drive"])
-            if drv not in (1, 2):
-                raise ValueError("drive must be 1 or 2")
+            if drv not in (1, 2, 3):
+                raise ValueError("drive must be 1, 2, or 3")
             path = args.get("path") or None
-            btn = self.btn_fdd1 if drv == 1 else self.btn_fdd2
-            prefix = f"FDD{drv}"
+            btn = self.btn_fdd1 if drv == 1 else (self.btn_fdd2 if drv == 2 else self.btn_hdd1)
+            prefix = f"FDD{drv}" if drv in (1, 2) else "HDD1"
+            empty_label = "[Empty]" if drv in (1, 2) else "[None]"
             if path:
                 rc = self.lib.pc98_swap_media(self.machine, drv, str(path).encode())
                 if rc != 0:
                     return {"ok": False, "rc": rc, "drive": drv, "path": path}
                 if drv == 1:
                     self._fdd1_path = path
-                else:
+                elif drv == 2:
                     self._fdd2_path = path
+                else:
+                    self._hdd1_path = path
                 btn.setText(f"{prefix}: {os.path.basename(path)}")
                 self._refresh_disk_explorer()
                 return {"ok": True, "drive": drv, "path": path}
-            self._eject_drive(drv, btn, prefix)
+            if self.lib.pc98_swap_media(self.machine, drv, None) == 0:
+                if drv == 1:
+                    self._fdd1_path = None
+                elif drv == 2:
+                    self._fdd2_path = None
+                else:
+                    self._hdd1_path = None
+                btn.setText(f"{prefix}: {empty_label}")
             self._refresh_disk_explorer()
             return {"ok": True, "drive": drv, "path": None}
 
@@ -2154,6 +2194,7 @@ def main():
     ap.add_argument("--font", default=None, help="Path to pc98font.bin")
     ap.add_argument("--fdd1", default=None, help="Path to FDD1 floppy image")
     ap.add_argument("--fdd2", default=None, help="Path to FDD2 floppy image")
+    ap.add_argument("--hdd1", default=None, help="Path to HDD1 image (.hdi/.nhd/.hdd)")
     ap.add_argument("--mcp-port", type=int, default=9800,
                     help="Local MCP HTTP port (default 9800)")
     ap.add_argument("--no-mcp", action="store_true",
