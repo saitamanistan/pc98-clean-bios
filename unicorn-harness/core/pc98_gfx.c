@@ -576,13 +576,16 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
     /* Layer 1: GVRAM (lm 0 = Composite, 2 = GVRAM only) */
     if (g && (lm == 0 || lm == 2)) {
         int analog16 = (g->mode_6a & 0x01u) != 0;
-        int is_200 = (lm == 0 && low_mem && (low_mem[0x054Cu] & 0x40u) != 0);
+        uint32_t sl1 = ((uint32_t)(g->gdc_pram[3] & 0x3Fu) << 4) | (g->gdc_pram[2] >> 4);
+        uint32_t sad1_bytes = ((uint32_t)g->gdc_pram[0] | ((uint32_t)(g->gdc_pram[1] & 0x3Fu) << 8)) * 2u;
+        int is_200 = (lm == 0) && ((low_mem && (low_mem[0x054Cu] & 0x40u) != 0) || sl1 == 200u);
+        uint32_t base_off = (lm == 0 && sl1 == 200u) ? sad1_bytes : 0u;
         int pal_nonzero = (g->palette[0] | g->palette[1] | g->palette[2] | g->palette[3]) != 0;
         for (p = 0; p < N_PLANES; p++)
             gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
 
         for (y = 0; y < 400u; y++) {
-            uint32_t row_off = (is_200 ? (y >> 1) : y) * 80u;
+            uint32_t row_off = (base_off + (is_200 ? (y >> 1) : y) * 80u) & 0x7FFFu;
             uint8_t *dst = out_rgb24 + y * 640u * 3u;
             for (x = 0; x < 640u; x++) {
                 uint32_t boff = row_off + (x >> 3);
