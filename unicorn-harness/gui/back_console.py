@@ -1005,10 +1005,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         hinfo.addWidget(btn_hprev)
         hinfo.addWidget(btn_hnext)
         ml.addLayout(hinfo)
-        self.heatmap_chg_lbl = QtWidgets.QLabel("Changed: (none)")
-        self.heatmap_chg_lbl.setWordWrap(True)
-        self.heatmap_chg_lbl.setStyleSheet("color: #ff9f43; font-family: monospace; font-size: 10px;")
-        ml.addWidget(self.heatmap_chg_lbl)
+        self.heatmap_chg_log = QtWidgets.QPlainTextEdit()
+        self.heatmap_chg_log.setReadOnly(True)
+        self.heatmap_chg_log.setMaximumBlockCount(100)
+        self.heatmap_chg_log.setFixedHeight(52)
+        self.heatmap_chg_log.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.heatmap_chg_log.setStyleSheet(
+            "color: #ff9f43; font-family: monospace; font-size: 10px; background: #11151c;"
+        )
+        ml.addWidget(self.heatmap_chg_log)
         self.heatmap_hex_view = QtWidgets.QTextEdit()
         self.heatmap_hex_view.setReadOnly(True)
         self.heatmap_hex_view.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
@@ -1210,12 +1215,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         n_chg = self.lib.pc98_heatmap_diff_events(
             self.machine, self._heat_shadow, self._heat_dirty, self._heat_changes, 8
         )
-        if n_chg > 0 and hasattr(self, "heatmap_chg_lbl"):
+        if n_chg > 0 and hasattr(self, "heatmap_chg_log"):
             parts = [
                 f"{self._heat_changes[k].phys_addr:05X}:{self._heat_changes[k].old_val:02X}->{self._heat_changes[k].new_val:02X}"
                 for k in range(min(n_chg, 6))
             ]
-            self.heatmap_chg_lbl.setText("Changed: " + "  ".join(parts))
+            self.heatmap_chg_log.appendPlainText("  ".join(parts))
         for i in range(256):
             if self._heat_dirty[i]:
                 self._heat_levels[i] = 1.0
@@ -1315,14 +1320,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not hasattr(self, "heatmap_hex_view") or not self.machine:
             return
         base = self._heat_sel_cell * 0x1000
-        addr = base + self._heat_hex_off
-        self.heatmap_sel_lbl.setText(f"Cell: {base:05X}h-{base + 0xFFF:05X}h (+{self._heat_hex_off:03X}h)")
-        buf = (ctypes.c_uint8 * 256)()
-        self.lib.pc98_mem_read(self.machine, addr, buf, 256)
+        self.heatmap_sel_lbl.setText(f"Cell: {base:05X}h-{base + 0xFFF:05X}h (4 KiB)")
+        buf = (ctypes.c_uint8 * 4096)()
+        self.lib.pc98_mem_read(self.machine, base, buf, 4096)
         data = bytes(buf)
         prev = self._heat_hex_prev
         lines = []
-        for off in range(0, 256, 16):
+        for off in range(0, 4096, 16):
             hex_cells = []
             asc_chars = []
             for j in range(16):
@@ -1337,12 +1341,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 else:
                     hex_cells.append(hx)
                     asc_chars.append(ch_esc)
-            lines.append(f"{addr + off:05X}: {' '.join(hex_cells)} | {''.join(asc_chars)}")
+            lines.append(f"{base + off:05X}: {' '.join(hex_cells)} | {''.join(asc_chars)}")
         self._heat_hex_prev = data
+        sb = self.heatmap_hex_view.verticalScrollBar()
+        scroll_pos = sb.value()
         self.heatmap_hex_view.setHtml(
             '<pre style="margin:0;color:#dbe2ea;font-family:monospace;font-size:11px;">'
             + "\n".join(lines) + "</pre>"
         )
+        sb.setValue(scroll_pos)
 
     def _eject_drive(self, drive_id, btn, prefix):
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
