@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Stage 1 GUI Back Console for pc98-clean-bios (PySide6 + libunicorn_pc98.so).
+
+Provides:
+- Top toolbar: BOOT, RESET, STOP/PAUSE, FDD1/FDD2/HDD1 media swap, and
+  activity lamps (FDD1, FDD2, HDD, CMT, COM1 TX/RX, FM OPNA, KBD).
+- Live 640x400 PC-98 Main Screen with Composite (Std) / TVRAM / GVRAM tabs.
+"""
+
+import argparse
+import ctypes
+import glob
+import os
+import sys
+import time
+
+from PySide6 import QtCore, QtGui, QtWidgets
+import unicorn  # noqa: F401
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.so")
+
+
+class Pc98Config(ctypes.Structure):
+    _fields_ = [
+        ("ext_mib", ctypes.c_uint32),
+        ("a20_enabled", ctypes.c_int),
+        ("gdc_vsync", ctypes.c_int),
+        ("gdc_vsync_period", ctypes.c_int),
+        ("timer_irq", ctypes.c_int),
+        ("timer_cpu_hz", ctypes.c_uint32),
+        ("ide_present", ctypes.c_int),
+        ("pp1284_present", ctypes.c_int),
+        ("prt_ready", ctypes.c_int),
+        ("gfx_enabled", ctypes.c_int),
+        ("log_ports", ctypes.c_int),
+        ("fd_drives_mask", ctypes.c_uint32),
+    ]
+
+
+class Pc98Regs(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint16) for n in (
+        "ax", "bx", "cx", "dx", "si", "di", "bp", "sp",
+        "cs", "ds", "es", "ss", "ip", "flags",
+    )]
+
+
+class Pc98AccessCounters(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint64) for n in (
+        "fdd1", "fdd2", "hdd", "cmt", "com_tx", "com_rx", "fm_opna", "kbd",
+    )]
+
+
+def load_core():
+    uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
+    for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
+        ctypes.CDLL(so, mode=ctypes.RTLD_GLOBAL)
+        break
+    lib = ctypes.CDLL(CORE_LIB)
+    lib.pc98_config_default.argtypes = [ctypes.POINTER(Pc98Config)]
+    lib.pc98_create_standalone.argtypes = [ctypes.POINTER(Pc98Config)]
+    lib.pc98_create_standalone.restype = ctypes.c_void_p
+    lib.pc98_destroy.argtypes = [ctypes.c_void_p]
+    lib.pc98_load_bank.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_load_font.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_run_continue.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+    lib.pc98_reset_cpu.argtypes = [ctypes.c_void_p]
+    lib.pc98_get_regs.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98Regs)]
+    lib.pc98_get_access_counters.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98AccessCounters)]
+    lib.pc98_render_frame_rgb24.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+    lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+    lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+    lib.pc98_swap_media.restype = ctypes.c_int
+    lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
+    return lib
+
+
+class ActivityLamp(QtWidgets.QWidget):
+    """Circular LED indicator with smooth decay."""
+
+    def __init__(self, label, active_color, parent=None):
+        super().__init__(parent)
+        self._active_color = QtGui.QColor(active_color)
+        self._intensity = 0.0
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(2)
+        self._led = QtWidgets.QLabel()
+        self._led.setFixedSize(12, 12)
+        self._lbl = QtWidgets.QLabel(label)
+        self._lbl.setStyleSheet("color: #9aa5b4; font-size: 10px;")
+        self._lbl.setAlignment(QtCore.Qt.AlignCenter)
+        layout.addWidget(self._led, 0, QtCore.Qt.AlignCenter)
+        layout.addWidget(self._lbl, 0, QtCore.Qt.AlignCenter)
+        self._update_style()
+
+    def pulse(self):
+        self._intensity = 1.0
+        self._update_style()
+
+    def decay(self):
+        if self._intensity > 0.0:
+            self._intensity = max(0.0, self._intensity - 0.18)
+            self._update_style()
+
+    def _update_style(self):
+        if self._intensity > 0.05:
+            c = self._active_color
+            bg = f"rgba({c.red()},{c.green()},{c.blue()},{int(90 + 165 * self._intensity)})"
+            border = c.name()
+        else:
+            bg = "#2b3240"
+            border = "#3d4657"
+        self._led.setStyleSheet(
+            f"background-color: {bg}; border: 1px solid {border}; border-radius: 6px;"
+        )
+
+
+class BackConsoleWindow(QtWidgets.QMainWindow):
+    def __init__(self, args):
+        super().__init__()
+        self.args = args
+        self.lib = load_core()
+        self.cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(self.cfg))
+        self.cfg.ext_mib = 15
+        self.cfg.timer_irq = 1
+        self.cfg.ide_present = 1
+        self.cfg.fd_drives_mask = 0x3
+        self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+        self._load_initial_roms_and_media()
+
+        self.running = False
+        self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
+        self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.prev_counters = Pc98AccessCounters()
+        self.last_fps_t = time.monotonic()
+        self.frame_count = 0
+        self.fps = 0.0
+
+        self.setWindowTitle("pc98-clean-bios Back Console (Stage 1)")
+        self.setDockNestingEnabled(True)
+        self.resize(960, 620)
+        self.setStyleSheet(
+            "QMainWindow, QWidget { background-color: #181c24; color: #dbe2ea; }"
+            "QPushButton { background-color: #262d3b; border: 1px solid #3a4458; "
+            "padding: 4px 10px; border-radius: 4px; }"
+            "QPushButton:hover { background-color: #323b4d; }"
+            "QTabBar::tab { background: #202633; padding: 6px 14px; border: 1px solid #30394a; }"
+            "QTabBar::tab:selected { background: #2c3547; color: #ffffff; border-bottom: 2px solid #4ea1ff; }"
+        )
+
+        self._build_toolbar()
+        self._build_central_screen()
+
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self._on_tick)
+        self.timer.start(16)  # ~60 Hz UI refresh
+        self._refresh_screen()
+
+    def _load_initial_roms_and_media(self):
+        # Load banks if present
+        build_dir = os.path.join(ROOT, "build")
+        for idx in range(8):
+            p = self.args.bank7 if (idx == 7 and self.args.bank7) else os.path.join(build_dir, f"bank{idx}.bin")
+            if p and os.path.isfile(p):
+                data = open(p, "rb").read()
+                buf = (ctypes.c_uint8 * len(data))(*data)
+                self.lib.pc98_load_bank(self.machine, idx, buf, len(data))
+        font_path = self.args.font or os.path.join(build_dir, "pc98font.bin")
+        if font_path and os.path.isfile(font_path):
+            fdata = open(font_path, "rb").read()
+            fbuf = (ctypes.c_uint8 * len(fdata))(*fdata)
+            self.lib.pc98_load_font(self.machine, fbuf, len(fdata))
+        if self.args.fdd1 and os.path.isfile(self.args.fdd1):
+            self.lib.pc98_swap_media(self.machine, 1, self.args.fdd1.encode())
+        if self.args.fdd2 and os.path.isfile(self.args.fdd2):
+            self.lib.pc98_swap_media(self.machine, 2, self.args.fdd2.encode())
+        self.lib.pc98_reset_cpu(self.machine)
+
+    def _build_toolbar(self):
+        tb = QtWidgets.QToolBar("Controls")
+        tb.setMovable(False)
+        self.addToolBar(tb)
+
+        btn_boot = QtWidgets.QPushButton("BOOT")
+        btn_boot.clicked.connect(self.on_boot)
+        btn_reset = QtWidgets.QPushButton("RESET")
+        btn_reset.clicked.connect(self.on_reset)
+        btn_stop = QtWidgets.QPushButton("STOP / PAUSE")
+        btn_stop.clicked.connect(self.on_stop)
+        tb.addWidget(btn_boot)
+        tb.addWidget(btn_reset)
+        tb.addWidget(btn_stop)
+        tb.addSeparator()
+
+        self.btn_fdd1 = QtWidgets.QPushButton("FDD1: [Empty]")
+        self.btn_fdd1.clicked.connect(lambda: self._swap_dialog(1, self.btn_fdd1, "FDD1"))
+        self.btn_fdd2 = QtWidgets.QPushButton("FDD2: [Empty]")
+        self.btn_fdd2.clicked.connect(lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
+        self.btn_hdd1 = QtWidgets.QPushButton("HDD1: [None]")
+        self.btn_hdd1.clicked.connect(self._hdd_info)
+        tb.addWidget(self.btn_fdd1)
+        tb.addWidget(self.btn_fdd2)
+        tb.addWidget(self.btn_hdd1)
+        tb.addSeparator()
+
+        self.lamps = {
+            "fdd1": ActivityLamp("FDD1", "#38d96c"),
+            "fdd2": ActivityLamp("FDD2", "#38d96c"),
+            "hdd": ActivityLamp("HDD", "#f5a623"),
+            "cmt": ActivityLamp("CMT", "#f5a623"),
+            "com": ActivityLamp("COM1 TX/RX", "#3dc2ff"),
+            "fm_opna": ActivityLamp("FM OPNA", "#e056fd"),
+            "kbd": ActivityLamp("KBD", "#7bed9f"),
+        }
+        for lamp in self.lamps.values():
+            tb.addWidget(lamp)
+
+        spacer = QtWidgets.QWidget()
+        spacer.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
+        tb.addWidget(spacer)
+
+        self.lbl_status = QtWidgets.QLabel("PAUSED | CS:IP FFFF:0000")
+        self.lbl_status.setStyleSheet("color: #9aa5b4; padding-right: 8px;")
+        tb.addWidget(self.lbl_status)
+
+    def _build_central_screen(self):
+        central = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(central)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(6)
+
+        self.layer_tabs = QtWidgets.QTabBar()
+        self.layer_tabs.addTab("Composite (Std)")
+        self.layer_tabs.addTab("TVRAM")
+        self.layer_tabs.addTab("GVRAM")
+        self.layer_tabs.currentChanged.connect(self._on_layer_changed)
+        layout.addWidget(self.layer_tabs)
+
+        self.screen_lbl = QtWidgets.QLabel()
+        self.screen_lbl.setMinimumSize(640, 400)
+        self.screen_lbl.setAlignment(QtCore.Qt.AlignCenter)
+        self.screen_lbl.setStyleSheet("background-color: #000000; border: 1px solid #30394a;")
+        layout.addWidget(self.screen_lbl, 1)
+        self.setCentralWidget(central)
+
+    def _on_layer_changed(self, idx):
+        self.layer_mode = idx
+        self._refresh_screen()
+
+    def on_boot(self):
+        self.running = True
+
+    def on_stop(self):
+        self.running = False
+
+    def on_reset(self):
+        self.lib.pc98_reset_cpu(self.machine)
+        self._refresh_screen()
+        self._update_status()
+
+    def _swap_dialog(self, drive_id, btn, prefix):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, f"Select {prefix} Image", "",
+            "PC-98 Floppy (*.img *.fdi *.d88 *.nfd);;All Files (*)",
+        )
+        if path:
+            rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode())
+            if rc == 0:
+                btn.setText(f"{prefix}: {os.path.basename(path)}")
+
+    def _hdd_info(self):
+        QtWidgets.QMessageBox.information(
+            self, "HDD1", "HDD1 hot-swap UI will connect to the IDE backend (#20)."
+        )
+
+    def _on_tick(self):
+        if self.running:
+            self.lib.pc98_run_continue(self.machine, 130000)
+        self._update_lamps()
+        self._refresh_screen()
+        self._update_status()
+
+    def _update_lamps(self):
+        cur = Pc98AccessCounters()
+        self.lib.pc98_get_access_counters(self.machine, ctypes.byref(cur))
+        for k, lamp in self.lamps.items():
+            lamp.decay()
+        if cur.fdd1 != self.prev_counters.fdd1:
+            self.lamps["fdd1"].pulse()
+        if cur.fdd2 != self.prev_counters.fdd2:
+            self.lamps["fdd2"].pulse()
+        if cur.hdd != self.prev_counters.hdd:
+            self.lamps["hdd"].pulse()
+        if cur.cmt != self.prev_counters.cmt:
+            self.lamps["cmt"].pulse()
+        if cur.com_tx != self.prev_counters.com_tx or cur.com_rx != self.prev_counters.com_rx:
+            self.lamps["com"].pulse()
+        if cur.fm_opna != self.prev_counters.fm_opna:
+            self.lamps["fm_opna"].pulse()
+        if cur.kbd != self.prev_counters.kbd:
+            self.lamps["kbd"].pulse()
+        self.prev_counters = cur
+
+    def _refresh_screen(self):
+        n = self.lib.pc98_render_frame_rgb24(
+            self.machine, self.rgb_buf, ctypes.sizeof(self.rgb_buf), self.layer_mode
+        )
+        if n == 640 * 400 * 3:
+            img = QtGui.QImage(
+                self.rgb_buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888
+            )
+            pix = QtGui.QPixmap.fromImage(img).scaled(
+                self.screen_lbl.size(), QtCore.Qt.KeepAspectRatio, QtCore.Qt.FastTransformation
+            )
+            self.screen_lbl.setPixmap(pix)
+
+    def _update_status(self):
+        self.frame_count += 1
+        now = time.monotonic()
+        if now - self.last_fps_t >= 1.0:
+            self.fps = self.frame_count / (now - self.last_fps_t)
+            self.frame_count = 0
+            self.last_fps_t = now
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+        state = "RUNNING" if self.running else "PAUSED"
+        self.lbl_status.setText(
+            f"{state} | CS:IP {regs.cs:04X}:{regs.ip:04X} | {self.fps:.1f} FPS"
+        )
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        if self.machine:
+            self.lib.pc98_destroy(self.machine)
+            self.machine = None
+        super().closeEvent(event)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="pc98-clean-bios GUI Back Console")
+    ap.add_argument("--bank7", default=None, help="Path to BIOS bank7.bin")
+    ap.add_argument("--font", default=None, help="Path to pc98font.bin")
+    ap.add_argument("--fdd1", default=None, help="Path to FDD1 floppy image")
+    ap.add_argument("--fdd2", default=None, help="Path to FDD2 floppy image")
+    ap.add_argument("--headless-smoke", action="store_true",
+                    help="Instantiate offscreen window, render 1 frame, and exit")
+    args = ap.parse_args()
+
+    if args.headless_smoke:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    app = QtWidgets.QApplication(sys.argv)
+    win = BackConsoleWindow(args)
+    if args.headless_smoke:
+        win._refresh_screen()
+        win.close()
+        print("HEADLESS_SMOKE_OK")
+        return 0
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

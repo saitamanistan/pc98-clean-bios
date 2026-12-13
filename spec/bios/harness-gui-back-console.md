@@ -59,7 +59,7 @@ The C core maintains monotonic activity counters polled by the GUI each frame (w
 
 - **Middle-Right Tabbed Pane:**
   - **Tab 1 — `HEX Dump`:** Live memory (or disk sector/file) hex + ASCII viewer with `seg:off` / physical address jump.
-  - **Tab 2 — `File View / Edit`:** Monospaced text/binary viewer and in-place editor (`Save` / `Revert`) for files selected in Disk Explorer (e.g., `AUTOEXEC.BAT`, `CONFIG.SYS`) on FAT12/FAT16 images.
+  - **Tab 2 — `File View / Edit`:** Monospaced text/binary viewer and in-place editor (`Save` / `Revert`) for files selected in Disk Explorer (e.g., `AUTOEXEC.BAT`, `CONFIG.SYS`) on FAT12/FAT16 images. **Disk write (`Save`) is enabled only while emulation is paused/stopped** to avoid FAT cache corruption.
   - **Tab 3 — `Serial Dump` (`COM1`):** Real-time RS-232C (8251A port `0x30`/`0x32`) TX/RX communication log in color-coded **HEX + ASCII** with virtual timestamps/cycles, baud/line status, `Clear` / `Export (.log/.bin)`, and optional manual RX byte injection.
   - **Tab 4 / Dockable — `FM FFT` (OPN/OPNA Spectrum):** Real-time FM audio spectrum / channel activity view; defaults to a dockable panel/tab (never obscuring `640×400` Live View) and can be dragged out into a floating PiP overlay window or resized freely.
 - **Disk Explorer:**
