@@ -178,21 +178,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.frame_count = 0
         self.fps = 0.0
 
-        self.setWindowTitle("pc98-clean-bios Back Console (Stage 1)")
+        self.setWindowTitle("pc98-clean-bios Back Console")
         self.setDockNestingEnabled(True)
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
-        self.resize(1120, 680)
+        self.resize(1340, 720)
         self.setStyleSheet(
             "QMainWindow, QWidget { background-color: #181c24; color: #dbe2ea; }"
             "QPushButton { background-color: #262d3b; border: 1px solid #3a4458; "
             "padding: 4px 10px; border-radius: 4px; }"
             "QPushButton:hover { background-color: #323b4d; }"
+            "QLineEdit, QPlainTextEdit, QListWidget { background-color: #11151c; "
+            "border: 1px solid #30394a; color: #dbe2ea; font-family: monospace; }"
+            "QDockWidget::title { background: #202633; padding: 5px 8px; font-weight: bold; }"
             "QTabBar::tab { background: #202633; padding: 6px 14px; border: 1px solid #30394a; }"
             "QTabBar::tab:selected { background: #2c3547; color: #ffffff; border-bottom: 2px solid #4ea1ff; }"
         )
 
+        self._exec_bps = set()
         self._build_toolbar()
         self._build_central_screen()
+        self._build_debugger_dock()
 
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._on_tick)
@@ -240,9 +245,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_stop = QtWidgets.QPushButton("STOP / PAUSE")
         btn_stop.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_stop.clicked.connect(self.on_stop)
+        btn_step_in = QtWidgets.QPushButton("STEP IN")
+        btn_step_in.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_step_in.clicked.connect(self.on_step_into)
+        btn_step_over = QtWidgets.QPushButton("OVER")
+        btn_step_over.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_step_over.clicked.connect(self.on_step_over)
         tb.addWidget(btn_boot)
         tb.addWidget(btn_reset)
         tb.addWidget(btn_stop)
+        tb.addWidget(btn_step_in)
+        tb.addWidget(btn_step_over)
         tb.addSeparator()
 
         self.btn_fdd1 = QtWidgets.QPushButton("FDD1: [Empty]")
@@ -425,15 +438,42 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def on_stop(self):
         self.running = False
+        self._refresh_debugger()
+
+    def on_step_into(self):
+        self.running = False
+        self.lib.pc98_step_into(self.machine)
+        self._refresh_screen()
+        self._update_status()
+        self._refresh_debugger()
+
+    def on_step_over(self):
+        self.running = False
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+        phys = ((regs.cs << 4) + regs.ip) & 0xFFFFF
+        buf = (ctypes.c_uint8 * 16)()
+        self.lib.pc98_mem_read(self.machine, phys, buf, 16)
+        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+        insns = list(md.disasm(bytes(buf), regs.ip))
+        if insns and insns[0].mnemonic in ("call", "int", "rep", "repe", "repne", "loop"):
+            self.lib.pc98_step_over(self.machine, phys + insns[0].size, 200000)
+        else:
+            self.lib.pc98_step_into(self.machine)
+        self._refresh_screen()
+        self._update_status()
+        self._refresh_debugger()
 
     def on_reset(self):
         if self.machine:
             self.lib.pc98_destroy(self.machine)
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.prev_counters = Pc98AccessCounters()
+        self._exec_bps.clear()
         self._load_initial_roms_and_media()
         self._refresh_screen()
         self._update_status()
+        self._refresh_debugger()
 
     def _fdd_menu(self, drive_id, btn, prefix):
         menu = QtWidgets.QMenu(self)
@@ -485,9 +525,146 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _on_tick(self):
         if self.running:
             self.lib.pc98_run_continue(self.machine, 130000)
+            stop = Pc98StopInfo()
+            self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
+            if stop.reason in (2, 3, 4):  # EXEC_BP, IO_BP, MAGIC
+                self.running = False
+                self._refresh_debugger()
         self._update_lamps()
         self._refresh_screen()
         self._update_status()
+        if not self.running:
+            self._refresh_debugger()
+
+    def _build_debugger_dock(self):
+        dock = QtWidgets.QDockWidget("CPU Registers & Disassembly (CS:IP)", self)
+        dock.setObjectName("DebuggerDock")
+        dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        panel = QtWidgets.QWidget()
+        vbox = QtWidgets.QVBoxLayout(panel)
+        vbox.setContentsMargins(8, 8, 8, 8)
+        vbox.setSpacing(6)
+
+        self.regs_lbl = QtWidgets.QLabel()
+        self.regs_lbl.setStyleSheet(
+            "font-family: monospace; font-size: 12px; background: #11151c; "
+            "border: 1px solid #30394a; padding: 6px;"
+        )
+        vbox.addWidget(self.regs_lbl)
+
+        self.disasm_list = QtWidgets.QListWidget()
+        self.disasm_list.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.disasm_list.setStyleSheet("font-family: monospace; font-size: 12px;")
+        self.disasm_list.itemDoubleClicked.connect(self._toggle_bp_item)
+        vbox.addWidget(self.disasm_list, 1)
+
+        bp_row = QtWidgets.QHBoxLayout()
+        self.bp_edit = QtWidgets.QLineEdit()
+        self.bp_edit.setPlaceholderText("Phys 0x1FE00 or IO 0x92")
+        btn_bp = QtWidgets.QPushButton("+ BP")
+        btn_bp.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_bp.clicked.connect(self._add_exec_bp_input)
+        btn_iobp = QtWidgets.QPushButton("+ IO BP")
+        btn_iobp.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_iobp.clicked.connect(self._add_io_bp_input)
+        btn_clr = QtWidgets.QPushButton("Clear")
+        btn_clr.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_clr.clicked.connect(self._clear_all_bps)
+        bp_row.addWidget(self.bp_edit, 1)
+        bp_row.addWidget(btn_bp)
+        bp_row.addWidget(btn_iobp)
+        bp_row.addWidget(btn_clr)
+        vbox.addLayout(bp_row)
+
+        self.bp_status_lbl = QtWidgets.QLabel("Double-click disassembly line to toggle BP")
+        self.bp_status_lbl.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+        vbox.addWidget(self.bp_status_lbl)
+
+        dock.setWidget(panel)
+        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, dock)
+        self._refresh_debugger()
+
+    def _toggle_bp_item(self, item):
+        phys = item.data(QtCore.Qt.UserRole)
+        if phys is None:
+            return
+        if phys in self._exec_bps:
+            self.lib.pc98_bp_remove(self.machine, phys)
+            self._exec_bps.discard(phys)
+        else:
+            self.lib.pc98_bp_add(self.machine, phys)
+            self._exec_bps.add(phys)
+        self._refresh_debugger()
+
+    def _add_exec_bp_input(self):
+        txt = self.bp_edit.text().strip()
+        if not txt:
+            return
+        try:
+            phys = int(txt, 16) if txt.lower().startswith("0x") else int(txt, 16)
+        except ValueError:
+            return
+        self.lib.pc98_bp_add(self.machine, phys)
+        self._exec_bps.add(phys)
+        self._refresh_debugger()
+
+    def _add_io_bp_input(self):
+        txt = self.bp_edit.text().strip()
+        if not txt:
+            return
+        try:
+            port = int(txt, 16) if txt.lower().startswith("0x") else int(txt, 16)
+        except ValueError:
+            return
+        self.lib.pc98_io_bp_add(self.machine, port, port, 3, 0, 0)
+        self.bp_status_lbl.setText(f"Added IO BP: 0x{port:04X}")
+
+    def _clear_all_bps(self):
+        self.lib.pc98_bp_clear(self.machine)
+        self.lib.pc98_io_bp_clear(self.machine)
+        self._exec_bps.clear()
+        self._refresh_debugger()
+
+    def _refresh_debugger(self):
+        if not hasattr(self, "regs_lbl") or not self.machine:
+            return
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+        self.regs_lbl.setText(
+            f"AX:{regs.ax:04X}  BX:{regs.bx:04X}  CX:{regs.cx:04X}  DX:{regs.dx:04X}\n"
+            f"SI:{regs.si:04X}  DI:{regs.di:04X}  BP:{regs.bp:04X}  SP:{regs.sp:04X}\n"
+            f"CS:{regs.cs:04X}  DS:{regs.ds:04X}  ES:{regs.es:04X}  SS:{regs.ss:04X}\n"
+            f"IP:{regs.ip:04X}  FLAGS:{regs.flags:04X}"
+        )
+        phys = ((regs.cs << 4) + regs.ip) & 0xFFFFF
+        buf = (ctypes.c_uint8 * 96)()
+        self.lib.pc98_mem_read(self.machine, phys, buf, len(buf))
+        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+        self.disasm_list.clear()
+        for insn in md.disasm(bytes(buf), regs.ip):
+            iphys = ((regs.cs << 4) + insn.address) & 0xFFFFF
+            bp_mark = "●" if iphys in self._exec_bps else " "
+            cur_mark = ">" if insn.address == regs.ip else " "
+            line = f"{bp_mark}{cur_mark} {regs.cs:04X}:{insn.address:04X}  {insn.bytes.hex():<12} {insn.mnemonic} {insn.op_str}".rstrip()
+            item = QtWidgets.QListWidgetItem(line)
+            item.setData(QtCore.Qt.UserRole, iphys)
+            if insn.address == regs.ip:
+                item.setBackground(QtGui.QColor("#233b5c"))
+            self.disasm_list.addItem(item)
+            if self.disasm_list.count() >= 18:
+                break
+        stop = Pc98StopInfo()
+        self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
+        if stop.reason == 2:
+            self.bp_status_lbl.setText(f"STOP: EXEC BP @ 0x{stop.phys_addr:05X}")
+        elif stop.reason == 3:
+            rw = "OUT" if stop.is_out else "IN"
+            self.bp_status_lbl.setText(f"STOP: IO BP {rw} 0x{stop.port:04X} val=0x{stop.value:04X}")
+        elif self._exec_bps:
+            bps = ", ".join(f"0x{a:05X}" for a in sorted(self._exec_bps)[:4])
+            self.bp_status_lbl.setText(f"BP: {bps}")
+        else:
+            self.bp_status_lbl.setText("Double-click disassembly line to toggle BP")
 
     def _update_lamps(self):
         cur = Pc98AccessCounters()
