@@ -337,6 +337,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_hex_off = 0
         self._heat_hex_prev = None
         self._heat_hex_hl_rows = set()
+        self._heat_byte_counts = [0] * 4096
         self._io_rw_buf = (ctypes.c_uint8 * 256)()
         self._io_val_buf = (ctypes.c_uint8 * 256)()
         self._io_r_levels = [0.0] * 256
@@ -1510,6 +1511,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             addr = line_addr + j
             val_hex = line_text[7 + j * 3 : 9 + j * 3].strip()
             tip = f"0x{addr:05X} ({addr:05X}h): 0x{val_hex}"
+        if tip and view is getattr(self, "heatmap_hex_view", None) and col >= 7:
+            off_in_cell = addr - (self._heat_sel_cell * 0x1000)
+            if 0 <= off_in_cell < 4096:
+                tip += f" | Writes: {self._heat_byte_counts[off_in_cell]}"
         if tip:
             QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, view.viewport())
         else:
@@ -1534,6 +1539,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_hex_off = 0
         self._heat_hex_prev = None
         self._heat_hex_hl_rows = set()
+        self._heat_byte_counts = [0] * 4096
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
 
@@ -1577,9 +1583,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         fmt_norm = QtGui.QTextCharFormat()
         fmt_norm.setForeground(QtGui.QColor("#dbe2ea"))
         fmt_norm.setFontWeight(QtGui.QFont.Normal)
-        fmt_hl = QtGui.QTextCharFormat()
-        fmt_hl.setForeground(QtGui.QColor("#ff9f43"))
-        fmt_hl.setFontWeight(QtGui.QFont.Bold)
+        fmt_flash = QtGui.QTextCharFormat()
+        fmt_flash.setForeground(QtGui.QColor("#ffbe55"))
+        fmt_flash.setFontWeight(QtGui.QFont.Bold)
+        fmt_low = QtGui.QTextCharFormat()
+        fmt_low.setForeground(QtGui.QColor("#c8b25a"))
+        fmt_mid = QtGui.QTextCharFormat()
+        fmt_mid.setForeground(QtGui.QColor("#e5984b"))
+        fmt_hot = QtGui.QTextCharFormat()
+        fmt_hot.setForeground(QtGui.QColor("#ff6b6b"))
 
         new_hl_rows = set()
         edit_cur = QtGui.QTextCursor(doc)
@@ -1594,16 +1606,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             edit_cur.setPosition(p0 + len(blk.text()), QtGui.QTextCursor.KeepAnchor)
             edit_cur.setCharFormat(fmt_norm)
             edit_cur.insertText(_fmt_row(off), fmt_norm)
-            if data[off:off + 16] != prev[off:off + 16]:
+            row_changed = data[off:off + 16] != prev[off:off + 16]
+            if row_changed:
                 new_hl_rows.add(r)
-                for j in range(16):
-                    if data[off + j] != prev[off + j]:
-                        edit_cur.setPosition(p0 + 7 + j * 3)
-                        edit_cur.setPosition(p0 + 9 + j * 3, QtGui.QTextCursor.KeepAnchor)
-                        edit_cur.setCharFormat(fmt_hl)
-                        edit_cur.setPosition(p0 + 57 + j)
-                        edit_cur.setPosition(p0 + 58 + j, QtGui.QTextCursor.KeepAnchor)
-                        edit_cur.setCharFormat(fmt_hl)
+            for j in range(16):
+                b_changed = data[off + j] != prev[off + j]
+                if b_changed:
+                    self._heat_byte_counts[off + j] += 1
+                cnt = self._heat_byte_counts[off + j]
+                if not b_changed and cnt == 0:
+                    continue
+                if b_changed:
+                    fmt = fmt_flash
+                elif cnt >= 30:
+                    fmt = fmt_hot
+                elif cnt >= 8:
+                    fmt = fmt_mid
+                else:
+                    fmt = fmt_low
+                edit_cur.setPosition(p0 + 7 + j * 3)
+                edit_cur.setPosition(p0 + 9 + j * 3, QtGui.QTextCursor.KeepAnchor)
+                edit_cur.setCharFormat(fmt)
+                edit_cur.setPosition(p0 + 57 + j)
+                edit_cur.setPosition(p0 + 58 + j, QtGui.QTextCursor.KeepAnchor)
+                edit_cur.setCharFormat(fmt)
         edit_cur.endEditBlock()
         self._heat_hex_hl_rows = new_hl_rows
         self._heat_hex_prev = data
