@@ -384,6 +384,10 @@ void gfx_reset(void *vg)
     g->gdc_pitch = 40;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
+    g->palette[0] = 0x37u;
+    g->palette[1] = 0x15u;
+    g->palette[2] = 0x26u;
+    g->palette[3] = 0x04u;
     for (p = 0; p < 16; p++) {
         uint8_t lv = (p == 0) ? 0u : ((p < 8) ? 10u : ((p == 8) ? 7u : 15u));
         if (p == 8) {
