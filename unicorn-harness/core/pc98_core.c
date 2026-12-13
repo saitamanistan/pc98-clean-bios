@@ -954,6 +954,10 @@ struct pc98_machine {
     /* Keyboard / COM1 / Printer */
     uint8_t *kbd_rx;
     uint32_t kbd_head, kbd_len, kbd_cap;
+    uint8_t kbd_cmd_wait;
+    uint8_t kbd_repeat_cfg;
+    uint8_t kbd_leds;
+    uint8_t kbd_8251_cmd;
     uint8_t *com_rx;
     uint32_t com_head, com_len, com_cap;
     uint8_t *prt_data;
@@ -997,6 +1001,8 @@ struct pc98_machine {
     /* GUI Back Console & Debugger (#43) */
     pc98_access_counters_t counters;
     pc98_stop_info_t last_stop;
+    uint8_t io_rw[256];
+    uint8_t io_last[256];
     int serial_dump_enabled;
     pc98_serial_event_t *serial_ring;
     uint32_t serial_head, serial_len, serial_cap;
@@ -1062,6 +1068,10 @@ static void record_serial_event(pc98_machine_t *m, uint8_t b, int is_tx)
 static void count_port_activity(pc98_machine_t *m, uint32_t port, uint32_t val,
                                 int is_out)
 {
+    if (port < 256u) {
+        m->io_rw[port] |= (uint8_t)(is_out ? 2u : 1u);
+        m->io_last[port] = (uint8_t)(val & 0xFFu);
+    }
     if (port == 0x30) {
         if (is_out) {
             m->counters.com_tx++;
@@ -1499,6 +1509,33 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     } else if (port == 0x43F) {
         if ((b & 0xF0u) == 0xE0u)
             pc98_set_window(m, (b >> 1) & 7u);
+    } else if (port == 0x43) {
+        m->kbd_8251_cmd = b;
+        if (b & 0x40u) { /* 8251A internal reset */
+            m->kbd_cmd_wait = 0;
+        }
+    } else if (port == 0x41) {
+        uint8_t ack = 0xFAu;
+        if (m->kbd_cmd_wait == 0x9Cu) {
+            m->kbd_repeat_cfg = b;
+            m->kbd_cmd_wait = 0;
+            pc98_kbd_push(m, &ack, 1);
+        } else if (m->kbd_cmd_wait == 0x9Du) {
+            m->kbd_leds = b;
+            m->kbd_cmd_wait = 0;
+            pc98_kbd_push(m, &ack, 1);
+        } else if (b == 0x9Cu || b == 0x9Du) {
+            m->kbd_cmd_wait = b;
+            pc98_kbd_push(m, &ack, 1);
+        } else if (b == 0x96u) {
+            m->kbd_cmd_wait = 0;
+            m->kbd_repeat_cfg = 0;
+            m->kbd_leds = 0;
+            pc98_kbd_clear(m);
+            pc98_kbd_push(m, &ack, 1);
+        } else {
+            pc98_kbd_push(m, &ack, 1);
+        }
     } else if (port == 0x40) {
         if (m->prt_len == m->prt_cap) {
             uint32_t ncap = m->prt_cap ? m->prt_cap * 2 : 64;
@@ -2123,6 +2160,15 @@ void pc98_kbd_clear(pc98_machine_t *m)
 }
 
 uint32_t pc98_kbd_len(const pc98_machine_t *m) { return m ? m->kbd_len : 0; }
+
+void pc98_kbd_get_state(const pc98_machine_t *m, uint8_t *out_repeat_cfg,
+                        uint8_t *out_leds)
+{
+    if (out_repeat_cfg)
+        *out_repeat_cfg = m ? m->kbd_repeat_cfg : 0;
+    if (out_leds)
+        *out_leds = m ? m->kbd_leds : 0;
+}
 
 void pc98_com_push(pc98_machine_t *m, const uint8_t *data, uint32_t len)
 {
@@ -3302,6 +3348,8 @@ void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out)
         out->wa_prxcrt = m->low_buf[0x054Cu];
         out->wa_prxdupd = m->low_buf[0x054Du];
     }
+    out->is_200 = (uint8_t)(((m->gfx && gfx_is_200(m->gfx)) ||
+                             (m->low_buf && (m->low_buf[0x054Cu] & 0x40u) != 0)) ? 1u : 0u);
 }
 
 void pc98_serial_dump_enable(pc98_machine_t *m, int enable)
@@ -3346,6 +3394,58 @@ uint32_t pc98_heatmap_diff(pc98_machine_t *m, uint8_t *shadow_1mib,
         }
     }
     return dirty;
+}
+
+uint32_t pc98_heatmap_diff_events(pc98_machine_t *m, uint8_t *shadow_1mib,
+                                  uint8_t *out_dirty_256,
+                                  pc98_mem_change_t *out_changes,
+                                  uint32_t max_changes)
+{
+    uint32_t i, n_chg = 0;
+    if (!m || !m->low_buf || !shadow_1mib || !out_dirty_256)
+        return 0;
+    for (i = 0; i < 256u; i++) {
+        uint32_t off = i * 0x1000u;
+        if (memcmp(m->low_buf + off, shadow_1mib + off, 0x1000u) != 0) {
+            if (out_changes && n_chg < max_changes) {
+                uint32_t k;
+                for (k = 0; k < 0x1000u && n_chg < max_changes; k++) {
+                    uint8_t nv = m->low_buf[off + k];
+                    uint8_t ov = shadow_1mib[off + k];
+                    if (nv != ov) {
+                        out_changes[n_chg].phys_addr = off + k;
+                        out_changes[n_chg].old_val = ov;
+                        out_changes[n_chg].new_val = nv;
+                        out_changes[n_chg].pad[0] = 0;
+                        out_changes[n_chg].pad[1] = 0;
+                        n_chg++;
+                    }
+                }
+            }
+            memcpy(shadow_1mib + off, m->low_buf + off, 0x1000u);
+            out_dirty_256[i] = 1u;
+        } else {
+            out_dirty_256[i] = 0u;
+        }
+    }
+    return n_chg;
+}
+
+uint32_t pc98_io_map_drain(pc98_machine_t *m, uint8_t *out_rw_256,
+                           uint8_t *out_val_256)
+{
+    uint32_t i, active = 0;
+    if (!m || !out_rw_256)
+        return 0;
+    for (i = 0; i < 256u; i++) {
+        out_rw_256[i] = m->io_rw[i];
+        if (m->io_rw[i])
+            active++;
+        m->io_rw[i] = 0;
+        if (out_val_256)
+            out_val_256[i] = m->io_last[i];
+    }
+    return active;
 }
 
 uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,

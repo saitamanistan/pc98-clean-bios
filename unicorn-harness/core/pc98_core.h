@@ -101,6 +101,8 @@ uint32_t pc98_cmt_get_latches(const pc98_machine_t *m, uint8_t *out,
 void pc98_kbd_push(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 void pc98_kbd_clear(pc98_machine_t *m);
 uint32_t pc98_kbd_len(const pc98_machine_t *m);
+void pc98_kbd_get_state(const pc98_machine_t *m, uint8_t *out_repeat_cfg,
+                        uint8_t *out_leds);
 void pc98_com_push(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 void pc98_com_clear(pc98_machine_t *m);
 uint32_t pc98_prt_get_data(const pc98_machine_t *m, uint8_t *out, uint32_t cap);
@@ -260,6 +262,7 @@ typedef struct {
     uint8_t wa_crt_mode;   /* 0x053C */
     uint8_t wa_prxcrt;     /* 0x054C */
     uint8_t wa_prxdupd;    /* 0x054D */
+    uint8_t is_200;        /* 1 = 200-line mode, 0 = 400-line */
 } pc98_crt_info_t;
 
 /* Execution, stepping, and reset */
@@ -289,6 +292,18 @@ uint32_t pc98_serial_dump_read(pc98_machine_t *m, pc98_serial_event_t *out,
                                uint32_t cap);
 uint32_t pc98_heatmap_diff(pc98_machine_t *m, uint8_t *shadow_1mib,
                            uint8_t *out_dirty_256);
+typedef struct {
+    uint32_t phys_addr;
+    uint8_t old_val;
+    uint8_t new_val;
+    uint8_t pad[2];
+} pc98_mem_change_t;
+uint32_t pc98_heatmap_diff_events(pc98_machine_t *m, uint8_t *shadow_1mib,
+                                  uint8_t *out_dirty_256,
+                                  pc98_mem_change_t *out_changes,
+                                  uint32_t max_changes);
+uint32_t pc98_io_map_drain(pc98_machine_t *m, uint8_t *out_rw_256,
+                           uint8_t *out_val_256);
 uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
                                  uint32_t cap, int layer_mode);
 int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null);
