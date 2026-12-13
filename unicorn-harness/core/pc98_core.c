@@ -3394,6 +3394,41 @@ uint32_t pc98_heatmap_diff(pc98_machine_t *m, uint8_t *shadow_1mib,
     return dirty;
 }
 
+uint32_t pc98_heatmap_diff_events(pc98_machine_t *m, uint8_t *shadow_1mib,
+                                  uint8_t *out_dirty_256,
+                                  pc98_mem_change_t *out_changes,
+                                  uint32_t max_changes)
+{
+    uint32_t i, n_chg = 0;
+    if (!m || !m->low_buf || !shadow_1mib || !out_dirty_256)
+        return 0;
+    for (i = 0; i < 256u; i++) {
+        uint32_t off = i * 0x1000u;
+        if (memcmp(m->low_buf + off, shadow_1mib + off, 0x1000u) != 0) {
+            if (out_changes && n_chg < max_changes) {
+                uint32_t k;
+                for (k = 0; k < 0x1000u && n_chg < max_changes; k++) {
+                    uint8_t nv = m->low_buf[off + k];
+                    uint8_t ov = shadow_1mib[off + k];
+                    if (nv != ov) {
+                        out_changes[n_chg].phys_addr = off + k;
+                        out_changes[n_chg].old_val = ov;
+                        out_changes[n_chg].new_val = nv;
+                        out_changes[n_chg].pad[0] = 0;
+                        out_changes[n_chg].pad[1] = 0;
+                        n_chg++;
+                    }
+                }
+            }
+            memcpy(shadow_1mib + off, m->low_buf + off, 0x1000u);
+            out_dirty_256[i] = 1u;
+        } else {
+            out_dirty_256[i] = 0u;
+        }
+    }
+    return n_chg;
+}
+
 uint32_t pc98_io_map_drain(pc98_machine_t *m, uint8_t *out_rw_256,
                            uint8_t *out_val_256)
 {

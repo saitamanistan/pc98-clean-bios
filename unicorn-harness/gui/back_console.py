@@ -86,6 +86,15 @@ class Pc98SerialEvent(ctypes.Structure):
     ]
 
 
+class Pc98MemChange(ctypes.Structure):
+    _fields_ = [
+        ("phys_addr", ctypes.c_uint32),
+        ("old_val", ctypes.c_uint8),
+        ("new_val", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 2),
+    ]
+
+
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
     for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
@@ -128,6 +137,11 @@ def load_core():
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
     lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.pc98_heatmap_diff.restype = ctypes.c_uint32
+    lib.pc98_heatmap_diff_events.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(Pc98MemChange), ctypes.c_uint32,
+    ]
+    lib.pc98_heatmap_diff_events.restype = ctypes.c_uint32
     lib.pc98_io_map_drain.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.pc98_io_map_drain.restype = ctypes.c_uint32
     lib.pc98_serial_dump_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -232,6 +246,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._kbd_led_btns = {}
         self._heat_shadow = (ctypes.c_uint8 * 0x100000)()
         self._heat_dirty = (ctypes.c_uint8 * 256)()
+        self._heat_changes = (Pc98MemChange * 8)()
         self._heat_levels = [0.0] * 256
         self._heat_sel_cell = 0x00  # default 00000h
         self._heat_hex_off = 0
@@ -990,6 +1005,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         hinfo.addWidget(btn_hprev)
         hinfo.addWidget(btn_hnext)
         ml.addLayout(hinfo)
+        self.heatmap_chg_lbl = QtWidgets.QLabel("Changed: (none)")
+        self.heatmap_chg_lbl.setWordWrap(True)
+        self.heatmap_chg_lbl.setStyleSheet("color: #ff9f43; font-family: monospace; font-size: 10px;")
+        ml.addWidget(self.heatmap_chg_lbl)
         self.heatmap_hex_view = QtWidgets.QTextEdit()
         self.heatmap_hex_view.setReadOnly(True)
         self.heatmap_hex_view.setLineWrapMode(QtWidgets.QTextEdit.NoWrap)
@@ -1188,7 +1207,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _refresh_heatmap(self):
         if not hasattr(self, "heatmap_lbl") or not self.machine:
             return
-        self.lib.pc98_heatmap_diff(self.machine, self._heat_shadow, self._heat_dirty)
+        n_chg = self.lib.pc98_heatmap_diff_events(
+            self.machine, self._heat_shadow, self._heat_dirty, self._heat_changes, 8
+        )
+        if n_chg > 0 and hasattr(self, "heatmap_chg_lbl"):
+            parts = [
+                f"{self._heat_changes[k].phys_addr:05X}:{self._heat_changes[k].old_val:02X}->{self._heat_changes[k].new_val:02X}"
+                for k in range(min(n_chg, 6))
+            ]
+            self.heatmap_chg_lbl.setText("Changed: " + "  ".join(parts))
         for i in range(256):
             if self._heat_dirty[i]:
                 self._heat_levels[i] = 1.0

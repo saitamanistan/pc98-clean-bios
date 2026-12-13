@@ -291,6 +291,16 @@ uint32_t pc98_serial_dump_read(pc98_machine_t *m, pc98_serial_event_t *out,
                                uint32_t cap);
 uint32_t pc98_heatmap_diff(pc98_machine_t *m, uint8_t *shadow_1mib,
                            uint8_t *out_dirty_256);
+typedef struct {
+    uint32_t phys_addr;
+    uint8_t old_val;
+    uint8_t new_val;
+    uint8_t pad[2];
+} pc98_mem_change_t;
+uint32_t pc98_heatmap_diff_events(pc98_machine_t *m, uint8_t *shadow_1mib,
+                                  uint8_t *out_dirty_256,
+                                  pc98_mem_change_t *out_changes,
+                                  uint32_t max_changes);
 uint32_t pc98_io_map_drain(pc98_machine_t *m, uint8_t *out_rw_256,
                            uint8_t *out_val_256);
 uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
