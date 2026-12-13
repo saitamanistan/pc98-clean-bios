@@ -695,7 +695,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     elif drive_id == 2:
                         self._fdd2_path = path
                     btn.setText(f"{prefix}: {os.path.basename(path)}")
-                self._refresh_disk_explorer()
+                    self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
                         self, "Media Load Error",
