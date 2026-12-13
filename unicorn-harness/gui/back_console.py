@@ -135,6 +135,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.running = False
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
+        self.pixel_1to1 = False
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
         self.prev_counters = Pc98AccessCounters()
         self.last_fps_t = time.monotonic()
@@ -241,12 +242,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(6)
 
+        top_row = QtWidgets.QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
         self.layer_tabs = QtWidgets.QTabBar()
         self.layer_tabs.addTab("Composite (Std)")
         self.layer_tabs.addTab("TVRAM")
         self.layer_tabs.addTab("GVRAM")
         self.layer_tabs.currentChanged.connect(self._on_layer_changed)
-        layout.addWidget(self.layer_tabs)
+        top_row.addWidget(self.layer_tabs)
+        top_row.addStretch(1)
+
+        self.btn_1to1 = QtWidgets.QPushButton("1:1")
+        self.btn_1to1.setCheckable(True)
+        self.btn_1to1.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_1to1.setToolTip("Reset screen to exact 640x400 (1:1 pixels)")
+        self.btn_1to1.toggled.connect(self._on_toggle_1to1)
+        top_row.addWidget(self.btn_1to1)
+        layout.addLayout(top_row)
 
         self.screen_lbl = QtWidgets.QLabel()
         self.screen_lbl.setMinimumSize(640, 400)
@@ -359,6 +371,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.layer_mode = idx
         self._refresh_screen()
 
+    def _on_toggle_1to1(self, checked):
+        self.pixel_1to1 = checked
+        self._refresh_screen()
+        if checked:
+            self.adjustSize()
+
     def on_boot(self):
         self.running = True
 
@@ -421,9 +439,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             img = QtGui.QImage(
                 self.rgb_buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888
             )
-            pix = QtGui.QPixmap.fromImage(img).scaled(
-                self.screen_lbl.size(), QtCore.Qt.KeepAspectRatio, QtCore.Qt.FastTransformation
-            )
+            pix = QtGui.QPixmap.fromImage(img)
+            if not self.pixel_1to1:
+                pix = pix.scaled(
+                    self.screen_lbl.size(), QtCore.Qt.KeepAspectRatio, QtCore.Qt.FastTransformation
+                )
             self.screen_lbl.setPixmap(pix)
 
     def _update_status(self):
