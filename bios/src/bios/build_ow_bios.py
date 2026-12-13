@@ -16,9 +16,9 @@ OBJS = [
     "int08.obj", "int1e_thunk.obj",
 ]
 
-def write_pad_asm(p1, p2, p3):
+def write_pad_asm(p0, p1, p2, p3):
     lines = [".8086", ".model small"]
-    for name, sz in [("PAD_1", p1), ("PAD_2", p2), ("PAD_3", p3)]:
+    for name, sz in [("PAD_0", p0), ("PAD_1", p1), ("PAD_2", p2), ("PAD_3", p3)]:
         lines.append(f"{name} segment byte public '{name}'")
         if sz > 0:
             lines.append(f"    db {sz} dup (0FFh)")
@@ -46,6 +46,9 @@ def write_lnk():
         "  CLNAME FAR_DATA",
         "  CLNAME DATA",
         "  CLNAME BSS",
+        "  CLNAME PAD_0",
+        "  CLNAME CODE_FD",
+        "    SEGMENT CODE_FD",
         "  CLNAME PAD_1",
         "  CLNAME CODE_1F",
         "  CLNAME PAD_2",
@@ -67,7 +70,7 @@ def parse_map():
                 segs.setdefault(name, []).append((addr, size))
     return segs
 
-write_pad_asm(0, 0, 0)
+write_pad_asm(0, 0, 0, 0)
 write_lnk()
 subprocess.check_call([WLINK, f"@{DIR}/bios_2pass.lnk"])
 segs = parse_map()
@@ -78,19 +81,22 @@ for name in ("_TEXT", "_DATA", "CONST", "CONST2"):
         if addr + size > dgroup_end:
             dgroup_end = addr + size
 
+fd_size = sum(s for _, s in segs["CODE_FD"])
 int1f_size = sum(s for _, s in segs["CODE_INT1F"])
 tail_size = sum(s for _, s in segs["CODE_TAIL"])
 
-print(f"Pass 1: main_end=0x{dgroup_end:04x} ({dgroup_end} B), int1f=0x{int1f_size:04x} ({int1f_size} B), tail=0x{tail_size:04x} ({tail_size} B)")
+print(f"Pass 1: main_end=0x{dgroup_end:04x} ({dgroup_end} B), fd=0x{fd_size:04x} ({fd_size} B), int1f=0x{int1f_size:04x} ({int1f_size} B), tail=0x{tail_size:04x} ({tail_size} B)")
 
-p1 = 0x7700 - dgroup_end
+assert dgroup_end <= 0x4000, f"main overflows 0x4000: 0x{dgroup_end:04x}"
+p0 = 0x7500 - dgroup_end
+p1 = 0x7700 - (0x7500 + fd_size)
 p2 = 0x7A00 - (0x7700 + int1f_size)
 p3 = 0x7FEC - (0x7A00 + tail_size)
-assert p1 >= 0, f"main overflows 0x7700: 0x{dgroup_end:04x}"
+assert p1 >= 0, f"fd overflows 0x7700: 0x{0x7500+fd_size:04x}"
 assert p2 >= 0, f"int1f overflows 0x7A00: 0x{0x7700+int1f_size:04x}"
 assert p3 >= 0, f"tail overflows 0x7FEC: 0x{0x7A00+tail_size:04x}"
 
-write_pad_asm(p1, p2, p3)
+write_pad_asm(p0, p1, p2, p3)
 subprocess.check_call([WLINK, f"@{DIR}/bios_2pass.lnk"])
 segs2 = parse_map()
 for s in ("CODE_INT1F", "CODE_TAIL", "CODE_INT1E"):
