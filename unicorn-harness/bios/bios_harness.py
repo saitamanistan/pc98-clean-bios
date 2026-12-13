@@ -2222,6 +2222,15 @@ class CMachine:
     def byte(self, phys):
         return self.uc.mem_read(phys, 1)[0]
 
+    def load_fd_file(self, path):
+        if self._lib.pc98_fdc_load_file(self._c, os.fsencode(path)) != 0:
+            raise ValueError("cannot load FD image: %s" % path)
+
+    def screen_text(self):
+        buf = ctypes.create_string_buffer(2001)
+        n = self._lib.pc98_render_tvram_ascii(self._c, buf, 2001)
+        return buf.raw[:n].decode("ascii")
+
 
 def _select_machine_class():
     req = os.environ.get("PC98_BIOS_BACKEND", "auto").lower()

@@ -6,6 +6,9 @@
 #include "pc98_core.h"
 #include "pc98_gfx.h"
 
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1689,6 +1692,142 @@ int pc98_fdc_load_raw(pc98_machine_t *m, const uint8_t *data, uint32_t len,
     return 0;
 }
 
+static uint32_t read_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    uint32_t hdr_size, data_size, bps, spt, heads, cyls, total, idx;
+    if (!m || !data || len < 4096u)
+        return -1;
+    hdr_size = read_le32(data + 0x08);
+    data_size = read_le32(data + 0x0C);
+    bps = read_le32(data + 0x10);
+    spt = read_le32(data + 0x14);
+    heads = read_le32(data + 0x18);
+    cyls = read_le32(data + 0x1C);
+    if (hdr_size < 32u || hdr_size > len)
+        return -1;
+    if ((bps != 128u && bps != 256u && bps != 512u && bps != 1024u) ||
+        spt == 0 || (heads != 1u && heads != 2u) || cyls == 0)
+        return -1;
+    total = cyls * heads * spt;
+    if ((uint64_t)hdr_size + (uint64_t)total * bps > len)
+        return -1;
+    (void)data_size;
+    fdc_clear_media(&m->fdc);
+    m->fdc.default_n = sector_n_from_len(bps);
+    for (idx = 0; idx < total; idx++) {
+        uint8_t c = (uint8_t)(idx / (spt * heads));
+        uint32_t rem = idx % (spt * heads);
+        uint8_t h = (uint8_t)(rem / spt);
+        uint8_t r = (uint8_t)(rem % spt + 1u);
+        if (fdc_put_sector(&m->fdc, c, h, r,
+                           data + hdr_size + idx * bps, (uint16_t)bps) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    uint32_t disk_size, t;
+    uint8_t max_n = 0;
+    if (!m || !data || len < 0x2B0u)
+        return -1;
+    disk_size = read_le32(data + 0x1C);
+    if (disk_size == 0 || disk_size > len)
+        disk_size = len;
+    fdc_clear_media(&m->fdc);
+    for (t = 0; t < 164u; t++) {
+        uint32_t off = read_le32(data + 0x20u + t * 4u);
+        uint16_t n_sec, i;
+        if (off == 0)
+            continue;
+        if (off + 16u > disk_size)
+            return -1;
+        n_sec = (uint16_t)(data[off + 4] | (data[off + 5] << 8));
+        for (i = 0; i < n_sec; i++) {
+            uint8_t c, h, r, n;
+            uint16_t dsize;
+            if (off + 16u > disk_size)
+                return -1;
+            c = data[off + 0];
+            h = data[off + 1];
+            r = data[off + 2];
+            n = data[off + 3];
+            dsize = (uint16_t)(data[off + 14] | (data[off + 15] << 8));
+            if (dsize == 0)
+                dsize = (uint16_t)(128u << (n & 7u));
+            off += 16u;
+            if (off + dsize > disk_size)
+                return -1;
+            if (fdc_put_sector(&m->fdc, c, h, r, data + off, dsize) != 0)
+                return -1;
+            if (n > max_n)
+                max_n = n;
+            off += dsize;
+        }
+    }
+    if (m->fdc.n_sectors == 0)
+        return -1;
+    m->fdc.default_n = max_n;
+    return 0;
+}
+
+static int str_ends_ci(const char *s, const char *suf)
+{
+    size_t ls = strlen(s), lf = strlen(suf);
+    size_t i;
+    if (ls < lf) return 0;
+    for (i = 0; i < lf; i++) {
+        if (tolower((unsigned char)s[ls - lf + i]) !=
+            tolower((unsigned char)suf[i]))
+            return 0;
+    }
+    return 1;
+}
+
+int pc98_fdc_load_file(pc98_machine_t *m, const char *path)
+{
+    FILE *fp;
+    long sz;
+    uint8_t *buf;
+    int rc;
+    if (!m || !path)
+        return -1;
+    fp = fopen(path, "rb");
+    if (!fp)
+        return -1;
+    if (fseek(fp, 0, SEEK_END) != 0 || (sz = ftell(fp)) <= 0) {
+        fclose(fp);
+        return -1;
+    }
+    rewind(fp);
+    buf = malloc((size_t)sz);
+    if (!buf) {
+        fclose(fp);
+        return -1;
+    }
+    if (fread(buf, 1, (size_t)sz, fp) != (size_t)sz) {
+        free(buf);
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+    if (str_ends_ci(path, ".fdi"))
+        rc = pc98_fdc_load_fdi(m, buf, (uint32_t)sz);
+    else if (str_ends_ci(path, ".d88"))
+        rc = pc98_fdc_load_d88(m, buf, (uint32_t)sz);
+    else
+        rc = pc98_fdc_load_raw(m, buf, (uint32_t)sz, NULL, NULL, NULL, NULL);
+    free(buf);
+    return rc;
+}
+
 int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
                         const uint8_t *data, uint32_t len)
 {
@@ -2138,4 +2277,178 @@ uint32_t pc98_render_tvram_ascii(pc98_machine_t *m, char *out, uint32_t cap)
     }
     out[n] = '\0';
     return n;
+}
+
+/* ---- BASIC CPU harness helpers ------------------------------ */
+static void basic_put_pixel(uc_engine *uc, int x, int y, uint8_t c)
+{
+    uint32_t off;
+    uint8_t mask;
+    int plane;
+    if (x < 0 || x >= 640 || y < 0 || y >= 400)
+        return;
+    off = (uint32_t)y * 80u + (uint32_t)(x >> 3);
+    mask = (uint8_t)(0x80u >> (x & 7));
+    for (plane = 0; plane < 3; plane++) {
+        uint32_t addr = (0xA800u + (uint32_t)plane * 0x800u) * 16u + off;
+        uint8_t old = 0, val;
+        uc_mem_read(uc, addr, &old, 1);
+        val = (c & (1u << plane)) ? (uint8_t)(old | mask)
+                                  : (uint8_t)(old & (uint8_t)~mask);
+        uc_mem_write(uc, addr, &val, 1);
+    }
+}
+
+static int basic_in_arc(int x, int y, int cx, int cy, int sx, int sy,
+                        int ex, int ey, uint8_t flags)
+{
+    int64_t ax, ay, bx, by, px, py, c1, c2, cross;
+    if (!(flags & 1u))
+        return 1;
+    if ((flags & 0x10u) && sx == ex && sy == ey)
+        return (x == sx && y == sy);
+    ax = (int64_t)sx - cx; ay = (int64_t)cy - sy;
+    bx = (int64_t)ex - cx; by = (int64_t)cy - ey;
+    px = (int64_t)x - cx;  py = (int64_t)cy - y;
+    c1 = ax * py - ay * px;
+    c2 = px * by - py * bx;
+    cross = ax * by - ay * bx;
+    return (cross < 0) ? (c1 >= 0 || c2 >= 0) : (c1 >= 0 && c2 >= 0);
+}
+
+static int basic_round_dot(double v)
+{
+    return (int)(v >= 0.0 ? v + 0.5 : v - 0.5);
+}
+
+static void basic_gcircle(uc_engine *uc)
+{
+    uint16_t ds = 0, bx = 0;
+    uint8_t raw[19];
+    int16_t cx, cy, rx, ry, sx, sy, ex, ey;
+    uint8_t colour, flags, fill;
+    uc_reg_read(uc, UC_X86_REG_DS, &ds);
+    uc_reg_read(uc, UC_X86_REG_BX, &bx);
+    uc_mem_read(uc, (uint32_t)ds * 16u + bx, raw, 19);
+    cx = (int16_t)(raw[0] | (raw[1] << 8));
+    cy = (int16_t)(raw[2] | (raw[3] << 8));
+    rx = (int16_t)(raw[4] | (raw[5] << 8));
+    ry = (int16_t)(raw[6] | (raw[7] << 8));
+    colour = raw[8];
+    flags = raw[9];
+    sx = (int16_t)(raw[10] | (raw[11] << 8));
+    sy = (int16_t)(raw[12] | (raw[13] << 8));
+    ex = (int16_t)(raw[14] | (raw[15] << 8));
+    ey = (int16_t)(raw[16] | (raw[17] << 8));
+    fill = raw[18];
+
+    if (flags & 0x20u) {
+        int yy, xx;
+        int64_t rx2 = (int64_t)rx * rx;
+        int64_t ry2 = (int64_t)ry * ry;
+        int64_t lim = rx2 * ry2;
+        for (yy = -ry; yy <= ry; yy++) {
+            for (xx = -rx; xx <= rx; xx++) {
+                if ((int64_t)xx * xx * ry2 + (int64_t)yy * yy * rx2 < lim &&
+                    basic_in_arc(cx + xx, cy + yy, cx, cy, sx, sy, ex, ey, flags)) {
+                    basic_put_pixel(uc, cx + xx, cy + yy, fill);
+                }
+            }
+        }
+    }
+
+    if (rx == ry) {
+        int x = rx, y = 0, d = 1 - rx;
+        while (x >= y) {
+            const int pts[8][2] = {
+                {cx + x, cy + y}, {cx + y, cy + x},
+                {cx - y, cy + x}, {cx - x, cy + y},
+                {cx - x, cy - y}, {cx - y, cy - x},
+                {cx + y, cy - x}, {cx + x, cy - y},
+            };
+            int k;
+            for (k = 0; k < 8; k++) {
+                if (basic_in_arc(pts[k][0], pts[k][1], cx, cy, sx, sy, ex, ey, flags))
+                    basic_put_pixel(uc, pts[k][0], pts[k][1], colour);
+            }
+            y++;
+            if (d <= 0) {
+                d += 2 * y + 1;
+            } else {
+                x--;
+                d += 2 * (y - x) + 1;
+            }
+        }
+    } else {
+        int deg;
+        const double pi = 3.14159265358979323846;
+        for (deg = 0; deg < 3600; deg++) {
+            double ang = (double)deg * pi / 1800.0;
+            int px = cx + basic_round_dot((double)rx * cos(ang));
+            int py = cy - basic_round_dot((double)ry * sin(ang));
+            if (basic_in_arc(px, py, cx, cy, sx, sy, ex, ey, flags))
+                basic_put_pixel(uc, px, py, colour);
+        }
+    }
+
+    if (flags & 2u) {
+        int dx = abs(sx - cx), dy = abs(sy - cy);
+        int steps = dx > dy ? dx : dy;
+        int i;
+        if (steps < 1) steps = 1;
+        for (i = 0; i <= steps; i++) {
+            int px = cx + (sx - cx) * i / steps;
+            int py = cy + (sy - cy) * i / steps;
+            basic_put_pixel(uc, px, py, colour);
+        }
+    }
+    if (flags & 8u) {
+        int dx = abs(ex - cx), dy = abs(ey - cy);
+        int steps = dx > dy ? dx : dy;
+        int i;
+        if (steps < 1) steps = 1;
+        for (i = 0; i <= steps; i++) {
+            int px = cx + (ex - cx) * i / steps;
+            int py = cy + (ey - cy) * i / steps;
+            basic_put_pixel(uc, px, py, colour);
+        }
+    }
+}
+
+static void cb_basic_intr(uc_engine *uc, uint32_t intno, void *user_data)
+{
+    if (intno == 0xA8u) {
+        basic_gcircle(uc);
+        return;
+    }
+    cb_intr(uc, intno, user_data);
+}
+
+static void cb_basic_out_stop(uc_engine *uc, uc_mem_type type, uint64_t address,
+                              int size, int64_t value, void *user_data)
+{
+    uint16_t target = (uint16_t)(uintptr_t)user_data;
+    (void)type; (void)address; (void)size;
+    if ((uint64_t)value >= target)
+        uc_emu_stop(uc);
+}
+
+int pc98_basic_attach_intr(void *uc_engine_handle)
+{
+    uc_hook h;
+    if (!uc_engine_handle)
+        return -1;
+    return uc_hook_add((uc_engine *)uc_engine_handle, &h, UC_HOOK_INTR,
+                       (void *)cb_basic_intr, NULL, 1, 0) == UC_ERR_OK ? 0 : -1;
+}
+
+int pc98_basic_set_out_stop(void *uc_engine_handle, uint32_t out_len_phys,
+                            uint16_t target_len)
+{
+    uc_hook h;
+    if (!uc_engine_handle)
+        return -1;
+    return uc_hook_add((uc_engine *)uc_engine_handle, &h, UC_HOOK_MEM_WRITE,
+                       (void *)cb_basic_out_stop, (void *)(uintptr_t)target_len,
+                       out_len_phys, out_len_phys + 1u) == UC_ERR_OK ? 0 : -1;
 }
