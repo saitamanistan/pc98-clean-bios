@@ -162,15 +162,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_screen()
 
     def _load_initial_roms_and_media(self):
-        # Load banks if present
-        build_dir = os.path.join(ROOT, "build")
+        # Load banks and font from dist/roms/ (or build/ fallback)
+        roms_dir = os.path.join(ROOT, "dist", "roms")
         for idx in range(8):
-            p = self.args.bank7 if (idx == 7 and self.args.bank7) else os.path.join(build_dir, f"bank{idx}.bin")
+            p = self.args.bank7 if (idx == 7 and self.args.bank7) else os.path.join(roms_dir, f"pc98bank{idx}.bin")
             if p and os.path.isfile(p):
                 data = open(p, "rb").read()
                 buf = (ctypes.c_uint8 * len(data))(*data)
                 self.lib.pc98_load_bank(self.machine, idx, buf, len(data))
-        font_path = self.args.font or os.path.join(build_dir, "pc98font.bin")
+        font_path = self.args.font or os.path.join(roms_dir, "pc98font.bin")
         if font_path and os.path.isfile(font_path):
             fdata = open(font_path, "rb").read()
             fbuf = (ctypes.c_uint8 * len(fdata))(*fdata)
