@@ -48,6 +48,37 @@ class Pc98SerialEvent(ctypes.Structure):
     ]
 
 
+class Pc98WpHit(ctypes.Structure):
+    _fields_ = [
+        ("phys_addr", ctypes.c_uint32),
+        ("value", ctypes.c_uint32),
+        ("cs", ctypes.c_uint16),
+        ("ip", ctypes.c_uint16),
+        ("size", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 3),
+    ]
+
+
+class Pc98TraceEntry(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint16) for n in (
+        "cs", "ip", "ax", "bx", "cx", "dx", "ss", "sp",
+    )]
+
+
+class Pc98IntLogEntry(ctypes.Structure):
+    _fields_ = [
+        ("ticks", ctypes.c_uint64),
+        ("cs", ctypes.c_uint16),
+        ("ip", ctypes.c_uint16),
+        ("ax", ctypes.c_uint16),
+        ("bx", ctypes.c_uint16),
+        ("cx", ctypes.c_uint16),
+        ("dx", ctypes.c_uint16),
+        ("intno", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 3),
+    ]
+
+
 def _load_lib():
     import glob
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
@@ -81,6 +112,18 @@ def _load_lib():
     ]
     lib.pc98_io_bp_add.restype = ctypes.c_int
     lib.pc98_io_bp_remove.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_wp_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+    lib.pc98_wp_add.restype = ctypes.c_int
+    lib.pc98_wp_remove.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_wp_remove.restype = ctypes.c_int
+    lib.pc98_wp_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_wp_last_hit.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98WpHit)]
+    lib.pc98_trace_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_trace_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_trace_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98TraceEntry), ctypes.c_uint32]
+    lib.pc98_trace_read.restype = ctypes.c_uint32
+    lib.pc98_int_log_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98IntLogEntry), ctypes.c_uint32]
+    lib.pc98_int_log_read.restype = ctypes.c_uint32
     lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
     lib.pc98_get_access_counters.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98AccessCounters)]
     lib.pc98_serial_dump_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -252,6 +295,55 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
         self.lib.pc98_kbd_get_state(self.m, ctypes.byref(rep), ctypes.byref(leds))
         self.assertEqual((rep.value, leds.value), (0, 0))
+
+    def test_watchpoint_and_trace_ring_buffers(self):
+        # IVT INT 70h -> 1000:0020 (IRET)
+        self._write_code(0x01C0, b"\x20\x00\x00\x10")
+        self._write_code(0x10020, b"\xCF")
+        code = bytes([
+            0xB8, 0x34, 0x12,               # 0000: MOV AX, 0x1234
+            0xCD, 0x70,                     # 0003: INT 0x70
+            0x8C, 0xC8,                     # 0005: MOV AX, CS
+            0x8E, 0xD8,                     # 0007: MOV DS, AX
+            0xC7, 0x06, 0x00, 0x01,         # 0009: MOV WORD PTR [0x0100], 0xBEEF
+            0xEF, 0xBE,
+            0xF4,                           # 000F: HLT
+        ])
+        self._write_code(0x10000, code)
+        self.lib.pc98_trace_enable(self.m, 1)
+        wp_id = self.lib.pc98_wp_add(self.m, 0x10100, 0x10101)
+        self.assertGreater(wp_id, 0)
+
+        self.lib.pc98_run(self.m, 0x1000, 0x0000, 100)
+        stop = Pc98StopInfo()
+        self.lib.pc98_last_stop_reason(self.m, ctypes.byref(stop))
+        self.assertEqual(stop.reason, 6)  # PC98_STOP_MEM_WP
+        self.assertEqual(stop.phys_addr, 0x10100)
+
+        hit = Pc98WpHit()
+        self.lib.pc98_wp_last_hit(self.m, ctypes.byref(hit))
+        self.assertEqual(hit.phys_addr, 0x10100)
+        self.assertEqual(hit.value, 0xBEEF)
+        self.assertEqual(hit.size, 2)
+        self.assertEqual(hit.cs, 0x1000)
+
+        tbuf = (Pc98TraceEntry * 16)()
+        nt = self.lib.pc98_trace_read(self.m, tbuf, 16)
+        self.assertGreaterEqual(nt, 4)
+        self.assertEqual(tbuf[0].cs, 0x1000)
+        self.assertEqual(tbuf[0].ip, 0x0000)
+
+        ibuf = (Pc98IntLogEntry * 8)()
+        ni = self.lib.pc98_int_log_read(self.m, ibuf, 8)
+        self.assertEqual(ni, 1)
+        self.assertEqual(ibuf[0].intno, 0x70)
+        self.assertEqual(ibuf[0].ax, 0x1234)
+        self.assertEqual((ibuf[0].cs, ibuf[0].ip), (0x1000, 0x0005))
+
+        self.assertEqual(self.lib.pc98_wp_remove(self.m, wp_id), 0)
+        self.lib.pc98_trace_clear(self.m)
+        self.assertEqual(self.lib.pc98_trace_read(self.m, tbuf, 16), 0)
+        self.lib.pc98_trace_enable(self.m, 0)
 
 
 if __name__ == "__main__":

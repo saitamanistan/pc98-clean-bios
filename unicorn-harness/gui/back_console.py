@@ -177,6 +177,37 @@ class Pc98MemChange(ctypes.Structure):
     ]
 
 
+class Pc98WpHit(ctypes.Structure):
+    _fields_ = [
+        ("phys_addr", ctypes.c_uint32),
+        ("value", ctypes.c_uint32),
+        ("cs", ctypes.c_uint16),
+        ("ip", ctypes.c_uint16),
+        ("size", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 3),
+    ]
+
+
+class Pc98TraceEntry(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint16) for n in (
+        "cs", "ip", "ax", "bx", "cx", "dx", "ss", "sp",
+    )]
+
+
+class Pc98IntLogEntry(ctypes.Structure):
+    _fields_ = [
+        ("ticks", ctypes.c_uint64),
+        ("cs", ctypes.c_uint16),
+        ("ip", ctypes.c_uint16),
+        ("ax", ctypes.c_uint16),
+        ("bx", ctypes.c_uint16),
+        ("cx", ctypes.c_uint16),
+        ("dx", ctypes.c_uint16),
+        ("intno", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 3),
+    ]
+
+
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
     for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
@@ -217,6 +248,18 @@ def load_core():
     ]
     lib.pc98_io_bp_add.restype = ctypes.c_int
     lib.pc98_io_bp_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_wp_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+    lib.pc98_wp_add.restype = ctypes.c_int
+    lib.pc98_wp_remove.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_wp_remove.restype = ctypes.c_int
+    lib.pc98_wp_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_wp_last_hit.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98WpHit)]
+    lib.pc98_trace_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_trace_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_trace_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98TraceEntry), ctypes.c_uint32]
+    lib.pc98_trace_read.restype = ctypes.c_uint32
+    lib.pc98_int_log_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98IntLogEntry), ctypes.c_uint32]
+    lib.pc98_int_log_read.restype = ctypes.c_uint32
     lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
     lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
@@ -862,7 +905,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             for _ in range(4):
                 self.lib.pc98_run_continue(self.machine, 250000)
                 self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
-                if stop.reason in (2, 3, 4):  # EXEC_BP, IO_BP, MAGIC
+                if stop.reason in (2, 3, 4, 6):  # EXEC_BP, IO_BP, MAGIC, MEM_WP
                     self.on_stop()
                     break
                 if time.monotonic() - t_start >= 0.010:
@@ -2030,6 +2073,59 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             elif op == "io_clear":
                 self.lib.pc98_io_bp_clear(self.machine)
             return {"ok": True}
+
+        if name == "pc98_wp":
+            op = args["op"]
+            if op == "add":
+                start = int(args["phys_start"])
+                end = int(args.get("phys_end", start))
+                return {"wp_id": self.lib.pc98_wp_add(self.machine, start, end)}
+            if op == "remove":
+                rc = self.lib.pc98_wp_remove(self.machine, int(args["wp_id"]))
+                return {"ok": rc == 0}
+            if op == "clear":
+                self.lib.pc98_wp_clear(self.machine)
+                return {"ok": True}
+            if op == "last_hit":
+                hit = Pc98WpHit()
+                self.lib.pc98_wp_last_hit(self.machine, ctypes.byref(hit))
+                return {
+                    "phys_addr": f"0x{hit.phys_addr:05X}",
+                    "value": f"0x{hit.value:X}",
+                    "size": hit.size,
+                    "writer": f"{hit.cs:04X}:{hit.ip:04X}",
+                }
+            raise ValueError(f"unknown pc98_wp op: {op}")
+
+        if name == "pc98_trace":
+            op = args["op"]
+            if op == "enable":
+                self.lib.pc98_trace_enable(self.machine, 1)
+                return {"ok": True}
+            if op == "disable":
+                self.lib.pc98_trace_enable(self.machine, 0)
+                return {"ok": True}
+            if op == "clear":
+                self.lib.pc98_trace_clear(self.machine)
+                return {"ok": True}
+            if op == "dump":
+                max_t = min(int(args.get("max_trace", 64)), 4096)
+                max_i = min(int(args.get("max_int", 32)), 512)
+                tbuf = (Pc98TraceEntry * max_t)()
+                ibuf = (Pc98IntLogEntry * max_i)()
+                nt = self.lib.pc98_trace_read(self.machine, tbuf, max_t)
+                ni = self.lib.pc98_int_log_read(self.machine, ibuf, max_i)
+                return {
+                    "trace": [
+                        f"{tbuf[k].cs:04X}:{tbuf[k].ip:04X} AX={tbuf[k].ax:04X} BX={tbuf[k].bx:04X} CX={tbuf[k].cx:04X} DX={tbuf[k].dx:04X} SS:SP={tbuf[k].ss:04X}:{tbuf[k].sp:04X}"
+                        for k in range(nt)
+                    ],
+                    "ints": [
+                        f"INT {ibuf[k].intno:02X}h at {ibuf[k].cs:04X}:{ibuf[k].ip:04X} AX={ibuf[k].ax:04X} BX={ibuf[k].bx:04X} CX={ibuf[k].cx:04X} DX={ibuf[k].dx:04X}"
+                        for k in range(ni)
+                    ],
+                }
+            raise ValueError(f"unknown pc98_trace op: {op}")
 
         if name == "pc98_send_key":
             sent = 0
