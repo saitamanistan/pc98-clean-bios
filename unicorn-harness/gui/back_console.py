@@ -180,7 +180,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.running = False
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
-        self.pixel_1to1 = False
+        self.pixel_1to1 = True
         self._last_media_dir = ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
         self.prev_counters = Pc98AccessCounters()
@@ -332,6 +332,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.btn_1to1 = QtWidgets.QPushButton("1:1")
         self.btn_1to1.setCheckable(True)
+        self.btn_1to1.setChecked(True)
         self.btn_1to1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_1to1.setToolTip("Reset screen to exact 640x400 (1:1 pixels)")
         self.btn_1to1.toggled.connect(self._on_toggle_1to1)
@@ -741,6 +742,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_view.addSeparator()
         act_1to1 = m_view.addAction("1:1 Pixel Scale (640x400)")
         act_1to1.setCheckable(True)
+        act_1to1.setChecked(self.pixel_1to1)
         act_1to1.toggled.connect(self.btn_1to1.setChecked)
         self.btn_1to1.toggled.connect(act_1to1.setChecked)
         m_view.addAction(self.debugger_dock.toggleViewAction())
