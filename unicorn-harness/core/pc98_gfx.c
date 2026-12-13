@@ -1,31 +1,12 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * pc98_gfx_c.c: the C fast path for the PC-98 graphics device model in
- * pc98_gfx_hw.py (GRCG at 7Ch/7Eh, graphic GDC at A0h/A2h, the A4h/A6h
- * bank selectors, the 68h/6Ah mode registers, and the A8h..AEh digital
- * palette).
- *
- * The Python model registers UC_HOOK_INSN (IN/OUT) and, while GRCG is
- * enabled, UC_HOOK_MEM_READ/WRITE callbacks on the VRAM; a graphics or
- * BASIC run then pays a Python callback on every port access and every
- * VRAM byte.  This library is a semantic mirror of that model so the
- * harness can attach the same hooks from C: port_in/port_out and the
- * GRCG/GDC logic below are a line-by-line port of the Python device, and
- * the VRAM hook arming (snapshot on GRCG enable, sync back on disable)
- * is unchanged.
- *
- * The library does not link libunicorn: the Python side loads the
- * libunicorn bundled with the unicorn package with RTLD_GLOBAL first, and
- * the uc_* symbols resolve from it.  The engine pointer comes from the
- * Python Uc object (unicorn 2.x keeps it in Uc._uch).
- *
- * Lifetime: gfx_destroy() only frees this model.  It never calls into the
- * engine, so it is safe either before or after uc_close(); the Python
- * wrapper ties it to the Uc with weakref.finalize so the hooks can never
- * outlive the model.
+ * pc98_gfx.c: Shared PC-98 graphics device model (GRCG at 7Ch/7Eh, graphic
+ * GDC at A0h/A2h, A4h/A6h bank selectors, 68h/6Ah mode registers, and
+ * A8h..AEh digital palette).
  */
-#include <stdint.h>
+#include "pc98_gfx.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -247,6 +228,10 @@ static void gdc_exec_figd(gfx_dev *g)
     uint16_t pat = (uint16_t)(g->gdc_pram[8] | (g->gdc_pram[9] << 8));
     uint32_t word_off = g->gdc_ead & 0x3FFFu;
     int pitch = g->gdc_pitch ? (int)g->gdc_pitch : 40;
+    /* SCREEN 3 programs PITCH 80 in the 400-line clock mode (INT 18h
+       AH=42h). CURS addresses still index 16-bit words in 80-byte rows. */
+    if (pitch == 80)
+        pitch = 40;
     int x = (int)((word_off % (uint32_t)pitch) * 16u +
                   (uint32_t)(g->gdc_dad & 0x0Fu));
     int y = (int)(word_off / (uint32_t)pitch);
@@ -309,7 +294,9 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
     if (idx < sizeof(g->gdc_params))
         g->gdc_params[idx] = val;
     g->gdc_param_cnt++;
-    if (g->gdc_cmd == 0x49u) {
+    if (g->gdc_cmd == 0x47u && idx == 1) {
+        g->gdc_pitch = val;
+    } else if (g->gdc_cmd == 0x49u) {
         if (idx == 0)
             g->gdc_ead = (uint16_t)((g->gdc_ead & 0xFF00u) | val);
         else if (idx == 1)
@@ -328,22 +315,16 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
     }
 }
 
-/* ---- hooks -------------------------------------------------- */
 static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
 {
-    uint32_t value = 0xFFFFFFFFu;
-    int handled = 0;
+    uint32_t value = 0xFFu;
     (void)uc;
     (void)user_data;
     if (port == 0x60 || port == 0xA0) {
-        value = 0x04; /* GDC status: FIFO empty */
-        handled = 1;
+        value = 0x04;
     } else if (port == 0x62 || port == 0xA2) {
-        value = 0x00; /* GDC FIFO data: empty */
-        handled = 1;
+        value = 0x00;
     }
-    if (!handled)
-        value = 0xFF;
     return value & (size == 1 ? 0xFFu : 0xFFFFu);
 }
 
@@ -351,51 +332,11 @@ static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
                    void *user_data)
 {
     gfx_dev *g = user_data;
-    uint8_t b = (uint8_t)(value & (size == 1 ? 0xFFu : 0xFFFFu));
+    uint32_t masked = value & (size == 1 ? 0xFFu : 0xFFFFu);
     (void)uc;
-    switch (port) {
-    case 0x68:
-        g->mode_68 = b;
-        break;
-    case 0x6A:
-        g->mode_6a = b;
-        break;
-    case 0x7C:
-        g->grcg_mode = b;
-        g->grcg_tile_idx = 0;
-        arm_vram_hooks(g, (b & 0x80) != 0);
-        break;
-    case 0x7E:
-        g->grcg_tile[g->grcg_tile_idx & 3u] = b;
-        g->grcg_tile_idx = (uint8_t)((g->grcg_tile_idx + 1u) & 3u);
-        break;
-    case 0xA0:
-        gdc_write_param(g, b);
-        break;
-    case 0xA2:
-        gdc_write_cmd(g, b);
-        break;
-    case 0xA4:
-        g->disp_bank = (uint8_t)(b & 1u);
-        break;
-    case 0xA6: {
-        uint8_t nb = (uint8_t)(b & 1u);
-        if (nb != g->draw_bank) {
-            g->draw_bank = nb;
-            sync_all_planes(g);
-        }
-        break;
-    }
-    case 0xA8: g->palette[0] = b; break;
-    case 0xAA: g->palette[1] = b; break;
-    case 0xAC: g->palette[2] = b; break;
-    case 0xAE: g->palette[3] = b; break;
-    default:
-        break;
-    }
+    gfx_port_out(g, port, masked);
 }
 
-/* ---- public API ---------------------------------------------- */
 void *gfx_create(void)
 {
     gfx_dev *g = calloc(1, sizeof(*g));
@@ -411,8 +352,6 @@ void *gfx_create(void)
 
 void gfx_destroy(void *vg)
 {
-    /* Hooks are owned by the engine and die with it; the model itself is
-     * freed here without touching uc (see the lifetime note above). */
     free(vg);
 }
 
@@ -429,8 +368,6 @@ void gfx_attach(void *vg, void *uc_engine_handle, int attach_io)
     }
 }
 
-/* Direct port access for harnesses that route every port through their
- * own dispatcher (the BIOS harness and the interactive tool). */
 int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
 {
     (void)vg;

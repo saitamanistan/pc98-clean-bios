@@ -3,3 +3,5 @@
 2026-12-13 09:42 +09:00 #2 Local WSL, fix/basic-fft-ulp-2 from origin/develop 5208c59 after #30. #2 changes and gallery in working tree only. All 9 demos completed on both ROMs. CPU 423/423, packaged ROM 330/330 including C backend. Review provenance before publication.
 
 2026-12-13T09:58+09:00 #2 Final independent LOG series built. CPU 423/423 and packaged ROM 330/330 passed. User authorized commit and push to the feature branch.
+
+2026-12-13T10:56+09:00 #34 Local WSL, refactor/unicorn-harness-c-core from develop. Unified C core (unicorn-harness/core/pc98_core.c, pc98_gfx.c -> libunicorn_pc98.so) + standalone C CLI (pc98_cli.c -> unicorn-pc98) wired into bios_harness.py and pc98_gfx_hw.py. make test: 1m21.74s -> 36.71s (core 75.0s -> 25.1s); FreeDOS boot: 3.743s -> 0.743s (Python+C) / 0.169s (C CLI). All unit, XMS, tools, and matrix suites passed.
