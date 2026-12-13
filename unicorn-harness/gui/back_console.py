@@ -205,6 +205,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         )
 
         self._exec_bps = set()
+        self._active_host_keys = {}  # Qt.Key -> (pc98_scancode, synth_shift)
+        self._kbd_led_btns = {}
         self._build_toolbar()
         self._build_central_screen()
         self._build_debugger_dock()
@@ -253,9 +255,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_reset = QtWidgets.QPushButton("RESET")
         btn_reset.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_reset.clicked.connect(self.on_reset)
-        btn_stop = QtWidgets.QPushButton("STOP / PAUSE")
-        btn_stop.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_stop.clicked.connect(self.on_stop)
+        self.btn_stop = QtWidgets.QPushButton("PAUSE")
+        self.btn_stop.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_stop.clicked.connect(self.on_toggle_pause)
         btn_step_in = QtWidgets.QPushButton("STEP IN")
         btn_step_in.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_step_in.clicked.connect(self.on_step_into)
@@ -268,7 +270,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_reload.clicked.connect(self.on_reload_app)
         tb.addWidget(btn_boot)
         tb.addWidget(btn_reset)
-        tb.addWidget(btn_stop)
+        tb.addWidget(self.btn_stop)
         tb.addWidget(btn_step_in)
         tb.addWidget(btn_step_over)
         tb.addWidget(btn_reload)
@@ -379,6 +381,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 btn.setStyleSheet(
                     "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
                 )
+                if label in ("CAPS", "KANA"):
+                    self._kbd_led_btns[label] = btn
                 btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
                 btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
                 h.addWidget(btn)
@@ -427,14 +431,68 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         QtCore.Qt.Key_Shift: 0x70,
     }
 
+    _CHAR_TO_PC98 = {
+        "!": (0x01, True), "\"": (0x02, True), "#": (0x03, True), "$": (0x04, True),
+        "%": (0x05, True), "&": (0x06, True), "'": (0x07, True), "(": (0x08, True),
+        ")": (0x09, True), "-": (0x0B, False), "=": (0x0B, True), "^": (0x0C, False),
+        "~": (0x0C, True), "\\": (0x0D, False), "|": (0x0D, True), "@": (0x1A, False),
+        "`": (0x1A, True), "[": (0x1B, False), "{": (0x1B, True), ";": (0x26, False),
+        "+": (0x26, True), ":": (0x27, False), "*": (0x27, True), "]": (0x28, False),
+        "}": (0x28, True), ",": (0x30, False), "<": (0x30, True), ".": (0x31, False),
+        ">": (0x31, True), "/": (0x32, False), "?": (0x32, True), "_": (0x33, False),
+        " ": (0x34, False),
+    }
+
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
         if mods & (QtCore.Qt.ControlModifier | QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier):
             return False
-        sc = self._QT_TO_PC98.get(event.key())
+        key = event.key()
+        if is_break:
+            entry = self._active_host_keys.pop(key, None)
+            if entry is None:
+                return False
+            sc, synth_shift = entry
+            self._send_key(sc, 1)
+            if synth_shift is True:
+                self._send_key(0x70, 1)
+            return True
+
+        txt = event.text()
+        if txt and len(txt) == 1:
+            if "a" <= txt <= "z":
+                sc = self._QT_TO_PC98.get(key)
+                if sc is not None:
+                    self._active_host_keys[key] = (sc, False)
+                    self._send_key(0x70, 1)
+                    self._send_key(sc, 0)
+                    return True
+            elif "A" <= txt <= "Z":
+                sc = self._QT_TO_PC98.get(key)
+                if sc is not None:
+                    self._active_host_keys[key] = (sc, True)
+                    self._send_key(0x70, 0)
+                    self._send_key(sc, 0)
+                    return True
+            elif "0" <= txt <= "9":
+                sc = self._QT_TO_PC98.get(key)
+                if sc is not None:
+                    self._active_host_keys[key] = (sc, False)
+                    self._send_key(0x70, 1)
+                    self._send_key(sc, 0)
+                    return True
+            elif txt in self._CHAR_TO_PC98:
+                sc, need_shift = self._CHAR_TO_PC98[txt]
+                self._active_host_keys[key] = (sc, need_shift)
+                self._send_key(0x70, 0 if need_shift else 1)
+                self._send_key(sc, 0)
+                return True
+
+        sc = self._QT_TO_PC98.get(key)
         if sc is None:
             return False
-        self._send_key(sc, is_break)
+        self._active_host_keys[key] = (sc, None)
+        self._send_key(sc, 0)
         return True
 
     def keyPressEvent(self, event):
@@ -459,12 +517,32 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if checked:
             self.adjustSize()
 
+    def _resume_past_bp(self):
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+        phys = ((regs.cs << 4) + regs.ip) & 0xFFFFF
+        if phys in self._exec_bps:
+            self.lib.pc98_bp_remove(self.machine, phys)
+            self.lib.pc98_step_into(self.machine)
+            self.lib.pc98_bp_add(self.machine, phys)
+
     def on_boot(self):
+        self._resume_past_bp()
         self.running = True
+        if hasattr(self, "btn_stop"):
+            self.btn_stop.setText("PAUSE")
 
     def on_stop(self):
         self.running = False
+        if hasattr(self, "btn_stop"):
+            self.btn_stop.setText("RESUME")
         self._refresh_debugger()
+
+    def on_toggle_pause(self):
+        if self.running:
+            self.on_stop()
+        else:
+            self.on_boot()
 
     def on_step_into(self):
         self.running = False
@@ -575,8 +653,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             stop = Pc98StopInfo()
             self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
             if stop.reason in (2, 3, 4):  # EXEC_BP, IO_BP, MAGIC
-                self.running = False
-                self._refresh_debugger()
+                self.on_stop()
         self._update_lamps()
         self._refresh_screen()
         self._update_status()
@@ -723,11 +800,29 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             f"IP:{regs.ip:04X}  FLAGS:{regs.flags:04X}"
         )
         phys = ((regs.cs << 4) + regs.ip) & 0xFFFFF
-        buf = (ctypes.c_uint8 * 96)()
+        pre_bytes = min(32, regs.ip)
+        pre_lines = []
+        if pre_bytes > 0:
+            pbuf = (ctypes.c_uint8 * pre_bytes)()
+            self.lib.pc98_mem_read(self.machine, phys - pre_bytes, pbuf, pre_bytes)
+            md_pre = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+            for insn in md_pre.disasm(bytes(pbuf), regs.ip - pre_bytes):
+                if insn.address < regs.ip:
+                    pre_lines.append(insn)
+            pre_lines = pre_lines[-6:]
+
+        buf = (ctypes.c_uint8 * 72)()
         self.lib.pc98_mem_read(self.machine, phys, buf, len(buf))
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
-        self.disasm_list.clear()
+        post_lines = []
         for insn in md.disasm(bytes(buf), regs.ip):
+            post_lines.append(insn)
+            if len(post_lines) >= 12:
+                break
+
+        self.disasm_list.clear()
+        cur_row = -1
+        for insn in pre_lines + post_lines:
             iphys = ((regs.cs << 4) + insn.address) & 0xFFFFF
             bp_mark = "●" if iphys in self._exec_bps else " "
             cur_mark = ">" if insn.address == regs.ip else " "
@@ -736,9 +831,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             item.setData(QtCore.Qt.UserRole, iphys)
             if insn.address == regs.ip:
                 item.setBackground(QtGui.QColor("#233b5c"))
+                cur_row = self.disasm_list.count()
             self.disasm_list.addItem(item)
-            if self.disasm_list.count() >= 18:
-                break
+        if cur_row >= 0:
+            self.disasm_list.setCurrentRow(cur_row)
+            self.disasm_list.scrollToItem(
+                self.disasm_list.item(cur_row), QtWidgets.QAbstractItemView.PositionAtCenter
+            )
         stop = Pc98StopInfo()
         self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
         if stop.reason == 2:
@@ -772,6 +871,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if cur.kbd != self.prev_counters.kbd:
             self.lamps["kbd"].pulse()
         self.prev_counters = cur
+        if self._kbd_led_btns and self.machine:
+            b = ctypes.c_uint8(0)
+            self.lib.pc98_mem_read(self.machine, 0x053A, ctypes.byref(b), 1)
+            caps_on = (b.value & 0x02) != 0
+            kana_on = (b.value & 0x04) != 0
+            for name, on in (("CAPS", caps_on), ("KANA", kana_on)):
+                btn = self._kbd_led_btns.get(name)
+                if btn:
+                    if on:
+                        btn.setStyleSheet(
+                            "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; "
+                            "background-color: #1f4d2e; border: 1px solid #38d96c; color: #7bed9f; }"
+                        )
+                    else:
+                        btn.setStyleSheet(
+                            "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
+                        )
 
     def _refresh_screen(self):
         n = self.lib.pc98_render_frame_rgb24(
