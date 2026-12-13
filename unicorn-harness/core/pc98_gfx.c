@@ -500,3 +500,116 @@ int gfx_vram_dirty(void *vg, int plane)
         return 0;
     return g->vram_dirty[plane] != 0;
 }
+
+static void rgb_from_grb3(uint8_t grb, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    *g = (grb & 4u) ? 255u : 0u;
+    *r = (grb & 2u) ? 255u : 0u;
+    *b = (grb & 1u) ? 255u : 0u;
+}
+
+uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
+                          uint32_t font_len, uint8_t *out_rgb24, uint32_t cap,
+                          int layer_mode)
+{
+    const uint32_t needed = 640u * 400u * 3u;
+    gfx_dev *g = vg;
+    uint8_t planes[N_PLANES][PLANE_SIZE];
+    int p;
+    uint32_t y, x;
+
+    if (!out_rgb24 || cap < needed)
+        return 0;
+    memset(out_rgb24, 0, needed);
+
+    /* Layer 1: GVRAM (layer_mode 0 = Composite, 2 = GVRAM only) */
+    if (g && (layer_mode == 0 || layer_mode == 2)) {
+        int pal_nonzero = (g->palette[0] | g->palette[1] | g->palette[2] | g->palette[3]) != 0;
+        for (p = 0; p < N_PLANES; p++)
+            gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
+
+        for (y = 0; y < 400u; y++) {
+            uint32_t row_off = y * 80u;
+            uint8_t *dst = out_rgb24 + y * 640u * 3u;
+            for (x = 0; x < 640u; x++) {
+                uint32_t boff = row_off + (x >> 3);
+                uint8_t mask = (uint8_t)(0x80u >> (x & 7u));
+                uint8_t idx = 0;
+                uint8_t cr, cg, cb;
+                if (planes[0][boff] & mask) idx |= 1u;
+                if (planes[1][boff] & mask) idx |= 2u;
+                if (planes[2][boff] & mask) idx |= 4u;
+                if (planes[3][boff] & mask) idx |= 8u;
+                if (pal_nonzero) {
+                    uint8_t reg = g->palette[3u - (idx & 3u)];
+                    uint8_t nib = (idx & 4u) ? (reg & 0x0Fu) : ((reg >> 4) & 0x0Fu);
+                    rgb_from_grb3(nib, &cr, &cg, &cb);
+                } else {
+                    uint8_t hi = (idx & 8u) ? 255u : 170u;
+                    cb = (idx & 1u) ? hi : 0u;
+                    cr = (idx & 2u) ? hi : 0u;
+                    cg = (idx & 4u) ? hi : 0u;
+                }
+                dst[x * 3u + 0u] = cr;
+                dst[x * 3u + 1u] = cg;
+                dst[x * 3u + 2u] = cb;
+            }
+        }
+    }
+
+    /* Layer 2: TVRAM (layer_mode 0 = Composite, 1 = TVRAM only) */
+    if (low_mem && (layer_mode == 0 || layer_mode == 1)) {
+        uint32_t row, col, py, px;
+        for (row = 0; row < 25u; row++) {
+            for (col = 0; col < 80u; col++) {
+                uint32_t cell = row * 80u + col;
+                uint8_t ch_lo = low_mem[0xA0000u + cell * 2u];
+                uint8_t ch_hi = low_mem[0xA0000u + cell * 2u + 1u];
+                uint8_t attr = low_mem[0xA2000u + cell * 2u];
+                int visible = (attr & 0x01u) != 0;
+                int reverse = (attr & 0x04u) != 0;
+                uint8_t grb = (uint8_t)((attr >> 5) & 0x07u);
+                uint8_t fg_r, fg_g, fg_b;
+                if (!visible)
+                    continue;
+                rgb_from_grb3(grb, &fg_r, &fg_g, &fg_b);
+                for (py = 0; py < 16u; py++) {
+                    uint8_t bits = 0;
+                    uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u) * 3u;
+                    if (font) {
+                        if (ch_hi == 0) {
+                            uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
+                            if (foff < font_len)
+                                bits = font[foff];
+                        } else {
+                            uint8_t lo7 = ch_lo & 0x7Fu;
+                            uint8_t krow = (uint8_t)(lo7 + 0x20u);
+                            int is_right = (ch_lo & 0x80u) != 0;
+                            if (krow >= 0x21u && krow <= 0x7Cu &&
+                                ch_hi >= 0x21u && ch_hi <= 0x7Eu) {
+                                int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
+                                if (!(half && is_right)) {
+                                    uint32_t foff = 0x1800u +
+                                        (uint32_t)(krow - 0x21u) * 0xC00u +
+                                        (uint32_t)(ch_hi - 0x20u) * 32u +
+                                        ((!half && is_right) ? 16u : 0u) + py;
+                                    if (foff < font_len)
+                                        bits = font[foff];
+                                }
+                            }
+                        }
+                    }
+                    for (px = 0; px < 8u; px++) {
+                        int on = (bits & (0x80u >> px)) != 0;
+                        if (on ^ reverse) {
+                            dst[px * 3u + 0u] = fg_r;
+                            dst[px * 3u + 1u] = fg_g;
+                            dst[px * 3u + 2u] = fg_b;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return needed;
+}

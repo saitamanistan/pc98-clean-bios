@@ -207,6 +207,93 @@ pc98_snapshot_t *pc98_snapshot_capture(pc98_machine_t *m);
 int pc98_snapshot_restore(pc98_machine_t *m, const pc98_snapshot_t *snap);
 void pc98_snapshot_free(pc98_snapshot_t *snap);
 
+/* ---- GUI Back Console & Debugger ABI (#43) ---- */
+typedef struct {
+    uint16_t ax, bx, cx, dx;
+    uint16_t si, di, bp, sp;
+    uint16_t cs, ds, es, ss;
+    uint16_t ip, flags;
+} pc98_regs_t;
+
+typedef enum {
+    PC98_STOP_NONE = 0,
+    PC98_STOP_STEP = 1,
+    PC98_STOP_EXEC_BP = 2,
+    PC98_STOP_IO_BP = 3,
+    PC98_STOP_MAGIC = 4,
+    PC98_STOP_USER = 5
+} pc98_stop_reason_t;
+
+typedef struct {
+    uint32_t reason;
+    uint32_t phys_addr;
+    uint16_t port;
+    uint16_t value;
+    uint8_t is_out;
+    uint8_t pad[3];
+} pc98_stop_info_t;
+
+typedef struct {
+    uint64_t fdd1;
+    uint64_t fdd2;
+    uint64_t hdd;
+    uint64_t cmt;
+    uint64_t com_tx;
+    uint64_t com_rx;
+    uint64_t fm_opna;
+    uint64_t kbd;
+} pc98_access_counters_t;
+
+typedef struct {
+    uint64_t ticks;
+    uint8_t byte;
+    uint8_t is_tx;
+    uint8_t pad[6];
+} pc98_serial_event_t;
+
+typedef struct {
+    uint8_t mode_68;
+    uint8_t mode_6a;
+    uint8_t grcg_mode;
+    uint8_t disp_bank;
+    uint8_t draw_bank;
+    uint8_t wa_crt_mode;   /* 0x053C */
+    uint8_t wa_prxcrt;     /* 0x054C */
+    uint8_t wa_prxdupd;    /* 0x054D */
+} pc98_crt_info_t;
+
+/* Execution, stepping, and reset */
+void pc98_stop_emu(pc98_machine_t *m);
+void pc98_run_continue(pc98_machine_t *m, uint64_t budget);
+int pc98_step_into(pc98_machine_t *m);
+int pc98_step_over(pc98_machine_t *m, uint32_t next_phys, uint64_t budget);
+void pc98_reset_cpu(pc98_machine_t *m);
+int pc98_get_regs(pc98_machine_t *m, pc98_regs_t *out);
+
+/* Execution & I/O breakpoints */
+int pc98_bp_add(pc98_machine_t *m, uint32_t phys_addr);
+int pc98_bp_remove(pc98_machine_t *m, uint32_t phys_addr);
+void pc98_bp_clear(pc98_machine_t *m);
+int pc98_io_bp_add(pc98_machine_t *m, uint16_t port_start, uint16_t port_end,
+                   uint8_t dir_mask, uint16_t value, uint16_t value_mask);
+int pc98_io_bp_remove(pc98_machine_t *m, int bp_id);
+void pc98_io_bp_clear(pc98_machine_t *m);
+void pc98_last_stop_reason(const pc98_machine_t *m, pc98_stop_info_t *out);
+
+/* Access counters, COM1 dump, zero-hook heatmap, media swap, key inject */
+void pc98_get_access_counters(const pc98_machine_t *m,
+                              pc98_access_counters_t *out);
+void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out);
+void pc98_serial_dump_enable(pc98_machine_t *m, int enable);
+uint32_t pc98_serial_dump_read(pc98_machine_t *m, pc98_serial_event_t *out,
+                               uint32_t cap);
+uint32_t pc98_heatmap_diff(pc98_machine_t *m, uint8_t *shadow_1mib,
+                           uint8_t *out_dirty_256);
+uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
+                                 uint32_t cap, int layer_mode);
+int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null);
+void pc98_inject_key(pc98_machine_t *m, uint8_t scancode, int is_break);
+
 #ifdef __cplusplus
 }
 #endif
