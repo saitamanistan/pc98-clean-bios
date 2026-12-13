@@ -1778,6 +1778,82 @@ int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len)
     return 0;
 }
 
+int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    uint32_t hdr_size;
+    uint8_t max_n = 0;
+    if (!m || !data || len < 0x120u)
+        return -1;
+    if (memcmp(data, "T98FDDIMAGE.R0", 14) == 0) {
+        uint32_t data_off, max_entries, i;
+        hdr_size = read_le32(data + 0x110u);
+        if (hdr_size < 0x120u || hdr_size > len)
+            return -1;
+        data_off = hdr_size;
+        max_entries = (hdr_size - 0x120u) / 16u;
+        if (max_entries > 164u * 26u)
+            max_entries = 164u * 26u;
+        fdc_clear_media(&m->fdc);
+        for (i = 0; i < max_entries; i++) {
+            const uint8_t *ent = data + 0x120u + i * 16u;
+            uint8_t c = ent[0], h = ent[1], r = ent[2], n = ent[3];
+            uint16_t sz;
+            if (c == 0xFFu)
+                continue;
+            sz = (uint16_t)(128u << (n & 7u));
+            if ((uint64_t)data_off + sz > len)
+                return -1;
+            if (fdc_put_sector(&m->fdc, c, h, r, data + data_off, sz) != 0)
+                return -1;
+            if (n > max_n)
+                max_n = n;
+            data_off += sz;
+        }
+        if (m->fdc.n_sectors == 0)
+            return -1;
+        m->fdc.default_n = max_n;
+        return 0;
+    }
+    if (memcmp(data, "T98FDDIMAGE.R1", 14) == 0) {
+        uint32_t t;
+        hdr_size = read_le32(data + 0x110u);
+        if (hdr_size < 0x120u + 164u * 4u || hdr_size > len)
+            return -1;
+        fdc_clear_media(&m->fdc);
+        for (t = 0; t < 164u; t++) {
+            uint32_t toff = read_le32(data + 0x120u + t * 4u);
+            uint16_t n_sec, n_diag, i;
+            uint32_t data_off;
+            if (toff == 0)
+                continue;
+            if (toff + 16u > len)
+                return -1;
+            n_sec = (uint16_t)(data[toff + 0] | (data[toff + 1] << 8));
+            n_diag = (uint16_t)(data[toff + 2] | (data[toff + 3] << 8));
+            data_off = toff + 16u + (uint32_t)(n_sec + n_diag) * 16u;
+            if (data_off > len)
+                return -1;
+            for (i = 0; i < n_sec; i++) {
+                const uint8_t *ent = data + toff + 16u + i * 16u;
+                uint8_t c = ent[0], h = ent[1], r = ent[2], n = ent[3];
+                uint16_t sz = (uint16_t)(128u << (n & 7u));
+                if ((uint64_t)data_off + sz > len)
+                    return -1;
+                if (fdc_put_sector(&m->fdc, c, h, r, data + data_off, sz) != 0)
+                    return -1;
+                if (n > max_n)
+                    max_n = n;
+                data_off += sz;
+            }
+        }
+        if (m->fdc.n_sectors == 0)
+            return -1;
+        m->fdc.default_n = max_n;
+        return 0;
+    }
+    return -1;
+}
+
 static int str_ends_ci(const char *s, const char *suf)
 {
     size_t ls = strlen(s), lf = strlen(suf);
@@ -1822,6 +1898,8 @@ int pc98_fdc_load_file(pc98_machine_t *m, const char *path)
         rc = pc98_fdc_load_fdi(m, buf, (uint32_t)sz);
     else if (str_ends_ci(path, ".d88"))
         rc = pc98_fdc_load_d88(m, buf, (uint32_t)sz);
+    else if (str_ends_ci(path, ".nfd"))
+        rc = pc98_fdc_load_nfd(m, buf, (uint32_t)sz);
     else
         rc = pc98_fdc_load_raw(m, buf, (uint32_t)sz, NULL, NULL, NULL, NULL);
     free(buf);
