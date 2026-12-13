@@ -50,11 +50,12 @@ The C core maintains monotonic activity counters polled by the GUI each frame (w
   - Supports **port / port range** (e.g., `0x90`/`0x92` FDC, `0x188` FM OPNA, `0x30` RS-232C), **direction** (`IN`, `OUT`, or `RW`), and **optional value + mask filter**.
   - On match, stops emulation via `uc_emu_stop()` with `CS:IP`, `DX` (port), and `AL`/`AX` (value) preserved for immediate single-step inspection.
 
-## 5. Tabbed HEX Dump / File View & Edit + Disk Explorer
+## 5. Tabbed HEX Dump / File View & Edit / Serial Dump + Disk Explorer
 
 - **Middle-Right Tabbed Pane:**
   - **Tab 1 — `HEX Dump`:** Live memory (or disk sector/file) hex + ASCII viewer with `seg:off` / physical address jump.
   - **Tab 2 — `File View / Edit`:** Monospaced text/binary viewer and in-place editor (`Save` / `Revert`) for files selected in Disk Explorer (e.g., `AUTOEXEC.BAT`, `CONFIG.SYS`) on FAT12/FAT16 images.
+  - **Tab 3 — `Serial Dump` (`COM1`):** Real-time RS-232C (8251A port `0x30`/`0x32`) TX/RX communication log in color-coded **HEX + ASCII** with virtual timestamps/cycles, baud/line status, `Clear` / `Export (.log/.bin)`, and optional manual RX byte injection.
 - **Disk Explorer:**
   - Inspects attached `FDD0`/`FDD1`/`HDD0` images: MBR/partitions, FAT12/FAT16 directory tree, file size, start sector/cluster metadata, raw CHS/LBA sector viewer, and double-click to open in `File View / Edit`.
 
@@ -73,5 +74,7 @@ The C core maintains monotonic activity counters polled by the GUI each frame (w
   - `pc98_get_regs(m, out_regs)`
   - `pc98_get_access_counters(m, out_counters)`
   - `pc98_read_heatmap(m, out_cells, max_cells)`
+  - `pc98_serial_dump_read(m, out_events, max_events)`
+  - `pc98_serial_inject_rx(m, bytes, len)`
   - `pc98_swap_media(m, drive_id, path_or_null)`
   - `pc98_inject_key(m, scancode, is_break)`
