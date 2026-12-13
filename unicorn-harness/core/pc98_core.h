@@ -262,6 +262,7 @@ typedef struct {
     uint8_t wa_crt_mode;   /* 0x053C */
     uint8_t wa_prxcrt;     /* 0x054C */
     uint8_t wa_prxdupd;    /* 0x054D */
+    uint8_t is_200;        /* 1 = 200-line mode, 0 = 400-line */
 } pc98_crt_info_t;
 
 /* Execution, stepping, and reset */

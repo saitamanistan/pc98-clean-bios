@@ -3348,6 +3348,8 @@ void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out)
         out->wa_prxcrt = m->low_buf[0x054Cu];
         out->wa_prxdupd = m->low_buf[0x054Du];
     }
+    out->is_200 = (uint8_t)(((m->gfx && gfx_is_200(m->gfx)) ||
+                             (m->low_buf && (m->low_buf[0x054Cu] & 0x40u) != 0)) ? 1u : 0u);
 }
 
 void pc98_serial_dump_enable(pc98_machine_t *m, int enable)

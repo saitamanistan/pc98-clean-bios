@@ -535,6 +535,15 @@ int gfx_draw_bank(void *vg) { return ((gfx_dev *)vg)->draw_bank; }
 int gfx_grcg_mode(void *vg) { return ((gfx_dev *)vg)->grcg_mode; }
 int gfx_mode_68(void *vg) { return ((gfx_dev *)vg)->mode_68; }
 int gfx_mode_6a(void *vg) { return ((gfx_dev *)vg)->mode_6a; }
+int gfx_is_200(void *vg)
+{
+    const gfx_dev *g = vg;
+    uint32_t sl1;
+    if (!g)
+        return 0;
+    sl1 = ((uint32_t)(g->gdc_pram[3] & 0x3Fu) << 4) | (g->gdc_pram[2] >> 4);
+    return sl1 == 200u ? 1 : 0;
+}
 
 void gfx_palette(void *vg, uint8_t *out)
 {

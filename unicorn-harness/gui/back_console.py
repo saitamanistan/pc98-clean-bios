@@ -155,7 +155,7 @@ class Pc98StopInfo(ctypes.Structure):
 class Pc98CrtInfo(ctypes.Structure):
     _fields_ = [(n, ctypes.c_uint8) for n in (
         "mode_68", "mode_6a", "grcg_mode", "disp_bank",
-        "draw_bank", "wa_crt_mode", "wa_prxcrt", "wa_prxdupd",
+        "draw_bank", "wa_crt_mode", "wa_prxcrt", "wa_prxdupd", "is_200",
     )]
 
 
@@ -1856,10 +1856,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             atrsel = "GraphAttr" if (crt.mode_68 & 0x01) else "VertAttr"
             kcg = "Code" if (crt.mode_68 & 0x20) else "Dot"
             gfx_col = "Analog16" if (crt.mode_6a & 0x01) else "Digital8"
+            res = "200L" if crt.is_200 else "400L"
             grcg = "On" if (crt.grcg_mode & 0x80) else "Off"
             self.crt_mode_lbl.setText(
                 f"TXT: {cols} {atrsel} KCG:{kcg} (68h={crt.mode_68:02X}) | "
-                f"GFX: {gfx_col} D{crt.disp_bank}/W{crt.draw_bank} GRCG:{grcg} | "
+                f"GFX: {gfx_col} {res} D{crt.disp_bank}/W{crt.draw_bank} GRCG:{grcg} | "
                 f"WA: 053C={crt.wa_crt_mode:02X} 054C={crt.wa_prxcrt:02X} | "
                 f"KBD: Rep={rep.value:02X} LED={leds.value:02X}"
             )
