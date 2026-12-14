@@ -334,6 +334,7 @@ static void print_putc(int c) {
         mdl_com_putc(c);
     } else mdl_putc(c);
 }
+void basic_putc(int c) { print_putc(c); }
 void out_unum(unsigned int u);
 
 static unsigned char rd(void) { return *txt; }
@@ -4227,6 +4228,54 @@ static int st_locate(void)
     return 0;
 }
 
+static int st_save(void) {
+    char name[40];
+    int ni = 0;
+    int need_close = 0;
+    uint8_t prev_com = print_com;
+    skip_ws();
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
+    adv();
+    while (rd() && rd() != '"') {
+        if (ni < (int)sizeof(name) - 1) name[ni++] = (char)adv();
+        else adv();
+    }
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
+    adv();
+    name[ni] = 0;
+    skip_ws();
+    if (rd() == ',') {
+        unsigned char opt;
+        adv();
+        skip_ws();
+        opt = rd();
+        if ((opt | 0x20) != 'a' && (opt | 0x20) != 'p') {
+            err = RAISED_ERROR | 2;
+            return 1;
+        }
+        adv();
+        skip_ws();
+    }
+    if (rd() != 0 && rd() != ':') { err = RAISED_ERROR | 2; return 1; }
+    if (!((name[0] | 0x20) == 'c' && (name[1] | 0x20) == 'o' &&
+          (name[2] | 0x20) == 'm' &&
+          ((name[3] == ':' && name[4] == 0) ||
+           (name[3] == '1' && name[4] == ':' && name[5] == 0)))) {
+        err = RAISED_ERROR | 2;
+        return 1;
+    }
+    if (!com_open) {
+        if (mdl_com_open()) { err = RAISED_ERROR | 64; return 1; }
+        need_close = 1;
+    }
+    print_com = 1;
+    core_list();
+    mdl_com_putc(0x1A);
+    print_com = prev_com;
+    if (need_close) mdl_com_close();
+    return 0;
+}
+
 static int exec_line(void) {
     for (;;) {
         unsigned char c = *txt;
@@ -4304,6 +4353,7 @@ static int exec_line(void) {
         if (c == 0xD0) { adv(); if (st_screen()) return 1; continue; } /* SCREEN */
         if (c == 0xAF) { adv(); st_let(); if (err) return 1; continue; }    /* LET */
         if (c == 0xD2) { adv(); if (st_swap()) return 1; continue; }        /* SWAP */
+        if (c == 0xD3) { adv(); if (st_save()) return 1; continue; }        /* SAVE */
         if (c == 0x98) {
             adv(); skip_ws();
             if (rd() == 0xa1) { adv(); if (st_def_fn()) return 1; }
