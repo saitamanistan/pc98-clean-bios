@@ -227,6 +227,9 @@ static mbf32_t runtime_binary(mbf32_t left, mbf32_t right, unsigned char op)
 static uint8_t print_com;
 static uint8_t com_open;
 static uint8_t serial_skip_lf;
+static uint8_t break_flag;
+static const unsigned char __far *cont_rec;
+static unsigned char __far *cont_txt;
 static int last_point_x, last_point_y;
 static int last_point_sx, last_point_sy;
 static int graphics_foreground = 7;
@@ -301,6 +304,8 @@ void basic_clear_vars(void)
     user_function_count = 0;
     error_handler = last_error_code = last_error_line = 0;
     trapped_record = 0;
+    cont_rec = 0;
+    cont_txt = 0;
     clear_caches();
     for (i = 0; i < MAXVAR; i++) string_vars[i].n0 = 0;
     for (i = 0; i < MAXARRAY; i++) arrays[i].n0 = 0;
@@ -4228,6 +4233,7 @@ static int exec_line(void) {
         if ((unsigned char)(c - 1) < 0x0A) { skip_ws(); c = *txt; }
         if (c == 0) return 0;
         if (c == ':') { FAST_ADV(); continue; }
+        if (mdl_check_break()) { break_flag = 1; return 1; }
         statement_start = txt;
         if (c == 0xFF) {                                        /* REM, or a */
             if (txt[1] == 0x81) {                               /* MID$ assignment */
@@ -4309,6 +4315,18 @@ static int exec_line(void) {
         if (c == 0xCE) { adv(); if (st_randomize()) return 1; continue; }   /* RANDOMIZE */
         if (c == 0xDE) { adv(); if (st_width()) return 1; continue; }       /* WIDTH */
         if (c == 0x9A) { return 1; }                                       /* END */
+        if (c == 0xD1) { adv(); break_flag = 1; return 1; }               /* STOP */
+        if (c == 0x87) {                                                   /* CONT */
+            adv();
+            skip_ws();
+            if (rd() != 0 && rd() != ':') { err = RAISED_ERROR | 2; return 1; }
+            if (!cont_rec) { err = RAISED_ERROR | 17; return 1; }
+            jump_rec = cont_rec;
+            jump_txt = cont_txt;
+            cont_rec = 0;
+            cont_txt = 0;
+            return 0;
+        }
         if (c == 0xA4) { int r; adv(); r = st_gosub(); if (r == 1) return 1; return 0; }  /* GOSUB */
         if (c == 0xB6 || c == 0xBD) { int r; adv(); r = st_on(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* ON */
         if (c == 0xcb) { adv(); return st_resume(); }
@@ -4339,13 +4357,22 @@ static int exec_line(void) {
     }
 }
 
+static void break_output(unsigned int line)
+{
+    print_com = 0;
+    print_putc('B'); print_putc('r'); print_putc('e'); print_putc('a'); print_putc('k');
+    if (line) {
+        print_putc(' '); print_putc('i'); print_putc('n'); print_putc(' ');
+        out_unum(line);
+    }
+    print_putc('\n');
+}
+
 /* Execute the record chain starting at the far record pointer p.
    Shared by core_run (the stored program) and the REPL's direct
    mode (a scratch record holding one typed line). */
 static void run_records(const unsigned char __far *p) {
-    err = 0; col = 0; for_sp = 0; gosub_sp = 0; while_sp = 0; pend_txt = 0;
-    data_rec = basic_prog_base(); data_pos = 0;
-    trapped_record = 0;
+    err = 0; col = 0; pend_txt = 0; break_flag = 0;
     for (;;) {
         unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
         unsigned int no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
@@ -4356,6 +4383,18 @@ static void run_records(const unsigned char __far *p) {
         if (pend_txt) { txt = pend_txt; pend_txt = 0; }
         jump_rec = 0; jump_txt = 0;
         if (exec_line()) {
+            if (break_flag) {
+                break_flag = 0;
+                if (no) {
+                    cont_rec = cur_rec;
+                    cont_txt = txt;
+                } else {
+                    cont_rec = 0;
+                    cont_txt = 0;
+                }
+                break_output(no);
+                return;
+            }
             /* A bare err is the generic parse/eval failure: report
                it as the syntax error it is, through the standard
                error path (message text; "in <line>" in a program). */
@@ -4388,6 +4427,9 @@ int core_run_from(unsigned int line)
     const unsigned char __far *p = basic_prog_base();
     if (com_open) { mdl_com_close(); com_open = 0; }
     basic_clear_vars();
+    for_sp = 0; gosub_sp = 0; while_sp = 0;
+    data_rec = basic_prog_base(); data_pos = 0;
+    trapped_record = 0;
     if (line && !(p = find_line(line))) {
         err = RAISED_ERROR | 8;   /* Undefined line number */
         runtime_error_output(0);
@@ -4448,12 +4490,12 @@ void basic_repl_line(void) {
     if (has_no) {
         const char *t = s;
         while (*t == ' ' || *t == '\t') t++;
-        if (*t == 0) { basic_prog_store(no, tokbuf, 0); user_function_count = 0; clear_caches(); return; }  /* bare
+        if (*t == 0) { basic_prog_store(no, tokbuf, 0); cont_rec = 0; cont_txt = 0; user_function_count = 0; clear_caches(); return; }  /* bare
                                                                 number */
     }
     blen = basic_tokenize(s, tokbuf, (int)sizeof(tokbuf));
     if (blen < 0) { error_output(2, 0); return; }
-    if (has_no) { basic_prog_store(no, tokbuf, blen); user_function_count = 0; clear_caches(); return; }
+    if (has_no) { basic_prog_store(no, tokbuf, blen); cont_rec = 0; cont_txt = 0; user_function_count = 0; clear_caches(); return; }
     k = 0;
     while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
     if (tokbuf[k] == 0) return;                           /* empty line */
@@ -4597,6 +4639,7 @@ static int repl_auto_command(void) {
             if (blen < 0) { out_str("?SN\n"); break; }
         }
         basic_prog_store(no, tokbuf, blen);
+        cont_rec = 0; cont_txt = 0;
         user_function_count = 0; clear_caches();
         if (no > (unsigned int)(AUTO_LINE_MAX - (int)inc)) break;
         no += inc;
