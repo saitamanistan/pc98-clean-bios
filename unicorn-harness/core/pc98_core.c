@@ -169,6 +169,7 @@ static int dmac_phase(dmac_t *d, uc_engine *uc, int chan, uint32_t nbytes,
     uint8_t ttype;
     uint32_t moved = 0;
     int expired = 0;
+    uint32_t min_p = 0xFFFFFFFFu, max_p = 0;
 
     if (d->mask & (1u << chan))
         return -1;
@@ -184,8 +185,13 @@ static int dmac_phase(dmac_t *d, uc_engine *uc, int chan, uint32_t nbytes,
                 break;
         }
         if (ttype == 0x04u && in_buf) {
+            uint32_t p = dma_phys(ch);
             uint8_t b = in_buf[moved];
-            uc_mem_write(uc, dma_phys(ch), &b, 1);
+            uc_mem_write(uc, p, &b, 1);
+            if (p < min_p)
+                min_p = p;
+            if (p + 1u > max_p)
+                max_p = p + 1u;
         } else if (ttype == 0x08u && out_buf) {
             uint8_t b = 0;
             uc_mem_read(uc, dma_phys(ch), &b, 1);
@@ -196,6 +202,8 @@ static int dmac_phase(dmac_t *d, uc_engine *uc, int chan, uint32_t nbytes,
         if (ch->now_count >= total)
             expired = 1;
     }
+    if (min_p < max_p)
+        uc_ctl_remove_cache(uc, (uint64_t)min_p, (uint64_t)max_p);
     if (expired) {
         d->status |= (uint8_t)(1u << chan);
     }
@@ -895,8 +903,11 @@ static void ide_exec_dma(ide_t *ide, uc_engine *uc, int is_write)
                 take = rem;
             if (is_write)
                 uc_mem_read(uc, buf_phys, sec + off, take);
-            else
+            else {
                 uc_mem_write(uc, buf_phys, sec + off, take);
+                uc_ctl_remove_cache(uc, (uint64_t)buf_phys,
+                                    (uint64_t)buf_phys + take);
+            }
             buf_phys += take;
             rem -= take;
             off += take;
