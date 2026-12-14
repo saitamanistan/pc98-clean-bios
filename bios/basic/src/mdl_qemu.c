@@ -430,9 +430,13 @@ int mdl_getkey(void)
         fkey_rem = 5;
         return console_ext(2 + fkey_pos++);
     }
-    if (!(ax & 0xff) && (uint8_t)(ah - 0x3a) < 4) {
-        static const uint8_t arrow_codes[4] = { 0x1e, 0x1d, 0x1c, 0x1f };
-        return arrow_codes[ah - 0x3a];
+    if (!(ax & 0xff)) {
+        if (ah == 0x38) return 0x12; /* INS -> toggle insert mode */
+        if (ah == 0x39) return 0x7F; /* DEL */
+        if ((uint8_t)(ah - 0x3a) < 4) {
+            static const uint8_t arrow_codes[4] = { 0x1e, 0x1d, 0x1c, 0x1f };
+            return arrow_codes[ah - 0x3a];
+        }
     }
     return ax & 0xff;
 }

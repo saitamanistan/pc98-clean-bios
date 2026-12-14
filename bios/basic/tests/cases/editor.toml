@@ -101,16 +101,18 @@ name = "editor_bs_on_listed_line_pulls_tail"
 
 [case.cold]
 entry = 0
+count = 4500000
 keys = "\r10 PRINT \"ABCDE\"\rLIST\r\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u0008\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.5\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\u0008 \u0008\nLIST\n10 PRINT \"ABDE\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.5\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\nDE\" \nLIST\n10 PRINT \"ABDE\"\nOk\n"
 
 [[case]]
 name = "editor_del_on_listed_line_pulls_tail"
 
 [case.cold]
 entry = 0
+count = 4500000
 keys = "\r10 PRINT \"ABCDE\"\rLIST\r\u001e\u001e\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u001c\u007f\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.5\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\n\nLIST\n10 PRINT \"ABDE\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.5\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"ABCDE\"\nLIST\n10 PRINT \"ABCDE\"\nOk\nDE\" \nLIST\n10 PRINT \"ABDE\"\nOk\n"
 
 [[case]]
 name = "editor_return_over_output_row"
@@ -131,15 +133,15 @@ out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 3
 
 # BS at the start of the continuation row deletes the last
 # cell of the full row above; the tail pulls across the
-# boundary in the buffer (the stored line, via LIST, shows
-# the pull; the displayed tail is not rewritten).
+# boundary in the buffer and the displayed tail is rewritten.
 [[case]]
 name = "editor_bs_pulls_across_row_boundary"
 
 [case.cold]
 entry = 0
+count = 5000000
 keys = "\r10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\rLIST\r\u001e\u001e\u0008\rLIST\r"
-out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.5\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nLIST\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nOk\n\u0008 \u0008\nLIST\n10 PRINT \"012345678901234567890123456789012345678901234567890123456789012345678012345678\"\nOk\n"
+out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.5\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nLIST\n10 PRINT \"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"\nOk\n012345678\" \nLIST\n10 PRINT \"012345678901234567890123456789012345678901234567890123456789012345678012345678\"\nOk\n"
 
 [[case]]
 name = "editor_up_stops_at_row_zero"
@@ -158,6 +160,15 @@ entry = 0
 keys = "\r\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001fZ\r"
 out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.5\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\nZ\nSyntax error\nOk\n"
 screen = [[23, "Z"]]
+
+[[case]]
+name = "editor_insert_mode_pushes_tail"
+
+[case.cold]
+entry = 0
+count = 4500000
+keys = "\r10 PRINT \"AC\"\u001d\u001d\u0012B\rRUN\r"
+out = "PC-98 Clean-Room BASIC  Ver 0.1.5\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nN-88 BASIC(86) compatible interpreter version 0.1.5\nCopyright (C) 2026 @saitamanistan\n94208 Bytes free\nOk\n10 PRINT \"AC\"BC\"\nRUN\nABC\nOk\n"
 
 [[case]]
 name = "editor_input_roam_gathers_foreign_row"

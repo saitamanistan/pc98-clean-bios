@@ -904,6 +904,7 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
     req.len = 0;
     req.cur = 0;
     req.edited = 0;
+    req.insert_mode = 0;
     for (;;) {
         req.key = mdl_getkey();
         ed_gate(&req);
@@ -913,6 +914,12 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
             ed_erase1();
         }
         if (req.cursor_set) mdl_set_cursor(req.cx, req.cy);
+        if (req.redraw_tail) {
+            unsigned int i;
+            for (i = req.cur; i < req.len; i++) mdl_putc(req.buf[i]);
+            if (req.tail_clear) mdl_putc(' ');
+            mdl_set_cursor(req.cx, req.cy);
+        }
         if (req.done) {
             buf[req.len] = 0;
             edit_roamed = req.home_row != -1;
