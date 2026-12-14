@@ -65,6 +65,66 @@ class GuiKeyboardTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_caps_lock_toggles_and_syncs_with_host(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        events = []
+        win._send_key = lambda sc, br: events.append((sc, br))
+        win._host_caps_state = lambda event=None: (
+            back_console.BackConsoleWindow._host_caps_state(win, event)
+            if event is not None else None
+        )
+        try:
+            caps_btn = win._kbd_led_btns["CAPS"]
+            self.assertFalse(caps_btn.isChecked())
+
+            # Press + release CapsLock toggles ON without clearing on release.
+            ev_press = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_CapsLock, QtCore.Qt.NoModifier)
+            ev_rel = QtGui.QKeyEvent(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_CapsLock, QtCore.Qt.NoModifier)
+            self.assertTrue(win._handle_host_key(ev_press, 0))
+            self.assertTrue(win._handle_host_key(ev_rel, 1))
+            self.assertTrue(caps_btn.isChecked())
+            self.assertEqual(events, [(0x71, 0)])
+
+            # Second press + release toggles OFF.
+            events.clear()
+            self.assertTrue(win._handle_host_key(ev_press, 0))
+            self.assertTrue(win._handle_host_key(ev_rel, 1))
+            self.assertFalse(caps_btn.isChecked())
+            self.assertEqual(events, [(0x71, 1)])
+
+            # Uppercase 'A' without ShiftModifier indicates host CapsLock is ON:
+            # sync guest CAPS ON and send 'a' without synthesizing SHIFT.
+            events.clear()
+            ev_upper = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_A, QtCore.Qt.NoModifier, "A")
+            self.assertTrue(win._handle_host_key(ev_upper, 0))
+            self.assertTrue(caps_btn.isChecked())
+            self.assertEqual(events, [(0x71, 0), (0x70, 1), (0x1d, 0)])
+        finally:
+            win.close()
+
+    def test_memory_panel_order(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            app.processEvents()
+            tab_lists = [
+                [tb.tabText(i) for i in range(tb.count())]
+                for tb in win.findChildren(QtWidgets.QTabBar)
+            ]
+            self.assertTrue(
+                any(tabs[:3] == ["Memory", "HEX Dump", "Disasm"] for tabs in tab_lists),
+                f"Expected Memory -> HEX Dump -> Disasm tab order, got {tab_lists}",
+            )
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
