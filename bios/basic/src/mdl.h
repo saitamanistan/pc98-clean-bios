@@ -66,6 +66,7 @@ void mdl_com_putc(int c);
 int  mdl_com_getc(void); /* received byte 0..255, or -1 on error/end */
 void mdl_com_close(void);
 int  mdl_getkey(void); /* blocking key read: ASCII code of the key */
+int  mdl_check_break(void); /* non-blocking check for STOP / CTRL+C */
 void mdl_get_cursor(int *x, int *y); /* the current text cursor cell */
 /* Banked numeric extension module (ROM bank 2): call a
    module service through its gate at F800:0000 (services and

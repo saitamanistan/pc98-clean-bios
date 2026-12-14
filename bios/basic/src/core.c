@@ -227,6 +227,7 @@ static mbf32_t runtime_binary(mbf32_t left, mbf32_t right, unsigned char op)
 static uint8_t print_com;
 static uint8_t com_open;
 static uint8_t serial_skip_lf;
+static uint8_t break_flag;
 static int last_point_x, last_point_y;
 static int last_point_sx, last_point_sy;
 static int graphics_foreground = 7;
@@ -4228,6 +4229,7 @@ static int exec_line(void) {
         if ((unsigned char)(c - 1) < 0x0A) { skip_ws(); c = *txt; }
         if (c == 0) return 0;
         if (c == ':') { FAST_ADV(); continue; }
+        if (mdl_check_break()) { break_flag = 1; return 1; }
         statement_start = txt;
         if (c == 0xFF) {                                        /* REM, or a */
             if (txt[1] == 0x81) {                               /* MID$ assignment */
@@ -4309,6 +4311,7 @@ static int exec_line(void) {
         if (c == 0xCE) { adv(); if (st_randomize()) return 1; continue; }   /* RANDOMIZE */
         if (c == 0xDE) { adv(); if (st_width()) return 1; continue; }       /* WIDTH */
         if (c == 0x9A) { return 1; }                                       /* END */
+        if (c == 0xD1) { adv(); break_flag = 1; return 1; }               /* STOP */
         if (c == 0xA4) { int r; adv(); r = st_gosub(); if (r == 1) return 1; return 0; }  /* GOSUB */
         if (c == 0xB6 || c == 0xBD) { int r; adv(); r = st_on(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* ON */
         if (c == 0xcb) { adv(); return st_resume(); }
@@ -4339,11 +4342,23 @@ static int exec_line(void) {
     }
 }
 
+static void break_output(unsigned int line)
+{
+    print_com = 0;
+    print_putc('B'); print_putc('r'); print_putc('e'); print_putc('a'); print_putc('k');
+    if (line) {
+        print_putc(' '); print_putc('i'); print_putc('n'); print_putc(' ');
+        out_unum(line);
+    }
+    print_putc('\n');
+}
+
 /* Execute the record chain starting at the far record pointer p.
    Shared by core_run (the stored program) and the REPL's direct
    mode (a scratch record holding one typed line). */
 static void run_records(const unsigned char __far *p) {
     err = 0; col = 0; for_sp = 0; gosub_sp = 0; while_sp = 0; pend_txt = 0;
+    break_flag = 0;
     data_rec = basic_prog_base(); data_pos = 0;
     trapped_record = 0;
     for (;;) {
@@ -4356,6 +4371,11 @@ static void run_records(const unsigned char __far *p) {
         if (pend_txt) { txt = pend_txt; pend_txt = 0; }
         jump_rec = 0; jump_txt = 0;
         if (exec_line()) {
+            if (break_flag) {
+                break_flag = 0;
+                break_output(no);
+                return;
+            }
             /* A bare err is the generic parse/eval failure: report
                it as the syntax error it is, through the standard
                error path (message text; "in <line>" in a program). */

@@ -517,3 +517,55 @@ RUN
 Ok
 '''
 
+[[case]]
+name = "repl_ctrl_c_breaks_running_loop"
+
+[case.cold]
+entry = 0
+keys = "\r10 A=42\r20 GOTO 20\rRUN\r\u0003PRINT A\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 0.1.5
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 0.1.5
+Copyright (C) 2026 @saitamanistan
+94208 Bytes free
+Ok
+10 A=42
+20 GOTO 20
+RUN
+Break in 10
+Ok
+PRINT A
+ 0 
+Ok
+'''
+
+[[case]]
+name = "repl_stop_statement_breaks_and_keeps_vars"
+
+[case.cold]
+entry = 0
+keys = "\r10 A=77\r20 STOP\r30 A=99\rRUN\rPRINT A\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 0.1.5
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 0.1.5
+Copyright (C) 2026 @saitamanistan
+94208 Bytes free
+Ok
+10 A=77
+20 STOP
+30 A=99
+RUN
+Break in 20
+Ok
+PRINT A
+ 77 
+Ok
+'''
+
+
