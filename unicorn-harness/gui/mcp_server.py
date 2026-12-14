@@ -47,7 +47,7 @@ class _UiDispatcher(QtCore.QObject):
 TOOLS = [
     {
         "name": "pc98_get_state",
-        "description": "Get live PC-98 emulator state (running/paused, CS:IP, registers, stop reason, counters, mounted FDDs).",
+        "description": "Get live PC-98 emulator state (running/paused, CS:IP, registers, CPU mode CR0/CR3/EFLAGS, stop reason, counters, mounted FDDs).",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -57,12 +57,13 @@ TOOLS = [
     },
     {
         "name": "pc98_read_memory",
-        "description": "Read guest physical memory and return a formatted hex+ASCII dump.",
+        "description": "Read guest memory and return a formatted hex+ASCII dump (physical, or paged linear with linear=true).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "phys_addr": {"type": "integer", "description": "Physical address (e.g. 0x0500)"},
                 "length": {"type": "integer", "description": "Byte count (1..4096, default 128)"},
+                "linear": {"type": "boolean", "description": "Translate through the current page tables (CR0.PG/CR3)"},
             },
             "required": ["phys_addr"],
         },
@@ -76,6 +77,7 @@ TOOLS = [
                 "seg": {"type": "integer", "description": "Code segment (optional)"},
                 "off": {"type": "integer", "description": "Instruction pointer offset (optional)"},
                 "count": {"type": "integer", "description": "Number of instructions (default 16)"},
+                "linear": {"type": "boolean", "description": "Fetch through the current page tables (CR0.PG/CR3)"},
             },
         },
     },
@@ -130,13 +132,15 @@ TOOLS = [
     },
     {
         "name": "pc98_trace",
-        "description": "Control on-demand execution & INT ring-buffer tracing and dump recent history.",
+        "description": "Control on-demand execution & INT ring-buffer tracing and dump recent history (stop_cs stops when CS reaches value).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "op": {"type": "string", "enum": ["enable", "disable", "clear", "dump"]},
+                "op": {"type": "string", "enum": ["enable", "disable", "clear", "dump", "stop_cs", "stop_sp"]},
                 "max_trace": {"type": "integer"},
                 "max_int": {"type": "integer"},
+                "value": {"type": "integer", "description": "Segment for stop_cs (-1 disables)"},
+                "value2": {"type": "integer", "description": "Minimum IP for stop_cs (-1 disables)"},
             },
             "required": ["op"],
         },

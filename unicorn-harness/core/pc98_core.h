@@ -151,6 +151,7 @@ uint8_t pc98_dmac_get_mask(const pc98_machine_t *m);
 void pc98_dmac_get_chan(const pc98_machine_t *m, int idx, uint16_t *base_addr,
                         uint16_t *base_count, uint32_t *now_count,
                         uint8_t *mode, uint8_t *page, uint8_t *bank_wrap);
+void pc98_mouseif_move(pc98_machine_t *m, int dx, int dy, int buttons);
 uint8_t pc98_cmt_latch_lo(const pc98_machine_t *m);
 
 /* Text VRAM helper: writes 2000 ASCII chars (80x25) + NUL into out (cap >= 2001) */
@@ -244,11 +245,25 @@ typedef struct {
 } pc98_trace_entry_t;
 
 typedef struct {
+    uint32_t cr0;
+    uint32_t cr3;
+    uint32_t eflags;
+    uint32_t cr2;
+    uint16_t cs;
+    uint16_t ip;
+    uint8_t is_v86;
+    uint8_t is_pm;
+    uint8_t paging;
+    uint8_t pad;
+} pc98_mode_t;
+
+typedef struct {
     uint64_t ticks;
     uint16_t cs, ip;
     uint16_t ax, bx, cx, dx;
     uint8_t intno;
     uint8_t pad[3];
+    uint32_t cr2;
 } pc98_int_log_entry_t;
 
 typedef struct {
@@ -269,6 +284,10 @@ typedef struct {
     uint64_t com_rx;
     uint64_t fm_opna;
     uint64_t kbd;
+    uint64_t fixups;
+    uint64_t irq0;
+    uint64_t irq1;
+    uint64_t clear_excp;
 } pc98_access_counters_t;
 
 typedef struct {
@@ -298,6 +317,11 @@ int pc98_step_over(pc98_machine_t *m, uint32_t next_phys, uint64_t budget);
 void pc98_reset_cpu(pc98_machine_t *m);
 int pc98_get_regs(pc98_machine_t *m, pc98_regs_t *out);
 
+/* CPU mode and paging-aware memory access */
+void pc98_get_mode(pc98_machine_t *m, pc98_mode_t *out);
+int pc98_mem_read_linear(pc98_machine_t *m, uint32_t linear, uint8_t *buf,
+                         uint32_t len);
+
 /* Execution & I/O breakpoints */
 int pc98_bp_add(pc98_machine_t *m, uint32_t phys_addr);
 int pc98_bp_remove(pc98_machine_t *m, uint32_t phys_addr);
@@ -314,6 +338,9 @@ int pc98_wp_remove(pc98_machine_t *m, int wp_id);
 void pc98_wp_clear(pc98_machine_t *m);
 void pc98_wp_last_hit(const pc98_machine_t *m, pc98_wp_hit_t *out);
 void pc98_trace_enable(pc98_machine_t *m, int enable);
+void pc98_trace_stop_cs(pc98_machine_t *m, int cs);
+void pc98_trace_stop_ip(pc98_machine_t *m, int ip);
+void pc98_trace_stop_sp(pc98_machine_t *m, int sp);
 void pc98_trace_clear(pc98_machine_t *m);
 uint32_t pc98_trace_read(const pc98_machine_t *m, pc98_trace_entry_t *out,
                          uint32_t cap);

@@ -245,6 +245,8 @@ def load_core_library():
     lib.pc98_port_in.restype = ctypes.c_uint32
     lib.pc98_port_out.argtypes = [c_vp, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
     lib.pc98_port_out.restype = None
+    lib.pc98_mouseif_move.argtypes = [c_vp, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    lib.pc98_mouseif_move.restype = None
     lib.pc98_port_log_len.argtypes = [c_vp]
     lib.pc98_port_log_len.restype = ctypes.c_uint32
     lib.pc98_port_log_copy.argtypes = [

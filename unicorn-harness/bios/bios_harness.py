@@ -2203,6 +2203,11 @@ class CMachine:
     def port_out(self, port, value, size=1):
         self._lib.pc98_port_out(self._c, int(port), int(value), int(size))
 
+    def mouse_move(self, dx, dy, buttons=0):
+        """Feed the guest 8255 bus-mouse counters (buttons: 1=left,
+        2=right, 4=middle, pressed)."""
+        self._lib.pc98_mouseif_move(self._c, int(dx), int(dy), int(buttons))
+
     def run(self, cs, ip, budget=BUDGET):
         self._stopped_override = _SENTINEL
         self._lib.pc98_run(self._c, int(cs), int(ip), int(budget))
@@ -2927,7 +2932,7 @@ def case_kbd_sense(banks):
 
 def case_kbd_shift(banks):
     """[053Ah] carries the genuine bit map: bit 0 SHIFT,
-    bit 1 GRPH, bit 2 KANA, bit 3 CAPS, bit 4 CTRL; a make
+    bit 1 CAPS, bit 2 KANA, bit 3 GRPH, bit 4 CTRL; a make
     sets its key's bit and the break clears it (minimal-boot
     section 5).  AH=02h returns the byte, and translation
     follows the same bits (SHIFT selects the shifted
@@ -3199,6 +3204,102 @@ def case_rs232c_receive(banks):
     if m.com_rx:
         return "fail", "AH=04h left the received byte queued"
     return "pass", "AH=04h returns the queued COM1 byte in AL"
+
+
+def case_mouse_8255(banks):
+    """PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh (NP21W io/mouseif.c,
+    UNDOCUMENTED 9801 notes).  Port A returns the active-low button
+    lines plus one movement nibble, port B reads 40h, port C selects
+    the nibble (SXY/SHL), latches on a 0->1 of bit 7 and gates the
+    IRQ with bit 4 (0 = enabled)."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    if not hasattr(m, "mouse_move"):
+        return "fail", "C core is required for the bus-mouse ports"
+    problems = []
+
+    def chk(port, got, want, what):
+        if got != want:
+            problems.append("%s: port %03Xh=%02Xh, want %02Xh"
+                            % (what, port, got, want))
+
+    chk(0x7FD9, m.port_in(0x7FD9), 0xEF, "reset port A (buttons released)")
+    chk(0x7FDB, m.port_in(0x7FDB), 0x40, "reset port B")
+    chk(0x7FDD, m.port_in(0x7FDD), 0xF8, "reset port C (DIP bits)")
+
+    m.port_out(0x7FDF, 0x93)      # mode: A in, B in, C hi out / lo in
+    chk(0x7FDD, m.port_in(0x7FDD), 0x08, "port C after mode 93h")
+
+    m.mouse_move(5, 0x23)
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE5, "X low nibble")
+    m.port_out(0x7FDD, 0x20)      # SXY=0 SHL=1: X high
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE0, "X high nibble")
+    m.port_out(0x7FDD, 0x40)      # SXY=1 SHL=0: Y low
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE3, "Y low nibble")
+    m.port_out(0x7FDD, 0x60)      # SXY=1 SHL=1: Y high
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE2, "Y high nibble")
+
+    m.port_out(0x7FDD, 0x80)      # HC 0->1: latch and clear counters
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE5, "latched X low")
+    m.mouse_move(0x25, 0)
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE5, "latched X low survives new motion")
+    m.port_out(0x7FDD, 0x00)      # HC 0: live counters again
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE5, "live X low after unlatch")
+    m.port_out(0x7FDD, 0x20)
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE2, "live X high after unlatch")
+
+    m.port_out(0x7FDD, 0x00)
+    m.mouse_move(0, 0, 1)         # left pressed (active low)
+    chk(0x7FD9, m.port_in(0x7FD9), 0x65, "left button line")
+    m.mouse_move(0, 0, 0)
+    chk(0x7FD9, m.port_in(0x7FD9), 0xE5, "button released")
+    chk(0x7FDD, m.port_in(0x7FDD), 0x08, "port C gate/status")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "8255 port A/B/C nibble, latch, button and DIP semantics"
+
+
+def case_mouse_irq(banks):
+    """The bus mouse raises IRQ13 (C-bus INT6) through the slave PIC
+    on vector 15h at 120Hz by default.  Install a counting handler
+    on INT 15h, open the slave IRQ5 and the IR7 cascade, and check
+    that events reach the guest only while port C bit 4 is clear."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None, timer_irq=True)
+    run_post(m)
+    del m.port_log[:]
+    if not hasattr(m, "mouse_move"):
+        return "fail", "C core is required for the bus-mouse ports"
+    stub = bytes([0x50, 0x2E, 0xFF, 0x06, 0xF0, 0x04, 0x58, 0xCF])
+    m.uc.mem_write(0x4000, stub)
+    m.uc.mem_write(0x4000 + 0x20, bytes([0xFB, 0xEB, 0xFE]))   # sti; jmp $
+    m.uc.mem_write(0x15 * 4, bytes([0x00, 0x00, 0x00, 0x04]))
+    m.uc.mem_write(0x44F0, bytes([0, 0]))
+    m.uc.reg_write(UC_X86_REG_SS, 0x0500)
+    m.uc.reg_write(UC_X86_REG_SP, 0xFFF0)
+    m.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
+    m.port_out(0x0A, 0xDF)        # slave OCW1: IR5 open
+    m.port_out(0x7FDF, 0x93)      # port C = 0: IRQ gate enabled
+    m.run(0x0400, 0x0020, budget=2_000_000)
+    seen = m.word(0x44F0)
+    if seen == 0:
+        return "fail", "no INT 15h while the gate was enabled"
+    m.port_out(0x7FDD, 0x10)      # gate off
+    m.uc.mem_write(0x44F0, bytes([0, 0]))
+    m.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
+    m.run(0x0400, 0x0020, budget=2_000_000)
+    if m.word(0x44F0) != 0:
+        return "fail", "INT 15h taken with the interrupt gate closed"
+    m.port_out(0x7FDD, 0x00)      # gate on again
+    m.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
+    m.run(0x0400, 0x0020, budget=2_000_000)
+    if m.word(0x44F0) == 0:
+        return "fail", "INT 15h stopped after re-opening the gate"
+    return "pass", "IRQ13 reaches INT 15h at the 120Hz default; " \
+        "port C bit 4 gates it"
 
 
 _FD_SNAP = None
@@ -7306,6 +7407,46 @@ def case_kbd_special(banks):
     return "pass", "make code 3Ah read back as AX=3A00h"
 
 
+def case_kbd_xfer(banks):
+    """NFER queues; a plain XFER stays out; CTRL+XFER queues as B5h.
+
+    WX3 processes a plain XFER from its own INT 09h hook, so a
+    queued copy made it convert twice and corrupt the prompt line.
+    The NECAI front end reads CTRL+XFER from the queue instead."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x09)
+    for code in (0x73, 0x35, 0xB5, 0x51, 0xD1):
+        m.kbd_rx += bytes([code])
+        m.invoke(seg, off)
+    if m.byte(0x053A) & 0x08 == 0:
+        return "fail", "GRPH state not set"
+    if m.byte(0x0528) != 1:
+        return "fail", "expected NFER only; queue count %d" % m.byte(0x0528)
+    seg18, off18 = ivt(m, 0x18)
+    m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0})
+    actual = m.uc.reg_read(UC_X86_REG_AX) & 0xffff
+    if actual != 0x5100:
+        return "fail", "got %04x, expected 5100" % actual
+    m.kbd_rx += bytes([0xF3])
+    m.invoke(seg, off)
+    if m.byte(0x053A) & 0x08 or m.byte(0x0528):
+        return "fail", "GRPH break did not clear state or modified queue"
+    for code in (0x74, 0x35, 0x35 | 0x80, 0x74 | 0x80):
+        m.kbd_rx += bytes([code])
+        m.invoke(seg, off)
+    if m.byte(0x0528) != 1:
+        return "fail", "CTRL+XFER queue count %d" % m.byte(0x0528)
+    m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0})
+    actual = m.uc.reg_read(UC_X86_REG_AX) & 0xffff
+    if actual != 0xB500:
+        return "fail", "CTRL+XFER got %04x, expected b500" % actual
+    return "pass", "NFER queued, XFER unqueued, CTRL+XFER is B500h"
+
+
 def case_int1c_read(banks):
     """INT 1Ch AH=00h reads 6 bytes from uPD4990A RTC into ES:BX."""
     err = need_banks(banks)
@@ -8210,6 +8351,8 @@ CASE_FUNCS = {
     "CORE-DISP-AREA-MULT": case_disp_area_mult,
     "CORE-RS232C-SET": case_rs232c_set,
     "CORE-RS232C-RECEIVE": case_rs232c_receive,
+    "CORE-MOUSE-8255": case_mouse_8255,
+    "CORE-MOUSE-IRQ": case_mouse_irq,
     "CORE-FD-VERIFY": case_fd_verify,
     "CORE-FD-DIAGREAD": case_fd_diagread,
     "CORE-FD-SHALLOW-STACK": case_fd_shallow_stack,
@@ -8258,6 +8401,7 @@ CASE_FUNCS = {
     "CORE-IDE-ROM-FIRSTCLAIM": case_ide_rom_firstclaim,
     "CORE-IDE-ROM-NODISK": case_ide_rom_nodisk,
     "CORE-KBD-SPECIAL": case_kbd_special,
+    "CORE-KBD-XFER": case_kbd_xfer,
     "CORE-INT1C-READ": case_int1c_read,
     "CORE-INT1C-READ-4990": case_int1c_read_4990,
     "CORE-TIMER-SET": case_timer_set,
