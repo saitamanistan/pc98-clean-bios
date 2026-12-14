@@ -22,6 +22,7 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 import capstone
 import unicorn  # noqa: F401
+import tvram_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -250,6 +251,8 @@ def load_core():
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read.restype = ctypes.c_int
+    lib.pc98_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_mem_write.restype = ctypes.c_int
     lib.pc98_mem_read_linear.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read_linear.restype = ctypes.c_int
     lib.pc98_get_mode.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98Mode)]
@@ -438,6 +441,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._on_tick)
         self.timer.start(16)  # ~60 Hz UI refresh
+        self._paste_groups = collections.deque()
+        self._paste_done = 0
+        self._paste_skipped = 0
+        self._paste_timer = QtCore.QTimer(self)
+        self._paste_timer.setInterval(10)
+        self._paste_timer.timeout.connect(self._paste_pump)
         self._refresh_screen()
 
         self.mcp_srv = None
@@ -680,6 +689,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         " ": (0x34, False),
     }
 
+    # Host clipboard text -> guest keyboard. Fold full-width ASCII to the
+    # corresponding ASCII character; leave kanji/kana for the unsupported
+    # path so they are skipped and counted.
+    _TEXT_FOLD = {
+        0x3000: " ",
+        **{0xFF01 + i: chr(0x21 + i) for i in range(0x5E)},
+    }
+    _TEXT_CONTROL_KEYS = {
+        "\n": 0x1C,  # Enter
+        "\t": 0x0F,
+        "\b": 0x0E,
+        "\x1b": 0x00,
+    }
+    KB_QUEUE_COUNT = 0x0528
+    KB_QUEUE_SLOTS = 16
+
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
         key = event.key()
@@ -786,6 +811,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self._send_key(sc, 0)
                 event.accept()
                 return
+        elif self._clipboard_shortcut(event):
+            event.accept()
+            return
         elif self._handle_host_key(event, 0):
             event.accept()
             return
@@ -796,6 +824,179 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             event.accept()
             return
         super().keyReleaseEvent(event)
+
+    def _clipboard_shortcut(self, event):
+        mods = event.modifiers()
+        if not (mods & QtCore.Qt.ControlModifier and mods & QtCore.Qt.ShiftModifier):
+            return False
+        if event.key() == QtCore.Qt.Key_C:
+            self._copy_screen_text()
+            return True
+        if event.key() == QtCore.Qt.Key_V:
+            self._paste_from_clipboard()
+            return True
+        return False
+
+    def _char_to_key(self, ch):
+        if "a" <= ch <= "z" or "A" <= ch <= "Z":
+            sc = self._QT_TO_PC98.get(
+                QtCore.Qt.Key_A + (ord(ch.lower()) - ord("a")))
+            return None if sc is None else (sc, ch.isupper())
+        if "0" <= ch <= "9":
+            sc = self._QT_TO_PC98.get(QtCore.Qt.Key_0 + (ord(ch) - ord("0")))
+            return None if sc is None else (sc, False)
+        if ch in self._TEXT_CONTROL_KEYS:
+            return (self._TEXT_CONTROL_KEYS[ch], False)
+        return self._CHAR_TO_PC98.get(ch)
+
+    def _text_to_key_groups(self, text):
+        """Translate host text into per-character scan-code event groups.
+
+        Each group is a list of ``(scancode, is_break)`` pairs and queues
+        exactly one key in the guest BIOS buffer.  Returns the groups, the
+        number of typed characters, and the number of skipped characters.
+        """
+        groups = []
+        typed = 0
+        skipped = 0
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = text.translate(self._TEXT_FOLD)
+        shift_btn = self._kbd_led_btns.get("SHIFT")
+        shift_held = bool(shift_btn and shift_btn.isChecked())
+        for ch in text:
+            entry = self._char_to_key(ch)
+            if entry is None:
+                if ch:
+                    skipped += 1
+                continue
+            sc, need_shift = entry
+            group = []
+            if need_shift and not shift_held:
+                group.append((0x70, 0))
+            group.append((sc, 0))
+            group.append((sc, 1))
+            if need_shift and not shift_held:
+                group.append((0x70, 1))
+            groups.append(group)
+            typed += 1
+        return groups, typed, skipped
+
+    def _kb_queue_count(self):
+        buf = ctypes.c_uint8(0)
+        rc = self.lib.pc98_mem_read(
+            self.machine, self.KB_QUEUE_COUNT, ctypes.byref(buf), 1)
+        if rc != 0:
+            return self.KB_QUEUE_SLOTS
+        return int(buf.value)
+
+    def _cancel_paste(self):
+        self._paste_timer.stop()
+        self._paste_groups.clear()
+
+    def _release_host_modifiers_for_paste(self):
+        # The paste shortcut itself holds CTRL+SHIFT.  A held host CTRL would
+        # turn pasted letters into control codes and a held SHIFT would flip
+        # their case, so clear those transient keys before the first group.
+        # Latched on-screen buttons are deliberate guest state and stay on.
+        for key, sc, btn_name in (
+                (QtCore.Qt.Key_Control, 0x74, "CTRL"),
+                (QtCore.Qt.Key_Shift, 0x70, "SHIFT")):
+            btn = self._kbd_led_btns.get(btn_name)
+            if key in self._active_host_keys and not (btn and btn.isChecked()):
+                self._send_key(sc, 1)
+
+    def _paste_from_clipboard(self):
+        text = QtWidgets.QApplication.clipboard().text()
+        self._cancel_paste()
+        if not text:
+            self.statusBar().showMessage("Clipboard paste: nothing to paste", 3000)
+            return 0
+        groups, typed, skipped = self._text_to_key_groups(text)
+        if not groups:
+            self.statusBar().showMessage(
+                f"Clipboard paste: no typeable characters ({skipped} skipped)",
+                5000)
+            return 0
+        self._release_host_modifiers_for_paste()
+        self._paste_groups = collections.deque(groups)
+        self._paste_done = 0
+        self._paste_skipped = skipped
+        suffix = f", {skipped} skipped" if skipped else ""
+        self.statusBar().showMessage(
+            f"Clipboard paste: {typed} character(s){suffix}", 3000)
+        self._paste_timer.start()
+        self._paste_pump()
+        return typed
+
+    def _paste_pump(self):
+        if not self._paste_groups:
+            self._finish_paste()
+            return
+        if not self.running:
+            return  # hold the remaining keys until the guest resumes
+        room = self.KB_QUEUE_SLOTS - self._kb_queue_count()
+        while room > 0 and self._paste_groups:
+            for sc, is_break in self._paste_groups.popleft():
+                self._send_key(sc, is_break)
+            room -= 1
+            self._paste_done += 1
+        if not self._paste_groups:
+            self._finish_paste()
+
+    def _finish_paste(self):
+        self._paste_timer.stop()
+        suffix = f", {self._paste_skipped} skipped" if self._paste_skipped else ""
+        self.statusBar().showMessage(
+            f"Clipboard paste complete: {self._paste_done} character(s){suffix}",
+            4000)
+
+    def _copy_screen_text(self):
+        raw = (ctypes.c_uint8 * 0x4000)()
+        if self.lib.pc98_mem_read(
+                self.machine, 0xA0000, raw, ctypes.sizeof(raw)) == 0:
+            text = tvram_text.tvram_to_text(bytes(raw))
+        else:
+            buf = ctypes.create_string_buffer(2001)
+            self.lib.pc98_render_tvram_ascii(self.machine, buf, 2001)
+            raw_text = buf.value.decode("ascii", errors="replace").ljust(2000)
+            lines = [raw_text[row * 80:(row + 1) * 80].rstrip()
+                     for row in range(25)]
+            while lines and not lines[-1]:
+                lines.pop()
+            text = "\n".join(lines)
+        QtWidgets.QApplication.clipboard().setText(text)
+        self.statusBar().showMessage(
+            f"Copied {len(text.splitlines())} line(s) of screen text", 3000)
+        return text
+
+    def _save_screenshot(self, path=None):
+        if path is None:
+            pictures = os.path.join(os.path.expanduser("~"), "Pictures")
+            default_dir = pictures if os.path.isdir(pictures) else os.path.expanduser("~")
+            default_name = time.strftime("pc98-%Y%m%d-%H%M%S.png")
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Save Screenshot",
+                os.path.join(default_dir, default_name),
+                "PNG Image (*.png)")
+            if not path:
+                return None
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        n = self.lib.pc98_render_frame_rgb24(
+            self.machine, buf, ctypes.sizeof(buf), self.layer_mode)
+        if n != 640 * 400 * 3:
+            self.statusBar().showMessage(
+                "Screenshot failed: renderer returned no frame", 5000)
+            return None
+        img = QtGui.QImage(
+            buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
+        if not img.save(path, "PNG"):
+            self.statusBar().showMessage(
+                f"Screenshot failed: {path}", 5000)
+            return None
+        self.statusBar().showMessage(f"Saved screenshot: {path}", 4000)
+        return path
 
     def _on_layer_changed(self, idx):
         self.layer_mode = idx
@@ -859,6 +1060,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_debugger()
 
     def on_reset(self):
+        self._cancel_paste()
         for btn in self._kbd_led_btns.values():
             with QtCore.QSignalBlocker(btn):
                 btn.setChecked(False)
@@ -879,6 +1081,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_disk_explorer()
 
     def on_reload_app(self):
+        self._cancel_paste()
         self.running = False
         self.timer.stop()
         if self.mcp_srv:
@@ -1070,8 +1273,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_io.addAction("Save History (CSV)...", self._save_io_history)
         m_io.addAction("Clear Heatmap & History", self._clear_io_history)
         m_file.addSeparator()
+        m_file.addAction("Save Screenshot (PNG)...",
+                         lambda: self._save_screenshot())
         m_file.addAction("Reload App", self.on_reload_app)
         m_file.addAction("Exit", self.close)
+
+        m_clip = mb.addMenu("&Clipboard")
+        m_clip.addAction("Copy Screen Text\tCtrl+Shift+C",
+                         lambda: self._copy_screen_text())
+        m_clip.addAction("Paste Text to Guest\tCtrl+Shift+V",
+                         lambda: self._paste_from_clipboard())
+        m_clip.addSeparator()
+        m_clip.addAction("Cancel Paste", lambda: self._cancel_paste())
 
         m_emu = mb.addMenu("&Emulation")
         m_emu.addAction("Boot / Resume", self.on_boot)
@@ -2002,6 +2215,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             )
 
     def closeEvent(self, event):
+        self._cancel_paste()
         self.timer.stop()
         if self.mcp_srv:
             self.mcp_srv.shutdown()
