@@ -82,6 +82,33 @@ class RomBreakTests(unittest.TestCase):
         finally:
             machine.close()
 
+    def _load_com_and_break(self, break_scancodes):
+        banks = load_banks(BANKS_DIR)
+        machine = make_machine(banks)
+        try:
+            machine.start()
+            type_line(machine, "\r")
+            machine.run_slice(300000)
+            type_line(machine, 'LOAD "COM:"\r')
+            machine.run_slice(200000)
+
+            send_scancodes(machine, break_scancodes)
+            machine.run_slice(400000)
+            screen = machine.screen_text()
+            self.assertIn("Break", screen)
+
+            type_line(machine, "PRINT 456\r")
+            machine.run_slice(300000)
+            self.assertIn("456", machine.screen_text())
+        finally:
+            machine.close()
+
+    def test_stop_breaks_load_com(self):
+        self._load_com_and_break([0x60, 0xE0])
+
+    def test_ctrl_c_breaks_load_com(self):
+        self._load_com_and_break([0x74, 0x2B, 0xAB, 0xF4])
+
 
 if __name__ == "__main__":
     unittest.main()

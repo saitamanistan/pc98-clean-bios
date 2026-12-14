@@ -538,7 +538,10 @@ void mdl_com_putc(int c)
 
 int mdl_com_getc(void)
 {
-    while ((q_inb(0x32) & 0x02) == 0) { }
+    while ((q_inb(0x32) & 0x02) == 0) {
+        if (mdl_check_break())
+            return -1;
+    }
     return q_inb(0x30);
 }
 
