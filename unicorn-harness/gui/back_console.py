@@ -5,7 +5,7 @@
 
 Provides:
 - Top toolbar: BOOT, RESET, STOP/PAUSE, FDD1/FDD2/HDD1 media swap, and
-  activity lamps (FDD1, FDD2, HDD, CMT, COM1 TX/RX, FM OPNA, KBD).
+  activity lamps (FDD1, FDD2, HDD, CMT, COM1 TX/RX, FM OPNA, KBD, MCP).
 - Live 640x400 PC-98 Main Screen with Composite (Std) / TVRAM / GVRAM tabs.
 """
 
@@ -614,6 +614,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lbl_status.setStyleSheet("color: #9aa5b4; padding-right: 8px;")
         tb.addWidget(self.lbl_status)
 
+        # Access lamp at the far upper-right: pulses on every MCP request.
+        self.lamps["mcp"] = ActivityLamp("MCP", "#4ea1ff")
+        tb.addWidget(self.lamps["mcp"])
+
     def _build_central_screen(self):
         central = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(central)
@@ -698,6 +702,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _send_key(self, scancode, is_break):
         self.lib.pc98_inject_key(self.machine, scancode, is_break)
         self.lamps["kbd"].pulse()
+
+    @QtCore.Slot()
+    def _pulse_mcp_lamp(self):
+        self.lamps["mcp"].pulse()
 
     _QT_TO_PC98 = {
         QtCore.Qt.Key_Escape: 0x00,
@@ -2336,6 +2344,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
 
     def mcp_call_tool(self, name, args):
+        self._pulse_mcp_lamp()
         if name == "pc98_get_state":
             regs = Pc98Regs()
             self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
