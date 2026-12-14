@@ -971,7 +971,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _save_screenshot(self, path=None):
         if path is None:
-            default_dir = self._last_media_dir or os.path.expanduser("~")
+            pictures = os.path.join(os.path.expanduser("~"), "Pictures")
+            default_dir = pictures if os.path.isdir(pictures) else os.path.expanduser("~")
             default_name = time.strftime("pc98-%Y%m%d-%H%M%S.png")
             path, _ = QtWidgets.QFileDialog.getSaveFileName(
                 self, "Save Screenshot",
