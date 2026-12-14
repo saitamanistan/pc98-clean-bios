@@ -22,20 +22,20 @@
  * handler that runs its C frames there overwrites the top
  * IVT slots (the DCh/DDh vectors, in that instance) with
  * register saves.  The private stack has two levels,
- * claimed through INT1F_DEPTH (05FCh): level 0 at
- * SS:SP = 0000:0700 (claim 0680h-06FFh) and the nesting
- * level 1 at 0000:067A (claim 0600h-0679h).  The entry
- * trampoline (int1fcopy.S) holds every piece of saved
- * state on the invocation's own level -- the caller's
- * SS:SP in the level frame, and int1f_xcopy's GDTR slot
- * (INT1F_SAVEGDTR, 067Ah) saved and restored around the
- * dispatch -- so a nested AH=90h composes instead of
- * overwriting the outer call, and the exit pops the frame
- * back and switches stacks with a single LSS through the
- * save pair; the caller's stack sees only the CPU
- * interrupt frame plus eight transient bytes.  All of these are project cells
- * in otherwise unassigned work-area slack
- * (spec/memory-map.md).
+ * claimed through INT1F_DEPTH (05FCh), in the unused TVRAM
+ * scratch tail (0A1C0:0000-03FF, physical A1C00h-A1FFFh,
+ * keeping 0600h-06FFh completely free for MS-DOS IO.SYS):
+ * level 0 at SS:SP = 0A1C0:0400 (A1F00h-A1FFFh) and level 1
+ * at 0A1C0:0300 (A1E00h-A1EFFh).  The entry trampoline
+ * (int1fcopy.asm) holds every piece of saved state on the
+ * invocation's own level -- the caller's SS:SP in the level
+ * frame, and int1f_xcopy's GDTR slot (INT1F_SAVEGDTR,
+ * 0A1C0:0000) saved and restored around the dispatch -- so a
+ * nested AH=90h composes instead of overwriting the outer
+ * call, and the exit pops the frame back and switches stacks
+ * with a single LSS through the save pair; the caller's stack
+ * sees only the CPU interrupt frame plus eight transient bytes.
+ * (spec/memory-map.md, spec/bios/spec-1f-90.md).
  */
 #include <stdint.h>
 #include "bios.h"

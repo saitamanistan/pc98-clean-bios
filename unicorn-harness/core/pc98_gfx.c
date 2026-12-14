@@ -660,15 +660,16 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                                 bits = font[foff];
                         } else {
                             uint8_t lo7 = ch_lo & 0x7Fu;
+                            uint8_t hi7 = ch_hi & 0x7Fu;
                             uint8_t krow = (uint8_t)(lo7 + 0x20u);
-                            int is_right = (ch_lo & 0x80u) != 0;
+                            int is_right = ((ch_lo | ch_hi) & 0x80u) != 0;
                             if (krow >= 0x21u && krow <= 0x7Cu &&
-                                ch_hi >= 0x21u && ch_hi <= 0x7Eu) {
+                                hi7 >= 0x21u && hi7 <= 0x7Eu) {
                                 int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
                                 if (!(half && is_right)) {
                                     uint32_t foff = 0x1800u +
                                         (uint32_t)(krow - 0x21u) * 0xC00u +
-                                        (uint32_t)(ch_hi - 0x20u) * 32u +
+                                        (uint32_t)(hi7 - 0x20u) * 32u +
                                         ((!half && is_right) ? 16u : 0u) + py;
                                     if (foff < font_len)
                                         bits = font[foff];

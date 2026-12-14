@@ -62,7 +62,7 @@ int1f_xcopy_ proc near
     push eax
     xor ax, ax
     mov ds, ax
-    sgdt fword ptr ds:[067Ah]
+    sgdt fword ptr ss:[0000h]
     lgdt fword ptr cs:[int1f_gdtr_]
     mov eax, cr0
     or al, 1
@@ -95,7 +95,7 @@ xcp_3:
     dec ecx
     jnz xcp_3
 xcp_4:
-    lgdt fword ptr ds:[067Ah]
+    lgdt fword ptr ss:[0000h]
     pop ds
     pop edx
     pop ecx
@@ -119,22 +119,22 @@ int1f_trampoline_ proc near
     jae i1f_depth_fail
     inc word ptr ds:[05FCh]
     test ax, ax
-    mov ax, 0700h
+    mov ax, 0400h
     jz i1f_lvl0
-    sub ax, 86h
+    sub ax, 0100h
 i1f_lvl0:
     push ax
     mov ax, ss
     mov ds, ax
-    xor ax, ax
+    mov ax, 0A1C0h
     mov ss, ax
     mov sp, word ptr ds:[bp-2]
     push ds
     lea ax, [bp+6]
     push ax
-    push word ptr ss:[067Eh]
-    push word ptr ss:[067Ch]
-    push word ptr ss:[067Ah]
+    push word ptr ss:[0004h]
+    push word ptr ss:[0002h]
+    push word ptr ss:[0000h]
     push word ptr ds:[bp+4]
     push bx
     push cx
@@ -156,7 +156,9 @@ i1f_lvl0:
     mov es, word ptr ss:[bp+26]
     and byte ptr es:[bx+4], 0FEh
     or byte ptr es:[bx+4], al
-    dec word ptr ss:[05FCh]
+    xor ax, ax
+    mov ds, ax
+    dec word ptr ds:[05FCh]
     pop es
     pop ds
     add sp, 2
@@ -166,9 +168,9 @@ i1f_lvl0:
     pop cx
     pop bx
     pop ax
-    pop word ptr ss:[067Ah]
-    pop word ptr ss:[067Ch]
-    pop word ptr ss:[067Eh]
+    pop word ptr ss:[0000h]
+    pop word ptr ss:[0002h]
+    pop word ptr ss:[0004h]
     lss sp, dword ptr ss:[bp+24]
     mov bp, sp
     sub bp, 6
