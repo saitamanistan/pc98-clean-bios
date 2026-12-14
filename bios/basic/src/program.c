@@ -263,6 +263,10 @@ int basic_load(const unsigned char *t)
         while ((i = com_call(1, basic_linebuf)) >= 0)
             if (i) basic_repl_line();
         com_call(2, 0);
+        if (i == -2) {
+            out_str("Break\n");
+            return 0;
+        }
         goto loaded;
     }
     /* The device part: CAS1: (1200 bit/s), CAS2: (600). */
