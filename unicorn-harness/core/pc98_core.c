@@ -703,7 +703,6 @@ typedef struct {
     uint8_t transfer_buf[512];
     FILE *img_fp;
     char *img_path;
-    int write_protected;
     uint8_t *img_cache;
     uint32_t img_data_off;
     uint32_t img_total_lbas;
@@ -745,7 +744,6 @@ static void ide_init(ide_t *ide, int present)
     for (i = 0; i < IDE_HASH_BUCKETS; i++)
         ide->hash_head[i] = -1;
     ide->present = present;
-    ide->write_protected = 1;
     ide->status = present ? 0x40 : 0x00;
     ide->words[0] = 0x0040;
     ide->words[1] = 1505;
@@ -791,7 +789,7 @@ static int ide_write_sector_lba(ide_t *ide, uint32_t lba, const uint8_t in[512])
 {
     if (ide->img_fp) {
         long off = (long)ide->img_data_off + (long)lba * 512L;
-        if (ide->write_protected || lba >= ide->img_total_lbas ||
+        if (lba >= ide->img_total_lbas ||
             fseek(ide->img_fp, off, SEEK_SET) != 0 ||
             fwrite(in, 1, 512, ide->img_fp) != 512 || fflush(ide->img_fp) != 0)
             return -1;
@@ -960,7 +958,7 @@ static void ide_write_reg(ide_t *ide, uc_engine *uc, uint32_t port, uint8_t valu
             ide->transfer_pos = 0;
             ide->transfer_rem = ide->reg_644 ? ide->reg_644 : 256u;
             if (ide->transfer_write)
-                ide->status = (ide->img_fp && ide->write_protected) ? 0x41 : 0x48;
+                ide->status = 0x48;
             else
                 ide->status = (ide_read_sector_lba(ide, ide->transfer_lba,
                                                    ide->transfer_buf) == 0)
@@ -1109,6 +1107,9 @@ struct pc98_machine {
     uint8_t *low_buf;
     uint8_t *ext_buf;
     uint8_t *hole_buf;
+    uint8_t *rom_opt_buf;
+    uint8_t *rom_bank_buf;     /* E8000-FFFFF banked ROM */
+    uc_hook h_rom_wp;
     int a20_open;
     int a20_alias_mapped;
     int ext_low_mapped;
@@ -1139,6 +1140,17 @@ struct pc98_machine {
     int irq0_in_service;
     int irq0_pending;
     int timer_suspend;
+
+    /* PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh, IRQ13 (C-bus INT6),
+     * vector 15h, 120Hz default (BFDBh bits 1:0 select 120/60/30/15). */
+    uint8_t mouse_porta, mouse_portb, mouse_portc, mouse_mode;
+    uint8_t mouse_timing;
+    int32_t mouse_x, mouse_y;
+    int32_t mouse_latch_x, mouse_latch_y;
+    uint8_t mouse_buttons;
+    int mouse_limit;
+    uint64_t mouse_irq_acc;
+    int mouse_irq_pending;
 
     /* Calendar */
     uint8_t cal_mode;
@@ -1191,6 +1203,10 @@ struct pc98_machine {
     int clear_old_excp;
     int dos_idle_yield;
     uc_context *excp_ctx;
+    uint64_t diag_fixups;
+    uint64_t diag_irq0;
+    uint64_t diag_irq1;
+    uint64_t diag_clear_excp;
 
     /* Port log */
     pc98_port_log_entry_t *port_log;
@@ -1244,6 +1260,9 @@ struct pc98_machine {
     pc98_wp_hit_t last_wp_hit;
     uc_hook h_trace;
     int trace_enabled;
+    int trace_stop_cs;
+    int trace_stop_ip;
+    int trace_stop_sp;
     pc98_trace_entry_t *trace_ring;
     uint32_t trace_head, trace_len;
     pc98_int_log_entry_t *int_ring;
@@ -1683,6 +1702,11 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
         uc_reg_read(uc, UC_X86_REG_BX, &e->bx);
         uc_reg_read(uc, UC_X86_REG_CX, &e->cx);
         uc_reg_read(uc, UC_X86_REG_DX, &e->dx);
+        {
+            uint32_t cr2 = 0;
+            uc_reg_read(uc, UC_X86_REG_CR2, &cr2);
+            e->cr2 = cr2;
+        }
         e->intno = (uint8_t)(intno & 0xFFu);
         m->int_head = (m->int_head + 1u) % 512u;
         if (m->int_len < 512u)
@@ -1917,6 +1941,88 @@ static uint8_t gdc_status(pc98_machine_t *m, int which)
     return (uint8_t)(0x04u | (m->gdc_vsync_high[which] ? 0x20u : 0x00u));
 }
 
+/* ---- PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh ----------------
+ *
+ * Port A carries the button lines (0 = pressed) and one movement
+ * nibble; port B reads 40h; port C selects the nibble (SXY/SHL) and
+ * latches the counters on a 0->1 of bit 7, with bit 4 being the
+ * active-low interrupt gate.  The reference driver (MOUSE.COM 7.02)
+ * probes exactly these ports, so the values here follow NP21W's
+ * io/mouseif.c and the 9801 hardware notes. */
+
+static void mouseif_setportc(pc98_machine_t *m, uint8_t value)
+{
+    if ((value & 0x80u) && !(m->mouse_portc & 0x80u)) {
+        int32_t x = m->mouse_x, y = m->mouse_y;
+        if (x > 127) x = 127; else if (x < -128) x = -128;
+        if (y > 127) y = 127; else if (y < -128) y = -128;
+        m->mouse_latch_x = x;
+        m->mouse_latch_y = y;
+        m->mouse_x = 0;
+        m->mouse_y = 0;
+        m->mouse_limit = 4;
+    }
+    m->mouse_portc = value;
+}
+
+static uint8_t mouseif_read_porta(pc98_machine_t *m)
+{
+    int32_t x, y;
+    uint8_t ret;
+    if (!(m->mouse_mode & 0x10u))
+        return m->mouse_porta;
+    ret = (uint8_t)((m->mouse_buttons & 0xF0u) | 0x40u);
+    if (m->mouse_portc & 0x80u) {
+        x = m->mouse_latch_x;
+        y = m->mouse_latch_y;
+    } else {
+        x = m->mouse_x;
+        y = m->mouse_y;
+    }
+    if (m->mouse_portc & 0x40u)
+        x = y;
+    if (m->mouse_limit > 0) {
+        if (x > 127) x = 127; else if (x < -128) x = -128;
+        m->mouse_limit--;
+    }
+    if (!(m->mouse_portc & 0x20u))
+        ret |= (uint8_t)(x & 0x0F);
+    else
+        ret |= (uint8_t)((x >> 4) & 0x0F);
+    return ret;
+}
+
+static uint8_t mouseif_read_portc(pc98_machine_t *m)
+{
+    uint8_t ret = m->mouse_portc;
+    if (m->mouse_mode & 0x08u)
+        ret &= 0x1Fu;
+    if (m->mouse_mode & 0x01u) {
+        ret &= 0xF0u;
+        ret |= 0x08u;
+        /* Body DIP switches, NP21W defaults 3e 73 7b. */
+        ret |= (uint8_t)((0x7Bu >> 5) & 0x04u);
+        ret |= (uint8_t)(((~0x3Eu) >> 4) & 0x03u);
+    }
+    return ret;
+}
+
+static void mouseif_out_ctrl(pc98_machine_t *m, uint8_t value)
+{
+    uint8_t portc = 0;
+    if (value & 0x80u) {
+        m->mouse_mode = value;
+    } else {
+        unsigned sft = (value >> 1) & 7u;
+        portc = m->mouse_portc;
+        if (value & 1u)
+            portc |= (uint8_t)(1u << sft);
+        else
+            portc &= (uint8_t)~(1u << sft);
+    }
+    mouseif_setportc(m, portc);
+}
+
 uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
 {
     uint32_t ext_val = 0;
@@ -1924,6 +2030,12 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (m->ext_in_cb && m->ext_in_cb(m->ext_cb_ud, port, size, &ext_val))
         return ext_val;
 
+    if (port == 0x7FD9)
+        return mouseif_read_porta(m);
+    if (port == 0x7FDB)
+        return (m->mouse_mode & 0x02u) ? 0x40u : m->mouse_portb;
+    if (port == 0x7FDD)
+        return mouseif_read_portc(m);
     if (port == 0x640)
         return (size == 2) ? ide_read_data_word(&m->ide) : 0xFFu;
     if (port == 0x642 || port == 0x644 || port == 0x646 || port == 0x648 ||
@@ -1997,6 +2109,27 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     record_port(m, 1, (uint16_t)port, (uint16_t)val);
     if (m->ext_out_cb && m->ext_out_cb(m->ext_cb_ud, port, size, val))
         return;
+
+    if (port == 0x7FD9) {
+        m->mouse_porta = b;
+        return;
+    }
+    if (port == 0x7FDB) {
+        m->mouse_portb = b;
+        return;
+    }
+    if (port == 0x7FDD) {
+        mouseif_setportc(m, b);
+        return;
+    }
+    if (port == 0x7FDF) {
+        mouseif_out_ctrl(m, b);
+        return;
+    }
+    if (port == 0xBFDB) {
+        m->mouse_timing = (uint8_t)(b & 3u);
+        return;
+    }
 
     if (port == 0x77) {
         m->pit_access = (uint8_t)((b >> 4) & 3u);
@@ -2219,6 +2352,9 @@ void pc98_config_default(pc98_config_t *cfg)
     cfg->fd_drives_mask = 0x1u;
 }
 
+static int cb_ide_rom_wp(uc_engine *uc, uc_mem_type type, uint64_t address,
+                         int size, int64_t value, void *user_data);
+
 static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
                                     const pc98_config_t *cfg)
 {
@@ -2233,6 +2369,9 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
         m->cfg.gdc_vsync_period = 1;
     if (m->cfg.timer_cpu_hz < 1)
         m->cfg.timer_cpu_hz = 1;
+    m->trace_stop_cs = -1;
+    m->trace_stop_ip = -1;
+    m->trace_stop_sp = -1;
 
     m->uc = uc;
     m->owns_uc = owns_uc;
@@ -2266,9 +2405,38 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     }
 
     m->window = 4;
+    m->rom_opt_buf = calloc(1, 0x8000u);
+    m->rom_bank_buf = calloc(1, 0x18000u);
+    if (!m->rom_opt_buf || !m->rom_bank_buf) {
+        pc98_destroy(m);
+        return NULL;
+    }
+    /* ROM sockets are read-only on the target hardware; guests that
+     * clear memory up to the top of conventional RAM must not erase
+     * the option ROM or the banked BIOS image.  Writes to these
+     * windows are dropped (cb_ide_rom_wp). */
+    uc_mem_unmap(uc, 0xD8000u, 0x8000u);
+    uc_mem_unmap(uc, 0xE8000u, 0x18000u);
+    if (uc_mem_map_ptr(uc, 0xD8000u, 0x8000u, UC_PROT_READ | UC_PROT_EXEC,
+                       m->rom_opt_buf) != UC_ERR_OK ||
+        uc_mem_map_ptr(uc, 0xE8000u, 0x18000u, UC_PROT_READ | UC_PROT_EXEC,
+                       m->rom_bank_buf) != UC_ERR_OK) {
+        pc98_destroy(m);
+        return NULL;
+    }
+    uc_hook_add(uc, &m->h_rom_wp, UC_HOOK_MEM_WRITE_PROT,
+                (void *)cb_ide_rom_wp, m, 0xD8000u, 0xFFFFFu);
     m->sys_port_c = 0xFFu;
     m->pit_divisor = 0x10000u;
     m->pit_access = 3;
+    /* Genuine 8255 mouse power-on state (NP21W mouseif_reset): port C
+     * high, mode 93h, no latched mickeys, all three buttons released. */
+    m->mouse_portb = 0x00;
+    m->mouse_portc = 0xF0u;
+    m->mouse_mode = 0x93u;
+    m->mouse_latch_x = -1;
+    m->mouse_latch_y = -1;
+    m->mouse_buttons = 0xE0u;
     m->cal_mode = 0xFF;
     {
         static const uint8_t init_cal[7] = {0x26, 1, 4, 0x01, 0x00, 0x00, 0x00};
@@ -2355,6 +2523,8 @@ void pc98_destroy(pc98_machine_t *m)
     free(m->int_ring);
     free(m->hole_pages);
     free(m->hole_buf);
+    free(m->rom_opt_buf);
+    free(m->rom_bank_buf);
     free(m->ext_buf);
     free(m->low_buf);
     free(m);
@@ -2382,10 +2552,12 @@ int pc98_load_bank(pc98_machine_t *m, int bank_idx, const uint8_t *data,
     n = len < BANK_SIZE ? len : BANK_SIZE;
     memcpy(m->banks[bank_idx], data, n);
     if (bank_idx == 5 || bank_idx == 6) {
-        uint32_t phys = 0xE8000u + (uint32_t)(bank_idx - 5) * BANK_SIZE;
-        uc_mem_write(m->uc, phys, m->banks[bank_idx], BANK_SIZE);
+        if (m->rom_bank_buf)
+            memcpy(m->rom_bank_buf + (uint32_t)(bank_idx - 5) * BANK_SIZE,
+                   m->banks[bank_idx], BANK_SIZE);
     } else if (bank_idx == m->window) {
-        uc_mem_write(m->uc, 0xF8000u, m->banks[bank_idx], BANK_SIZE);
+        if (m->rom_bank_buf)
+            memcpy(m->rom_bank_buf + 0x10000u, m->banks[bank_idx], BANK_SIZE);
     }
     return 0;
 }
@@ -2395,17 +2567,32 @@ void pc98_set_window(pc98_machine_t *m, int bank_idx)
     if (!m || bank_idx < 0 || bank_idx >= N_BANKS)
         return;
     m->window = bank_idx;
-    uc_mem_write(m->uc, 0xF8000u, m->banks[bank_idx], BANK_SIZE);
+    if (m->rom_bank_buf)
+        memcpy(m->rom_bank_buf + 0x10000u, m->banks[bank_idx], BANK_SIZE);
     uc_ctl_flush_tb(m->uc);
 }
 
 int pc98_get_window(const pc98_machine_t *m) { return m ? m->window : 4; }
 
+/* Writes into the read-only option-ROM window are dropped, the way a
+ * real ROM socket ignores them; VZ clears memory up to the top and
+ * would otherwise erase the IDE ROM image underneath it. */
+static int cb_ide_rom_wp(uc_engine *uc, uc_mem_type type, uint64_t address,
+                         int size, int64_t value, void *user_data)
+{
+    (void)uc; (void)type; (void)address; (void)size; (void)value;
+    (void)user_data;
+    return 1;
+}
+
 int pc98_load_ide_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)
 {
-    if (!m || !data || len == 0)
+    if (!m || !data || len == 0 || !m->rom_opt_buf)
         return -1;
-    uc_mem_write(m->uc, 0xD8000u, data, len);
+    if (len > 0x8000u)
+        len = 0x8000u;
+    memset(m->rom_opt_buf, 0, 0x8000u);
+    memcpy(m->rom_opt_buf, data, len);
     return 0;
 }
 
@@ -2989,6 +3176,7 @@ static void try_irq0(pc98_machine_t *m)
         }
     }
     m->in_hw_irq = 1;
+    m->diag_irq0++;
     cb_intr(m->uc, 0x08u, m);
     m->in_hw_irq = 0;
     if (m->pm_ss_fixup)
@@ -3024,15 +3212,62 @@ static void try_irq1(pc98_machine_t *m)
             return;
     }
     m->in_hw_irq = 1;
+    m->diag_irq1++;
     cb_intr(m->uc, 0x09u, m);
     m->in_hw_irq = 0;
     if (m->pm_ss_fixup)
         apply_pm_ss_fixup(m);
 }
 
+static void mouseif_try_irq(pc98_machine_t *m)
+{
+    uint32_t eflags = 0;
+    if (!m->mouse_irq_pending)
+        return;
+    if (m->mouse_portc & 0x10u) {
+        /* Interrupts disabled: drop the event, as the counter keeps
+         * running independently of the gate. */
+        m->mouse_irq_pending = 0;
+        return;
+    }
+    if ((m->pic[1].has_mask && (m->pic[1].mask & 0x20u)) ||
+        (m->pic[0].has_mask && (m->pic[0].mask & 0x80u)))
+        return;                 /* slave IR5 or the cascade is masked */
+    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
+    if (!(eflags & 0x200u))
+        return;                 /* pending until the guest re-enables IF */
+    m->in_hw_irq = 1;
+    /* PC-98 slave PIC base 10h, mouse on IR5: IRQ13 lands on INT 15h. */
+    cb_intr(m->uc, 0x15u, m);
+    m->in_hw_irq = 0;
+    if (m->pm_ss_fixup)
+        apply_pm_ss_fixup(m);
+    m->mouse_irq_pending = 0;
+}
+
+static void mouseif_advance(pc98_machine_t *m, uint64_t count)
+{
+    uint64_t iv;
+    if (m->mouse_portc & 0x10u) {
+        m->mouse_irq_acc = 0;
+        return;
+    }
+    iv = (uint64_t)m->cfg.timer_cpu_hz / 120u;
+    if (iv == 0)
+        iv = 1;
+    iv <<= m->mouse_timing;     /* BFDBh: 0=120, 1=60, 2=30, 3=15 Hz */
+    m->mouse_irq_acc += count;
+    if (m->mouse_irq_acc >= iv) {
+        m->mouse_irq_acc %= iv;
+        m->mouse_irq_pending = 1;
+    }
+    mouseif_try_irq(m);
+}
+
 static void timer_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
+    mouseif_advance(m, count);
     if (!m->cfg.timer_irq || m->timer_suspend)
         return;
     m->pit_elapsed += count;
@@ -3146,6 +3381,7 @@ static void clear_unicorn_old_exception(pc98_machine_t *m)
     int32_t neg1 = -1;
     if (!m)
         return;
+    m->diag_clear_excp++;
     m->clear_old_excp = 0;
     off = detect_old_excp_offset();
     if (off < 0 || !m->excp_ctx)
@@ -3161,7 +3397,6 @@ static void apply_pm_ss_fixup(pc98_machine_t *m)
     uint32_t cr0 = 0, cr3 = 0, eip = 0, cs_base = 0, saved_eax = 0;
     uint16_t cs = 0, ss0 = m->pm_ss0;
     uint8_t saved_code[3], fix_code[3] = { 0x8Eu, 0xD0u, 0x90u }; /* mov ss, ax; nop */
-    int saved_trace = m->trace_enabled;
 
     m->pm_ss_fixup = 0;
     if (m->clear_old_excp)
@@ -3175,7 +3410,7 @@ static void apply_pm_ss_fixup(pc98_machine_t *m)
     if (x86_mem_rw_lin(m->uc, cr0, cr3, cs_base + eip, saved_code, 3, 0) != 0)
         return;
     uc_reg_read(m->uc, UC_X86_REG_EAX, &saved_eax);
-    m->trace_enabled = 0;
+    m->diag_fixups++;
     x86_mem_rw_lin(m->uc, cr0, cr3, cs_base + eip, fix_code, 3, 1);
     uc_ctl_remove_cache(m->uc, (uint64_t)cs_base + eip, (uint64_t)cs_base + eip + 4u);
     uc_reg_write(m->uc, UC_X86_REG_AX, &ss0);
@@ -3184,7 +3419,6 @@ static void apply_pm_ss_fixup(pc98_machine_t *m)
     uc_ctl_remove_cache(m->uc, (uint64_t)cs_base + eip, (uint64_t)cs_base + eip + 4u);
     uc_reg_write(m->uc, UC_X86_REG_EAX, &saved_eax);
     uc_reg_write(m->uc, UC_X86_REG_EIP, &eip);
-    m->trace_enabled = saved_trace;
     m->was_stopped = 0;
 }
 
@@ -3400,6 +3634,30 @@ void pc98_dmac_get_chan(const pc98_machine_t *m, int idx, uint16_t *base_addr,
     if (mode) *mode = ch->mode;
     if (page) *page = ch->page;
     if (bank_wrap) *bank_wrap = ch->bank_wrap;
+}
+
+/* ---- PC-98 bus mouse host feed ---------------------------------
+ *
+ * Mirrors what the real 8255 counters would see: dx/dy in mickeys,
+ * buttons as a pressed mask (bit0 left, bit1 right, bit2 middle).
+ * The 8255 interface itself (7FD9h-7FDFh) latches and nibble-selects
+ * these values; the guest driver reads them through port A. */
+void pc98_mouseif_move(pc98_machine_t *m, int dx, int dy, int buttons)
+{
+    uint8_t b = 0xE0u;          /* active low: 1 = released */
+    int32_t x, y;
+    if (!m)
+        return;
+    if (buttons & 1) b &= (uint8_t)~0x80u;   /* left */
+    if (buttons & 2) b &= (uint8_t)~0x20u;   /* right */
+    if (buttons & 4) b &= (uint8_t)~0x40u;   /* middle */
+    m->mouse_buttons = b;
+    x = m->mouse_x + dx;
+    y = m->mouse_y + dy;
+    if (x > 8192) x = 8192; else if (x < -8192) x = -8192;
+    if (y > 8192) y = 8192; else if (y < -8192) y = -8192;
+    m->mouse_x = x;
+    m->mouse_y = y;
 }
 
 uint8_t pc98_cmt_latch_lo(const pc98_machine_t *m)
@@ -4127,6 +4385,45 @@ int pc98_get_regs(pc98_machine_t *m, pc98_regs_t *out)
     return 0;
 }
 
+void pc98_get_mode(pc98_machine_t *m, pc98_mode_t *out)
+{
+    uint32_t cr0 = 0, cr3 = 0, eflags = 0, cr2 = 0;
+    uint16_t cs = 0, ip = 0;
+    if (!out)
+        return;
+    memset(out, 0, sizeof(*out));
+    if (!m || !m->uc)
+        return;
+    uc_reg_read(m->uc, UC_X86_REG_CR0, &cr0);
+    uc_reg_read(m->uc, UC_X86_REG_CR3, &cr3);
+    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
+    uc_reg_read(m->uc, UC_X86_REG_CR2, &cr2);
+    uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
+    uc_reg_read(m->uc, UC_X86_REG_IP, &ip);
+    out->cr0 = cr0;
+    out->cr3 = cr3;
+    out->eflags = eflags;
+    out->cr2 = cr2;
+    out->cs = cs;
+    out->ip = ip;
+    out->paging = (uint8_t)((cr0 & 0x80000000u) ? 1 : 0);
+    out->is_pm = (uint8_t)((cr0 & 1u) ? 1 : 0);
+    out->is_v86 = (uint8_t)((eflags & 0x20000u) ? 1 : 0);
+}
+
+int pc98_mem_read_linear(pc98_machine_t *m, uint32_t linear, uint8_t *buf,
+                         uint32_t len)
+{
+    uint32_t cr0 = 0, cr3 = 0;
+    if (!m || !m->uc || !buf)
+        return -1;
+    uc_reg_read(m->uc, UC_X86_REG_CR0, &cr0);
+    if (!(cr0 & 0x80000000u))
+        return uc_mem_read(m->uc, linear, buf, len) == UC_ERR_OK ? 0 : -1;
+    uc_reg_read(m->uc, UC_X86_REG_CR3, &cr3);
+    return x86_mem_rw_lin(m->uc, cr0, cr3, linear, buf, len, 0) == 0 ? 0 : -1;
+}
+
 int pc98_bp_add(pc98_machine_t *m, uint32_t phys_addr)
 {
     uint32_t i;
@@ -4291,6 +4588,29 @@ static void cb_trace_code(uc_engine *uc, uint64_t address, uint32_t size,
     m->trace_head = (m->trace_head + 1u) % PC98_TRACE_RING_CAP;
     if (m->trace_len < PC98_TRACE_RING_CAP)
         m->trace_len++;
+    if (m->trace_stop_cs >= 0 || m->trace_stop_sp >= 0) {
+        uint32_t cs32 = 0;
+        uc_reg_read(uc, UC_X86_REG_CS, &cs32);
+        if (m->trace_stop_sp >= 0 && (int)e->sp <= m->trace_stop_sp &&
+            (m->trace_stop_cs < 0 ||
+             (int)(cs32 & 0xFFFFu) == m->trace_stop_cs)) {
+            m->was_stopped = 1;
+            m->last_stop.reason = PC98_STOP_EXEC_BP;
+            m->last_stop.phys_addr =
+                (uint32_t)((uint32_t)e->ss << 4) + e->sp;
+            uc_emu_stop(uc);
+            return;
+        }
+        if (m->trace_stop_cs >= 0 &&
+            (int)(cs32 & 0xFFFFu) == m->trace_stop_cs &&
+            (m->trace_stop_ip < 0 || (int)e->ip >= m->trace_stop_ip)) {
+            m->was_stopped = 1;
+            m->last_stop.reason = PC98_STOP_EXEC_BP;
+            m->last_stop.phys_addr =
+                (uint32_t)((cs32 & 0xFFFFu) << 4) + e->ip;
+            uc_emu_stop(uc);
+        }
+    }
 }
 
 int pc98_wp_add(pc98_machine_t *m, uint32_t phys_start, uint32_t phys_end)
@@ -4382,6 +4702,24 @@ void pc98_trace_enable(pc98_machine_t *m, int enable)
     }
 }
 
+void pc98_trace_stop_cs(pc98_machine_t *m, int cs)
+{
+    if (m)
+        m->trace_stop_cs = cs;
+}
+
+void pc98_trace_stop_ip(pc98_machine_t *m, int ip)
+{
+    if (m)
+        m->trace_stop_ip = ip;
+}
+
+void pc98_trace_stop_sp(pc98_machine_t *m, int sp)
+{
+    if (m)
+        m->trace_stop_sp = sp;
+}
+
 void pc98_trace_clear(pc98_machine_t *m)
 {
     if (!m)
@@ -4428,6 +4766,10 @@ void pc98_get_access_counters(const pc98_machine_t *m,
         return;
     }
     *out = m->counters;
+    out->fixups = m->diag_fixups;
+    out->irq0 = m->diag_irq0;
+    out->irq1 = m->diag_irq1;
+    out->clear_excp = m->diag_clear_excp;
 }
 
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out)
@@ -4587,26 +4929,6 @@ int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null)
     return -1;
 }
 
-int pc98_ide_set_write_protect(pc98_machine_t *m, int protect)
-{
-    FILE *fp;
-    ide_t *ide;
-    if (!m || !m->ide.img_fp || !m->ide.img_path) return -1;
-    ide = &m->ide;
-    if (!!protect == ide->write_protected) return 0;
-    fp = fopen(ide->img_path, protect ? "rb" : "r+b");
-    if (!fp) return -1;
-    fclose(ide->img_fp);
-    ide->img_fp = fp;
-    ide->write_protected = !!protect;
-    return 0;
-}
-
-int pc98_ide_get_write_protect(pc98_machine_t *m)
-{
-    return m && m->ide.img_fp ? m->ide.write_protected : -1;
-}
-
 int pc98_ide_load_file(pc98_machine_t *m, const char *path)
 {
     FILE *fp;
@@ -4616,7 +4938,9 @@ int pc98_ide_load_file(pc98_machine_t *m, const char *path)
     const char *ext;
     if (!m || !path)
         return -1;
-    fp = fopen(path, "rb");
+    fp = fopen(path, "r+b");
+    if (!fp)
+        fp = fopen(path, "rb");
     if (!fp)
         return -1;
     if (fseek(fp, 0, SEEK_END) != 0 || (file_len = ftell(fp)) <= 0 ||
