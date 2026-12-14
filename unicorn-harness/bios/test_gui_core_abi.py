@@ -6,6 +6,7 @@
 import ctypes
 import os
 import sys
+import tempfile
 import unittest
 
 import unicorn  # noqa: F401 - loads libunicorn.so symbols before libunicorn_pc98.so
@@ -91,6 +92,10 @@ def _load_lib():
     lib.pc98_destroy.argtypes = [ctypes.c_void_p]
     lib.pc98_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_write.restype = ctypes.c_int
+    lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_mem_read.restype = ctypes.c_int
+    lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+    lib.pc98_swap_media.restype = ctypes.c_int
     lib.pc98_reg_write.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
     lib.pc98_reg_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32)]
     lib.pc98_run.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
@@ -389,6 +394,133 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
         self.assertEqual(regs.ax, 0x5678)
         self.assertEqual(regs.cs, 0x0008)
+
+    def test_ide_bmdma_64k_boundary(self):
+        # 4 sectors = 2048 bytes of deterministic pattern
+        disk_data = bytes(((i * 37 + (i >> 9) * 13) & 0xFF) for i in range(2048))
+        with tempfile.NamedTemporaryFile(suffix=".raw", delete=False) as f:
+            f.write(disk_data)
+            img_path = f.name
+        try:
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 3, img_path.encode()), 0)
+
+            def write_prd(entries):
+                prd = bytearray()
+                for idx, (phys, length) in enumerate(entries):
+                    eot = 0x80000000 if idx == len(entries) - 1 else 0
+                    prd += phys.to_bytes(4, "little") + ((length & 0xFFFF) | eot).to_bytes(4, "little")
+                self._write_code(0x1000, bytes(prd))
+
+            def run_bmdma(lba, count, is_write):
+                self.lib.pc98_port_out(self.m, 0x432, 0x00, 1)
+                self.lib.pc98_port_out(self.m, 0x64C, 0xE0 | ((lba >> 24) & 0x0F), 1)
+                self.lib.pc98_port_out(self.m, 0x644, count & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x646, lba & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x648, (lba >> 8) & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x64A, (lba >> 16) & 0xFF, 1)
+                for i in range(4):
+                    self.lib.pc98_port_out(self.m, 0x754 + i, (0x1000 >> (i * 8)) & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x752, 0x06, 1)
+                self.lib.pc98_port_out(self.m, 0x750, 0x01 if is_write else 0x09, 1)
+                self.lib.pc98_port_out(self.m, 0x64E, 0xCA if is_write else 0xC8, 1)
+                self.assertEqual(self.lib.pc98_port_in(self.m, 0x752, 1) & 0x06, 0x04)
+
+            # Read 2 sectors across 64 KiB boundary: 0x1FE40..0x1FFFF (0x1C0) + 0x20000..0x2023F (0x240)
+            write_prd([(0x1FE40, 0x01C0), (0x20000, 0x0240)])
+            run_bmdma(0, 2, is_write=False)
+            out_buf = (ctypes.c_uint8 * 1024)()
+            self.lib.pc98_mem_read(self.m, 0x1FE40, out_buf, 1024)
+            self.assertEqual(bytes(out_buf), disk_data[:1024])
+
+            # Write 2 sectors across 64 KiB boundary to LBA 2..3 and read back linearly
+            w_pattern = bytes(((i ^ 0xA5) & 0xFF) for i in range(1024))
+            self._write_code(0x1FE40, w_pattern)
+            write_prd([(0x1FE40, 0x01C0), (0x20000, 0x0240)])
+            run_bmdma(2, 2, is_write=True)
+
+            write_prd([(0x22000, 1024)])
+            run_bmdma(2, 2, is_write=False)
+            self.lib.pc98_mem_read(self.m, 0x22000, out_buf, 1024)
+            self.assertEqual(bytes(out_buf), w_pattern)
+        finally:
+            os.unlink(img_path)
+
+    def test_pm_resume_nonzero_cs_base(self):
+        # GDT at 0x1000: 0x08=16-bit code(base 0x080000, limit FFFF)
+        gdt = bytearray(16)
+        gdt[8:16] = bytes.fromhex("ffff0000089b0000")
+        self._write_code(0x1000, bytes(gdt))
+        self._write_code(0x2000, (15).to_bytes(2, "little") + (0x1000).to_bytes(4, "little"))
+        # RM at 0000:3000 -> lgdt; cr0 PE=1; jmp 0x08:0x1000
+        self._write_code(0x3000, bytes.fromhex("31c08ed80f011600200f20c00c010f22c0ea00100800"))
+        # PM at 0x081000 (0008:1000): 10x NOP; HLT
+        self._write_code(0x081000, b"\x90" * 10 + b"\xf4")
+
+        self.lib.pc98_run(self.m, 0x0000, 0x3000, 8)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.cs, 0x0008)
+        ip_mid = regs.ip
+        self.lib.pc98_run_continue(self.m, 2)
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.cs, 0x0008)
+        self.assertEqual(regs.ip, ip_mid + 2)
+
+    def test_v86_int_roundtrip_nonzero_cs_base(self):
+        # GDT at 0x1000: 0x08=16-bit code(base 0x080000), 0x10=16-bit data(base 0), 0x18=386 TSS(base 0x9000)
+        gdt = bytearray(32)
+        gdt[8:16] = bytes.fromhex("ffff0000089b0000")
+        gdt[16:24] = bytes.fromhex("ffff000000920000")
+        gdt[24:32] = bytes.fromhex("ffff009000890000")
+        self._write_code(0x1000, bytes(gdt))
+        tss = bytearray(104)
+        tss[4:8] = (0x8000).to_bytes(4, "little")
+        tss[8:10] = (0x10).to_bytes(2, "little")
+        self._write_code(0x9000, bytes(tss))
+        # IDT at 0x4000: gate 0x30 -> 0x08:0x5000 (32-bit int gate, DPL=3: 0xEE)
+        idt = bytearray(0x40 * 8)
+        off = 0x30 * 8
+        idt[off:off + 8] = bytes.fromhex("0050080000ee0000")
+        self._write_code(0x4000, bytes(idt))
+        # PM handler at 0x085000 (0008:5000): push eax; pop eax; iretd (tests apply_pm_ss_fixup + continue)
+        self._write_code(0x085000, bytes.fromhex("6650665866cf"))
+        # V86 code at 1000:0000 (0x10000): int 0x30; mov ax, 0x4321; hlt
+        self._write_code(0x10000, bytes.fromhex("cd30b82143f4"))
+        # Initial IRETD frame at 0x7000 to enter V86 at 1000:0000
+        frame = bytearray()
+        for val in (0x0000, 0x1000, 0x00023002, 0x0200, 0x2000, 0x0000, 0x0000, 0x0000, 0x0000):
+            frame += val.to_bytes(4, "little")
+        self._write_code(0x7000, bytes(frame))
+        self._write_code(0x2000, (31).to_bytes(2, "little") + (0x1000).to_bytes(4, "little"))
+        self._write_code(0x2010, (0x1FF).to_bytes(2, "little") + (0x4000).to_bytes(4, "little"))
+        # RM at 0000:3000 -> lgdt; lidt; mov cr0, PE=1; jmp 0x08:0x3020
+        self._write_code(0x3000, bytes.fromhex("31c08ed80f011600200f011e10200f20c00c010f22c0ea20300800"))
+        # PM at 0x083020 (0008:3020): ltr 0x18; ss=0x10; sp=0x7000; iretd
+        self._write_code(0x083020, bytes.fromhex("b818000f00d8b810008ed0bc007066cf"))
+
+        self.lib.pc98_run(self.m, 0x0000, 0x3000, 2000)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.cs, 0x1000)
+        self.assertEqual(regs.ax, 0x4321)
+
+    def test_consecutive_contributory_exceptions(self):
+        """Regression: Unicorn's UC_HOOK_INTR leaves env->old_exception set,
+        which would escalate a second contributory exception (#DE/#GP) to #DF (0x08).
+        Verify five consecutive #DE exceptions all route to IVT[0], never IVT[8]."""
+        # IVT[0] (#DE) -> 0000:2000: inc bx; push bp; mov bp, sp; add word ptr [bp+2], 2; pop bp; iret
+        self._write_code(0x0000, (0x2000).to_bytes(2, "little") + (0x0000).to_bytes(2, "little"))
+        self._write_code(0x2000, bytes.fromhex("435589e5834602025dcf"))
+        # IVT[8] (#DF) -> 0000:2020: mov cx, 0xBAD0; hlt
+        self._write_code(0x0020, (0x2020).to_bytes(2, "little") + (0x0000).to_bytes(2, "little"))
+        self._write_code(0x2020, bytes.fromhex("b9d0baf4"))
+        # Code at 0000:1000: xor ax,ax; xor bx,bx; xor cx,cx; mov sp,0x4000; 5x (div ax); hlt
+        self._write_code(0x1000, bytes.fromhex("31c031db31c9bc0040" + "f7f0" * 5 + "f4"))
+        self.lib.pc98_run(self.m, 0x0000, 0x1000, 5000)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.bx, 5)
+        self.assertEqual(regs.cx, 0)
 
 
 if __name__ == "__main__":
