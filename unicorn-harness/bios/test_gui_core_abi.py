@@ -481,11 +481,19 @@ class GuiCoreAbiTests(unittest.TestCase):
         idt = bytearray(0x40 * 8)
         off = 0x30 * 8
         idt[off:off + 8] = bytes.fromhex("0050080000ee0000")
+        # Leave INT 2Fh's gate empty and let the monitor handle #GP.
+        off = 13 * 8
+        idt[off:off + 8] = bytes.fromhex("20500800008e0000")
         self._write_code(0x4000, bytes(idt))
         # PM handler at 0x085000 (0008:5000): push eax; pop eax; iretd (tests apply_pm_ss_fixup + continue)
         self._write_code(0x085000, bytes.fromhex("6650665866cf"))
-        # V86 code at 1000:0000 (0x10000): int 0x30; mov ax, 0x4321; hlt
-        self._write_code(0x10000, bytes.fromhex("cd30b82143f4"))
+        # #GP must report the INT 2Fh IDT error code and the faulting IP (2).
+        # Mark success in BX only if both fields match.
+        self._write_code(0x085020, bytes.fromhex(
+            "6658 3d7a01 750b 89e5 837e0002 7503 bbefbe f4"
+        ))
+        # V86 code: int 0x30; int 0x2f; mov ax, 0x4321; hlt
+        self._write_code(0x10000, bytes.fromhex("cd30cd2fb82143f4"))
         # Initial IRETD frame at 0x7000 to enter V86 at 1000:0000
         frame = bytearray()
         for val in (0x0000, 0x1000, 0x00023002, 0x0200, 0x2000, 0x0000, 0x0000, 0x0000, 0x0000):
@@ -501,8 +509,8 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_run(self.m, 0x0000, 0x3000, 2000)
         regs = Pc98Regs()
         self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
-        self.assertEqual(regs.cs, 0x1000)
-        self.assertEqual(regs.ax, 0x4321)
+        self.assertEqual(regs.cs, 0x0008)
+        self.assertEqual(regs.bx, 0xBEEF)
 
     def test_consecutive_contributory_exceptions(self):
         """Regression: Unicorn's UC_HOOK_INTR leaves env->old_exception set,

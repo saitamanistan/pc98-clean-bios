@@ -1457,9 +1457,9 @@ static uint64_t pc98_current_lin(pc98_machine_t *m)
 
 static void cb_intr_pm(pc98_machine_t *m, uc_engine *uc, uint32_t intno,
                        uint32_t cr0, uint32_t cr3, uint32_t eflags,
-                       uint16_t cs, uint32_t eip)
+                       uint16_t cs, uint32_t eip, uint32_t error_code)
 {
-    struct uc_x86_mmr idtr, gdtr;
+    struct uc_x86_mmr idtr;
     uint8_t gate[8];
     uint16_t sel, new_cpl, cur_cpl;
     uint32_t offset, ss_base = 0;
@@ -1495,13 +1495,13 @@ static void cb_intr_pm(pc98_machine_t *m, uc_engine *uc, uint32_t intno,
     uc_reg_read(uc, UC_X86_REG_ESP, &esp);
 
     if ((eflags & 0x20000u) || new_cpl < cur_cpl) {
-        uint16_t tr = 0, ss0 = 0;
+        struct uc_x86_mmr tr;
+        uint16_t ss0 = 0;
         uint32_t esp0 = 0, tss_base = 0;
         uint8_t tss_buf[12];
-        uc_reg_read(uc, UC_X86_REG_TR, &tr);
-        uc_reg_read(uc, UC_X86_REG_GDTR, &gdtr);
-        if (x86_read_desc_base(uc, cr0, cr3, tr, &tss_base) != 0)
+        if (uc_reg_read(uc, UC_X86_REG_TR, &tr) != UC_ERR_OK)
             return;
+        tss_base = (uint32_t)tr.base;
         if (x86_mem_rw_lin(uc, cr0, cr3, tss_base, tss_buf, 12, 0) != 0)
             return;
         esp0 = (uint32_t)tss_buf[4] | ((uint32_t)tss_buf[5] << 8) |
@@ -1530,7 +1530,7 @@ static void cb_intr_pm(pc98_machine_t *m, uc_engine *uc, uint32_t intno,
             esp0 -= 36u;
             x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp0, frame, 36, 1);
             if (has_err) {
-                uint32_t err0 = 0;
+                uint32_t err0 = error_code;
                 uint32_t esz = (gate_type == 0x0Eu || gate_type == 0x0Fu) ? 4u : 2u;
                 esp0 -= esz;
                 x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp0, &err0, esz, 1);
@@ -1549,7 +1549,7 @@ static void cb_intr_pm(pc98_machine_t *m, uc_engine *uc, uint32_t intno,
             esp0 -= 20u;
             x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp0, frame, 20, 1);
             if (has_err) {
-                uint32_t err0 = 0;
+                uint32_t err0 = error_code;
                 uint32_t esz = (gate_type == 0x0Eu || gate_type == 0x0Fu) ? 4u : 2u;
                 esp0 -= esz;
                 x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp0, &err0, esz, 1);
@@ -1581,7 +1581,7 @@ static void cb_intr_pm(pc98_machine_t *m, uc_engine *uc, uint32_t intno,
         esp -= 12u;
         x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp, frame, 12, 1);
         if (has_err) {
-            uint32_t err0 = 0;
+            uint32_t err0 = error_code;
             esp -= 4u;
             x86_mem_rw_lin(uc, cr0, cr3, ss_base + esp, &err0, 4u, 1);
         }
@@ -1593,7 +1593,7 @@ static void cb_intr_pm(pc98_machine_t *m, uc_engine *uc, uint32_t intno,
         esp = (esp & ~0xFFFFu) | ((esp - 6u) & 0xFFFFu);
         x86_mem_rw_lin(uc, cr0, cr3, ss_base + (esp & 0xFFFFu), frame16, 6, 1);
         if (has_err) {
-            uint16_t err0 = 0;
+            uint16_t err0 = (uint16_t)error_code;
             esp = (esp & ~0xFFFFu) | ((esp - 2u) & 0xFFFFu);
             x86_mem_rw_lin(uc, cr0, cr3, ss_base + (esp & 0xFFFFu), &err0, 2u, 1);
         }
@@ -1608,6 +1608,36 @@ static void cb_intr_pm(pc98_machine_t *m, uc_engine *uc, uint32_t intno,
     uc_reg_write(uc, UC_X86_REG_ESP, &esp);
     uc_reg_write(uc, UC_X86_REG_CS, &sel);
     uc_reg_write(uc, UC_X86_REG_EIP, &offset);
+}
+
+/* Unicorn can report a V86 INT imm8 after advancing IP even when the
+ * monitor's IDT disallows direct delivery. Fault at the INT instruction
+ * so monitors such as EMM386 can dispatch it through the DOS IVT. */
+static unsigned v86_int_fault(uc_engine *uc, uint32_t intno,
+                              uint32_t cr0, uint32_t cr3, uint16_t cs,
+                              uint16_t fault_ip)
+{
+    struct uc_x86_mmr idtr;
+    uint8_t insn[2], attrs, type;
+    uint32_t int_address = (uint32_t)cs * 16u + fault_ip;
+    uint32_t gate_offset = intno * 8u;
+
+    if (x86_mem_rw_lin(uc, cr0, cr3, int_address, insn, sizeof(insn), 0) != 0 ||
+        insn[0] != 0xCDu || insn[1] != intno)
+        return 0;
+
+    uc_reg_read(uc, UC_X86_REG_IDTR, &idtr);
+    if (gate_offset + 7u > idtr.limit)
+        return 13u; /* #GP */
+    if (x86_mem_rw_lin(uc, cr0, cr3, (uint32_t)idtr.base + gate_offset + 5u,
+                       &attrs, 1, 0) != 0)
+        return 0;
+
+    type = attrs & 0x1Fu;
+    if ((attrs & 0x60u) != 0x60u ||
+        (type != 0x06u && type != 0x07u && type != 0x0Eu && type != 0x0Fu))
+        return 13u; /* #GP */
+    return (attrs & 0x80u) ? 0 : 11u; /* #NP */
 }
 
 static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
@@ -1662,7 +1692,17 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
 
     if (cr0 & 1u) {
         uc_reg_read(uc, UC_X86_REG_CR3, &cr3);
-        cb_intr_pm(m, uc, intno, cr0, cr3, eflags, cs, eip);
+        if ((eflags & 0x20000u) && m && !m->in_hw_irq) {
+            uint16_t fault_ip = (uint16_t)(eip - 2u);
+            unsigned fault = v86_int_fault(uc, intno, cr0, cr3, cs, fault_ip);
+
+            if (fault) {
+                cb_intr_pm(m, uc, fault, cr0, cr3, eflags, cs, fault_ip,
+                           (intno << 3) | 2u);
+                return;
+            }
+        }
+        cb_intr_pm(m, uc, intno, cr0, cr3, eflags, cs, eip, 0);
         return;
     }
 
@@ -1677,8 +1717,8 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
     stk[4] = (uint8_t)(flags & 0xFF); stk[5] = (uint8_t)(flags >> 8);
     uc_mem_write(uc, (uint32_t)ss * 16u + sp, stk, 6);
     uc_reg_write(uc, UC_X86_REG_SP, &sp);
-    flags &= (uint16_t)~0x0300u;
-    uc_reg_write(uc, UC_X86_REG_EFLAGS, &flags);
+    eflags &= ~0x0300u;
+    uc_reg_write(uc, UC_X86_REG_EFLAGS, &eflags);
 
     uc_mem_read(uc, 4u * intno, ivt, 4);
     uc_reg_write(uc, UC_X86_REG_IP, &ivt[0]);
@@ -2984,7 +3024,8 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
 
 static void apply_soft_reset(pc98_machine_t *m)
 {
-    uint16_t z = 0, cs = 0xFFFFu, ip = 0x0000u, flags = 0x0002u;
+    uint16_t z = 0, cs = 0xFFFFu, ip = 0x0000u;
+    uint32_t flags = 0x0002u;
     m->soft_reset_pending = 0;
     m->pm_ss_fixup = 0;
     m->clear_old_excp = 0;
@@ -4009,7 +4050,8 @@ int pc98_step_over(pc98_machine_t *m, uint32_t next_phys, uint64_t budget)
 
 void pc98_reset_cpu(pc98_machine_t *m)
 {
-    uint16_t z = 0, cs = 0xFFFFu, ip = 0x0000u, flags = 0x0002u;
+    uint16_t z = 0, cs = 0xFFFFu, ip = 0x0000u;
+    uint32_t flags = 0x0002u;
     if (!m || !m->uc)
         return;
     uc_reg_write(m->uc, UC_X86_REG_AX, &z);
