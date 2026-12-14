@@ -350,6 +350,71 @@ class ActivityLamp(QtWidgets.QWidget):
         )
 
 
+class CreateHddDialog(QtWidgets.QDialog):
+    """Small dialog for creating a blank Anex86-style HDI image."""
+
+    SIZES_MB = (20, 40, 80, 120, 200)
+
+    def __init__(self, parent, directory):
+        super().__init__(parent)
+        self.setWindowTitle("Create HDD Image")
+        self.path_edit = QtWidgets.QLineEdit()
+        default = os.path.join(
+            directory, time.strftime("pc98-hdd-%Y%m%d-%H%M%S.hdi"))
+        self.path_edit.setText(default)
+        browse = QtWidgets.QPushButton("Browse...")
+        browse.setFocusPolicy(QtCore.Qt.NoFocus)
+        browse.clicked.connect(self._browse)
+        path_row = QtWidgets.QWidget()
+        path_layout = QtWidgets.QHBoxLayout(path_row)
+        path_layout.setContentsMargins(0, 0, 0, 0)
+        path_layout.addWidget(self.path_edit, 1)
+        path_layout.addWidget(browse)
+
+        self.size_combo = QtWidgets.QComboBox()
+        for mb in self.SIZES_MB:
+            self.size_combo.addItem(f"{mb} MB", mb)
+        self.size_combo.setCurrentIndex(1)  # 40 MB
+
+        note = QtWidgets.QLabel(
+            "The image is created blank (no FAT/DOS system files).\n"
+            "Geometry: 8 heads, 17 sectors/track, 512 bytes/sector.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        form = QtWidgets.QFormLayout(self)
+        form.addRow("File:", path_row)
+        form.addRow("Size:", self.size_combo)
+        form.addRow(note)
+        form.addRow(buttons)
+        self.resize(520, 160)
+
+    def _browse(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Create HDD Image", self.path_edit.text(),
+            "HDI Image (*.hdi);;All Files (*)")
+        if path:
+            self.path_edit.setText(path)
+
+    def accept(self):
+        if not self.path_edit.text().strip():
+            QtWidgets.QMessageBox.warning(
+                self, "Create HDD Image", "Choose an image file name first.")
+            return
+        super().accept()
+
+    def values(self):
+        path = self.path_edit.text().strip()
+        if not path.lower().endswith((".hdi", ".nhd", ".hdd", ".img")):
+            path += ".hdi"
+        return path, int(self.size_combo.currentData())
+
+
 class BackConsoleWindow(QtWidgets.QMainWindow):
     def __init__(self, args):
         super().__init__()
@@ -521,7 +586,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
         hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
-        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}" + (" [WP]" if self._hdd1_path else ""))
+        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
         tb.addWidget(self.btn_fdd1)
@@ -1140,7 +1205,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._fdd2_path = path
                     elif drive_id == 3:
                         self._hdd1_path = path
-                    btn.setText(f"{prefix}: {os.path.basename(path)}" + (" [WP]" if drive_id == 3 else ""))
+                    btn.setText(f"{prefix}: {os.path.basename(path)}")
                     self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
@@ -1163,6 +1228,49 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
                 self._hdd1_path = None
                 btn.setText(f"{prefix}: [None]")
+
+    HDD_BYTES_PER_CYLINDER = 512 * 17 * 8
+
+    def _create_hdd_image(self, path, size_mb):
+        """Create a blank Anex86-style HDI image and return its path."""
+        if not path.lower().endswith((".hdi", ".nhd", ".hdd", ".img")):
+            path += ".hdi"
+        size_mb = max(1, int(size_mb))
+        cylinders = max(
+            1, (size_mb * 1024 * 1024) // self.HDD_BYTES_PER_CYLINDER)
+        data_size = cylinders * self.HDD_BYTES_PER_CYLINDER
+        file_size = data_size + 4096
+        header = bytearray(4096)
+        for offset, value in (
+                (0x04, 10),            # Anex86 HDI marker
+                (0x08, 4096),          # data offset
+                (0x0C, file_size),     # total file size
+                (0x10, 512),           # bytes per sector
+                (0x14, 17),            # sectors per track
+                (0x18, 8),             # heads
+                (0x1C, cylinders)):
+            header[offset:offset + 4] = int(value).to_bytes(4, "little")
+        try:
+            with open(path, "wb") as fp:
+                fp.write(header)
+                fp.truncate(file_size)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(
+                self, "Create HDD Image",
+                f"Failed to create {path}:\n{exc}")
+            return None
+        self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+        self.statusBar().showMessage(
+            f"Created HDD image: {path} ({size_mb} MB, {cylinders} cylinders)",
+            5000)
+        return path
+
+    def _create_hdd_dialog(self):
+        dlg = CreateHddDialog(self, self._last_media_dir)
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
+            return None
+        path, size_mb = dlg.values()
+        return self._create_hdd_image(path, size_mb)
 
     def _on_tick(self):
         if self.running:
@@ -1248,6 +1356,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_file.addAction("FDD1: Eject", lambda: self._eject_drive(1, self.btn_fdd1, "FDD1"))
         m_file.addAction("FDD2: Insert / Swap...", lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
         m_file.addAction("FDD2: Eject", lambda: self._eject_drive(2, self.btn_fdd2, "FDD2"))
+        m_file.addAction("Create HDD Image...", lambda: self._create_hdd_dialog())
         m_file.addSeparator()
         m_io = m_file.addMenu("I/O R/W History")
         mode_grp = QtGui.QActionGroup(self)
@@ -2576,7 +2685,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self._fdd2_path = path
                 else:
                     self._hdd1_path = path
-                btn.setText(f"{prefix}: {os.path.basename(path)}" + (" [WP]" if drv == 3 else ""))
+                btn.setText(f"{prefix}: {os.path.basename(path)}")
                 self._refresh_disk_explorer()
                 return {"ok": True, "drive": drv, "path": path}
             if self.lib.pc98_swap_media(self.machine, drv, None) == 0:
