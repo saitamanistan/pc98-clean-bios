@@ -63,6 +63,9 @@ class GuiMcpServerTests(unittest.TestCase):
         th.start()
         app.exec()
         th.join(timeout=5)
+
+        self.assertIn("mcp", win.lamps)
+        self.assertGreater(win.lamps["mcp"]._intensity, 0.0)
         win.close()
 
         self.assertNotIn("err", results)
@@ -80,6 +83,25 @@ class GuiMcpServerTests(unittest.TestCase):
 
         png_b64 = results["shot"]["result"]["content"][0]["data"]
         self.assertTrue(base64.b64decode(png_b64).startswith(b"\x89PNG"))
+
+    def test_mcp_lamp_pulses_on_tool_call(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            self.assertIn("mcp", win.lamps)
+            win._pulse_mcp_lamp()
+            self.assertEqual(win.lamps["mcp"]._intensity, 1.0)
+            win.lamps["mcp"].decay()
+            self.assertLess(win.lamps["mcp"]._intensity, 1.0)
+            win.mcp_call_tool("pc98_get_state", {})
+            self.assertEqual(win.lamps["mcp"]._intensity, 1.0)
+        finally:
+            win.close()
 
 
 if __name__ == "__main__":
