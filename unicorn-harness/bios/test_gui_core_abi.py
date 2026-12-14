@@ -411,7 +411,7 @@ class GuiCoreAbiTests(unittest.TestCase):
                     prd += phys.to_bytes(4, "little") + ((length & 0xFFFF) | eot).to_bytes(4, "little")
                 self._write_code(0x1000, bytes(prd))
 
-            def run_bmdma(lba, count, is_write):
+            def run_bmdma(lba, count, is_write, expected=0x04):
                 self.lib.pc98_port_out(self.m, 0x432, 0x00, 1)
                 self.lib.pc98_port_out(self.m, 0x64C, 0xE0 | ((lba >> 24) & 0x0F), 1)
                 self.lib.pc98_port_out(self.m, 0x644, count & 0xFF, 1)
@@ -423,7 +423,7 @@ class GuiCoreAbiTests(unittest.TestCase):
                 self.lib.pc98_port_out(self.m, 0x752, 0x06, 1)
                 self.lib.pc98_port_out(self.m, 0x750, 0x01 if is_write else 0x09, 1)
                 self.lib.pc98_port_out(self.m, 0x64E, 0xCA if is_write else 0xC8, 1)
-                self.assertEqual(self.lib.pc98_port_in(self.m, 0x752, 1) & 0x06, 0x04)
+                self.assertEqual(self.lib.pc98_port_in(self.m, 0x752, 1) & 0x06, expected)
 
             # Read 2 sectors across 64 KiB boundary: 0x1FE40..0x1FFFF (0x1C0) + 0x20000..0x2023F (0x240)
             write_prd([(0x1FE40, 0x01C0), (0x20000, 0x0240)])
@@ -431,6 +431,15 @@ class GuiCoreAbiTests(unittest.TestCase):
             out_buf = (ctypes.c_uint8 * 1024)()
             self.lib.pc98_mem_read(self.m, 0x1FE40, out_buf, 1024)
             self.assertEqual(bytes(out_buf), disk_data[:1024])
+
+            write_prd([(0x22000, 512)])
+            run_bmdma(2, 1, is_write=True, expected=0x06)
+            with open(img_path, "rb") as image:
+                self.assertEqual(image.read(), disk_data)
+
+            self.lib.pc98_ide_set_write_protect.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            self.lib.pc98_ide_set_write_protect.restype = ctypes.c_int
+            self.assertEqual(self.lib.pc98_ide_set_write_protect(self.m, 0), 0)
 
             # Write 2 sectors across 64 KiB boundary to LBA 2..3 and read back linearly
             w_pattern = bytes(((i ^ 0xA5) & 0xFF) for i in range(1024))
@@ -442,6 +451,8 @@ class GuiCoreAbiTests(unittest.TestCase):
             run_bmdma(2, 2, is_write=False)
             self.lib.pc98_mem_read(self.m, 0x22000, out_buf, 1024)
             self.assertEqual(bytes(out_buf), w_pattern)
+            with open(img_path, "rb") as image:
+                self.assertEqual(image.read(), disk_data[:1024] + w_pattern)
         finally:
             os.unlink(img_path)
 
