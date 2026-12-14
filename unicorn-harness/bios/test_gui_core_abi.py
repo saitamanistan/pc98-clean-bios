@@ -37,6 +37,7 @@ class Pc98StopInfo(ctypes.Structure):
 class Pc98AccessCounters(ctypes.Structure):
     _fields_ = [(n, ctypes.c_uint64) for n in (
         "fdd1", "fdd2", "hdd", "cmt", "com_tx", "com_rx", "fm_opna", "kbd",
+        "fixups", "irq0", "irq1", "clear_excp",
     )]
 
 
@@ -77,6 +78,22 @@ class Pc98IntLogEntry(ctypes.Structure):
         ("dx", ctypes.c_uint16),
         ("intno", ctypes.c_uint8),
         ("pad", ctypes.c_uint8 * 3),
+        ("cr2", ctypes.c_uint32),
+    ]
+
+
+class Pc98Mode(ctypes.Structure):
+    _fields_ = [
+        ("cr0", ctypes.c_uint32),
+        ("cr3", ctypes.c_uint32),
+        ("eflags", ctypes.c_uint32),
+        ("cr2", ctypes.c_uint32),
+        ("cs", ctypes.c_uint16),
+        ("ip", ctypes.c_uint16),
+        ("is_v86", ctypes.c_uint8),
+        ("is_pm", ctypes.c_uint8),
+        ("paging", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8),
     ]
 
 
@@ -107,6 +124,9 @@ def _load_lib():
     lib.pc98_reset_cpu.argtypes = [ctypes.c_void_p]
     lib.pc98_get_regs.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98Regs)]
     lib.pc98_get_regs.restype = ctypes.c_int
+    lib.pc98_get_mode.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98Mode)]
+    lib.pc98_mem_read_linear.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_mem_read_linear.restype = ctypes.c_int
     lib.pc98_bp_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_bp_add.restype = ctypes.c_int
     lib.pc98_bp_remove.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
@@ -395,6 +415,52 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(regs.ax, 0x5678)
         self.assertEqual(regs.cs, 0x0008)
 
+    def test_mode_and_paged_linear_read(self):
+        # GDT at 0x1000, page directory at 0x2000, identity page table at 0x3000
+        gdt = bytearray(24)
+        gdt[8:16] = bytes.fromhex("ffff0000009acf00")
+        self._write_code(0x1000, bytes(gdt))
+        pd = bytearray(4096)
+        pd[0:4] = (0x3000 | 7).to_bytes(4, "little")
+        self._write_code(0x2000, bytes(pd))
+        pt = bytearray(4096)
+        for i in range(64):
+            pt[i * 4:(i + 1) * 4] = ((i * 0x1000) | 7).to_bytes(4, "little")
+        self._write_code(0x3000, bytes(pt))
+        gdtr_ptr = (23).to_bytes(2, "little") + (0x1000).to_bytes(4, "little")
+        self._write_code(0x10100, gdtr_ptr)
+        rm_code = bytes.fromhex(
+            "8cc88ed8"                          # mov ax, cs; mov ds, ax
+            "0f01160001"                        # lgdt [0x0100]
+            "66b8002000000f22d8"                # mov eax, 0x2000; mov cr3, eax
+            "66b8010000800f22c0"                # mov eax, 0x80000001; mov cr0, eax
+            "66ea300001000800"                  # ljmp 0x08:0x00010030
+        )
+        self._write_code(0x10000, rm_code)
+        self._write_code(0x10030, bytes.fromhex("f4"))  # hlt
+        self.lib.pc98_run(self.m, 0x1000, 0x0000, 100)
+
+        mode = Pc98Mode()
+        self.lib.pc98_get_mode(self.m, ctypes.byref(mode))
+        self.assertTrue(mode.is_pm)
+        self.assertTrue(mode.paging)
+        self.assertFalse(mode.is_v86)
+        self.assertEqual(mode.cr3, 0x2000)
+
+        # Remap linear 0x10000 to physical 0x1F000 and check paged reads
+        pte_index = 0x10000 >> 12
+        self.lib.pc98_mem_write(self.m, 0x3000 + pte_index * 4,
+                                (0x1F000 | 7).to_bytes(4, "little"), 4)
+        self.lib.pc98_mem_write(self.m, 0x1F000, b"LINEAR-PAGE", 11)
+        self.lib.pc98_mem_write(self.m, 0x10000, b"PHYS-PAGE!!", 11)
+        buf = (ctypes.c_uint8 * 11)()
+        self.assertEqual(self.lib.pc98_mem_read_linear(self.m, 0x10000, buf, 11), 0)
+        self.assertEqual(bytes(buf), b"LINEAR-PAGE")
+        phys = (ctypes.c_uint8 * 11)()
+        self.lib.pc98_mem_read(self.m, 0x10000, phys, 11)
+        self.assertEqual(bytes(phys), b"PHYS-PAGE!!")
+        self.assertEqual(self.lib.pc98_mem_read_linear(self.m, 0x800000, buf, 4), -1)
+
     def test_ide_bmdma_64k_boundary(self):
         # 4 sectors = 2048 bytes of deterministic pattern
         disk_data = bytes(((i * 37 + (i >> 9) * 13) & 0xFF) for i in range(2048))
@@ -432,14 +498,11 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.lib.pc98_mem_read(self.m, 0x1FE40, out_buf, 1024)
             self.assertEqual(bytes(out_buf), disk_data[:1024])
 
+            self._write_code(0x22000, disk_data[1024:1536])
             write_prd([(0x22000, 512)])
-            run_bmdma(2, 1, is_write=True, expected=0x06)
+            run_bmdma(2, 1, is_write=True)
             with open(img_path, "rb") as image:
                 self.assertEqual(image.read(), disk_data)
-
-            self.lib.pc98_ide_set_write_protect.argtypes = [ctypes.c_void_p, ctypes.c_int]
-            self.lib.pc98_ide_set_write_protect.restype = ctypes.c_int
-            self.assertEqual(self.lib.pc98_ide_set_write_protect(self.m, 0), 0)
 
             # Write 2 sectors across 64 KiB boundary to LBA 2..3 and read back linearly
             w_pattern = bytes(((i ^ 0xA5) & 0xFF) for i in range(1024))

@@ -28,6 +28,10 @@ Status: **test-system specification** (specification & UI mockup; implementation
 - **PC-98 Special Keys:** Clickable buttons & keyboard shortcuts injecting PC-98 scan codes:
   `STOP`, `COPY`, `VF1`–`VF5`, `F1`–`F10`, `HELP`, `XFER`, `NFER`, `KANA`, `CAPS`, `GRPH`, `ROLL UP`, `ROLL DOWN`, `HOME CLR`, `INS`, `DEL`.
 
+The SHIFT, GRPH, KANA, CAPS and CTRL buttons latch on click and release on the next click, allowing combinations with other special keys. Active buttons are highlighted; BIOS shift-state bits also highlight physically held modifiers. CAPS is scan code 71h and GRPH is 73h. Host CTRL and SHIFT map to their PC-98 counterparts; host ALT maps to XFER (35h), with make and break sent on press and release.
+
+Text rendering follows the text GDC PRAM display areas (ports 62h/60h, commands 70h–7Fh). Each area selects a text-VRAM start address and raster-line length; areas are displayed in slot order. The current renderer supports 80 columns and 16 raster lines per text row. When no area is configured, it uses the existing linear 80x25 fallback. Other text modes and non-row-aligned area lengths remain unverified.
+
 ## 2. Access Lamps (Activity Counters)
 
 The C core maintains monotonic activity counters polled by the GUI each frame (with visual decay):

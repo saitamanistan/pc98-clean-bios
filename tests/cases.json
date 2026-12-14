@@ -549,6 +549,26 @@
    "title": "INT 19h AH=04h receives one queued COM1 byte into AL"
   },
   {
+   "id": "CORE-MOUSE-8255",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "reference: NP21W io/mouseif.c; UNDOCUMENTED 9801 bus-mouse notes (7FD9h-7FDFh)",
+   "title": "PC-98 bus mouse 8255: port A nibble/buttons, port C SXY/SHL/latch, mode 93h and DIP bits"
+  },
+  {
+   "id": "CORE-MOUSE-IRQ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "reference: NP21W io/mouseif.c (IRQ13/INT6, vector 15h, 120Hz default)",
+   "title": "bus mouse raises IRQ13 on INT 15h; port C bit 4 (0 = enabled) gates delivery"
+  },
+  {
    "id": "CORE-INT1F-NOOP",
    "layers": {
     "core": {
