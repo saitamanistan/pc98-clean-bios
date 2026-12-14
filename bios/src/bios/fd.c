@@ -332,8 +332,8 @@ struct fd_pend {
     uint16_t bhi;
 };
 #define FD_PEND ((struct fd_pend __far *) \
-                 (((uint32_t)0x9E40 << 16) | 0x300u))
-#define FD_PEND_IMG ((uint8_t __far *)((uint32_t)0x9E40 << 16))
+                 (((uint32_t)0xA140 << 16) | 0x300u))
+#define FD_PEND_IMG ((uint8_t __far *)((uint32_t)0xA140 << 16))
 
 /* One sector transfer, parameterised by a block the walk
  * builds once in its own frame: passing the nine fields as
@@ -438,7 +438,7 @@ static int fdc_xfer(const struct fd_xfer_req *q)
         if (i)
             mode |= FM_BOUNCE;
     }
-    phys = (mode & FM_BOUNCE) ? 0x9E000UL : phys;
+    phys = (mode & FM_BOUNCE) ? 0xA1000UL : phys;
     /* A non-direct transfer the guard did not stage
      * runs its data phase in non-DMA mode, straight on
      * the caller's buffer (dma_buf == q->buf there). */
@@ -494,7 +494,7 @@ static int fdc_xfer(const struct fd_xfer_req *q)
                         if (i < q->keep) {
                             if (mode & FM_BOUNCE)
                                 ((uint8_t __far *)
-                                 ((uint32_t)0x9E00 << 16))[i] = b;
+                                 ((uint32_t)0xA100 << 16))[i] = b;
                             else
                                 q->buf[i] = b;
                         }
@@ -516,7 +516,7 @@ static int fdc_xfer(const struct fd_xfer_req *q)
         return -1;
     if (!q->fdc_write && (mode & FM_BOUNCE)) {
         uint8_t __far *dma_buf =
-            (uint8_t __far *)((uint32_t)0x9E00 << 16);
+            (uint8_t __far *)((uint32_t)0xA100 << 16);
         if (FD_PEND->bhi) {
             /* Guarded (see the decision above): deliver
              * the bytes outside the window now, and merge

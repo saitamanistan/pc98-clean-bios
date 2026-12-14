@@ -6,6 +6,7 @@
 import ctypes
 import os
 import sys
+import tempfile
 import unittest
 
 import unicorn  # noqa: F401 - loads libunicorn.so symbols before libunicorn_pc98.so
@@ -48,6 +49,37 @@ class Pc98SerialEvent(ctypes.Structure):
     ]
 
 
+class Pc98WpHit(ctypes.Structure):
+    _fields_ = [
+        ("phys_addr", ctypes.c_uint32),
+        ("value", ctypes.c_uint32),
+        ("cs", ctypes.c_uint16),
+        ("ip", ctypes.c_uint16),
+        ("size", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 3),
+    ]
+
+
+class Pc98TraceEntry(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_uint16) for n in (
+        "cs", "ip", "ax", "bx", "cx", "dx", "ss", "sp",
+    )]
+
+
+class Pc98IntLogEntry(ctypes.Structure):
+    _fields_ = [
+        ("ticks", ctypes.c_uint64),
+        ("cs", ctypes.c_uint16),
+        ("ip", ctypes.c_uint16),
+        ("ax", ctypes.c_uint16),
+        ("bx", ctypes.c_uint16),
+        ("cx", ctypes.c_uint16),
+        ("dx", ctypes.c_uint16),
+        ("intno", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8 * 3),
+    ]
+
+
 def _load_lib():
     import glob
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
@@ -60,6 +92,10 @@ def _load_lib():
     lib.pc98_destroy.argtypes = [ctypes.c_void_p]
     lib.pc98_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_write.restype = ctypes.c_int
+    lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_mem_read.restype = ctypes.c_int
+    lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+    lib.pc98_swap_media.restype = ctypes.c_int
     lib.pc98_reg_write.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
     lib.pc98_reg_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32)]
     lib.pc98_run.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
@@ -81,6 +117,18 @@ def _load_lib():
     ]
     lib.pc98_io_bp_add.restype = ctypes.c_int
     lib.pc98_io_bp_remove.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_wp_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+    lib.pc98_wp_add.restype = ctypes.c_int
+    lib.pc98_wp_remove.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_wp_remove.restype = ctypes.c_int
+    lib.pc98_wp_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_wp_last_hit.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98WpHit)]
+    lib.pc98_trace_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_trace_clear.argtypes = [ctypes.c_void_p]
+    lib.pc98_trace_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98TraceEntry), ctypes.c_uint32]
+    lib.pc98_trace_read.restype = ctypes.c_uint32
+    lib.pc98_int_log_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98IntLogEntry), ctypes.c_uint32]
+    lib.pc98_int_log_read.restype = ctypes.c_uint32
     lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
     lib.pc98_get_access_counters.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98AccessCounters)]
     lib.pc98_serial_dump_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -252,6 +300,227 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(self.lib.pc98_port_in(self.m, 0x41, 1), 0xFA)
         self.lib.pc98_kbd_get_state(self.m, ctypes.byref(rep), ctypes.byref(leds))
         self.assertEqual((rep.value, leds.value), (0, 0))
+
+    def test_watchpoint_and_trace_ring_buffers(self):
+        # IVT INT 70h -> 1000:0020 (IRET)
+        self._write_code(0x01C0, b"\x20\x00\x00\x10")
+        self._write_code(0x10020, b"\xCF")
+        code = bytes([
+            0xB8, 0x34, 0x12,               # 0000: MOV AX, 0x1234
+            0xCD, 0x70,                     # 0003: INT 0x70
+            0x8C, 0xC8,                     # 0005: MOV AX, CS
+            0x8E, 0xD8,                     # 0007: MOV DS, AX
+            0xC7, 0x06, 0x00, 0x01,         # 0009: MOV WORD PTR [0x0100], 0xBEEF
+            0xEF, 0xBE,
+            0xF4,                           # 000F: HLT
+        ])
+        self._write_code(0x10000, code)
+        self.lib.pc98_trace_enable(self.m, 1)
+        wp_id = self.lib.pc98_wp_add(self.m, 0x10100, 0x10101)
+        self.assertGreater(wp_id, 0)
+
+        self.lib.pc98_run(self.m, 0x1000, 0x0000, 100)
+        stop = Pc98StopInfo()
+        self.lib.pc98_last_stop_reason(self.m, ctypes.byref(stop))
+        self.assertEqual(stop.reason, 6)  # PC98_STOP_MEM_WP
+        self.assertEqual(stop.phys_addr, 0x10100)
+
+        hit = Pc98WpHit()
+        self.lib.pc98_wp_last_hit(self.m, ctypes.byref(hit))
+        self.assertEqual(hit.phys_addr, 0x10100)
+        self.assertEqual(hit.value, 0xBEEF)
+        self.assertEqual(hit.size, 2)
+        self.assertEqual(hit.cs, 0x1000)
+
+        tbuf = (Pc98TraceEntry * 16)()
+        nt = self.lib.pc98_trace_read(self.m, tbuf, 16)
+        self.assertGreaterEqual(nt, 4)
+        self.assertEqual(tbuf[0].cs, 0x1000)
+        self.assertEqual(tbuf[0].ip, 0x0000)
+
+        ibuf = (Pc98IntLogEntry * 8)()
+        ni = self.lib.pc98_int_log_read(self.m, ibuf, 8)
+        self.assertEqual(ni, 1)
+        self.assertEqual(ibuf[0].intno, 0x70)
+        self.assertEqual(ibuf[0].ax, 0x1234)
+        self.assertEqual((ibuf[0].cs, ibuf[0].ip), (0x1000, 0x0005))
+
+        self.assertEqual(self.lib.pc98_wp_remove(self.m, wp_id), 0)
+        self.lib.pc98_trace_clear(self.m)
+        self.assertEqual(self.lib.pc98_trace_read(self.m, tbuf, 16), 0)
+        self.lib.pc98_trace_enable(self.m, 0)
+
+    def test_pm_and_paging_interrupt_delivery(self):
+        # Set up GDT at 0x1000: 0x08 = 32-bit code, 0x10 = 32-bit data
+        gdt = bytearray(24)
+        gdt[8:16] = bytes.fromhex("ffff0000009acf00")
+        gdt[16:24] = bytes.fromhex("ffff00000092cf00")
+        self._write_code(0x1000, bytes(gdt))
+        # Page directory at 0x2000, page table at 0x3000 (identity map first 256 KiB)
+        pd = bytearray(4096)
+        pd[0:4] = (0x3000 | 7).to_bytes(4, "little")
+        self._write_code(0x2000, bytes(pd))
+        pt = bytearray(4096)
+        for i in range(64):
+            pt[i * 4:(i + 1) * 4] = ((i * 0x1000) | 7).to_bytes(4, "little")
+        self._write_code(0x3000, bytes(pt))
+        # IDT at 0x4000: gate 0x30 -> 0x08:0x00005000 (32-bit interrupt gate)
+        idt = bytearray(0x40 * 8)
+        off = 0x30 * 8
+        idt[off:off + 8] = bytes.fromhex("00500800008e0000")
+        self._write_code(0x4000, bytes(idt))
+        # PM INT 30h handler at 0x5000: mov eax, 0x12345678; iretd
+        self._write_code(0x5000, bytes.fromhex("b878563412cf"))
+        # Real-mode entry at 1000:0000 (0x10000): load GDTR/IDTR/CR3, enable PE+PG, ljmp 0x08:0x10030
+        gdtr_ptr = (23).to_bytes(2, "little") + (0x1000).to_bytes(4, "little")
+        idtr_ptr = (0x1FF).to_bytes(2, "little") + (0x4000).to_bytes(4, "little")
+        self._write_code(0x10100, gdtr_ptr)
+        self._write_code(0x10110, idtr_ptr)
+        rm_code = bytes.fromhex(
+            "8cc88ed8"                          # mov ax, cs; mov ds, ax
+            "0f01160001"                        # lgdt [0x0100]
+            "0f011e1001"                        # lidt [0x0110]
+            "66b8002000000f22d8"                # mov eax, 0x2000; mov cr3, eax
+            "66b8010000800f22c0"                # mov eax, 0x80000001; mov cr0, eax
+            "66ea300001000800"                  # ljmp 0x08:0x00010030
+        )
+        self._write_code(0x10000, rm_code)
+        # 32-bit PM code at 0x10030: mov ax, 0x10; mov ss, ax; mov esp, 0x9000; int 0x30; hlt
+        pm_code = bytes.fromhex("66b810008ed0bc00900000cd30f4")
+        self._write_code(0x10030, pm_code)
+
+        self.lib.pc98_run(self.m, 0x1000, 0x0000, 200)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.ax, 0x5678)
+        self.assertEqual(regs.cs, 0x0008)
+
+    def test_ide_bmdma_64k_boundary(self):
+        # 4 sectors = 2048 bytes of deterministic pattern
+        disk_data = bytes(((i * 37 + (i >> 9) * 13) & 0xFF) for i in range(2048))
+        with tempfile.NamedTemporaryFile(suffix=".raw", delete=False) as f:
+            f.write(disk_data)
+            img_path = f.name
+        try:
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 3, img_path.encode()), 0)
+
+            def write_prd(entries):
+                prd = bytearray()
+                for idx, (phys, length) in enumerate(entries):
+                    eot = 0x80000000 if idx == len(entries) - 1 else 0
+                    prd += phys.to_bytes(4, "little") + ((length & 0xFFFF) | eot).to_bytes(4, "little")
+                self._write_code(0x1000, bytes(prd))
+
+            def run_bmdma(lba, count, is_write):
+                self.lib.pc98_port_out(self.m, 0x432, 0x00, 1)
+                self.lib.pc98_port_out(self.m, 0x64C, 0xE0 | ((lba >> 24) & 0x0F), 1)
+                self.lib.pc98_port_out(self.m, 0x644, count & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x646, lba & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x648, (lba >> 8) & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x64A, (lba >> 16) & 0xFF, 1)
+                for i in range(4):
+                    self.lib.pc98_port_out(self.m, 0x754 + i, (0x1000 >> (i * 8)) & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x752, 0x06, 1)
+                self.lib.pc98_port_out(self.m, 0x750, 0x01 if is_write else 0x09, 1)
+                self.lib.pc98_port_out(self.m, 0x64E, 0xCA if is_write else 0xC8, 1)
+                self.assertEqual(self.lib.pc98_port_in(self.m, 0x752, 1) & 0x06, 0x04)
+
+            # Read 2 sectors across 64 KiB boundary: 0x1FE40..0x1FFFF (0x1C0) + 0x20000..0x2023F (0x240)
+            write_prd([(0x1FE40, 0x01C0), (0x20000, 0x0240)])
+            run_bmdma(0, 2, is_write=False)
+            out_buf = (ctypes.c_uint8 * 1024)()
+            self.lib.pc98_mem_read(self.m, 0x1FE40, out_buf, 1024)
+            self.assertEqual(bytes(out_buf), disk_data[:1024])
+
+            # Write 2 sectors across 64 KiB boundary to LBA 2..3 and read back linearly
+            w_pattern = bytes(((i ^ 0xA5) & 0xFF) for i in range(1024))
+            self._write_code(0x1FE40, w_pattern)
+            write_prd([(0x1FE40, 0x01C0), (0x20000, 0x0240)])
+            run_bmdma(2, 2, is_write=True)
+
+            write_prd([(0x22000, 1024)])
+            run_bmdma(2, 2, is_write=False)
+            self.lib.pc98_mem_read(self.m, 0x22000, out_buf, 1024)
+            self.assertEqual(bytes(out_buf), w_pattern)
+        finally:
+            os.unlink(img_path)
+
+    def test_pm_resume_nonzero_cs_base(self):
+        # GDT at 0x1000: 0x08=16-bit code(base 0x080000, limit FFFF)
+        gdt = bytearray(16)
+        gdt[8:16] = bytes.fromhex("ffff0000089b0000")
+        self._write_code(0x1000, bytes(gdt))
+        self._write_code(0x2000, (15).to_bytes(2, "little") + (0x1000).to_bytes(4, "little"))
+        # RM at 0000:3000 -> lgdt; cr0 PE=1; jmp 0x08:0x1000
+        self._write_code(0x3000, bytes.fromhex("31c08ed80f011600200f20c00c010f22c0ea00100800"))
+        # PM at 0x081000 (0008:1000): 10x NOP; HLT
+        self._write_code(0x081000, b"\x90" * 10 + b"\xf4")
+
+        self.lib.pc98_run(self.m, 0x0000, 0x3000, 8)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.cs, 0x0008)
+        ip_mid = regs.ip
+        self.lib.pc98_run_continue(self.m, 2)
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.cs, 0x0008)
+        self.assertEqual(regs.ip, ip_mid + 2)
+
+    def test_v86_int_roundtrip_nonzero_cs_base(self):
+        # GDT at 0x1000: 0x08=16-bit code(base 0x080000), 0x10=16-bit data(base 0), 0x18=386 TSS(base 0x9000)
+        gdt = bytearray(32)
+        gdt[8:16] = bytes.fromhex("ffff0000089b0000")
+        gdt[16:24] = bytes.fromhex("ffff000000920000")
+        gdt[24:32] = bytes.fromhex("ffff009000890000")
+        self._write_code(0x1000, bytes(gdt))
+        tss = bytearray(104)
+        tss[4:8] = (0x8000).to_bytes(4, "little")
+        tss[8:10] = (0x10).to_bytes(2, "little")
+        self._write_code(0x9000, bytes(tss))
+        # IDT at 0x4000: gate 0x30 -> 0x08:0x5000 (32-bit int gate, DPL=3: 0xEE)
+        idt = bytearray(0x40 * 8)
+        off = 0x30 * 8
+        idt[off:off + 8] = bytes.fromhex("0050080000ee0000")
+        self._write_code(0x4000, bytes(idt))
+        # PM handler at 0x085000 (0008:5000): push eax; pop eax; iretd (tests apply_pm_ss_fixup + continue)
+        self._write_code(0x085000, bytes.fromhex("6650665866cf"))
+        # V86 code at 1000:0000 (0x10000): int 0x30; mov ax, 0x4321; hlt
+        self._write_code(0x10000, bytes.fromhex("cd30b82143f4"))
+        # Initial IRETD frame at 0x7000 to enter V86 at 1000:0000
+        frame = bytearray()
+        for val in (0x0000, 0x1000, 0x00023002, 0x0200, 0x2000, 0x0000, 0x0000, 0x0000, 0x0000):
+            frame += val.to_bytes(4, "little")
+        self._write_code(0x7000, bytes(frame))
+        self._write_code(0x2000, (31).to_bytes(2, "little") + (0x1000).to_bytes(4, "little"))
+        self._write_code(0x2010, (0x1FF).to_bytes(2, "little") + (0x4000).to_bytes(4, "little"))
+        # RM at 0000:3000 -> lgdt; lidt; mov cr0, PE=1; jmp 0x08:0x3020
+        self._write_code(0x3000, bytes.fromhex("31c08ed80f011600200f011e10200f20c00c010f22c0ea20300800"))
+        # PM at 0x083020 (0008:3020): ltr 0x18; ss=0x10; sp=0x7000; iretd
+        self._write_code(0x083020, bytes.fromhex("b818000f00d8b810008ed0bc007066cf"))
+
+        self.lib.pc98_run(self.m, 0x0000, 0x3000, 2000)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.cs, 0x1000)
+        self.assertEqual(regs.ax, 0x4321)
+
+    def test_consecutive_contributory_exceptions(self):
+        """Regression: Unicorn's UC_HOOK_INTR leaves env->old_exception set,
+        which would escalate a second contributory exception (#DE/#GP) to #DF (0x08).
+        Verify five consecutive #DE exceptions all route to IVT[0], never IVT[8]."""
+        # IVT[0] (#DE) -> 0000:2000: inc bx; push bp; mov bp, sp; add word ptr [bp+2], 2; pop bp; iret
+        self._write_code(0x0000, (0x2000).to_bytes(2, "little") + (0x0000).to_bytes(2, "little"))
+        self._write_code(0x2000, bytes.fromhex("435589e5834602025dcf"))
+        # IVT[8] (#DF) -> 0000:2020: mov cx, 0xBAD0; hlt
+        self._write_code(0x0020, (0x2020).to_bytes(2, "little") + (0x0000).to_bytes(2, "little"))
+        self._write_code(0x2020, bytes.fromhex("b9d0baf4"))
+        # Code at 0000:1000: xor ax,ax; xor bx,bx; xor cx,cx; mov sp,0x4000; 5x (div ax); hlt
+        self._write_code(0x1000, bytes.fromhex("31c031db31c9bc0040" + "f7f0" * 5 + "f4"))
+        self.lib.pc98_run(self.m, 0x0000, 0x1000, 5000)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.bx, 5)
+        self.assertEqual(regs.cx, 0)
 
 
 if __name__ == "__main__":

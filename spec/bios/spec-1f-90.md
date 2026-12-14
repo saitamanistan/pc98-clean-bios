@@ -140,27 +140,49 @@ unchanged.
 
 The private stack has two levels, selected by the
 nesting-depth cell INT1F_DEPTH (05FCh,
-spec/memory-map.md):
+spec/memory-map.md), and lives in the unused TVRAM
+scratch tail (`0A1C0:0000`–`0A1C0:03FF`, physical
+`A1C00h`–`A1FFFh`, immediately after `fd_entry_`'s
+private stack at `0A180:0000`–`0A180:03FF`):
 
-- level 0 -- top 0000:0700, claim 0680h-06FFh;
-- level 1 -- top 0000:067A, claim 0600h-0679h.
+- level 0 -- top `0A1C0:0400`, claim `A1F00h`-`A1FFFh`;
+- level 1 -- top `0A1C0:0300`, claim `A1E00h`-`A1EFFh`;
+- GDTR save slot (`INT1F_SAVEGDTR`) -- `0A1C0:0000` (`A1C00h`-`A1C05h`).
+
+> **Lesson learned (2026-12-14):** The private stack and
+> GDTR save slot previously lived at `0000:0600`–`06FFh`
+> (level 0 `0000:0700`, GDTR `067Ah`).  On PC-98 DOS,
+> the resident DOS kernel (`IO.SYS`) is loaded starting
+> at `0060:0000` (physical `0600h`).  When a 386+
+> memory manager invoked `INT 1Fh AH=90h` during boot,
+> the old stack clobbered `0060:007A`–`00FF`, corrupting
+> `0060:00B6` (console/IME hook flag bit 7) from `00h`
+> to `D8h` and causing console non-destructive reads to
+> dequeue and drop keys.  Moving the INT 1Fh private
+> stack out of `0600h`–`06FFh` into `A1C00h`–`A1FFFh`
+> (verified by `CORE-INT1F-SHALLOW-STACK` and
+> `CORE-INT1F-NESTED`, which now assert zero writes to
+> `0600h`–`06FFh`) eliminates the collision without
+> shrinking the 640 KiB conventional memory region
+> (PC-98 `MEM_SIZE` at `0000:0501` only has 128 KiB
+> granularity).
 
 INT1F_DEPTH sits at 05FCh, outside both levels: a
 level's frames travel its whole claim, so no live cell
 may sit inside either span.  Measured floors on this
-tree (2026-12-10, harness instrumentation for
-CORE-INT1F-NESTED): level 0 reaches 0690h and level 1
-reaches 060Ah -- 112 bytes per level, independent of
+tree (2026-12-14, harness instrumentation for
+CORE-INT1F-NESTED): level 0 reaches `A1FA0h` and level 1
+reaches `A1EA0h` -- 96 bytes per level, independent of
 the move size.
 
-The entry trampoline (src/bios/int1fcopy.S) claims a
+The entry trampoline (`src/bios/int1fcopy.asm`) claims a
 level (incrementing INT1F_DEPTH) before switching,
 switches stacks before any bulk register saving, and
 rebuilds the register frame on the level's stack.  All
 saved state is per-invocation and lives on the
 invocation's own level: the caller's SS:SP is held in the
 level frame, and the trampoline saves and restores the
-copy helper's GDTR slot (INT1F_SAVEGDTR, 067Ah) around
+copy helper's GDTR slot (`INT1F_SAVEGDTR`, `0A1C0:0000`) around
 the dispatch, so the helper's one fixed slot composes
 across nesting as well.  The exit restores the GDTR slot,
 restores the frame registers, releases the level
