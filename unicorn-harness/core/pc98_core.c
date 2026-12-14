@@ -702,6 +702,8 @@ typedef struct {
     int transfer_write;
     uint8_t transfer_buf[512];
     FILE *img_fp;
+    char *img_path;
+    int write_protected;
     uint8_t *img_cache;
     uint32_t img_data_off;
     uint32_t img_total_lbas;
@@ -721,6 +723,8 @@ static void ide_close_image(ide_t *ide)
         fclose(ide->img_fp);
         ide->img_fp = NULL;
     }
+    free(ide->img_path);
+    ide->img_path = NULL;
     free(ide->img_cache);
     ide->img_cache = NULL;
     free(ide->sectors);
@@ -741,6 +745,7 @@ static void ide_init(ide_t *ide, int present)
     for (i = 0; i < IDE_HASH_BUCKETS; i++)
         ide->hash_head[i] = -1;
     ide->present = present;
+    ide->write_protected = 1;
     ide->status = present ? 0x40 : 0x00;
     ide->words[0] = 0x0040;
     ide->words[1] = 1505;
@@ -782,8 +787,18 @@ static int ide_read_sector_lba(ide_t *ide, uint32_t lba, uint8_t out[512])
     return -1;
 }
 
-static void ide_write_sector_lba(ide_t *ide, uint32_t lba, const uint8_t in[512])
+static int ide_write_sector_lba(ide_t *ide, uint32_t lba, const uint8_t in[512])
 {
+    if (ide->img_fp) {
+        long off = (long)ide->img_data_off + (long)lba * 512L;
+        if (ide->write_protected || lba >= ide->img_total_lbas ||
+            fseek(ide->img_fp, off, SEEK_SET) != 0 ||
+            fwrite(in, 1, 512, ide->img_fp) != 512 || fflush(ide->img_fp) != 0)
+            return -1;
+        if (ide->img_cache)
+            memcpy(ide->img_cache + (size_t)lba * 512u, in, 512);
+        return 0;
+    }
     ide_sector_t *s = ide_find_sector(ide, lba);
     if (!s) {
         if (ide->n_sectors == ide->cap_sectors) {
@@ -796,7 +811,7 @@ static void ide_write_sector_lba(ide_t *ide, uint32_t lba, const uint8_t in[512]
                 ide->cap_sectors = ncap;
             } else {
                 if (arr) ide->sectors = arr;
-                return;
+                return -1;
             }
         }
         if (ide->n_sectors < ide->cap_sectors) {
@@ -810,6 +825,7 @@ static void ide_write_sector_lba(ide_t *ide, uint32_t lba, const uint8_t in[512]
     }
     if (s)
         memcpy(s->data, in, 512);
+    return s ? 0 : -1;
 }
 
 static uint32_t ide_get_lba(const ide_t *ide)
@@ -887,8 +903,11 @@ static void ide_exec_dma(ide_t *ide, uc_engine *uc, int is_write)
             rem -= take;
             off += take;
         }
-        if (is_write)
-            ide_write_sector_lba(ide, lba, sec);
+        if (is_write && ide_write_sector_lba(ide, lba, sec) != 0) {
+            ide->status = 0x41;
+            ide->bmdma_status |= 0x06u;
+            return;
+        }
         lba++;
     }
     ide->status = 0x40;
@@ -941,7 +960,7 @@ static void ide_write_reg(ide_t *ide, uc_engine *uc, uint32_t port, uint8_t valu
             ide->transfer_pos = 0;
             ide->transfer_rem = ide->reg_644 ? ide->reg_644 : 256u;
             if (ide->transfer_write)
-                ide->status = 0x48;
+                ide->status = (ide->img_fp && ide->write_protected) ? 0x41 : 0x48;
             else
                 ide->status = (ide_read_sector_lba(ide, ide->transfer_lba,
                                                    ide->transfer_buf) == 0)
@@ -1002,7 +1021,10 @@ static void ide_write_data_word(ide_t *ide, uint16_t value)
     ide->transfer_buf[ide->transfer_pos * 2 + 1] = (uint8_t)((value >> 8) & 0xFFu);
     ide->transfer_pos++;
     if (ide->transfer_pos == 256) {
-        ide_write_sector_lba(ide, ide->transfer_lba, ide->transfer_buf);
+        if (ide_write_sector_lba(ide, ide->transfer_lba, ide->transfer_buf) != 0) {
+            ide->status = 0x41;
+            return;
+        }
         ide->transfer_rem--;
         if (ide->transfer_rem > 0) {
             ide->transfer_lba++;
@@ -4565,6 +4587,26 @@ int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null)
     return -1;
 }
 
+int pc98_ide_set_write_protect(pc98_machine_t *m, int protect)
+{
+    FILE *fp;
+    ide_t *ide;
+    if (!m || !m->ide.img_fp || !m->ide.img_path) return -1;
+    ide = &m->ide;
+    if (!!protect == ide->write_protected) return 0;
+    fp = fopen(ide->img_path, protect ? "rb" : "r+b");
+    if (!fp) return -1;
+    fclose(ide->img_fp);
+    ide->img_fp = fp;
+    ide->write_protected = !!protect;
+    return 0;
+}
+
+int pc98_ide_get_write_protect(pc98_machine_t *m)
+{
+    return m && m->ide.img_fp ? m->ide.write_protected : -1;
+}
+
 int pc98_ide_load_file(pc98_machine_t *m, const char *path)
 {
     FILE *fp;
@@ -4614,7 +4656,13 @@ int pc98_ide_load_file(pc98_machine_t *m, const char *path)
     total = (uint32_t)(((uint64_t)file_len - data_off) / 512u);
     if (cyls == 0 && spt && heads)
         cyls = total / (spt * heads);
-    ide_init(&m->ide, 1);
+    {
+        char *copy = malloc(strlen(path) + 1);
+        if (!copy) { fclose(fp); return -1; }
+        strcpy(copy, path);
+        ide_init(&m->ide, 1);
+        m->ide.img_path = copy;
+    }
     m->ide.img_fp = fp;
     m->ide.img_data_off = data_off;
     m->ide.img_total_lbas = total;
