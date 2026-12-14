@@ -425,7 +425,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.ext_mib = 15
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
-        self.cfg.timer_irq = 1
+        self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "1"))
         self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
         self.cfg.fd_drives_mask = 0x3
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
@@ -778,12 +778,47 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     KB_QUEUE_COUNT = 0x0528
     KB_QUEUE_SLOTS = 16
 
+    def _host_caps_state(self, event=None):
+        """Return host CapsLock state (True/False), or None if unavailable."""
+        if sys.platform == "win32":
+            try:
+                return bool(ctypes.windll.user32.GetKeyState(0x14) & 1)
+            except Exception:
+                pass
+        if event is not None:
+            key = event.key()
+            txt = event.text()
+            mods = event.modifiers()
+            if (QtCore.Qt.Key_A <= key <= QtCore.Qt.Key_Z
+                    and len(txt) == 1
+                    and not (mods & QtCore.Qt.ControlModifier)):
+                shift_mod = bool(mods & QtCore.Qt.ShiftModifier)
+                if "A" <= txt <= "Z":
+                    return not shift_mod
+                if "a" <= txt <= "z":
+                    return shift_mod
+        return None
+
+    def _sync_caps_lock(self, host_caps):
+        btn = self._kbd_led_btns.get("CAPS")
+        if btn is not None and btn.isChecked() != bool(host_caps):
+            btn.setChecked(bool(host_caps))
+
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
         key = event.key()
         modifier_scancodes = {QtCore.Qt.Key_Shift: 0x70,
                               QtCore.Qt.Key_Control: 0x74,
                               QtCore.Qt.Key_Alt: 0x35}
+        if key == QtCore.Qt.Key_CapsLock:
+            if is_break:
+                return True
+            host_caps = self._host_caps_state()
+            if host_caps is not None:
+                self._sync_caps_lock(host_caps)
+            else:
+                self._kbd_led_btns["CAPS"].toggle()
+            return True
         if key in modifier_scancodes:
             if is_break:
                 entry = self._active_host_keys.pop(key, None)
@@ -829,21 +864,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         txt = event.text()
         if txt and len(txt) == 1:
-            if "a" <= txt <= "z":
+            if ("a" <= txt <= "z") or ("A" <= txt <= "Z"):
+                host_caps = self._host_caps_state(event)
+                if host_caps is not None:
+                    self._sync_caps_lock(host_caps)
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
-                    self._active_host_keys[key] = (sc, None)
-                    if not self._kbd_led_btns["SHIFT"].isChecked() and QtCore.Qt.Key_Shift not in self._active_host_keys:
-                        self._send_key(0x70, 1)
-                    self._send_key(sc, 0)
-                    return True
-            elif "A" <= txt <= "Z":
-                sc = self._QT_TO_PC98.get(key)
-                if sc is not None:
-                    shift_held = QtCore.Qt.Key_Shift in self._active_host_keys or self._kbd_led_btns["SHIFT"].isChecked()
-                    self._active_host_keys[key] = (sc, None if shift_held else "shift")
-                    if not shift_held:
-                        self._send_key(0x70, 0)
+                    caps_on = self._kbd_led_btns["CAPS"].isChecked()
+                    need_shift = ("A" <= txt <= "Z") ^ caps_on
+                    shift_held = (
+                        QtCore.Qt.Key_Shift in self._active_host_keys
+                        or self._kbd_led_btns["SHIFT"].isChecked()
+                    )
+                    if need_shift:
+                        self._active_host_keys[key] = (sc, None if shift_held else "shift")
+                        if not shift_held:
+                            self._send_key(0x70, 0)
+                    else:
+                        self._active_host_keys[key] = (sc, None)
+                        if shift_held and QtCore.Qt.Key_Shift not in self._active_host_keys:
+                            pass
+                        elif not shift_held:
+                            self._send_key(0x70, 1)
                     self._send_key(sc, 0)
                     return True
             elif "0" <= txt <= "9":
@@ -1354,7 +1396,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.debugger_dock = dock
         dock.setWidget(panel)
-        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, dock)
         self._refresh_debugger()
 
     def _build_menubar(self):
@@ -1454,7 +1495,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.hex_view.viewport().installEventFilter(self)
         hl.addWidget(self.hex_view, 1)
         self.hex_dock.setWidget(hw)
-        self.tabifyDockWidget(self.debugger_dock, self.hex_dock)
 
         # 2. File View dock (tabified with HEX Dump)
         self.file_dock = QtWidgets.QDockWidget("File View", self)
@@ -1495,7 +1535,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.file_view.setFocusPolicy(QtCore.Qt.NoFocus)
         fl.addWidget(self.file_view, 1)
         self.file_dock.setWidget(fw)
-        self.tabifyDockWidget(self.debugger_dock, self.file_dock)
 
         # 3. Serial Dump (COM1) dock (tabified with HEX Dump / File View)
         self.serial_dock = QtWidgets.QDockWidget("Serial", self)
@@ -1527,11 +1566,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_ssend = QtWidgets.QPushButton("Send")
         btn_ssend.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_ssend.clicked.connect(self._send_com1_line)
+        btn_seof = QtWidgets.QPushButton("EOF (1Ah)")
+        btn_seof.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_seof.setToolTip("Send 0x1A (Ctrl+Z / BASIC EOF) to COM1 RX")
+        btn_seof.clicked.connect(self._send_com1_eof)
         stx_row.addWidget(self.serial_tx_edit, 1)
         stx_row.addWidget(btn_ssend)
+        stx_row.addWidget(btn_seof)
         sl.addLayout(stx_row)
         self.serial_dock.setWidget(sw)
-        self.tabifyDockWidget(self.debugger_dock, self.serial_dock)
 
         # 4. Disk Explorer (FDD1 / FDD2) dock (split vertically below HEX Dump)
         self.disk_dock = QtWidgets.QDockWidget("Disk Explorer", self)
@@ -1547,10 +1590,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.disk_tree.itemDoubleClicked.connect(self._on_disk_item_open)
         dl.addWidget(self.disk_tree, 1)
         self.disk_dock.setWidget(dw)
-        self.splitDockWidget(self.debugger_dock, self.disk_dock, QtCore.Qt.Vertical)
 
-        # 5. Mem / I/O Map dock (tabified with Disk Explorer)
-        self.heatmap_dock = QtWidgets.QDockWidget("Mem/IO Map", self)
+        # 5. Memory (Mem / I/O Map) dock — first tab in Memory -> HEXDUMP -> DISASM order
+        self.heatmap_dock = QtWidgets.QDockWidget("Memory", self)
         self.heatmap_dock.setObjectName("HeatmapDock")
         self.heatmap_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
         mw = QtWidgets.QWidget()
@@ -1610,14 +1652,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px; background: #11151c;")
         ml.addWidget(self.heatmap_hex_view, 1)
         self.heatmap_dock.setWidget(mw)
-        self.tabifyDockWidget(self.disk_dock, self.heatmap_dock)
-        self.disk_dock.raise_()
+        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, self.heatmap_dock)
+        self.splitDockWidget(self.heatmap_dock, self.disk_dock, QtCore.Qt.Vertical)
+        self.tabifyDockWidget(self.heatmap_dock, self.hex_dock)
+        self.tabifyDockWidget(self.hex_dock, self.debugger_dock)
+        self.tabifyDockWidget(self.debugger_dock, self.file_dock)
+        self.tabifyDockWidget(self.file_dock, self.serial_dock)
 
         self._refresh_hex_dump()
         self._refresh_disk_explorer()
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
-        QtCore.QTimer.singleShot(0, lambda: (self.debugger_dock.raise_(), self.disk_dock.raise_()))
+        QtCore.QTimer.singleShot(0, lambda: (self.heatmap_dock.raise_(), self.disk_dock.raise_()))
 
     def _jump_hex_addr(self):
         txt = self.hex_addr_edit.text().strip()
@@ -1671,6 +1717,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lib.pc98_com_push(self.machine, buf, len(data))
         self.serial_view.appendPlainText(f"[HOST->COM1] {txt!r} ({len(data)} B)")
         self.serial_tx_edit.clear()
+
+    def _send_com1_eof(self):
+        if not self.machine:
+            return
+        buf = (ctypes.c_uint8 * 1)(0x1A)
+        self.lib.pc98_com_push(self.machine, buf, 1)
+        self.serial_view.appendPlainText("[HOST->COM1] <EOF 1Ah> (1 B)")
 
     def _upload_com1_file(self):
         if not self.machine:
