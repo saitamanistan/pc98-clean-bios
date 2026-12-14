@@ -22,6 +22,7 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 import capstone
 import unicorn  # noqa: F401
+import tvram_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -950,17 +951,51 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             4000)
 
     def _copy_screen_text(self):
-        buf = ctypes.create_string_buffer(2001)
-        self.lib.pc98_render_tvram_ascii(self.machine, buf, 2001)
-        raw = buf.value.decode("ascii", errors="replace").ljust(2000)
-        lines = [raw[row * 80:(row + 1) * 80].rstrip() for row in range(25)]
-        while lines and not lines[-1]:
-            lines.pop()
-        text = "\n".join(lines)
+        raw = (ctypes.c_uint8 * 0x4000)()
+        if self.lib.pc98_mem_read(
+                self.machine, 0xA0000, raw, ctypes.sizeof(raw)) == 0:
+            text = tvram_text.tvram_to_text(bytes(raw))
+        else:
+            buf = ctypes.create_string_buffer(2001)
+            self.lib.pc98_render_tvram_ascii(self.machine, buf, 2001)
+            raw_text = buf.value.decode("ascii", errors="replace").ljust(2000)
+            lines = [raw_text[row * 80:(row + 1) * 80].rstrip()
+                     for row in range(25)]
+            while lines and not lines[-1]:
+                lines.pop()
+            text = "\n".join(lines)
         QtWidgets.QApplication.clipboard().setText(text)
         self.statusBar().showMessage(
-            f"Copied {len(lines)} line(s) of screen text", 3000)
+            f"Copied {len(text.splitlines())} line(s) of screen text", 3000)
         return text
+
+    def _save_screenshot(self, path=None):
+        if path is None:
+            default_dir = self._last_media_dir or os.path.expanduser("~")
+            default_name = time.strftime("pc98-%Y%m%d-%H%M%S.png")
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Save Screenshot",
+                os.path.join(default_dir, default_name),
+                "PNG Image (*.png)")
+            if not path:
+                return None
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        n = self.lib.pc98_render_frame_rgb24(
+            self.machine, buf, ctypes.sizeof(buf), self.layer_mode)
+        if n != 640 * 400 * 3:
+            self.statusBar().showMessage(
+                "Screenshot failed: renderer returned no frame", 5000)
+            return None
+        img = QtGui.QImage(
+            buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
+        if not img.save(path, "PNG"):
+            self.statusBar().showMessage(
+                f"Screenshot failed: {path}", 5000)
+            return None
+        self.statusBar().showMessage(f"Saved screenshot: {path}", 4000)
+        return path
 
     def _on_layer_changed(self, idx):
         self.layer_mode = idx
@@ -1237,6 +1272,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_io.addAction("Save History (CSV)...", self._save_io_history)
         m_io.addAction("Clear Heatmap & History", self._clear_io_history)
         m_file.addSeparator()
+        m_file.addAction("Save Screenshot (PNG)...", self._save_screenshot)
         m_file.addAction("Reload App", self.on_reload_app)
         m_file.addAction("Exit", self.close)
 

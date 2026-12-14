@@ -3,12 +3,14 @@ import collections
 import ctypes
 import os
 import sys
+import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gui"))
 import back_console
+import tvram_text
 
 
 def flatten(groups):
@@ -123,17 +125,50 @@ class GuiClipboardTest(unittest.TestCase):
 
     def test_copy_screen_text(self):
         data = bytearray(0x4000)
-        lines = ["A>DIR", " Volume in drive A is TEST"]
-        for row, line in enumerate(lines):
-            for col, ch in enumerate(line):
-                data[(row * 80 + col) * 2] = ord(ch)
+
+        def put(row, col, lo, hi=0):
+            off = (row * 80 + col) * 2
+            data[off] = lo
+            data[off + 1] = hi
+
+        put(0, 0, ord("A"))
+        put(0, 1, ord(">"))
+        put(0, 2, 0x04, 0x22)  # JIS 2422 "あ"
+        put(0, 3, 0x04, 0xA2)  # right half
+        put(0, 4, 0x14, 0x41)  # JIS 3441 "漢"
+        put(0, 5, 0x14, 0xC1)  # right half
+        put(1, 0, 0xB1)        # ANK "ｱ"
+        put(2, 0, 0x0B, 0x24)  # 2Bh/4 = U+2500
+        put(2, 1, 0x0B, 0xA4)  # right half
         buf = (ctypes.c_uint8 * len(data))(*data)
         self.assertEqual(
             self.win.lib.pc98_mem_write(
                 self.win.machine, 0xA0000, buf, len(data)), 0)
         text = self.win._copy_screen_text()
-        self.assertEqual(text, "A>DIR\n Volume in drive A is TEST")
+        self.assertEqual(text, "A>あ漢\nｱ\n─")
         self.assertEqual(self.app.clipboard().text(), text)
+
+    def test_tvram_to_text_fullwidth_space_and_keisen(self):
+        data = bytearray(0x4000)
+
+        def put(row, col, lo, hi=0):
+            off = (row * 80 + col) * 2
+            data[off] = lo
+            data[off + 1] = hi
+
+        put(0, 0, 0x01, 0x21)  # U+3000
+        put(0, 1, 0x01, 0xA1)
+        put(0, 2, ord("X"))
+        put(1, 0, 0x0B, 0x24)  # 11ku ten 4 = U+2500
+        put(1, 1, 0x0B, 0xA4)
+        self.assertEqual(tvram_text.tvram_to_text(bytes(data)), "　X\n─")
+
+    def test_save_screenshot_png(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = self.win._save_screenshot(os.path.join(tmp, "shot"))
+            self.assertEqual(saved, os.path.join(tmp, "shot.png"))
+            with open(saved, "rb") as f:
+                self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
 
     def test_clipboard_shortcuts_do_not_reach_guest(self):
         calls = []
