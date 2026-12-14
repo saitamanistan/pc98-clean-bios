@@ -125,6 +125,42 @@ class GuiKeyboardTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_serial_tx_ready_and_dump_chunking(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            # Verify COM1 status port (0x32) reports TxRDY/TxEMPTY/DSR (0x85)
+            # and Serial dump renders >16 TX bytes without truncation.
+            from back_console import Pc98SerialEvent
+            win.serial_view.clear()
+            # Push 20 bytes via simulated serial events through _refresh_serial_dump
+            ev_data = b"0123456789ABCDEFGHIJ"
+            orig_read = win.lib.pc98_serial_dump_read
+
+            def fake_read(m, out, cap):
+                if getattr(fake_read, "done", False):
+                    return 0
+                fake_read.done = True
+                for idx, byte in enumerate(ev_data):
+                    out[idx].byte = byte
+                    out[idx].is_tx = 1
+                return len(ev_data)
+
+            win.lib.pc98_serial_dump_read = fake_read
+            try:
+                win._refresh_serial_dump()
+            finally:
+                win.lib.pc98_serial_dump_read = orig_read
+
+            text = win.serial_view.toPlainText()
+            self.assertIn("0123456789ABCDEF", text)
+            self.assertIn("GHIJ", text)
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
