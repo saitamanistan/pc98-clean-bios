@@ -2064,7 +2064,7 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         }
     }
     if (port == 0x32)
-        return m->com_len ? 0x02u : 0x00u;
+        return 0x85u | (m->com_len ? 0x02u : 0x00u);
     if (port == 0x30) {
         if (m->com_len == 0)
             return 0;

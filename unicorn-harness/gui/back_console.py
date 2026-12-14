@@ -1697,16 +1697,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not hasattr(self, "serial_view") or not self.machine:
             return
         ev = (Pc98SerialEvent * 64)()
-        n = self.lib.pc98_serial_dump_read(self.machine, ev, 64)
-        if n == 0:
-            return
-        tx_bytes = [ev[i].byte for i in range(n) if ev[i].is_tx]
-        rx_bytes = [ev[i].byte for i in range(n) if not ev[i].is_tx]
-        for tag, bs in (("TX", tx_bytes), ("RX", rx_bytes)):
-            if bs:
-                hp = " ".join(f"{b:02X}" for b in bs[:16])
-                ap = "".join(chr(b) if 32 <= b < 127 else "." for b in bs[:16])
-                self.serial_view.appendPlainText(f"[{tag}] {hp:<47} | {ap}")
+        while True:
+            n = self.lib.pc98_serial_dump_read(self.machine, ev, 64)
+            if n == 0:
+                break
+            tx_bytes = [ev[i].byte for i in range(n) if ev[i].is_tx]
+            rx_bytes = [ev[i].byte for i in range(n) if not ev[i].is_tx]
+            for tag, bs in (("TX", tx_bytes), ("RX", rx_bytes)):
+                for off in range(0, len(bs), 16):
+                    chunk = bs[off:off + 16]
+                    hp = " ".join(f"{b:02X}" for b in chunk)
+                    ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+                    self.serial_view.appendPlainText(f"[{tag}] {hp:<47} | {ap}")
+            if n < 64:
+                break
 
     def _send_com1_line(self):
         txt = self.serial_tx_edit.text()
