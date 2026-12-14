@@ -78,6 +78,7 @@ An interactive PySide6 debugger and emulator front-end (`unicorn-harness/gui/bac
 - **CPU Debugger**: Pause/Resume, Step Into/Over, live register & disassembly view (`capstone`), execution and I/O breakpoints.
 - **Mem / I/O Map**: Real-time 1 MiB (4 KiB/cell) memory write heatmap and `00h–FFh` I/O R/W heatmap with decaying hotspots, PC-98 port descriptions on hover, 4 KiB live HEX dump with per-byte heat colors, and optional CSV I/O history export (`File -> I/O R/W History`).
 - **Disk & File Tools**: FDD1/FDD2 mount/eject, FAT12 Disk Explorer & File View (CP932 / Hex), Serial COM1 dump, and an embedded MCP server (`http://127.0.0.1:9898/mcp`).
+- **Clipboard**: `Ctrl+Shift+C` copies the 80×25 TVRAM text to the host clipboard; `Ctrl+Shift+V` types host clipboard text into the guest (ASCII, with the BIOS key buffer paced). Also available under `Clipboard` in the menu.
 
 ```sh
 make -C unicorn-harness/core
