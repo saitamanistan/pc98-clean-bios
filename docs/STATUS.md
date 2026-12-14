@@ -1,9 +1,13 @@
 # Project Status & Technical Notes
 
-Updated: 2026-12-11
+Updated: 2026-12-14
 
 ## Current State
 
+- **386+ Protected/V86-mode DOS & Memory Manager Support (2026-12-14)** — Full interactive boot to a DOS prompt and command execution under 386+ V86 memory management verified in Unicorn (`pc98_core.c` + Clean-Room BIOS). Key fixes:
+  - **BIOS `INT 1Fh` private stack (`bios/src/bios/int1fcopy.asm`, `spec/bios/spec-1f-90.md`, `spec/memory-map.md`):** Moved from `0000:0600..06FF` (which overlapped the resident DOS kernel at `0060:0000` and corrupted `0060:00B6` during `INT 1Fh AH=90h` extended-memory block moves) to the unused TVRAM scratch tail `0A1C0:0000..03FF` (`A1C00h–A1FFFh`, GDTR at `A1C00h`, level-1 `A1E00h–A1EFFh`, level-0 `A1F00h–A1FFFh`).
+  - **Unicorn 386/V86 core & DOS Idle (`unicorn-harness/core/pc98_core.c`):** Auto-detects and clears QEMU's `env->old_exception` in `uc_context` after `UC_HOOK_INTR` exits so consecutive V86 contributory exceptions (`#GP`/`#DE`/`#PF`) are not mis-escalated to `#DF` (`0x08`); fixes `apply_pm_ss_fixup` `cs_base` stop address, V86 `HLT` handling, IRQ0/IRQ1 `IF=1` delivery, IDE 64 KiB PRD splitting, and yields to the host on DOS Idle (`INT 28h` / `INT 2Ah AH=84h`).
+  - **TVRAM full-width kanji right-half (`unicorn-harness/core/pc98_gfx.c`):** Decodes bit 15 (`ch_hi & 0x80`) as well as bit 7 (`ch_lo & 0x80`) for right-half kanji cells.
 - **BASIC FFT (2026-12-13)** — [All nine graphics layers](../README.md#fft--spectrum-demo-comparison-clean-rom-vs-genuine-rom) match in Unicorn. CPU 423/423 and ROM 330/330 passed.
 
 - **IDE BIOS (`spec/bios/spec-1b-ide.md`, `src/bios/ide.c`):** POST primary-master `IDENTIFY` detection (geometry cached at `0000:05F0..05F5h`), `INT 1Bh` services (`INITIALIZE`, `SENSE`, extended `SENSE`, 512-byte LBA/CHS PIO `READ`/`WRITE` for classes `00h`/`80h` unit 0), and primary-master fixed-disk IPL boot (`1FC0:0000`, `0584h=80h`, `"IPL1"` signature check). `FORMAT` is not implemented.

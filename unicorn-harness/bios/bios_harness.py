@@ -3966,6 +3966,32 @@ def case_int1b_caller_stack(banks):
         problems.append("leg 1: caller-stack footprint reached %03xh, "
                         "below the 0209h floor" % lowest)
 
+    # Leg 1b: multi-sector FD READ (5120 B) on the same shallow stack (issue #51).
+    m = Machine(banks, media=None)
+    run_post(m)
+    m.fdc.media = {"n": 3, "sectors": {(0, 0, s): pattern for s in range(1, 7)}}
+    m.fdc.reset()
+    m.uc.mem_write(0x200, table)
+    got_ms = _int1b_shallow_probe(m, 0x0000, 0x028A, {
+        UC_X86_REG_AX: 0xD690, UC_X86_REG_BX: 5120,
+        UC_X86_REG_CX: 0x0300, UC_X86_REG_DX: 0x0001,
+        UC_X86_REG_BP: 0x0000, UC_X86_REG_DS: 0x0000,
+        UC_X86_REG_ES: 0x3000})
+    if got_ms is None:
+        problems.append("leg 1b: multi-sector probe did not reach halt")
+    else:
+        out_ms, cf_ms, foreign_ms, lowest_ms = got_ms
+        if out_ms["AX"] >> 8 != 0x00 or cf_ms != 0:
+            problems.append("leg 1b: FD READ 5120B AH=%02x CF=%d, want 00/0"
+                            % (out_ms["AX"] >> 8, cf_ms))
+        if bytes(m.uc.mem_read(0x200, len(table))) != table:
+            problems.append("leg 1b: IPL parameter table at 0200h-0208h changed")
+        if foreign_ms:
+            problems.append("leg 1b: writes into 0300h-03ffh")
+        if lowest_ms is not None and lowest_ms < 0x209:
+            problems.append("leg 1b: caller-stack footprint reached %03xh, "
+                            "below 0209h" % lowest_ms)
+
     # Leg 2: IDE READ (LBA) on the same stack.
     m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
     sector = bytes((i * 7) & 0xFF for i in range(512))
@@ -5826,7 +5852,7 @@ def case_int1f_shallow_stack(banks):
     ivt_before = bytes(m.uc.mem_read(0, 0x400))
     violations = []
     def hook(uc, access, address, size, value, user):
-        if 0x600 <= address < 0x67A:
+        if (0x600 <= address < 0x700) or (0xA1E00 <= address < 0xA1F00):
             violations.append(address)
     m.uc.hook_add(UC_HOOK_MEM_WRITE, hook)
     src = bytes((i * 7 + 3) & 0xFF for i in range(0x100))
@@ -5913,9 +5939,9 @@ def case_int1f_nested(banks):
 
     phase = ["outer"]
     mid = {"hit": False}
-    region_writes = []      # (phase, address) inside [05FCh, 0700h)
+    region_writes = []      # (phase, address) inside [0600h, 0700h) or [A1C00h, A2000h)
     def hook(uc_, access, address, size, value, user):
-        if 0x5FC <= address < 0x700:
+        if (0x600 <= address < 0x700) or (0xA1C00 <= address < 0xA2000):
             region_writes.append((phase[0], address))
         if (phase[0] == "outer" and address == 0x50010
                 and not mid["hit"]):
@@ -6024,30 +6050,35 @@ def case_int1f_nested(banks):
         problems.append("caller's GDTR not restored after the "
                         "outer call")
 
-    # Region discipline: the outer call (both phases) stays
-    # out of the level-1 reserve (the GDTR slot at 067Ah
-    # is above it); the nested call stays out
-    # of the level-0 stack entirely and does use level 1.
+    # Region discipline: nothing may touch MS-DOS IO.SYS (0600h-06FFh);
+    # the outer call (both phases) stays out of the level-1 stack
+    # (A1E00h-A1EFFh); the nested call stays out of the level-0 stack
+    # (A1F00h-A1FFFh) and uses level 1.
+    for ph, addr in region_writes:
+        if 0x600 <= addr < 0x700:
+            problems.append("%s phase clobbered low RAM (IO.SYS) at %04x"
+                            % (ph, addr))
+            break
     for ph, addr in region_writes:
         if ph in ("outer", "resume"):
-            if 0x600 <= addr < 0x67A:
+            if 0xA1E00 <= addr < 0xA1F00:
                 problems.append("%s phase wrote the level-1 "
-                                "reserve at %04x" % (ph, addr))
+                                "reserve at %05x" % (ph, addr))
                 break
     for ph, addr in region_writes:
-        if ph == "nested" and 0x680 <= addr < 0x700:
+        if ph == "nested" and 0xA1F00 <= addr < 0xA2000:
             problems.append("nested call wrote the level-0 "
-                            "stack at %04x" % addr)
+                            "stack at %05x" % addr)
             break
-    if not any(ph == "nested" and 0x600 <= a < 0x67A
+    if not any(ph == "nested" and 0xA1E00 <= a < 0xA1F00
                for ph, a in region_writes):
         problems.append("nested call never used the level-1 stack")
     floor0 = min([a for ph, a in region_writes
-                  if ph != "nested" and 0x680 <= a < 0x700]
-                 or [0x700])
+                  if ph != "nested" and 0xA1F00 <= a < 0xA2000]
+                 or [0xA2000])
     floor1 = min([a for ph, a in region_writes
-                  if ph == "nested" and 0x600 <= a < 0x67A]
-                 or [0x67A])
+                  if ph == "nested" and 0xA1E00 <= a < 0xA1F00]
+                 or [0xA1F00])
     if problems:
         return "fail", "; ".join(problems)
     return "pass", ("nested AH=90h inside a suspended AH=90h: "

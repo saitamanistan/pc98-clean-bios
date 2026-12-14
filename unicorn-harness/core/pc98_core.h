@@ -86,6 +86,7 @@ int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_file(pc98_machine_t *m, const char *path);
+int pc98_ide_load_file(pc98_machine_t *m, const char *path);
 int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
                         const uint8_t *data, uint32_t len);
 int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
@@ -223,8 +224,32 @@ typedef enum {
     PC98_STOP_EXEC_BP = 2,
     PC98_STOP_IO_BP = 3,
     PC98_STOP_MAGIC = 4,
-    PC98_STOP_USER = 5
+    PC98_STOP_USER = 5,
+    PC98_STOP_MEM_WP = 6
 } pc98_stop_reason_t;
+
+typedef struct {
+    uint32_t phys_addr;
+    uint32_t value;
+    uint16_t cs;
+    uint16_t ip;
+    uint8_t size;
+    uint8_t pad[3];
+} pc98_wp_hit_t;
+
+typedef struct {
+    uint16_t cs, ip;
+    uint16_t ax, bx, cx, dx;
+    uint16_t ss, sp;
+} pc98_trace_entry_t;
+
+typedef struct {
+    uint64_t ticks;
+    uint16_t cs, ip;
+    uint16_t ax, bx, cx, dx;
+    uint8_t intno;
+    uint8_t pad[3];
+} pc98_int_log_entry_t;
 
 typedef struct {
     uint32_t reason;
@@ -282,6 +307,18 @@ int pc98_io_bp_add(pc98_machine_t *m, uint16_t port_start, uint16_t port_end,
 int pc98_io_bp_remove(pc98_machine_t *m, int bp_id);
 void pc98_io_bp_clear(pc98_machine_t *m);
 void pc98_last_stop_reason(const pc98_machine_t *m, pc98_stop_info_t *out);
+
+/* Memory write watchpoints & on-demand trace/INT ring buffers (#59) */
+int pc98_wp_add(pc98_machine_t *m, uint32_t phys_start, uint32_t phys_end);
+int pc98_wp_remove(pc98_machine_t *m, int wp_id);
+void pc98_wp_clear(pc98_machine_t *m);
+void pc98_wp_last_hit(const pc98_machine_t *m, pc98_wp_hit_t *out);
+void pc98_trace_enable(pc98_machine_t *m, int enable);
+void pc98_trace_clear(pc98_machine_t *m);
+uint32_t pc98_trace_read(const pc98_machine_t *m, pc98_trace_entry_t *out,
+                         uint32_t cap);
+uint32_t pc98_int_log_read(const pc98_machine_t *m, pc98_int_log_entry_t *out,
+                           uint32_t cap);
 
 /* Access counters, COM1 dump, zero-hook heatmap, media swap, key inject */
 void pc98_get_access_counters(const pc98_machine_t *m,
