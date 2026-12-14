@@ -57,6 +57,31 @@ class RomBreakTests(unittest.TestCase):
         # PC-98 CTRL (74h) + 'C' (2Bh), then break codes
         self._run_loop_and_break([0x74, 0x2B, 0xAB, 0xF4])
 
+    def test_stop_and_cont_resumes_on_rom(self):
+        banks = load_banks(BANKS_DIR)
+        machine = make_machine(banks)
+        try:
+            machine.start()
+            type_line(machine, "\r")
+            machine.run_slice(300000)
+            type_line(machine, "10 A=42\r")
+            type_line(machine, "20 STOP\r")
+            type_line(machine, "30 PRINT A\r")
+            type_line(machine, "40 END\r")
+            type_line(machine, "RUN\r")
+            machine.run_slice(400000)
+            screen = machine.screen_text()
+            self.assertIn("Break in 20", screen)
+            self.assertNotIn(" 42 ", screen)
+
+            type_line(machine, "CONT\r")
+            machine.run_slice(400000)
+            screen = machine.screen_text()
+            self.assertIn("42", screen)
+            self.assertIn("Ok", screen)
+        finally:
+            machine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

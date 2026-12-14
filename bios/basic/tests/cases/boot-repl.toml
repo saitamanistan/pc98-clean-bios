@@ -568,4 +568,97 @@ PRINT A
 Ok
 '''
 
+[[case]]
+name = "repl_stop_then_cont_resumes"
+
+[case.cold]
+entry = 0
+keys = "\r10 A=77\r20 STOP:PRINT A\r30 A=99\r40 PRINT A\rRUN\rPRINT A\rCONT\rPRINT A\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 0.1.5
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 0.1.5
+Copyright (C) 2026 @saitamanistan
+94208 Bytes free
+Ok
+10 A=77
+20 STOP:PRINT A
+30 A=99
+40 PRINT A
+RUN
+Break in 20
+Ok
+PRINT A
+ 77 
+Ok
+CONT
+ 77 
+ 99 
+Ok
+PRINT A
+ 99 
+Ok
+'''
+
+[[case]]
+name = "repl_cont_in_for_loop"
+
+[case.cold]
+entry = 0
+keys = "\r10 FOR I=1 TO 3\r20 PRINT I\r30 IF I=2 THEN STOP\r40 NEXT I\rRUN\rCONT\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 0.1.5
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 0.1.5
+Copyright (C) 2026 @saitamanistan
+94208 Bytes free
+Ok
+10 FOR I=1 TO 3
+20 PRINT I
+30 IF I=2 THEN STOP
+40 NEXT I
+RUN
+ 1 
+ 2 
+Break in 30
+Ok
+CONT
+ 3 
+Ok
+'''
+
+[[case]]
+name = "repl_cont_after_edit_or_no_stop_fails"
+
+[case.cold]
+entry = 0
+keys = "\rCONT\r10 A=1\r20 STOP\r30 PRINT A\rRUN\r30 PRINT A+1\rCONT\r"
+out = '''
+PC-98 Clean-Room BASIC  Ver 0.1.5
+START: PROG 1000h  AREA 32768B  FREE 30720B
+MEM: CONV 128KB  EXT 0KB  FILES MAX 15
+How many files(0-15)? 
+N-88 BASIC(86) compatible interpreter version 0.1.5
+Copyright (C) 2026 @saitamanistan
+94208 Bytes free
+Ok
+CONT
+Can't Continue
+Ok
+10 A=1
+20 STOP
+30 PRINT A
+RUN
+Break in 20
+Ok
+30 PRINT A+1
+CONT
+Can't Continue
+Ok
+'''
+
 
