@@ -5,6 +5,7 @@
 
 import ctypes
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -603,6 +604,58 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
         self.assertEqual(regs.bx, 5)
         self.assertEqual(regs.cx, 0)
+
+    def test_dma_write_invalidates_tb_cache(self):
+        """Regression: FDD DMA (uc_mem_write) must invalidate QEMU's JIT TB
+        cache so overwritten code pages do not execute stale translated blocks."""
+        # 1. Execute 2000:0000 containing `mov ax, 0x5678; hlt` to populate TB cache.
+        self._write_code(0x20000, bytes.fromhex("b87856f4"))
+        self.lib.pc98_run(self.m, 0x2000, 0x0000, 100)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.ax, 0x5678)
+
+        # 2. Build a minimal 1-sector D88 whose C=0,H=0,R=1 payload is `mov ax, 0x1234; hlt`.
+        payload = bytes.fromhex("b83412f4") + bytes(512 - 4)
+        sec_hdr = struct.pack("<BBBBHBB6sH", 0, 0, 1, 2, 1, 0, 0, b"\x00" * 6, 512)
+        hdr = bytearray(0x2B0)
+        struct.pack_into("<I", hdr, 0x1C, 0x2B0 + len(sec_hdr) + len(payload))
+        struct.pack_into("<I", hdr, 0x20, 0x2B0)
+        with tempfile.TemporaryDirectory() as tmp:
+            d88_path = os.path.join(tmp, "dma_tb.d88")
+            with open(d88_path, "wb") as f:
+                f.write(hdr)
+                f.write(sec_hdr)
+                f.write(payload)
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 1, d88_path.encode()), 0)
+
+            # 3. Program DMAC ch2 for 512-byte write-to-memory at phys 0x20000.
+            for port, val in (
+                (0x19, 0x00),  # clear flip-flop
+                (0x09, 0x00),  # ch2 addr low
+                (0x09, 0x00),  # ch2 addr high
+                (0x23, 0x02),  # ch2 page 0x02 -> 0x20000
+                (0x0B, 0xFF),  # ch2 count low (511)
+                (0x0B, 0x01),  # ch2 count high
+                (0x17, 0x46),  # single mode, write-to-mem (0x04), ch2
+                (0x15, 0x02),  # unmask ch2
+            ):
+                self.lib.pc98_port_out(self.m, port, val, 1)
+
+            # 4. Enable FDC 1MB mode (0xBE=1), motor/ready (0x94=0x98), and issue READ DATA.
+            self.lib.pc98_port_out(self.m, 0xBE, 0x01, 1)
+            self.lib.pc98_port_out(self.m, 0x94, 0x98, 1)
+            for val in (0x46, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF):
+                self.lib.pc98_port_out(self.m, 0x92, val, 1)
+
+            got = (ctypes.c_uint8 * 4)()
+            self.lib.pc98_mem_read(self.m, 0x20000, got, 4)
+            self.assertEqual(bytes(got), bytes.fromhex("b83412f4"))
+
+        # 5. Re-execute 2000:0000 and verify it runs the DMA-loaded code, not stale TB.
+        self.lib.pc98_run(self.m, 0x2000, 0x0000, 100)
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.ax, 0x1234)
 
 
 if __name__ == "__main__":
