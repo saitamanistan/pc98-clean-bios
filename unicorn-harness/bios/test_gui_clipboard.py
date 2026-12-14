@@ -163,6 +163,25 @@ class GuiClipboardTest(unittest.TestCase):
         put(1, 1, 0x0B, 0xA4)
         self.assertEqual(tvram_text.tvram_to_text(bytes(data)), "　X\n─")
 
+    def test_tvram_to_text_nec_special_and_fullwidth_keisen(self):
+        data = bytearray(0x4000)
+
+        def put(row, col, lo, hi=0):
+            off = (row * 80 + col) * 2
+            data[off] = lo
+            data[off + 1] = hi
+
+        put(0, 0, 0x0D, 0x21)  # 13ku ten 1 = U+2460
+        put(0, 1, 0x0D, 0xA1)
+        put(0, 2, 0x0D, 0x35)  # 13ku ten 21 = U+2160
+        put(0, 3, 0x0D, 0xB5)
+        put(0, 4, 0x0D, 0x66)  # 13ku ten 70 = U+32A4
+        put(0, 5, 0x0D, 0xE6)
+        put(1, 0, 0x0C, 0x24)  # 12ku ten 4 = U+2500
+        put(1, 1, 0x0C, 0xA4)
+        self.assertEqual(
+            tvram_text.tvram_to_text(bytes(data)), "\u2460\u2160\u32a4\n\u2500")
+
     def test_save_screenshot_png(self):
         with tempfile.TemporaryDirectory() as tmp:
             saved = self.win._save_screenshot(os.path.join(tmp, "shot"))

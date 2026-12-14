@@ -32,6 +32,27 @@ KU11_PUNCT_JIS = {
     90: 0x2158, 91: 0x2159, 92: 0x215A, 93: 0x215B, 94: 0x213E,
 }
 
+KU13_JIS = {
+    81: 0x2262, 82: 0x2261, 83: 0x2269, 86: 0x2265, 87: 0x225D,
+    88: 0x225C, 91: 0x2268, 92: 0x2241, 93: 0x2240,
+}
+
+KU13_CIRCLED_KANJI_UNICODE = {
+    70: 0x32A4, 71: 0x32A5, 72: 0x32A6, 73: 0x32A7, 74: 0x32A8,
+}
+
+KU13_UNIFONT = {
+    32: 0x3349, 33: 0x3314, 34: 0x3322, 35: 0x334D,
+    36: 0x3318, 37: 0x3327, 38: 0x3303, 39: 0x3336,
+    40: 0x3351, 41: 0x3357, 42: 0x330D, 43: 0x3326,
+    44: 0x3323, 45: 0x332B, 46: 0x334A, 47: 0x333B,
+    48: 0x339C, 49: 0x339D, 50: 0x339E, 51: 0x338E,
+    52: 0x338F, 53: 0x33C4, 54: 0x33A1, 63: 0x337B,
+    64: 0x301D, 68: 0x2121, 75: 0x3232, 76: 0x3239,
+    77: 0x337E, 78: 0x337D, 79: 0x337C, 80: 0x2252,
+    84: 0x2211, 85: 0x221A, 89: 0x22BF, 90: 0x2235,
+}
+
 
 def _decode_jis(row, cell):
     if not (0x21 <= row <= 0x7E and 0x21 <= cell <= 0x7E):
@@ -91,11 +112,43 @@ def _decode_halfwidth_row(row, ten):
     return " "
 
 
+def _decode_nec_special(ten):
+    if not (1 <= ten <= 94):
+        return " "
+    if 1 <= ten <= 20:
+        return chr(0x2460 + ten - 1)  # circled digits
+    if 21 <= ten <= 30:
+        return chr(0x2160 + ten - 21)  # roman numerals I-X
+    jis = KU13_JIS.get(ten)
+    if jis is not None:
+        return _decode_jis(jis >> 8, jis & 0xFF) or " "
+    cp = KU13_CIRCLED_KANJI_UNICODE.get(ten)
+    if cp is not None:
+        return chr(cp)
+    cp = KU13_UNIFONT.get(ten)
+    if cp is not None:
+        return chr(cp)
+    if ten == 65:
+        return "\u201c"
+    if ten == 66:
+        return "\u201d"
+    if ten == 67:
+        return "\u2116"  # No.
+    if ten == 69:
+        return "\u2121"  # TEL
+    return " "
+
+
 def _decode_two_byte(lo, hi):
     row = (lo & 0x7F) + 0x20
     ten = hi & 0x7F
     if 0x29 <= row <= 0x2B:
         return _decode_halfwidth_row(row, ten)
+    if row == 0x2C:
+        cp = _keisen_cp(ten - 0x20)
+        return chr(cp) if cp is not None else " "
+    if row == 0x2D:
+        return _decode_nec_special(ten - 0x20)
     return _decode_jis(row, ten) or " "
 
 
