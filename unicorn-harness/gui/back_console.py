@@ -138,6 +138,7 @@ class Pc98Regs(ctypes.Structure):
 class Pc98AccessCounters(ctypes.Structure):
     _fields_ = [(n, ctypes.c_uint64) for n in (
         "fdd1", "fdd2", "hdd", "cmt", "com_tx", "com_rx", "fm_opna", "kbd",
+        "fixups", "irq0", "irq1", "clear_excp",
     )]
 
 
@@ -205,6 +206,22 @@ class Pc98IntLogEntry(ctypes.Structure):
         ("dx", ctypes.c_uint16),
         ("intno", ctypes.c_uint8),
         ("pad", ctypes.c_uint8 * 3),
+        ("cr2", ctypes.c_uint32),
+    ]
+
+
+class Pc98Mode(ctypes.Structure):
+    _fields_ = [
+        ("cr0", ctypes.c_uint32),
+        ("cr3", ctypes.c_uint32),
+        ("eflags", ctypes.c_uint32),
+        ("cr2", ctypes.c_uint32),
+        ("cs", ctypes.c_uint16),
+        ("ip", ctypes.c_uint16),
+        ("is_v86", ctypes.c_uint8),
+        ("is_pm", ctypes.c_uint8),
+        ("paging", ctypes.c_uint8),
+        ("pad", ctypes.c_uint8),
     ]
 
 
@@ -233,6 +250,11 @@ def load_core():
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read.restype = ctypes.c_int
+    lib.pc98_mem_read_linear.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_mem_read_linear.restype = ctypes.c_int
+    lib.pc98_get_mode.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98Mode)]
+    lib.pc98_kbd_len.argtypes = [ctypes.c_void_p]
+    lib.pc98_kbd_len.restype = ctypes.c_uint32
     lib.pc98_render_tvram_ascii.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_render_tvram_ascii.restype = ctypes.c_uint32
     lib.pc98_step_into.argtypes = [ctypes.c_void_p]
@@ -255,6 +277,9 @@ def load_core():
     lib.pc98_wp_clear.argtypes = [ctypes.c_void_p]
     lib.pc98_wp_last_hit.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98WpHit)]
     lib.pc98_trace_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_trace_stop_cs.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_trace_stop_ip.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_trace_stop_sp.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.pc98_trace_clear.argtypes = [ctypes.c_void_p]
     lib.pc98_trace_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98TraceEntry), ctypes.c_uint32]
     lib.pc98_trace_read.restype = ctypes.c_uint32
@@ -487,7 +512,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
         hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
-        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
+        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}" + (" [WP]" if self._hdd1_path else ""))
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
         tb.addWidget(self.btn_fdd1)
@@ -569,7 +594,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         ]
         row2 = [
             ("XFER", 0x35), ("NFER", 0x51),
-            ("KANA", 0x72), ("CAPS", 0x71), ("GRPH", 0x73),
+            ("SHIFT", 0x70), ("GRPH", 0x73), ("KANA", 0x72), ("CAPS", 0x71), ("CTRL", 0x74),
             ("ROLL UP", 0x36), ("ROLL DN", 0x37),
             ("HOME CLR", 0x3E), ("INS", 0x38), ("DEL", 0x39),
         ]
@@ -583,10 +608,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 btn.setStyleSheet(
                     "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
                 )
-                if label in ("CAPS", "KANA"):
+                if label in ("SHIFT", "GRPH", "KANA", "CAPS", "CTRL"):
                     self._kbd_led_btns[label] = btn
-                btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
-                btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
+                    btn.setCheckable(True)
+                    btn.setToolTip("Click to hold; click again to release")
+                    btn.toggled.connect(lambda checked, sc=scancode: self._send_key(sc, 0 if checked else 1))
+                else:
+                    btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
+                    btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
                 h.addWidget(btn)
             h.addStretch(1)
             vbox.addLayout(h)
@@ -653,18 +682,39 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
-        if mods & (QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier):
-            return False
         key = event.key()
+        modifier_scancodes = {QtCore.Qt.Key_Shift: 0x70,
+                              QtCore.Qt.Key_Control: 0x74,
+                              QtCore.Qt.Key_Alt: 0x35}
+        if key in modifier_scancodes:
+            if is_break:
+                entry = self._active_host_keys.pop(key, None)
+                if entry is not None:
+                    self._send_key(entry[0], 1)
+                    return True
+                return False
+            if key not in self._active_host_keys:
+                sc = modifier_scancodes[key]
+                if key == QtCore.Qt.Key_Alt and (
+                        QtCore.Qt.Key_Control in self._active_host_keys or
+                        self._kbd_led_btns["CTRL"].isChecked()):
+                    # CTRL+ALT stands in for CTRL+NFER so the front end
+                    # can be toggled from the host keyboard.
+                    sc = 0x51
+                self._active_host_keys[key] = (sc, None)
+                self._send_key(sc, 0)
+            return True
+        if mods & QtCore.Qt.MetaModifier:
+            return False
         if is_break:
             entry = self._active_host_keys.pop(key, None)
             if entry is None:
                 return False
             sc, synth_mod = entry
             self._send_key(sc, 1)
-            if synth_mod == "shift":
+            if synth_mod == "shift" and not self._kbd_led_btns["SHIFT"].isChecked():
                 self._send_key(0x70, 1)
-            elif synth_mod == "ctrl":
+            elif synth_mod == "ctrl" and not self._kbd_led_btns["CTRL"].isChecked():
                 self._send_key(0x74, 1)
             return True
 
@@ -672,11 +722,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if QtCore.Qt.Key_A <= key <= QtCore.Qt.Key_Z:
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
-                    self._active_host_keys[key] = (sc, "ctrl")
-                    self._send_key(0x74, 0)
+                    ctrl_held = QtCore.Qt.Key_Control in self._active_host_keys or self._kbd_led_btns["CTRL"].isChecked()
+                    self._active_host_keys[key] = (sc, None if ctrl_held else "ctrl")
+                    if not ctrl_held:
+                        self._send_key(0x74, 0)
                     self._send_key(sc, 0)
                     return True
-            return False
 
         txt = event.text()
         if txt and len(txt) == 1:
@@ -684,27 +735,32 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
                     self._active_host_keys[key] = (sc, None)
-                    self._send_key(0x70, 1)
+                    if not self._kbd_led_btns["SHIFT"].isChecked() and QtCore.Qt.Key_Shift not in self._active_host_keys:
+                        self._send_key(0x70, 1)
                     self._send_key(sc, 0)
                     return True
             elif "A" <= txt <= "Z":
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
-                    self._active_host_keys[key] = (sc, "shift")
-                    self._send_key(0x70, 0)
+                    shift_held = QtCore.Qt.Key_Shift in self._active_host_keys or self._kbd_led_btns["SHIFT"].isChecked()
+                    self._active_host_keys[key] = (sc, None if shift_held else "shift")
+                    if not shift_held:
+                        self._send_key(0x70, 0)
                     self._send_key(sc, 0)
                     return True
             elif "0" <= txt <= "9":
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
                     self._active_host_keys[key] = (sc, None)
-                    self._send_key(0x70, 1)
+                    if not self._kbd_led_btns["SHIFT"].isChecked() and QtCore.Qt.Key_Shift not in self._active_host_keys:
+                        self._send_key(0x70, 1)
                     self._send_key(sc, 0)
                     return True
             elif txt in self._CHAR_TO_PC98:
                 sc, need_shift = self._CHAR_TO_PC98[txt]
                 self._active_host_keys[key] = (sc, "shift" if need_shift else None)
-                self._send_key(0x70, 0 if need_shift else 1)
+                if need_shift or not self._kbd_led_btns["SHIFT"].isChecked():
+                    self._send_key(0x70, 0 if need_shift else 1)
                 self._send_key(sc, 0)
                 return True
 
@@ -717,6 +773,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def keyPressEvent(self, event):
         if event.isAutoRepeat():
+            if event.key() in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control, QtCore.Qt.Key_Alt):
+                event.accept()
+                return
             entry = self._active_host_keys.get(event.key())
             if entry is not None:
                 sc, synth_mod = entry
@@ -800,6 +859,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_debugger()
 
     def on_reset(self):
+        for btn in self._kbd_led_btns.values():
+            with QtCore.QSignalBlocker(btn):
+                btn.setChecked(False)
+        self._active_host_keys.clear()
         if self.machine:
             self.lib.pc98_destroy(self.machine)
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
@@ -874,7 +937,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._fdd2_path = path
                     elif drive_id == 3:
                         self._hdd1_path = path
-                    btn.setText(f"{prefix}: {os.path.basename(path)}")
+                    btn.setText(f"{prefix}: {os.path.basename(path)}" + (" [WP]" if drive_id == 3 else ""))
                     self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
@@ -1873,9 +1936,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if self._kbd_led_btns and self.machine:
             b = ctypes.c_uint8(0)
             self.lib.pc98_mem_read(self.machine, 0x053A, ctypes.byref(b), 1)
-            caps_on = (b.value & 0x02) != 0
-            kana_on = (b.value & 0x04) != 0
-            for name, on in (("CAPS", caps_on), ("KANA", kana_on)):
+            for name, mask in (("SHIFT", 0x01), ("GRPH", 0x08),
+                               ("KANA", 0x04), ("CAPS", 0x02), ("CTRL", 0x10)):
+                on = bool(b.value & mask) or self._kbd_led_btns[name].isChecked()
                 btn = self._kbd_led_btns.get(name)
                 if btn:
                     if on:
@@ -1957,6 +2020,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.lib.pc98_get_access_counters(self.machine, ctypes.byref(cnt))
             stop = Pc98StopInfo()
             self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
+            mode = Pc98Mode()
+            self.lib.pc98_get_mode(self.machine, ctypes.byref(mode))
             return {
                 "running": self.running,
                 "fdd1": self._fdd1_path,
@@ -1978,6 +2043,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     "is_out": bool(stop.is_out),
                 },
                 "counters": {f: int(getattr(cnt, f)) for f, _ in Pc98AccessCounters._fields_},
+                "kbd_pending": int(self.lib.pc98_kbd_len(self.machine)),
+                "mode": {
+                    "cr0": f"0x{mode.cr0:08X}",
+                    "cr3": f"0x{mode.cr3:08X}",
+                    "eflags": f"0x{mode.eflags:08X}",
+                    "cr2": f"0x{mode.cr2:08X}",
+                    "pm": bool(mode.is_pm),
+                    "v86": bool(mode.is_v86),
+                    "paging": bool(mode.paging),
+                },
             }
 
         if name == "pc98_read_tvram":
@@ -1990,7 +2065,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             addr = int(args["phys_addr"])
             length = max(1, min(4096, int(args.get("length", 128))))
             buf = (ctypes.c_uint8 * length)()
-            self.lib.pc98_mem_read(self.machine, addr, buf, length)
+            if args.get("linear"):
+                rc = self.lib.pc98_mem_read_linear(self.machine, addr, buf, length)
+                if rc != 0:
+                    raise ValueError(
+                        f"linear 0x{addr:05X} is not mapped under the current page tables"
+                    )
+            else:
+                self.lib.pc98_mem_read(self.machine, addr, buf, length)
             data = bytes(buf)
             lines = []
             for off in range(0, len(data), 16):
@@ -2008,7 +2090,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             count = max(1, min(64, int(args.get("count", 16))))
             phys = ((seg << 4) + off) & 0xFFFFF
             buf = (ctypes.c_uint8 * (count * 15))()
-            self.lib.pc98_mem_read(self.machine, phys, buf, len(buf))
+            if args.get("linear"):
+                if self.lib.pc98_mem_read_linear(self.machine, phys, buf, len(buf)) != 0:
+                    raise ValueError(
+                        f"linear 0x{phys:05X} is not mapped under the current page tables"
+                    )
+            else:
+                self.lib.pc98_mem_read(self.machine, phys, buf, len(buf))
             md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
             out = []
             for insn in md.disasm(bytes(buf), off):
@@ -2108,6 +2196,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if op == "clear":
                 self.lib.pc98_trace_clear(self.machine)
                 return {"ok": True}
+            if op == "stop_cs":
+                self.lib.pc98_trace_stop_cs(self.machine, int(args.get("value", -1)))
+                self.lib.pc98_trace_stop_ip(self.machine, int(args.get("value2", -1)))
+                return {"ok": True}
+            if op == "stop_sp":
+                self.lib.pc98_trace_stop_sp(self.machine, int(args.get("value", -1)))
+                return {"ok": True}
             if op == "dump":
                 max_t = min(int(args.get("max_trace", 64)), 4096)
                 max_i = min(int(args.get("max_int", 32)), 512)
@@ -2121,7 +2216,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         for k in range(nt)
                     ],
                     "ints": [
-                        f"INT {ibuf[k].intno:02X}h at {ibuf[k].cs:04X}:{ibuf[k].ip:04X} AX={ibuf[k].ax:04X} BX={ibuf[k].bx:04X} CX={ibuf[k].cx:04X} DX={ibuf[k].dx:04X}"
+                        f"INT {ibuf[k].intno:02X}h at {ibuf[k].cs:04X}:{ibuf[k].ip:04X} AX={ibuf[k].ax:04X} BX={ibuf[k].bx:04X} CX={ibuf[k].cx:04X} DX={ibuf[k].dx:04X} CR2={ibuf[k].cr2:05X}"
                         for k in range(ni)
                     ],
                 }
@@ -2267,7 +2362,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self._fdd2_path = path
                 else:
                     self._hdd1_path = path
-                btn.setText(f"{prefix}: {os.path.basename(path)}")
+                btn.setText(f"{prefix}: {os.path.basename(path)}" + (" [WP]" if drv == 3 else ""))
                 self._refresh_disk_explorer()
                 return {"ok": True, "drive": drv, "path": path}
             if self.lib.pc98_swap_media(self.machine, drv, None) == 0:

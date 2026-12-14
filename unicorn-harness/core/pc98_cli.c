@@ -96,6 +96,38 @@ static void inject_bios_keys(pc98_machine_t *m, const char *keys)
     }
 }
 
+/* Inject raw make/break scan codes through the keyboard FIFO so the BIOS
+ * key processing (modifier state, extended keys) runs as on real hardware.
+ * Tokens are hex scan codes separated by spaces or commas; a '-' prefix
+ * sends the break code and a '+' prefix (or none) the make code. */
+static void inject_scan_codes(pc98_machine_t *m, const char *spec)
+{
+    const char *p = spec;
+    while (*p) {
+        int is_break = 0;
+        unsigned long sc;
+        char *end;
+        while (*p == ' ' || *p == '\t' || *p == ',')
+            p++;
+        if (!*p)
+            break;
+        if (*p == '-') {
+            is_break = 1;
+            p++;
+        } else if (*p == '+') {
+            p++;
+        }
+        sc = strtoul(p, &end, 16);
+        if (end == p || sc > 0x7Fu) {
+            fprintf(stderr, "error: invalid scan code sequence at '%s'\n", p);
+            return;
+        }
+        pc98_inject_key(m, (uint8_t)sc, is_break);
+        p = end;
+        run_slice(m, 200000u);
+    }
+}
+
 static void print_usage(const char *prog)
 {
     fprintf(stderr,
@@ -118,6 +150,8 @@ static void print_usage(const char *prog)
         "  --slice-instructions N   Slice size when polling --wait-text (default 1000000)\n"
         "  --wait-text STR          Stop early once STR appears on TVRAM\n"
         "  --inject-keys STR        Inject ASCII keys (e.g. 'DIR\\n') after --wait-text\n"
+        "  --inject-scancodes STR   Inject raw scan codes through the keyboard FIFO\n"
+        "                           (e.g. '74 35 -35 -74' for CTRL+XFER), '-' = break\n"
         "  --dump-tvram             Print 80x25 TVRAM text at exit\n"
         "  --quiet                  Suppress status line\n",
         prog);
@@ -133,6 +167,7 @@ int main(int argc, char **argv)
     const char *font_path = NULL;
     const char *wait_text = NULL;
     const char *inject_keys = NULL;
+    const char *inject_scancodes = NULL;
     uint64_t max_insns = 6000000ULL;
     uint64_t slice_insns = 1000000ULL;
     int dump_tvram = 0;
@@ -145,6 +180,7 @@ int main(int argc, char **argv)
         OPT_VSYNC, OPT_NO_VSYNC, OPT_VSYNC_PERIOD, OPT_IDE, OPT_NO_IDE,
         OPT_PP1284, OPT_NO_PP1284, OPT_GFX, OPT_NO_GFX,
         OPT_MAX_INSNS, OPT_SLICE_INSNS, OPT_WAIT_TEXT, OPT_INJECT_KEYS,
+        OPT_INJECT_SCANCODES,
         OPT_DUMP_TVRAM, OPT_QUIET, OPT_HELP
     };
     static const struct option long_opts[] = {
@@ -171,6 +207,7 @@ int main(int argc, char **argv)
         {"slice-instructions", required_argument, 0, OPT_SLICE_INSNS},
         {"wait-text", required_argument, 0, OPT_WAIT_TEXT},
         {"inject-keys", required_argument, 0, OPT_INJECT_KEYS},
+        {"inject-scancodes", required_argument, 0, OPT_INJECT_SCANCODES},
         {"dump-tvram", no_argument, 0, OPT_DUMP_TVRAM},
         {"quiet", no_argument, 0, OPT_QUIET},
         {"help", no_argument, 0, OPT_HELP},
@@ -207,6 +244,7 @@ int main(int argc, char **argv)
         case OPT_SLICE_INSNS: slice_insns = strtoull(optarg, NULL, 0); break;
         case OPT_WAIT_TEXT: wait_text = optarg; break;
         case OPT_INJECT_KEYS: inject_keys = optarg; break;
+        case OPT_INJECT_SCANCODES: inject_scancodes = optarg; break;
         case OPT_DUMP_TVRAM: dump_tvram = 1; break;
         case OPT_QUIET: quiet = 1; break;
         case OPT_HELP: print_usage(argv[0]); return 0;
@@ -291,6 +329,11 @@ int main(int argc, char **argv)
         }
         if (inject_keys && (!wait_text || matched)) {
             inject_bios_keys(m, inject_keys);
+            run_slice(m, slice_insns);
+            total += slice_insns;
+        }
+        if (inject_scancodes && (!wait_text || matched)) {
+            inject_scan_codes(m, inject_scancodes);
             run_slice(m, slice_insns);
             total += slice_insns;
         }

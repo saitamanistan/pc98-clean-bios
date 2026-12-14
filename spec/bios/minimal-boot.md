@@ -185,7 +185,7 @@ MUST:
 | AH=03h keyboard initialize | The port sequence that initialises the keyboard controller and clears the buffer head/count cells ([0522h]/[0524h] region). POST executes it; it is also callable |
 | The keyboard interrupt handler + key buffer | Keys arriving between POST and any read are buffered FIFO and delivered to AH=00h/AH=05h in order. Buffer cells per §3. The handler's vector number and the controller port sequence are `../io-map.md`/`boot-sequence.md` material; this sheet fixes the observable behaviour only |
 | The key-state group table | The handler maintains the 16-byte table at [052Ah]-[0539h] for every received code: a make sets bit (code AND 7) of the byte at [052Ah] + (code SHR 3); a break clears the same bit. Modifier and keypad codes take part like any other code (the keypad codes 40h-50h land in groups 8-10). This is the byte AH=04h returns, and the held-key state software polls directly |
-| The shift-state byte | [053Ah] bit 0 = SHIFT (makes 70h and 7Dh), bit 1 = GRPH (71h), bit 2 = KANA (72h), bit 3 = CAPS (73h), bit 4 = CTRL (74h). A make sets its key's bit and the matching break (F0h-F4h, FDh for the right-hand shift) clears it, so the KANA/CAPS bits track those keys' engaged state. AH=02h returns the byte |
+| The shift-state byte | [053Ah] bit 0 = SHIFT (makes 70h and 7Dh), bit 1 = CAPS (71h), bit 2 = KANA (72h), bit 3 = GRPH (73h), bit 4 = CTRL (74h). A make sets its key's bit and the matching break (F0h-F4h, FDh for the right-hand shift) clears it, so the KANA/CAPS bits track those keys' engaged state. AH=02h returns the byte |
 
 The group-table maintenance and the [053Ah] bit map are
 corroborated by NP21W's genuine-model handler
@@ -614,8 +614,12 @@ UNVERIFIED for each item unless a measurement is cited.
 
 - **The keymap.** Make codes 00h-34h map through JIS-layout
   unshifted/shifted tables (ESC at 00h, BS 0Eh, TAB 0Fh, CR 1Ch,
-  space at 34h); codes >= 35h never queue. Section 5 specifies the
-  function surface but no keymap. (`src/bios/keyboard.c:63-84`;
+  space at 34h). XFER (35h) and non-ASCII keys 36h–6Fh queue as
+  AX=scan code in AH, AL=00h; GRPH (73h) updates the modifier state
+  and is not queued. XFER behavior is a project compatibility choice;
+  genuine firmware and NECAI behavior remain UNVERIFIED. CTRL+XFER
+  returns B500h (reference emulator); real firmware remains UNVERIFIED. Section 5
+  specifies the function surface but no keymap. (`src/bios/keyboard.c:63-84`;
   genuine-derived layout claim in the file header.)
 - **Modifier translation.** CTRL+letter (either case) yields
   `ASCII & 0x1F`; CTRL has no effect on non-letters; GRPH is tracked

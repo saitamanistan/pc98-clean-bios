@@ -30,6 +30,10 @@ typedef struct {
     uint8_t palette[4];
     uint8_t analog_idx;
     uint8_t analog_pal[16][3];
+    uint8_t text_gdc_cmd;
+    uint8_t text_gdc_param_cnt;
+    uint8_t text_gdc_pram[16];
+    uint8_t text_gdc_pram_set;
     uint8_t gdc_cmd;
     uint8_t gdc_params[16];
     uint8_t gdc_param_cnt;
@@ -445,6 +449,17 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
     uint8_t b = (uint8_t)value;
     gfx_dev *g = vg;
     switch (port) {
+    case 0x62:
+        g->text_gdc_cmd = b;
+        g->text_gdc_param_cnt = 0;
+        return 1;
+    case 0x60:
+        if ((g->text_gdc_cmd & 0xf0u) == 0x70u) {
+            g->text_gdc_pram[((g->text_gdc_cmd & 0x0fu) + g->text_gdc_param_cnt) & 0x0fu] = b;
+            g->text_gdc_param_cnt++;
+            g->text_gdc_pram_set = 1;
+        }
+        return 1;
     case 0x68: mode_ff_write(&g->mode_68, b); return 1;
     case 0x6A: mode_ff_write(&g->mode_6a, b); return 1;
     case 0x7C:
@@ -636,6 +651,23 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
         for (row = 0; row < 25u; row++) {
             for (col = 0; col < 80u; col++) {
                 uint32_t cell = row * 80u + col;
+                if (g && g->text_gdc_pram_set) {
+                    uint32_t top = 0, slot;
+                    int found = 0;
+                    for (slot = 0; slot < 4; slot++) {
+                        const uint8_t *pram = &g->text_gdc_pram[slot * 4u];
+                        uint32_t len = ((uint32_t)(pram[3] & 0x3fu) << 4) | (pram[2] >> 4);
+                        uint32_t start = pram[0] | ((uint32_t)(pram[1] & 0x3fu) << 8);
+                        if (row * 16u >= top && row * 16u < top + len) {
+                            cell = (start + ((row * 16u - top) / 16u) * 80u + col) & 0xfffu;
+                            found = 1;
+                            break;
+                        }
+                        top += len;
+                    }
+                    if (!found)
+                        continue;
+                }
                 int is_cursor = cur_on && (cell == cur_cell);
                 uint8_t ch_lo = low_mem[0xA0000u + cell * 2u];
                 uint8_t ch_hi = low_mem[0xA0000u + cell * 2u + 1u];

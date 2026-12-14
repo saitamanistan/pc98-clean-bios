@@ -43,8 +43,8 @@
  * and clears it on a break, so software polling a held
  * key sees it for exactly the press duration.  The
  * [053Ah] shift-state byte carries the genuine bit map:
- * bit 0 SHIFT (70h, and the right-hand 7Dh), bit 1 GRPH
- * (71h), bit 2 KANA (72h), bit 3 CAPS (73h), bit 4 CTRL
+ * bit 0 SHIFT (70h, and the right-hand 7Dh), bit 1 CAPS
+ * (71h), bit 2 KANA (72h), bit 3 GRPH (73h), bit 4 CTRL
  * (74h); a make sets the key's bit, its break clears it.
  */
 
@@ -63,9 +63,9 @@
 #define KB_SLOTS        16
 
 #define MAKE_SHIFT      0x70
-#define MAKE_GRPH       0x71
+#define MAKE_GRPH       0x73
 #define MAKE_KANA       0x72
-#define MAKE_CAPS       0x73
+#define MAKE_CAPS       0x71
 #define MAKE_CTRL       0x74
 #define MAKE_RSHIFT     0x7D
 
@@ -190,7 +190,7 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg)
      * it; modifier codes are never queued. */
     if (make == MAKE_SHIFT || make == MAKE_RSHIFT)
         sbit = STS_SHIFT;
-    else if (make >= MAKE_GRPH && make <= MAKE_CTRL)
+    else if (make >= MAKE_CAPS && make <= MAKE_CTRL)
         sbit = SHIFT_BIT(make);
     else
         sbit = 0;
@@ -211,9 +211,17 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg)
                 ascii = (uint8_t)(ascii & 0x1F);   /* CTRL+letter */
             if (ascii)
                 kbd_enqueue(ascii, make);
-        } else if (make >= 0x36 && make <= 0x6F) {
-            /* Non-ASCII keys (arrows 3Ah-3Dh, function keys, etc.). */
-            kbd_enqueue(0x00, make);
+        } else if (make >= 0x35 && make <= 0x6F) {
+            /* CTRL+XFER goes to the queue as its own code because
+             * the front ends read it there; a plain XFER stays out
+             * of the queue (WX3 processes the key from its own
+             * hook, and a queued copy makes it convert twice). */
+            if (make == 0x35) {
+                if (wa_rd8(WA_SHIFT_STS) & STS_CTRL)
+                    kbd_enqueue(0x00, 0xB5);
+            } else {
+                kbd_enqueue(0x00, make);
+            }
         } else if (make >= 0x62 && make <= 0x6B) {
             kbd_enqueue(0x00, make);
         }
