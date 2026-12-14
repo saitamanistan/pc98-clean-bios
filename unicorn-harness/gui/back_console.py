@@ -1272,15 +1272,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_io.addAction("Save History (CSV)...", self._save_io_history)
         m_io.addAction("Clear Heatmap & History", self._clear_io_history)
         m_file.addSeparator()
-        m_file.addAction("Save Screenshot (PNG)...", self._save_screenshot)
+        m_file.addAction("Save Screenshot (PNG)...",
+                         lambda: self._save_screenshot())
         m_file.addAction("Reload App", self.on_reload_app)
         m_file.addAction("Exit", self.close)
 
         m_clip = mb.addMenu("&Clipboard")
-        m_clip.addAction("Copy Screen Text\tCtrl+Shift+C", self._copy_screen_text)
-        m_clip.addAction("Paste Text to Guest\tCtrl+Shift+V", self._paste_from_clipboard)
+        m_clip.addAction("Copy Screen Text\tCtrl+Shift+C",
+                         lambda: self._copy_screen_text())
+        m_clip.addAction("Paste Text to Guest\tCtrl+Shift+V",
+                         lambda: self._paste_from_clipboard())
         m_clip.addSeparator()
-        m_clip.addAction("Cancel Paste", self._cancel_paste)
+        m_clip.addAction("Cancel Paste", lambda: self._cancel_paste())
 
         m_emu = mb.addMenu("&Emulation")
         m_emu.addAction("Boot / Resume", self.on_boot)

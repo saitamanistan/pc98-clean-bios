@@ -186,6 +186,22 @@ class GuiClipboardTest(unittest.TestCase):
         self.assertEqual(calls, ["copy", "paste"])
         self.assertEqual(self.sent, [])
 
+    def test_menu_actions_rout_to_handlers(self):
+        actions = {
+            action.text().split("\t")[0]: action
+            for action in self.win.findChildren(QtGui.QAction)
+        }
+        calls = []
+        self.win._save_screenshot = lambda: calls.append("screenshot")
+        self.win._copy_screen_text = lambda: calls.append("copy")
+        self.win._paste_from_clipboard = lambda: calls.append("paste")
+        self.win._cancel_paste = lambda: calls.append("cancel")
+        actions["Save Screenshot (PNG)..."].trigger()
+        actions["Copy Screen Text"].trigger()
+        actions["Paste Text to Guest"].trigger()
+        actions["Cancel Paste"].trigger()
+        self.assertEqual(calls, ["screenshot", "copy", "paste", "cancel"])
+
 
 if __name__ == "__main__":
     unittest.main()
