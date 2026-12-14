@@ -1468,6 +1468,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_view.addAction(self.serial_dock.toggleViewAction())
         m_view.addAction(self.disk_dock.toggleViewAction())
         m_view.addAction(self.heatmap_dock.toggleViewAction())
+        m_view.addSeparator()
+        m_view.addAction("Reset Dock Tabs", self._reset_dock_tabs)
 
     def _build_extra_docks(self):
         # 1. HEX Dump dock (split right of Debugger)
@@ -1651,19 +1653,38 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.heatmap_hex_view.viewport().installEventFilter(self)
         self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px; background: #11151c;")
         ml.addWidget(self.heatmap_hex_view, 1)
+        self.setDockOptions(
+            QtWidgets.QMainWindow.AllowTabbedDocks
+            | QtWidgets.QMainWindow.AllowNestedDocks
+            | QtWidgets.QMainWindow.GroupedDragging
+        )
         self.heatmap_dock.setWidget(mw)
-        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, self.heatmap_dock)
-        self.splitDockWidget(self.heatmap_dock, self.disk_dock, QtCore.Qt.Vertical)
-        self.tabifyDockWidget(self.heatmap_dock, self.hex_dock)
-        self.tabifyDockWidget(self.hex_dock, self.debugger_dock)
-        self.tabifyDockWidget(self.debugger_dock, self.file_dock)
-        self.tabifyDockWidget(self.file_dock, self.serial_dock)
+        self._reset_dock_tabs()
 
         self._refresh_hex_dump()
         self._refresh_disk_explorer()
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
-        QtCore.QTimer.singleShot(0, lambda: (self.heatmap_dock.raise_(), self.disk_dock.raise_()))
+        QtCore.QTimer.singleShot(0, lambda: self.heatmap_dock.raise_())
+
+    def _reset_dock_tabs(self):
+        docks = (
+            self.heatmap_dock,
+            self.hex_dock,
+            self.debugger_dock,
+            self.file_dock,
+            self.serial_dock,
+            self.disk_dock,
+        )
+        for d in docks:
+            d.setFloating(False)
+            d.show()
+        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, self.heatmap_dock)
+        prev = self.heatmap_dock
+        for d in docks[1:]:
+            self.tabifyDockWidget(prev, d)
+            prev = d
+        self.heatmap_dock.raise_()
 
     def _jump_hex_addr(self):
         txt = self.hex_addr_edit.text().strip()

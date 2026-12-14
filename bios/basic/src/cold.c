@@ -360,6 +360,8 @@ basic_cold_editor_edit(struct BasicColdEditorEdit *req)
     req->echo_triples = 0;
     req->cursor_set = 0;
     req->done = 0;
+    req->redraw_tail = 0;
+    req->tail_clear = 0;
     if (c == '\r' || (req->lf_submits && c == '\n')) {
         editor_adopt(req);
         req->done = 1;
@@ -388,6 +390,10 @@ basic_cold_editor_edit(struct BasicColdEditorEdit *req)
         req->cursor_set = 1;
         return;
     }
+    if (c == 0x12) {                            /* INS / CTRL+R: toggle insert */
+        req->insert_mode ^= 1;
+        return;
+    }
     if (!(c == 0x18 || c == 0x08 || c == 0x7F || c == 0x05 ||
           c == 0x15 || (c >= 0x20 && c != 0x7F) || c == 0x09))
         return;                                 /* ESC etc.: ignored */
@@ -406,7 +412,8 @@ basic_cold_editor_edit(struct BasicColdEditorEdit *req)
             editor_shift(req->buf, req->cur, req->len);
             req->cur--;
             req->len--;
-            req->echo_triples = 1;
+            if (req->cur == req->len) req->echo_triples = 1;
+            else { req->redraw_tail = 1; req->tail_clear = 1; }
             if (req->cx > 0) req->cx--;
             else if (req->cy > 0) { req->cx = 79; req->cy--; }
             req->cursor_set = 1;
@@ -417,6 +424,8 @@ basic_cold_editor_edit(struct BasicColdEditorEdit *req)
         if (req->cur < req->len) {
             editor_shift(req->buf, req->cur + 1, req->len);
             req->len--;
+            req->redraw_tail = 1;
+            req->tail_clear = 1;
         }
         return;
     }
@@ -439,9 +448,18 @@ basic_cold_editor_edit(struct BasicColdEditorEdit *req)
          * character shows but is not part of the value. */
         req->echo_char = (unsigned char)c;
     } else {
-        if (req->cur < req->len) req->buf[req->cur] = (unsigned char)c;
-        else if (req->len < req->max) req->buf[req->len++] = (unsigned char)c;
-        else return;
+        if (req->insert_mode && req->cur < req->len) {
+            unsigned int j;
+            if (req->len >= req->max) return;
+            for (j = req->len; j > req->cur; j--) req->buf[j] = req->buf[j - 1];
+            req->buf[req->cur] = (unsigned char)c;
+            req->len++;
+            req->redraw_tail = 1;
+        } else {
+            if (req->cur < req->len) req->buf[req->cur] = (unsigned char)c;
+            else if (req->len < req->max) req->buf[req->len++] = (unsigned char)c;
+            else return;
+        }
         req->cur++;
         req->echo_char = (unsigned char)c;
     }
