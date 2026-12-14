@@ -692,6 +692,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     btn.setToolTip("Click to hold; click again to release")
                     btn.toggled.connect(lambda checked, sc=scancode: self._send_key(sc, 0 if checked else 1))
                 else:
+                    if label == "INS":
+                        self._kbd_led_btns[label] = btn
+                        btn.setToolTip("Toggle BASIC insert mode (green LED = INS)")
                     btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
                     btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
                 h.addWidget(btn)
@@ -2358,6 +2361,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         btn.setStyleSheet(
                             "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
                         )
+            ins_btn = self._kbd_led_btns.get("INS")
+            if ins_btn is not None:
+                ins_val = ctypes.c_uint8(0)
+                self.lib.pc98_mem_read(self.machine, 0x0B05, ctypes.byref(ins_val), 1)
+                if ins_val.value & 0x01:
+                    ins_btn.setStyleSheet(
+                        "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; "
+                        "background-color: #1f4d2e; border: 1px solid #38d96c; color: #7bed9f; }"
+                    )
+                else:
+                    ins_btn.setStyleSheet(
+                        "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
+                    )
 
     def _refresh_screen(self):
         mode = self.layer_mode
