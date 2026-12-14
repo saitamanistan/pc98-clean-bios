@@ -905,9 +905,11 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
     req.cur = 0;
     req.edited = 0;
     req.insert_mode = 0;
+    *(volatile uint8_t __far *)0x00600505UL = 0;
     for (;;) {
         req.key = mdl_getkey();
         ed_gate(&req);
+        *(volatile uint8_t __far *)0x00600505UL = req.insert_mode;
         if (req.echo_char) mdl_putc(req.echo_char);
         while (req.echo_triples) {
             req.echo_triples--;
@@ -921,6 +923,7 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
             mdl_set_cursor(req.cx, req.cy);
         }
         if (req.done) {
+            *(volatile uint8_t __far *)0x00600505UL = 0;
             buf[req.len] = 0;
             edit_roamed = req.home_row != -1;
             edit_edited = req.edited;
