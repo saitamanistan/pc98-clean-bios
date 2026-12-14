@@ -1292,7 +1292,12 @@ mdl_com_load_ext(int op, char *buf)
         int n = 0;
         for (;;) {
             uint8_t ch;
-            while ((com_inb(0x32) & 0x02) == 0) { }
+            while ((com_inb(0x32) & 0x02) == 0) {
+                if (mdl_check_break()) {
+                    buf[0] = 0;
+                    return -2;
+                }
+            }
             ch = com_inb(0x30);
             if (ch == 0x1a) {
                 buf[n] = 0;
