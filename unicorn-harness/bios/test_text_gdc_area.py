@@ -1,0 +1,39 @@
+import ctypes
+import unittest
+from test_gui_core_abi import _load_lib
+
+
+class TextGdcAreaTest(unittest.TestCase):
+    def test_split_display_uses_second_area(self):
+        lib = _load_lib()
+        lib.gfx_create.restype = ctypes.c_void_p
+        lib.gfx_destroy.argtypes = [ctypes.c_void_p]
+        lib.gfx_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+        lib.gfx_render_rgb24.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        lib.gfx_render_rgb24.restype = ctypes.c_uint32
+        g = lib.gfx_create()
+        mem = (ctypes.c_uint8 * 0x100000)()
+        font = (ctypes.c_uint8 * 0x1800)()
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        # The normal final screen row is blank. Area 1 points to a separate cell.
+        mem[0xa0000 + 0x800 * 2] = 65
+        mem[0xa2000 + 0x800 * 2] = 0xe1
+        for i in range(16):
+            font[0x800 + 65 * 16 + i] = 0xff
+        def area(slot, start, lines):
+            lib.gfx_port_out(g, 0x62, 0x70 + slot * 4)
+            for b in (start & 255, start >> 8, (lines << 4) & 255, ((lines << 4) >> 8) | 0x40):
+                lib.gfx_port_out(g, 0x60, b)
+        try:
+            area(0, 0, 384)
+            area(1, 0x800, 16)
+            lib.gfx_render_rgb24(g, mem, font, len(font), rgb, len(rgb), 1)
+            self.assertEqual(bytes(rgb[384 * 640 * 3:384 * 640 * 3 + 3]), b"\xff\xff\xff")
+            self.assertEqual(bytes(rgb[0:3]), b"\x00\x00\x00")
+        finally:
+            lib.gfx_destroy(g)
+
+
+if __name__ == "__main__":
+    unittest.main()
