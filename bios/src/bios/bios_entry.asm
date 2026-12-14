@@ -34,13 +34,43 @@ bios_entry_ endp
 public fd_entry_
 fd_entry_ proc near
     push ds
-    mov ax, ss
+    mov cx, ss
+    mov dx, sp
+    cmp cx, 0A180h
+    je short fd_entry_nosw
+    mov ax, 0A140h
     mov ds, ax
-    mov dx, ss
+    mov word ptr ds:[0304h], 0
+    mov ds:[0336h], cx
+    mov ds:[0338h], dx
+    mov ax, 0A180h
+    mov ss, ax
+    mov sp, 0400h
+    mov ds, ax
+    push cx
+    push dx
+    push bp
+    mov dx, cx
     mov ax, bp
     mov bx, cs
     call fd_dispatch_
+    pop bp
+    pop dx
+    pop cx
+    mov ss, cx
+    mov sp, dx
+    jmp short fd_entry_ret
+fd_entry_nosw:
+    mov ds, cx
+    mov dx, cx
+    mov ax, bp
+    mov bx, cs
+    call fd_dispatch_
+fd_entry_ret:
     call fd_deliver_
+    mov ax, 0A140h
+    mov ds, ax
+    mov word ptr ds:[0336h], 0
     pop ds
     retf
 fd_entry_ endp

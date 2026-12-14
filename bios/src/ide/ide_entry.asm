@@ -74,9 +74,31 @@ ide_boot_ endp
 public ide_entry_
 ide_entry_ proc near
     push ds
-    mov ax, ss
+    mov cx, ss
+    mov dx, sp
+    cmp cx, 0A180h
+    je short ide_entry_nosw
+    mov ax, 0A180h
+    mov ss, ax
+    mov sp, 0400h
     mov ds, ax
-    mov dx, ss
+    push cx
+    push dx
+    push bp
+    mov dx, cx
+    mov ax, bp
+    mov bx, cs
+    call ide_dispatch_
+    pop bp
+    pop dx
+    pop cx
+    mov ss, cx
+    mov sp, dx
+    pop ds
+    retf
+ide_entry_nosw:
+    mov ds, cx
+    mov dx, cx
     mov ax, bp
     mov bx, cs
     call ide_dispatch_
