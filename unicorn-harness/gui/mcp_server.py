@@ -207,6 +207,11 @@ def start_mcp_server(window, host="127.0.0.1", port=9800):
             except Exception:  # noqa: BLE001
                 self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
                 return
+            try:
+                QtCore.QMetaObject.invokeMethod(
+                    window, "_pulse_mcp_lamp", QtCore.Qt.QueuedConnection)
+            except Exception:  # noqa: BLE001
+                pass
 
             req_id = req.get("id")
             method = req.get("method", "")
