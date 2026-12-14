@@ -230,6 +230,10 @@ def load_core():
     lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
     lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_swap_media.restype = ctypes.c_int
+    lib.pc98_ide_set_write_protect.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_ide_set_write_protect.restype = ctypes.c_int
+    lib.pc98_ide_get_write_protect.argtypes = [ctypes.c_void_p]
+    lib.pc98_ide_get_write_protect.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read.restype = ctypes.c_int
@@ -487,7 +491,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
         hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
-        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
+        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}" + (" [WP]" if self._hdd1_path else ""))
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
         tb.addWidget(self.btn_fdd1)
@@ -874,7 +878,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._fdd2_path = path
                     elif drive_id == 3:
                         self._hdd1_path = path
-                    btn.setText(f"{prefix}: {os.path.basename(path)}")
+                    btn.setText(f"{prefix}: {os.path.basename(path)}" + (" [WP]" if drive_id == 3 else ""))
                     self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
@@ -887,8 +891,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_swap = menu.addAction("Mount / Swap HDD Image...")
         act_eject = menu.addAction("Unmount")
         act_eject.setEnabled(not btn.text().endswith("[None]"))
+        act_protect = menu.addAction("Write Protect")
+        act_protect.setCheckable(True)
+        state = self.lib.pc98_ide_get_write_protect(self.machine)
+        act_protect.setEnabled(state >= 0)
+        act_protect.setChecked(state != 0)
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
-        if chosen == act_swap:
+        if chosen == act_protect:
+            if self.lib.pc98_ide_set_write_protect(self.machine, int(act_protect.isChecked())) != 0:
+                QtWidgets.QMessageBox.warning(self, "Write Protect", "Could not change write protection for this image.")
+            elif self._hdd1_path:
+                btn.setText(f"{prefix}: {os.path.basename(self._hdd1_path)}" + (" [WP]" if act_protect.isChecked() else ""))
+        elif chosen == act_swap:
             self._swap_dialog(
                 drive_id, btn, prefix,
                 filters=["PC-98 HDD (*.hdi *.nhd *.hdd *.img)", "All Files (*)"],
@@ -2267,7 +2281,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self._fdd2_path = path
                 else:
                     self._hdd1_path = path
-                btn.setText(f"{prefix}: {os.path.basename(path)}")
+                btn.setText(f"{prefix}: {os.path.basename(path)}" + (" [WP]" if drv == 3 else ""))
                 self._refresh_disk_explorer()
                 return {"ok": True, "drive": drv, "path": path}
             if self.lib.pc98_swap_media(self.machine, drv, None) == 0:
