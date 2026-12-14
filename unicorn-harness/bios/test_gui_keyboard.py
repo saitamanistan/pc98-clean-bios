@@ -37,6 +37,14 @@ class GuiKeyboardTest(unittest.TestCase):
                 self.assertIn("#1f4d2e", buttons[name].styleSheet())
                 for other in set(("SHIFT", "GRPH", "KANA", "CAPS", "CTRL")) - {name}:
                     self.assertNotIn("#1f4d2e", buttons[other].styleSheet())
+            ins_on = ctypes.c_uint8(1)
+            win.lib.pc98_mem_write(win.machine, 0x0B05, ctypes.byref(ins_on), 1)
+            win._update_lamps()
+            self.assertIn("#1f4d2e", buttons["INS"].styleSheet())
+            ins_off = ctypes.c_uint8(0)
+            win.lib.pc98_mem_write(win.machine, 0x0B05, ctypes.byref(ins_off), 1)
+            win._update_lamps()
+            self.assertNotIn("#1f4d2e", buttons["INS"].styleSheet())
             events.clear()
             def host(key, mods, release=False, text=""):
                 kind = QtCore.QEvent.KeyRelease if release else QtCore.QEvent.KeyPress
