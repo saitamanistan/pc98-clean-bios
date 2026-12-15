@@ -31,6 +31,8 @@ void int18_ad(uint16_t ax, uint16_t dx);
 #pragma aux int18_ad = "int 18h" parm [ax] [dx] modify [ax dx];
 uint16_t int18_getkey(void);
 #pragma aux int18_getkey = "xor ax, ax" "int 18h" value [ax] modify exact [ax];
+uint32_t int18_poll_key(uint16_t ax);
+#pragma aux int18_poll_key = "xor bx, bx" "int 18h" "mov dx, bx" parm [ax] value [dx ax] modify exact [ax bx dx];
 uint16_t int1a_ax(uint16_t ax);
 #pragma aux int1a_ax = "int 1Ah" parm [ax] value [ax] modify [ax];
 int ow_gate_0000(int service, void __far *req);
@@ -428,11 +430,51 @@ int mdl_getkey(void)
         fkey_rem = 5;
         return console_ext(2 + fkey_pos++);
     }
-    if (!(ax & 0xff) && (uint8_t)(ah - 0x3a) < 4) {
-        static const uint8_t arrow_codes[4] = { 0x1e, 0x1d, 0x1c, 0x1f };
-        return arrow_codes[ah - 0x3a];
+    if (!(ax & 0xff)) {
+        if (ah == 0x38) return 0x12; /* INS -> toggle insert mode */
+        if (ah == 0x39) return 0x7F; /* DEL */
+        if ((uint8_t)(ah - 0x3a) < 4) {
+            static const uint8_t arrow_codes[4] = { 0x1e, 0x1d, 0x1c, 0x1f };
+            return arrow_codes[ah - 0x3a];
+        }
     }
     return ax & 0xff;
+}
+
+static int bios_poll_key(uint16_t fn, uint16_t *ax_out)
+{
+    uint16_t ax = 0, bx = 0;
+#ifdef __WATCOMC__
+    uint32_t res = int18_poll_key(fn);
+    ax = (uint16_t)(res & 0xffffu);
+    bx = (uint16_t)(res >> 16);
+#else
+    __asm__ volatile ("xor %%bx, %%bx\nint $0x18"
+                      : "=a" (ax), "=b" (bx)
+                      : "0" (fn)
+                      : "cc", "memory");
+#endif
+    if ((bx >> 8) == 0)
+        return 0;
+    if (ax_out)
+        *ax_out = ax;
+    return 1;
+}
+
+int mdl_check_break(void)
+{
+    uint16_t ax = 0;
+    uint8_t al, ah;
+    if (!bios_poll_key(0x0100, &ax))
+        return 0;
+    al = (uint8_t)(ax & 0xff);
+    ah = (uint8_t)(ax >> 8);
+    if (al == 0x03 || (al == 0x00 && ah == 0x60)) {
+        while (bios_poll_key(0x0500, 0))
+            ;
+        return 1;
+    }
+    return 0;
 }
 
 int mdl_cmt_open(int rate)
@@ -500,7 +542,10 @@ void mdl_com_putc(int c)
 
 int mdl_com_getc(void)
 {
-    while ((q_inb(0x32) & 0x02) == 0) { }
+    while ((q_inb(0x32) & 0x02) == 0) {
+        if (mdl_check_break())
+            return -1;
+    }
     return q_inb(0x30);
 }
 

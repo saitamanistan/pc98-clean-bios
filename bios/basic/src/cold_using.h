@@ -77,6 +77,9 @@ struct BasicColdEditorEdit {
     unsigned char edited;       /* an editing key was applied */
     unsigned char done;         /* the line is submitted */
     unsigned char lf_submits;   /* LF submits as well as CR */
+    unsigned char insert_mode;  /* 1 = insert mode, 0 = overwrite */
+    unsigned char redraw_tail;  /* re-emit buf[cur..len-1] after edit */
+    unsigned char tail_clear;   /* emit trailing space after tail */
 };
 
 #endif

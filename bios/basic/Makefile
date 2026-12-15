@@ -73,6 +73,9 @@ test: basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
 	$(MAKE) -C ../src banks
 	$(PYTHON) tests/test_case_loader.py
 	$(PYTHON) tests/test_run_basic.py
+	$(PYTHON) tests/test_rom_break.py
+	$(PYTHON) tests/test_rom_save.py
+	$(PYTHON) tests/test_rom_editor.py
 	$(PYTHON) ../../unicorn-harness/basic/harness.py
 	$(PYTHON) ../../unicorn-harness/basic/rom_test_suite.py
 

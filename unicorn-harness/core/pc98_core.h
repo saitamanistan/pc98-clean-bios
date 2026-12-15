@@ -93,6 +93,10 @@ int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
                         uint8_t r, uint8_t *out, uint32_t cap);
 void pc98_fdc_set_default_n(pc98_machine_t *m, uint8_t n);
 void pc98_fdc_set_drives_mask(pc98_machine_t *m, uint32_t mask);
+void pc98_fdc_set_write_protect(pc98_machine_t *m, int wp);
+int pc98_fdc_get_write_protect(const pc98_machine_t *m);
+int pc98_fdc_is_dirty(const pc98_machine_t *m);
+int pc98_fdc_save_file(pc98_machine_t *m, const char *path_or_null);
 
 /* CMT / Keyboard / COM1 / Printer / Calendar */
 void pc98_cmt_set_stream(pc98_machine_t *m, const uint8_t *data, uint32_t len);

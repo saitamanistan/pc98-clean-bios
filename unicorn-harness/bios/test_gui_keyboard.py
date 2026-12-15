@@ -37,6 +37,14 @@ class GuiKeyboardTest(unittest.TestCase):
                 self.assertIn("#1f4d2e", buttons[name].styleSheet())
                 for other in set(("SHIFT", "GRPH", "KANA", "CAPS", "CTRL")) - {name}:
                     self.assertNotIn("#1f4d2e", buttons[other].styleSheet())
+            ins_on = ctypes.c_uint8(1)
+            win.lib.pc98_mem_write(win.machine, 0x0B05, ctypes.byref(ins_on), 1)
+            win._update_lamps()
+            self.assertIn("#1f4d2e", buttons["INS"].styleSheet())
+            ins_off = ctypes.c_uint8(0)
+            win.lib.pc98_mem_write(win.machine, 0x0B05, ctypes.byref(ins_off), 1)
+            win._update_lamps()
+            self.assertNotIn("#1f4d2e", buttons["INS"].styleSheet())
             events.clear()
             def host(key, mods, release=False, text=""):
                 kind = QtCore.QEvent.KeyRelease if release else QtCore.QEvent.KeyPress
@@ -62,6 +70,225 @@ class GuiKeyboardTest(unittest.TestCase):
             self.assertEqual(events, [(0x1d, 0)])
             win.on_reset()
             self.assertFalse(buttons["SHIFT"].isChecked())
+        finally:
+            win.close()
+
+    def test_caps_lock_toggles_and_syncs_with_host(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        events = []
+        win._send_key = lambda sc, br: events.append((sc, br))
+        win._host_caps_state = lambda event=None: (
+            back_console.BackConsoleWindow._host_caps_state(win, event)
+            if event is not None else None
+        )
+        try:
+            caps_btn = win._kbd_led_btns["CAPS"]
+            self.assertFalse(caps_btn.isChecked())
+
+            # Press + release CapsLock toggles ON without clearing on release.
+            ev_press = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_CapsLock, QtCore.Qt.NoModifier)
+            ev_rel = QtGui.QKeyEvent(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_CapsLock, QtCore.Qt.NoModifier)
+            self.assertTrue(win._handle_host_key(ev_press, 0))
+            self.assertTrue(win._handle_host_key(ev_rel, 1))
+            self.assertTrue(caps_btn.isChecked())
+            self.assertEqual(events, [(0x71, 0)])
+
+            # Second press + release toggles OFF.
+            events.clear()
+            self.assertTrue(win._handle_host_key(ev_press, 0))
+            self.assertTrue(win._handle_host_key(ev_rel, 1))
+            self.assertFalse(caps_btn.isChecked())
+            self.assertEqual(events, [(0x71, 1)])
+
+            # Uppercase 'A' without ShiftModifier indicates host CapsLock is ON:
+            # sync guest CAPS ON and send 'a' without synthesizing SHIFT.
+            events.clear()
+            ev_upper = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_A, QtCore.Qt.NoModifier, "A")
+            self.assertTrue(win._handle_host_key(ev_upper, 0))
+            self.assertTrue(caps_btn.isChecked())
+            self.assertEqual(events, [(0x71, 0), (0x70, 1), (0x1d, 0)])
+        finally:
+            win.close()
+
+    def test_memory_panel_order(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            app.processEvents()
+            tab_lists = [
+                [tb.tabText(i) for i in range(tb.count())]
+                for tb in win.findChildren(QtWidgets.QTabBar)
+            ]
+            self.assertTrue(
+                any(tabs[:3] == ["Memory", "HEX Dump", "Disasm"] for tabs in tab_lists),
+                f"Expected Memory -> HEX Dump -> Disasm tab order, got {tab_lists}",
+            )
+        finally:
+            win.close()
+
+    def test_serial_tx_ready_and_dump_chunking(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            # Verify COM1 status port (0x32) reports TxRDY/TxEMPTY/DSR (0x85)
+            # and Serial dump renders >16 TX bytes without truncation.
+            from back_console import Pc98SerialEvent
+            win.serial_view.clear()
+            # Push 20 bytes via simulated serial events through _refresh_serial_dump
+            ev_data = b"0123456789ABCDEFGHIJ"
+            orig_read = win.lib.pc98_serial_dump_read
+
+            def fake_read(m, out, cap):
+                if getattr(fake_read, "done", False):
+                    return 0
+                fake_read.done = True
+                for idx, byte in enumerate(ev_data):
+                    out[idx].byte = byte
+                    out[idx].is_tx = 1
+                return len(ev_data)
+
+            win.lib.pc98_serial_dump_read = fake_read
+            try:
+                win._refresh_serial_dump()
+            finally:
+                win.lib.pc98_serial_dump_read = orig_read
+
+            text = win.serial_view.toPlainText()
+            self.assertIn("0123456789ABCDEF", text)
+            self.assertIn("GHIJ", text)
+        finally:
+            win.close()
+
+    def test_left_alt_nfer_and_right_alt_xfer(self):
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None, hdd1=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True,
+        )
+        win = back_console.BackConsoleWindow(args)
+        try:
+            win.timer.stop()
+            events = []
+            win._send_key = lambda sc, brk: events.append((sc, brk))
+
+            class FakeAltEvent:
+                def __init__(self, key, mods, nsc=0, nvk=0):
+                    self._key = key
+                    self._mods = mods
+                    self._nsc = nsc
+                    self._nvk = nvk
+                def key(self): return self._key
+                def modifiers(self): return self._mods
+                def nativeScanCode(self): return self._nsc
+                def nativeVirtualKey(self): return self._nvk
+                def text(self): return ""
+
+            # Left Alt (X11 nvk=0xFFE9) -> NFER (0x51)
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.AltModifier, 64, 0xFFE9), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.NoModifier, 64, 0xFFE9), 1))
+            # Right Alt (X11 nvk=0xFFEA) -> XFER (0x35)
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.AltModifier, 108, 0xFFEA), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.NoModifier, 108, 0xFFEA), 1))
+            # Right Alt via scan code 108 / Key_AltGr -> XFER (0x35)
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.AltModifier, 108, 0), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.NoModifier, 108, 0), 1))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_AltGr, QtCore.Qt.AltModifier, 0, 0), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_AltGr, QtCore.Qt.NoModifier, 0, 0), 1))
+            # Wayland evdev scancode 100 (nvk=0) -> Right Alt -> XFER (0x35)
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.AltModifier, 100, 0), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.NoModifier, 100, 0), 1))
+            # X11/Wayland Meta_L/Meta_R fallback -> Left=0x51, Right=0x35
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Meta, QtCore.Qt.AltModifier, 64, 0xFFE7), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Meta, QtCore.Qt.NoModifier, 64, 0xFFE7), 1))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Meta, QtCore.Qt.AltModifier, 108, 0xFFE8), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Meta, QtCore.Qt.NoModifier, 108, 0xFFE8), 1))
+            self.assertEqual(events, [
+                (0x51, 0), (0x51, 1),
+                (0x35, 0), (0x35, 1),
+                (0x35, 0), (0x35, 1),
+                (0x35, 0), (0x35, 1),
+                (0x35, 0), (0x35, 1),
+                (0x51, 0), (0x51, 1),
+                (0x35, 0), (0x35, 1),
+            ])
+        finally:
+            win.close()
+
+    def test_fdd_write_protect_ui_and_close_save_prompt(self):
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None, hdd1=None,
+            mcp_port=0, no_mcp=True, headless_smoke=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        try:
+            win.timer.stop()
+            # Default WP is ON
+            self.assertTrue(win.act_fdd_wp.isChecked())
+            win._fdd1_path = "/tmp/sample.d88"
+            win._update_fdd_btn_labels()
+            self.assertEqual(win.btn_fdd1.text(), "FDD1: sample.d88 [WP]")
+
+            win._set_fdd_write_protect(False)
+            self.assertFalse(win.act_fdd_wp.isChecked())
+            self.assertEqual(win.btn_fdd1.text(), "FDD1: sample.d88")
+
+            # Dirty check prompts user on close; Yes calls pc98_fdc_save_file
+            saved = []
+            win.lib.pc98_fdc_is_dirty = lambda m: 1
+            win.lib.pc98_fdc_save_file = lambda m, p: (saved.append(p), 0)[1]
+            orig_q = back_console.QtWidgets.QMessageBox.question
+            back_console.QtWidgets.QMessageBox.question = (
+                lambda *a, **kw: back_console.QtWidgets.QMessageBox.Yes
+            )
+            try:
+                self.assertTrue(win._maybe_save_dirty_fdd("closing"))
+            finally:
+                back_console.QtWidgets.QMessageBox.question = orig_q
+            self.assertEqual(saved, [None])
+            win.lib.pc98_fdc_is_dirty = lambda m: 0
+        finally:
+            win.close()
+
+    def test_create_fdd_image_formats(self):
+        import tempfile
+        import fat_reader
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None, hdd1=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True,
+        )
+        win = back_console.BackConsoleWindow(args)
+        try:
+            win.timer.stop()
+            with tempfile.TemporaryDirectory() as tmp:
+                for fmt in ("2hd_125", "2hd_144", "2dd_640"):
+                    out = win._create_fdd_image(os.path.join(tmp, f"{fmt}.d88"), fmt)
+                    self.assertIsNotNone(out)
+                    self.assertEqual(win.lib.pc98_swap_media(win.machine, 1, out.encode()), 0)
+                    info = fat_reader.parse_fat12_root(out)
+                    self.assertEqual(info["entries"], [])
         finally:
             win.close()
 
