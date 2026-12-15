@@ -1,0 +1,4 @@
+numpy>=1.24
+pygame>=2.5
+pygobject>=3.50
+unicorn==2.1.4
