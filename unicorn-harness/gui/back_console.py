@@ -808,20 +808,32 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             btn.setChecked(bool(host_caps))
 
     @staticmethod
+    def _is_alt_meta(event):
+        if event.key() != QtCore.Qt.Key_Meta:
+            return False
+        nvk = event.nativeVirtualKey()
+        nsc = event.nativeScanCode()
+        return nvk in (0xFFE7, 0xFFE8, 0xFFE9, 0xFFEA) or nsc in (56, 64, 100, 108)
+
+    @staticmethod
     def _is_right_alt(event):
         if event.key() == QtCore.Qt.Key_AltGr:
             return True
         nvk = event.nativeVirtualKey()
-        if nvk in (0xFFEA, 0xFE03, 0x00A5):  # XK_Alt_R, XK_ISO_Level3_Shift, VK_RMENU
+        if nvk in (0xFFEA, 0xFE03, 0xFFE8, 0x00A5):
+            # XK_Alt_R, XK_ISO_Level3_Shift, XK_Meta_R, VK_RMENU
             return True
-        if nvk in (0xFFE9, 0x00A4):  # XK_Alt_L, VK_LMENU
+        if nvk in (0xFFE9, 0xFFE7, 0x00A4):
+            # XK_Alt_L, XK_Meta_L, VK_LMENU
             return False
         nsc = event.nativeScanCode()
-        return nsc in (108, 0x138)
+        return nsc in (92, 100, 108, 0x138, 0xE038)
 
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
         key = event.key()
+        if self._is_alt_meta(event):
+            key = QtCore.Qt.Key_Alt
         modifier_scancodes = {QtCore.Qt.Key_Shift: 0x70,
                               QtCore.Qt.Key_Control: 0x74,
                               QtCore.Qt.Key_Alt: 0x51,
@@ -925,7 +937,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def keyPressEvent(self, event):
         if event.isAutoRepeat():
-            if event.key() in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control, QtCore.Qt.Key_Alt):
+            if event.key() in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control,
+                               QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
                 event.accept()
                 return
             entry = self._active_host_keys.get(event.key())
@@ -1412,6 +1425,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _build_menubar(self):
         mb = self.menuBar()
+        mb.installEventFilter(self)
+        self.installEventFilter(self)
         m_file = mb.addMenu("&File")
         m_file.addAction("FDD1: Insert / Swap...", lambda: self._swap_dialog(1, self.btn_fdd1, "FDD1"))
         m_file.addAction("FDD1: Eject", lambda: self._eject_drive(1, self.btn_fdd1, "FDD1"))
@@ -2047,9 +2062,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.iomap_lbl)
 
     def eventFilter(self, obj, event):
+        etype = event.type()
+        if obj is self and etype == QtCore.QEvent.ShortcutOverride:
+            if event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
+                event.accept()
+                return True
+        if obj is self.menuBar() and etype in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+            if event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
+                if not event.isAutoRepeat():
+                    self._handle_host_key(event, int(etype == QtCore.QEvent.KeyRelease))
+                return True
         for view in (getattr(self, "heatmap_hex_view", None), getattr(self, "hex_view", None)):
             if view is not None and obj is view.viewport():
-                etype = event.type()
                 if etype == QtCore.QEvent.MouseMove:
                     self._show_hex_hover_tooltip(view, event)
                 elif etype == QtCore.QEvent.Leave:
