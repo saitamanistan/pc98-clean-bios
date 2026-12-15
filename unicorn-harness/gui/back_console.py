@@ -3041,6 +3041,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
 def main():
     ap = argparse.ArgumentParser(description="pc98-clean-bios GUI Back Console")
+    ap.add_argument("preset", nargs="?", choices=["freedos"],
+                    help="Optional boot preset (e.g. freedos)")
     ap.add_argument("--bank7", default=None, help="Path to BIOS bank7.bin")
     ap.add_argument("--font", default=None, help="Path to pc98font.bin")
     ap.add_argument("--fdd1", default=None, help="Path to FDD1 floppy image")
@@ -3053,6 +3055,17 @@ def main():
     ap.add_argument("--headless-smoke", action="store_true",
                     help="Instantiate offscreen window, render 1 frame, and exit")
     args = ap.parse_args()
+
+    if args.preset == "freedos" and args.fdd1 is None:
+        repo_root = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "..")
+        )
+        freedos_img = os.path.join(
+            repo_root, "tests", "freedos-boot", "freedos98-min.img"
+        )
+        if not os.path.isfile(freedos_img):
+            ap.error(f"FreeDOS image not found: {freedos_img}")
+        args.fdd1 = freedos_img
 
     if args.headless_smoke:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
