@@ -807,12 +807,25 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if btn is not None and btn.isChecked() != bool(host_caps):
             btn.setChecked(bool(host_caps))
 
+    @staticmethod
+    def _is_right_alt(event):
+        if event.key() == QtCore.Qt.Key_AltGr:
+            return True
+        nvk = event.nativeVirtualKey()
+        if nvk in (0xFFEA, 0xFE03, 0x00A5):  # XK_Alt_R, XK_ISO_Level3_Shift, VK_RMENU
+            return True
+        if nvk in (0xFFE9, 0x00A4):  # XK_Alt_L, VK_LMENU
+            return False
+        nsc = event.nativeScanCode()
+        return nsc in (108, 0x138)
+
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
         key = event.key()
         modifier_scancodes = {QtCore.Qt.Key_Shift: 0x70,
                               QtCore.Qt.Key_Control: 0x74,
-                              QtCore.Qt.Key_Alt: 0x35}
+                              QtCore.Qt.Key_Alt: 0x51,
+                              QtCore.Qt.Key_AltGr: 0x35}
         if key == QtCore.Qt.Key_CapsLock:
             if is_break:
                 return True
@@ -831,12 +844,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 return False
             if key not in self._active_host_keys:
                 sc = modifier_scancodes[key]
-                if key == QtCore.Qt.Key_Alt and (
-                        QtCore.Qt.Key_Control in self._active_host_keys or
-                        self._kbd_led_btns["CTRL"].isChecked()):
-                    # CTRL+ALT stands in for CTRL+NFER so the front end
-                    # can be toggled from the host keyboard.
-                    sc = 0x51
+                if key == QtCore.Qt.Key_Alt and self._is_right_alt(event):
+                    sc = 0x35
                 self._active_host_keys[key] = (sc, None)
                 self._send_key(sc, 0)
             return True
