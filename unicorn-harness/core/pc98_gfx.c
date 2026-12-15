@@ -683,20 +683,26 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                 int cell_is_right = 0;
                 int cell_is_full_left = 0;
                 uint8_t cell_lo7 = 0, cell_hi7 = 0;
-                if (visible && ch_hi != 0) {
-                    uint8_t lo7 = ch_lo & 0x7Fu;
-                    uint8_t hi7 = ch_hi & 0x7Fu;
-                    uint8_t krow = (uint8_t)(lo7 + 0x20u);
-                    int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
-                    if (krow >= 0x21u && krow <= 0x7Cu &&
-                        hi7 >= 0x21u && hi7 <= 0x7Eu) {
-                        cell_is_right = ((ch_lo | ch_hi) & 0x80u) != 0 ||
-                            (!half && prev_full_left &&
-                             lo7 == prev_lo7 && hi7 == prev_hi7);
-                        if (!half && !cell_is_right) {
-                            cell_is_full_left = 1;
+                if (visible) {
+                    if (prev_full_left) {
+                        /* PC-98 hardware latches a full-width kanji in the left cell
+                         * and renders its right half in the next cell regardless of
+                         * the code stored there (e.g. 0x0020 space or duplicate code). */
+                        cell_is_right = 1;
+                        cell_lo7 = prev_lo7;
+                        cell_hi7 = prev_hi7;
+                    } else if (ch_hi != 0) {
+                        uint8_t lo7 = ch_lo & 0x7Fu;
+                        uint8_t hi7 = ch_hi & 0x7Fu;
+                        uint8_t krow = (uint8_t)(lo7 + 0x20u);
+                        int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
+                        if (krow >= 0x21u && krow <= 0x7Cu &&
+                            hi7 >= 0x21u && hi7 <= 0x7Eu) {
+                            cell_is_right = ((ch_lo | ch_hi) & 0x80u) != 0;
                             cell_lo7 = lo7;
                             cell_hi7 = hi7;
+                            if (!half && !cell_is_right)
+                                cell_is_full_left = 1;
                         }
                     }
                 }
@@ -713,27 +719,21 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                     uint8_t bits = 0;
                     uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u) * 3u;
                     if (visible && font) {
-                        if (ch_hi == 0) {
+                        if (cell_lo7 != 0 || cell_hi7 != 0) {
+                            uint8_t krow = (uint8_t)(cell_lo7 + 0x20u);
+                            int half = (cell_lo7 == 0x09u || cell_lo7 == 0x0Au || cell_lo7 == 0x0Bu);
+                            if (!(half && cell_is_right)) {
+                                uint32_t foff = 0x1800u +
+                                    (uint32_t)(krow - 0x21u) * 0xC00u +
+                                    (uint32_t)(cell_hi7 - 0x20u) * 32u +
+                                    ((!half && cell_is_right) ? 16u : 0u) + py;
+                                if (foff < font_len)
+                                    bits = font[foff];
+                            }
+                        } else if (ch_hi == 0) {
                             uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
                             if (foff < font_len)
                                 bits = font[foff];
-                        } else {
-                            uint8_t lo7 = ch_lo & 0x7Fu;
-                            uint8_t hi7 = ch_hi & 0x7Fu;
-                            uint8_t krow = (uint8_t)(lo7 + 0x20u);
-                            int is_right = cell_is_right;
-                            if (krow >= 0x21u && krow <= 0x7Cu &&
-                                hi7 >= 0x21u && hi7 <= 0x7Eu) {
-                                int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
-                                if (!(half && is_right)) {
-                                    uint32_t foff = 0x1800u +
-                                        (uint32_t)(krow - 0x21u) * 0xC00u +
-                                        (uint32_t)(hi7 - 0x20u) * 32u +
-                                        ((!half && is_right) ? 16u : 0u) + py;
-                                    if (foff < font_len)
-                                        bits = font[foff];
-                                }
-                            }
                         }
                     }
                     for (px = 0; px < 8u; px++) {
