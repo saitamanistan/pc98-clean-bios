@@ -1999,8 +1999,12 @@ static void cal_serial_write(pc98_machine_t *m, uint8_t value)
     m->cal_port = value;
 }
 
-/* PC-9801 standard 24.83 kHz display timing: 56.42 Hz vertical. */
+/* PC-9801 standard 24.83 kHz display timing: 56.42 Hz vertical.
+ * Keep the polled VSYNC=1 window short (20 us) so level-polling loops that
+ * do not wait for VSYNC=0 first cannot breeze through multiple frames in one
+ * blanking interval on fast JIT execution. */
 #define VSYNC_FRAME_NS (100000000000ULL / 5642u)
+#define VSYNC_PULSE_NS 20000ULL
 
 static uint64_t vsync_clock_ns(void)
 {
@@ -2013,7 +2017,7 @@ static uint64_t vsync_clock_ns(void)
 static uint8_t gdc_status(const pc98_machine_t *m)
 {
     return 0x04u | ((m->cfg.gdc_vsync &&
-                     vsync_clock_ns() % VSYNC_FRAME_NS < VSYNC_FRAME_NS / 20u)
+                     vsync_clock_ns() % VSYNC_FRAME_NS < VSYNC_PULSE_NS)
                     ? 0x20u : 0u);
 }
 
