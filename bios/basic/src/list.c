@@ -17,10 +17,11 @@ static const char *tab_name(const unsigned char *tab, unsigned char tok, int *le
         k += n;
     }
 }
+static void list_str(const char *s) { while (*s) basic_putc(*s++); }
 static void out_tab(const unsigned char *tab, unsigned char tok) {
     int nlen = 0; const char *nm = tab_name(tab, tok, &nlen);
-    if (nm) { int i; for (i = 0; i < nlen; i++) mdl_putc(nm[i]); }
-    else { mdl_putc('<'); mdl_putc('?'); mdl_putc('>'); }
+    if (nm) { int i; for (i = 0; i < nlen; i++) basic_putc(nm[i]); }
+    else { basic_putc('<'); basic_putc('?'); basic_putc('>'); }
 }
 
 /* MBF float printing with integer arithmetic only.
@@ -36,16 +37,16 @@ static void list_float(const unsigned char __far *bytes, int is_double) {
     unsigned int length, i;
     length = mdl_numeric_format_ext(0, bytes, is_double,
                     (unsigned char __far *)basic_near_far(list_numeric_buffer));
-    for (i = 0; i < length; i++) mdl_putc(list_numeric_buffer[i]);
+    for (i = 0; i < length; i++) basic_putc(list_numeric_buffer[i]);
 }
 
 static void list_octal(unsigned int value)
 {
     int shift = 15;
-    out_str("&O");
+    list_str("&O");
     while (shift && !(value >> shift)) shift -= 3;
     do {
-        mdl_putc('0' + ((value >> shift) & 7));
+        basic_putc('0' + ((value >> shift) & 7));
         shift -= 3;
     } while (shift >= 0);
 }
@@ -56,28 +57,28 @@ static void list_body(const unsigned char __far *p, unsigned int len) {
     while (i < len) {
         unsigned char c = p[i];
         if (raw) {
-            if (i == len - 1) { mdl_putc('\n'); return; }
+            if (i == len - 1) { basic_putc('\n'); return; }
             if (raw == 2 && c == 0 && p[i + 1] == '\'') {
                 /* apostrophe comment after DATA: 00h + stored ' */
-                mdl_putc('\'');
-                for (i++; i < len - 1; i++) mdl_putc(p[i]);
-                mdl_putc('\n');
+                basic_putc('\'');
+                for (i++; i < len - 1; i++) basic_putc(p[i]);
+                basic_putc('\n');
                 return;
             }
-            mdl_putc(c); i++; continue;
+            basic_putc(c); i++; continue;
         }
         if (c == 0) {              /* terminator, or apostrophe + raw tail */
-            if (i == len - 1) { mdl_putc('\n'); return; }
-            mdl_putc('\'');
-            for (i++; i < len - 1; i++) mdl_putc(p[i]);
-            mdl_putc('\n');
+            if (i == len - 1) { basic_putc('\n'); return; }
+            basic_putc('\'');
+            for (i++; i < len - 1; i++) basic_putc(p[i]);
+            basic_putc('\n');
             return;
         }
-        if (c >= 0x01 && c <= 0x08) { int k; for (k = 0; k < c; k++) mdl_putc(' '); i++; continue; }
-        if (c == 0x09) { mdl_putc('\t'); i++; continue; }
-        if (c == 0x0A) { int k; for (k = 0; k < 10; k++) mdl_putc(' '); i++; continue; }
+        if (c >= 0x01 && c <= 0x08) { int k; for (k = 0; k < c; k++) basic_putc(' '); i++; continue; }
+        if (c == 0x09) { basic_putc('\t'); i++; continue; }
+        if (c == 0x0A) { int k; for (k = 0; k < 10; k++) basic_putc(' '); i++; continue; }
         if (c == 0x0B) { list_octal((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
-        if (c == 0x0C) { out_str("&H"); out_hex((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
+        if (c == 0x0C) { list_str("&H"); out_hex((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
         if (c == 0x0E) { out_unum((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
         if (c == 0x0F) { out_unum(p[i + 1]); i += 2; continue; }
         if (c >= 0x10 && c <= 0x1A) { out_unum(c - 0x10); i++; continue; }
@@ -86,13 +87,13 @@ static void list_body(const unsigned char __far *p, unsigned int len) {
         if (c == 0x1F) { list_float(p + i + 1, 1); i += 9; continue; }
         if (c == '"') {
             int span = 0;
-            mdl_putc('"'); i++;
+            basic_putc('"'); i++;
             while (i < len) {
                 unsigned char s = p[i];
                 if (s == 0 && !span) break;   /* 00h inside an ESC K
                                                    span is graphic content */
-                if (s == '"' && !span) { mdl_putc('"'); i++; break; }
-                mdl_putc(s);
+                if (s == '"' && !span) { basic_putc('"'); i++; break; }
+                basic_putc(s);
                 if (s == 0x1B && i + 1 < len && p[i + 1] == 'K') span = 1;
                 else if (s == 0x1B && i + 1 < len && p[i + 1] == 'H') span = 0;
                 i++;
@@ -102,7 +103,7 @@ static void list_body(const unsigned char __far *p, unsigned int len) {
         if (c == 0xFF) {
             unsigned char nx = (i + 1 < len) ? p[i + 1] : 0;
             if (nx >= 0x80 && nx <= 0xCF) { out_tab(functab, nx - 0x80); i += 2; continue; }
-            out_str("REM"); raw = 1; i++; continue;   /* REM tail */
+            list_str("REM"); raw = 1; i++; continue;   /* REM tail */
         }
         if (c >= 0x80) {
             out_tab(kwtab, c);
@@ -112,16 +113,16 @@ static void list_body(const unsigned char __far *p, unsigned int len) {
         if (c >= 'A' && c <= 'Z') {
             unsigned char cnt = p[i + 1];
             unsigned int j;
-            mdl_putc(c);
-            for (j = 0; j < cnt; j++) mdl_putc(p[i + 2 + j]);
+            basic_putc(c);
+            for (j = 0; j < cnt; j++) basic_putc(p[i + 2 + j]);
             j = i + 2 + cnt;
-            if (j < len && (p[j] == '$' || p[j] == '%' || p[j] == '!' || p[j] == '#')) { mdl_putc(p[j]); j++; }
+            if (j < len && (p[j] == '$' || p[j] == '%' || p[j] == '!' || p[j] == '#')) { basic_putc(p[j]); j++; }
             i = j;
             continue;
         }
-        mdl_putc(c); i++;
+        basic_putc(c); i++;
     }
-    mdl_putc('\n');
+    basic_putc('\n');
 }
 void core_list(void) {
     const unsigned char __far *p = basic_prog_base();
@@ -132,7 +133,7 @@ void core_list(void) {
         no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
         if ((link & 0xFF) == 0x1A && no == 0) return;  /* DISK-BASIC file
                         form: a lone 1Ah byte replaces the 0000h link word */
-        out_unum(no); mdl_putc(' ');
+        out_unum(no); basic_putc(' ');
         list_body(p + 4, link - 4);
         p += link;
     }

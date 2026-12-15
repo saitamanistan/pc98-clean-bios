@@ -308,6 +308,17 @@ int mdl_getkey(void)
     return c;
 }
 
+int mdl_check_break(void)
+{
+    volatile uint8_t __far *mem = at(0xc800, 0);
+    uint16_t n = *(volatile uint16_t __far *)mem;
+    if (mem[0x10 + n] == 0x03) {
+        *(volatile uint16_t __far *)mem = n + 1;
+        return 1;
+    }
+    return 0;
+}
+
 void mdl_get_cursor(int *x, int *y)
 {
     *x = con_col;

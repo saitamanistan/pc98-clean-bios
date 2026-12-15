@@ -5,7 +5,7 @@
 
 Provides:
 - Top toolbar: BOOT, RESET, STOP/PAUSE, FDD1/FDD2/HDD1 media swap, and
-  activity lamps (FDD1, FDD2, HDD, CMT, COM1 TX/RX, FM OPNA, KBD).
+  activity lamps (FDD1, FDD2, HDD, CMT, COM1 TX/RX, FM OPNA, KBD, MCP).
 - Live 640x400 PC-98 Main Screen with Composite (Std) / TVRAM / GVRAM tabs.
 """
 
@@ -16,12 +16,14 @@ import ctypes
 import glob
 import math
 import os
+import struct
 import sys
 import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 import capstone
 import unicorn  # noqa: F401
+import tvram_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -247,9 +249,18 @@ def load_core():
     lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
     lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_swap_media.restype = ctypes.c_int
+    lib.pc98_fdc_set_write_protect.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_fdc_get_write_protect.argtypes = [ctypes.c_void_p]
+    lib.pc98_fdc_get_write_protect.restype = ctypes.c_int
+    lib.pc98_fdc_is_dirty.argtypes = [ctypes.c_void_p]
+    lib.pc98_fdc_is_dirty.restype = ctypes.c_int
+    lib.pc98_fdc_save_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.pc98_fdc_save_file.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read.restype = ctypes.c_int
+    lib.pc98_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_mem_write.restype = ctypes.c_int
     lib.pc98_mem_read_linear.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read_linear.restype = ctypes.c_int
     lib.pc98_get_mode.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98Mode)]
@@ -347,6 +358,138 @@ class ActivityLamp(QtWidgets.QWidget):
         )
 
 
+class CreateFddDialog(QtWidgets.QDialog):
+    """Small dialog for creating a blank formatted D88 floppy image."""
+
+    FORMATS = (
+        ("2HD (1.25 MB: 77C / 2H / 8S x 1024B)", "2hd_125"),
+        ("2HD (1.44 MB: 80C / 2H / 18S x 512B)", "2hd_144"),
+        ("2DD (640 KB: 80C / 2H / 8S x 512B)", "2dd_640"),
+    )
+
+    def __init__(self, parent, directory):
+        super().__init__(parent)
+        self.setWindowTitle("Create FDD Image")
+        self.path_edit = QtWidgets.QLineEdit()
+        default = os.path.join(
+            directory, time.strftime("pc98-fdd-%Y%m%d-%H%M%S.d88"))
+        self.path_edit.setText(default)
+        browse = QtWidgets.QPushButton("Browse...")
+        browse.setFocusPolicy(QtCore.Qt.NoFocus)
+        browse.clicked.connect(self._browse)
+        path_row = QtWidgets.QWidget()
+        path_layout = QtWidgets.QHBoxLayout(path_row)
+        path_layout.setContentsMargins(0, 0, 0, 0)
+        path_layout.addWidget(self.path_edit, 1)
+        path_layout.addWidget(browse)
+
+        self.fmt_combo = QtWidgets.QComboBox()
+        for label, key in self.FORMATS:
+            self.fmt_combo.addItem(label, key)
+
+        note = QtWidgets.QLabel(
+            "Creates a blank FAT12-formatted D88 image ready for DIR/COPY.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        form = QtWidgets.QFormLayout(self)
+        form.addRow("File:", path_row)
+        form.addRow("Format:", self.fmt_combo)
+        form.addRow(note)
+        form.addRow(buttons)
+        self.resize(520, 160)
+
+    def _browse(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Create FDD Image", self.path_edit.text(),
+            "D88 Image (*.d88);;All Files (*)")
+        if path:
+            self.path_edit.setText(path)
+
+    def accept(self):
+        if not self.path_edit.text().strip():
+            QtWidgets.QMessageBox.warning(
+                self, "Create FDD Image", "Choose an image file name first.")
+            return
+        super().accept()
+
+    def values(self):
+        path = self.path_edit.text().strip()
+        if not path.lower().endswith(".d88"):
+            path += ".d88"
+        return path, self.fmt_combo.currentData()
+
+
+class CreateHddDialog(QtWidgets.QDialog):
+    """Small dialog for creating a blank Anex86-style HDI image."""
+
+    SIZES_MB = (20, 40, 80, 120, 200)
+
+    def __init__(self, parent, directory):
+        super().__init__(parent)
+        self.setWindowTitle("Create HDD Image")
+        self.path_edit = QtWidgets.QLineEdit()
+        default = os.path.join(
+            directory, time.strftime("pc98-hdd-%Y%m%d-%H%M%S.hdi"))
+        self.path_edit.setText(default)
+        browse = QtWidgets.QPushButton("Browse...")
+        browse.setFocusPolicy(QtCore.Qt.NoFocus)
+        browse.clicked.connect(self._browse)
+        path_row = QtWidgets.QWidget()
+        path_layout = QtWidgets.QHBoxLayout(path_row)
+        path_layout.setContentsMargins(0, 0, 0, 0)
+        path_layout.addWidget(self.path_edit, 1)
+        path_layout.addWidget(browse)
+
+        self.size_combo = QtWidgets.QComboBox()
+        for mb in self.SIZES_MB:
+            self.size_combo.addItem(f"{mb} MB", mb)
+        self.size_combo.setCurrentIndex(1)  # 40 MB
+
+        note = QtWidgets.QLabel(
+            "The image is created blank (no FAT/DOS system files).\n"
+            "Geometry: 8 heads, 17 sectors/track, 512 bytes/sector.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        form = QtWidgets.QFormLayout(self)
+        form.addRow("File:", path_row)
+        form.addRow("Size:", self.size_combo)
+        form.addRow(note)
+        form.addRow(buttons)
+        self.resize(520, 160)
+
+    def _browse(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Create HDD Image", self.path_edit.text(),
+            "HDI Image (*.hdi);;All Files (*)")
+        if path:
+            self.path_edit.setText(path)
+
+    def accept(self):
+        if not self.path_edit.text().strip():
+            QtWidgets.QMessageBox.warning(
+                self, "Create HDD Image", "Choose an image file name first.")
+            return
+        super().accept()
+
+    def values(self):
+        path = self.path_edit.text().strip()
+        if not path.lower().endswith((".hdi", ".nhd", ".hdd", ".img")):
+            path += ".hdi"
+        return path, int(self.size_combo.currentData())
+
+
 class BackConsoleWindow(QtWidgets.QMainWindow):
     def __init__(self, args):
         super().__init__()
@@ -357,7 +500,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.ext_mib = 15
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
-        self.cfg.timer_irq = 1
+        self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "1"))
         self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
         self.cfg.fd_drives_mask = 0x3
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
@@ -438,6 +581,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._on_tick)
         self.timer.start(16)  # ~60 Hz UI refresh
+        self._paste_groups = collections.deque()
+        self._paste_done = 0
+        self._paste_skipped = 0
+        self._paste_timer = QtCore.QTimer(self)
+        self._paste_timer.setInterval(10)
+        self._paste_timer.timeout.connect(self._paste_pump)
         self._refresh_screen()
 
         self.mcp_srv = None
@@ -501,18 +650,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addWidget(btn_step_over)
         tb.addSeparator()
 
-        self.btn_fdd1 = QtWidgets.QPushButton(
-            f"FDD1: {os.path.basename(self._fdd1_path)}" if self._fdd1_path else "FDD1: [Empty]"
-        )
+        self.btn_fdd1 = QtWidgets.QPushButton()
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd1.clicked.connect(lambda: self._fdd_menu(1, self.btn_fdd1, "FDD1"))
-        self.btn_fdd2 = QtWidgets.QPushButton(
-            f"FDD2: {os.path.basename(self._fdd2_path)}" if self._fdd2_path else "FDD2: [Empty]"
-        )
+        self.btn_fdd2 = QtWidgets.QPushButton()
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
+        if self.machine:
+            self.lib.pc98_fdc_set_write_protect(self.machine, 1)
+        self._update_fdd_btn_labels()
         hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
-        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}" + (" [WP]" if self._hdd1_path else ""))
+        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
         tb.addWidget(self.btn_fdd1)
@@ -539,6 +687,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lbl_status = QtWidgets.QLabel("PAUSED | CS:IP FFFF:0000")
         self.lbl_status.setStyleSheet("color: #9aa5b4; padding-right: 8px;")
         tb.addWidget(self.lbl_status)
+
+        # Access lamp at the far upper-right: pulses on every MCP request.
+        self.lamps["mcp"] = ActivityLamp("MCP", "#4ea1ff")
+        tb.addWidget(self.lamps["mcp"])
 
     def _build_central_screen(self):
         central = QtWidgets.QWidget()
@@ -614,6 +766,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     btn.setToolTip("Click to hold; click again to release")
                     btn.toggled.connect(lambda checked, sc=scancode: self._send_key(sc, 0 if checked else 1))
                 else:
+                    if label == "INS":
+                        self._kbd_led_btns[label] = btn
+                        btn.setToolTip("Toggle BASIC insert mode (green LED = INS)")
                     btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
                     btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
                 h.addWidget(btn)
@@ -624,6 +779,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _send_key(self, scancode, is_break):
         self.lib.pc98_inject_key(self.machine, scancode, is_break)
         self.lamps["kbd"].pulse()
+
+    @QtCore.Slot()
+    def _pulse_mcp_lamp(self):
+        self.lamps["mcp"].pulse()
 
     _QT_TO_PC98 = {
         QtCore.Qt.Key_Escape: 0x00,
@@ -680,12 +839,88 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         " ": (0x34, False),
     }
 
+    # Host clipboard text -> guest keyboard. Fold full-width ASCII to the
+    # corresponding ASCII character; leave kanji/kana for the unsupported
+    # path so they are skipped and counted.
+    _TEXT_FOLD = {
+        0x3000: " ",
+        **{0xFF01 + i: chr(0x21 + i) for i in range(0x5E)},
+    }
+    _TEXT_CONTROL_KEYS = {
+        "\n": 0x1C,  # Enter
+        "\t": 0x0F,
+        "\b": 0x0E,
+        "\x1b": 0x00,
+    }
+    KB_QUEUE_COUNT = 0x0528
+    KB_QUEUE_SLOTS = 16
+
+    def _host_caps_state(self, event=None):
+        """Return host CapsLock state (True/False), or None if unavailable."""
+        if sys.platform == "win32":
+            try:
+                return bool(ctypes.windll.user32.GetKeyState(0x14) & 1)
+            except Exception:
+                pass
+        if event is not None:
+            key = event.key()
+            txt = event.text()
+            mods = event.modifiers()
+            if (QtCore.Qt.Key_A <= key <= QtCore.Qt.Key_Z
+                    and len(txt) == 1
+                    and not (mods & QtCore.Qt.ControlModifier)):
+                shift_mod = bool(mods & QtCore.Qt.ShiftModifier)
+                if "A" <= txt <= "Z":
+                    return not shift_mod
+                if "a" <= txt <= "z":
+                    return shift_mod
+        return None
+
+    def _sync_caps_lock(self, host_caps):
+        btn = self._kbd_led_btns.get("CAPS")
+        if btn is not None and btn.isChecked() != bool(host_caps):
+            btn.setChecked(bool(host_caps))
+
+    @staticmethod
+    def _is_alt_meta(event):
+        if event.key() != QtCore.Qt.Key_Meta:
+            return False
+        nvk = event.nativeVirtualKey()
+        nsc = event.nativeScanCode()
+        return nvk in (0xFFE7, 0xFFE8, 0xFFE9, 0xFFEA) or nsc in (56, 64, 100, 108)
+
+    @staticmethod
+    def _is_right_alt(event):
+        if event.key() == QtCore.Qt.Key_AltGr:
+            return True
+        nvk = event.nativeVirtualKey()
+        if nvk in (0xFFEA, 0xFE03, 0xFFE8, 0x00A5):
+            # XK_Alt_R, XK_ISO_Level3_Shift, XK_Meta_R, VK_RMENU
+            return True
+        if nvk in (0xFFE9, 0xFFE7, 0x00A4):
+            # XK_Alt_L, XK_Meta_L, VK_LMENU
+            return False
+        nsc = event.nativeScanCode()
+        return nsc in (92, 100, 108, 0x138, 0xE038)
+
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
         key = event.key()
+        if self._is_alt_meta(event):
+            key = QtCore.Qt.Key_Alt
         modifier_scancodes = {QtCore.Qt.Key_Shift: 0x70,
                               QtCore.Qt.Key_Control: 0x74,
-                              QtCore.Qt.Key_Alt: 0x35}
+                              QtCore.Qt.Key_Alt: 0x51,
+                              QtCore.Qt.Key_AltGr: 0x35}
+        if key == QtCore.Qt.Key_CapsLock:
+            if is_break:
+                return True
+            host_caps = self._host_caps_state()
+            if host_caps is not None:
+                self._sync_caps_lock(host_caps)
+            else:
+                self._kbd_led_btns["CAPS"].toggle()
+            return True
         if key in modifier_scancodes:
             if is_break:
                 entry = self._active_host_keys.pop(key, None)
@@ -695,12 +930,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 return False
             if key not in self._active_host_keys:
                 sc = modifier_scancodes[key]
-                if key == QtCore.Qt.Key_Alt and (
-                        QtCore.Qt.Key_Control in self._active_host_keys or
-                        self._kbd_led_btns["CTRL"].isChecked()):
-                    # CTRL+ALT stands in for CTRL+NFER so the front end
-                    # can be toggled from the host keyboard.
-                    sc = 0x51
+                if key == QtCore.Qt.Key_Alt and self._is_right_alt(event):
+                    sc = 0x35
                 self._active_host_keys[key] = (sc, None)
                 self._send_key(sc, 0)
             return True
@@ -731,21 +962,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         txt = event.text()
         if txt and len(txt) == 1:
-            if "a" <= txt <= "z":
+            if ("a" <= txt <= "z") or ("A" <= txt <= "Z"):
+                host_caps = self._host_caps_state(event)
+                if host_caps is not None:
+                    self._sync_caps_lock(host_caps)
                 sc = self._QT_TO_PC98.get(key)
                 if sc is not None:
-                    self._active_host_keys[key] = (sc, None)
-                    if not self._kbd_led_btns["SHIFT"].isChecked() and QtCore.Qt.Key_Shift not in self._active_host_keys:
-                        self._send_key(0x70, 1)
-                    self._send_key(sc, 0)
-                    return True
-            elif "A" <= txt <= "Z":
-                sc = self._QT_TO_PC98.get(key)
-                if sc is not None:
-                    shift_held = QtCore.Qt.Key_Shift in self._active_host_keys or self._kbd_led_btns["SHIFT"].isChecked()
-                    self._active_host_keys[key] = (sc, None if shift_held else "shift")
-                    if not shift_held:
-                        self._send_key(0x70, 0)
+                    caps_on = self._kbd_led_btns["CAPS"].isChecked()
+                    need_shift = ("A" <= txt <= "Z") ^ caps_on
+                    shift_held = (
+                        QtCore.Qt.Key_Shift in self._active_host_keys
+                        or self._kbd_led_btns["SHIFT"].isChecked()
+                    )
+                    if need_shift:
+                        self._active_host_keys[key] = (sc, None if shift_held else "shift")
+                        if not shift_held:
+                            self._send_key(0x70, 0)
+                    else:
+                        self._active_host_keys[key] = (sc, None)
+                        if shift_held and QtCore.Qt.Key_Shift not in self._active_host_keys:
+                            pass
+                        elif not shift_held:
+                            self._send_key(0x70, 1)
                     self._send_key(sc, 0)
                     return True
             elif "0" <= txt <= "9":
@@ -773,7 +1011,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def keyPressEvent(self, event):
         if event.isAutoRepeat():
-            if event.key() in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control, QtCore.Qt.Key_Alt):
+            if event.key() in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control,
+                               QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
                 event.accept()
                 return
             entry = self._active_host_keys.get(event.key())
@@ -786,6 +1025,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self._send_key(sc, 0)
                 event.accept()
                 return
+        elif self._clipboard_shortcut(event):
+            event.accept()
+            return
         elif self._handle_host_key(event, 0):
             event.accept()
             return
@@ -796,6 +1038,179 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             event.accept()
             return
         super().keyReleaseEvent(event)
+
+    def _clipboard_shortcut(self, event):
+        mods = event.modifiers()
+        if not (mods & QtCore.Qt.ControlModifier and mods & QtCore.Qt.ShiftModifier):
+            return False
+        if event.key() == QtCore.Qt.Key_C:
+            self._copy_screen_text()
+            return True
+        if event.key() == QtCore.Qt.Key_V:
+            self._paste_from_clipboard()
+            return True
+        return False
+
+    def _char_to_key(self, ch):
+        if "a" <= ch <= "z" or "A" <= ch <= "Z":
+            sc = self._QT_TO_PC98.get(
+                QtCore.Qt.Key_A + (ord(ch.lower()) - ord("a")))
+            return None if sc is None else (sc, ch.isupper())
+        if "0" <= ch <= "9":
+            sc = self._QT_TO_PC98.get(QtCore.Qt.Key_0 + (ord(ch) - ord("0")))
+            return None if sc is None else (sc, False)
+        if ch in self._TEXT_CONTROL_KEYS:
+            return (self._TEXT_CONTROL_KEYS[ch], False)
+        return self._CHAR_TO_PC98.get(ch)
+
+    def _text_to_key_groups(self, text):
+        """Translate host text into per-character scan-code event groups.
+
+        Each group is a list of ``(scancode, is_break)`` pairs and queues
+        exactly one key in the guest BIOS buffer.  Returns the groups, the
+        number of typed characters, and the number of skipped characters.
+        """
+        groups = []
+        typed = 0
+        skipped = 0
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = text.translate(self._TEXT_FOLD)
+        shift_btn = self._kbd_led_btns.get("SHIFT")
+        shift_held = bool(shift_btn and shift_btn.isChecked())
+        for ch in text:
+            entry = self._char_to_key(ch)
+            if entry is None:
+                if ch:
+                    skipped += 1
+                continue
+            sc, need_shift = entry
+            group = []
+            if need_shift and not shift_held:
+                group.append((0x70, 0))
+            group.append((sc, 0))
+            group.append((sc, 1))
+            if need_shift and not shift_held:
+                group.append((0x70, 1))
+            groups.append(group)
+            typed += 1
+        return groups, typed, skipped
+
+    def _kb_queue_count(self):
+        buf = ctypes.c_uint8(0)
+        rc = self.lib.pc98_mem_read(
+            self.machine, self.KB_QUEUE_COUNT, ctypes.byref(buf), 1)
+        if rc != 0:
+            return self.KB_QUEUE_SLOTS
+        return int(buf.value)
+
+    def _cancel_paste(self):
+        self._paste_timer.stop()
+        self._paste_groups.clear()
+
+    def _release_host_modifiers_for_paste(self):
+        # The paste shortcut itself holds CTRL+SHIFT.  A held host CTRL would
+        # turn pasted letters into control codes and a held SHIFT would flip
+        # their case, so clear those transient keys before the first group.
+        # Latched on-screen buttons are deliberate guest state and stay on.
+        for key, sc, btn_name in (
+                (QtCore.Qt.Key_Control, 0x74, "CTRL"),
+                (QtCore.Qt.Key_Shift, 0x70, "SHIFT")):
+            btn = self._kbd_led_btns.get(btn_name)
+            if key in self._active_host_keys and not (btn and btn.isChecked()):
+                self._send_key(sc, 1)
+
+    def _paste_from_clipboard(self):
+        text = QtWidgets.QApplication.clipboard().text()
+        self._cancel_paste()
+        if not text:
+            self.statusBar().showMessage("Clipboard paste: nothing to paste", 3000)
+            return 0
+        groups, typed, skipped = self._text_to_key_groups(text)
+        if not groups:
+            self.statusBar().showMessage(
+                f"Clipboard paste: no typeable characters ({skipped} skipped)",
+                5000)
+            return 0
+        self._release_host_modifiers_for_paste()
+        self._paste_groups = collections.deque(groups)
+        self._paste_done = 0
+        self._paste_skipped = skipped
+        suffix = f", {skipped} skipped" if skipped else ""
+        self.statusBar().showMessage(
+            f"Clipboard paste: {typed} character(s){suffix}", 3000)
+        self._paste_timer.start()
+        self._paste_pump()
+        return typed
+
+    def _paste_pump(self):
+        if not self._paste_groups:
+            self._finish_paste()
+            return
+        if not self.running:
+            return  # hold the remaining keys until the guest resumes
+        room = self.KB_QUEUE_SLOTS - self._kb_queue_count()
+        while room > 0 and self._paste_groups:
+            for sc, is_break in self._paste_groups.popleft():
+                self._send_key(sc, is_break)
+            room -= 1
+            self._paste_done += 1
+        if not self._paste_groups:
+            self._finish_paste()
+
+    def _finish_paste(self):
+        self._paste_timer.stop()
+        suffix = f", {self._paste_skipped} skipped" if self._paste_skipped else ""
+        self.statusBar().showMessage(
+            f"Clipboard paste complete: {self._paste_done} character(s){suffix}",
+            4000)
+
+    def _copy_screen_text(self):
+        raw = (ctypes.c_uint8 * 0x4000)()
+        if self.lib.pc98_mem_read(
+                self.machine, 0xA0000, raw, ctypes.sizeof(raw)) == 0:
+            text = tvram_text.tvram_to_text(bytes(raw))
+        else:
+            buf = ctypes.create_string_buffer(2001)
+            self.lib.pc98_render_tvram_ascii(self.machine, buf, 2001)
+            raw_text = buf.value.decode("ascii", errors="replace").ljust(2000)
+            lines = [raw_text[row * 80:(row + 1) * 80].rstrip()
+                     for row in range(25)]
+            while lines and not lines[-1]:
+                lines.pop()
+            text = "\n".join(lines)
+        QtWidgets.QApplication.clipboard().setText(text)
+        self.statusBar().showMessage(
+            f"Copied {len(text.splitlines())} line(s) of screen text", 3000)
+        return text
+
+    def _save_screenshot(self, path=None):
+        if path is None:
+            pictures = os.path.join(os.path.expanduser("~"), "Pictures")
+            default_dir = pictures if os.path.isdir(pictures) else os.path.expanduser("~")
+            default_name = time.strftime("pc98-%Y%m%d-%H%M%S.png")
+            path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                self, "Save Screenshot",
+                os.path.join(default_dir, default_name),
+                "PNG Image (*.png)")
+            if not path:
+                return None
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        n = self.lib.pc98_render_frame_rgb24(
+            self.machine, buf, ctypes.sizeof(buf), self.layer_mode)
+        if n != 640 * 400 * 3:
+            self.statusBar().showMessage(
+                "Screenshot failed: renderer returned no frame", 5000)
+            return None
+        img = QtGui.QImage(
+            buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
+        if not img.save(path, "PNG"):
+            self.statusBar().showMessage(
+                f"Screenshot failed: {path}", 5000)
+            return None
+        self.statusBar().showMessage(f"Saved screenshot: {path}", 4000)
+        return path
 
     def _on_layer_changed(self, idx):
         self.layer_mode = idx
@@ -859,6 +1274,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_debugger()
 
     def on_reset(self):
+        self._cancel_paste()
         for btn in self._kbd_led_btns.values():
             with QtCore.QSignalBlocker(btn):
                 btn.setChecked(False)
@@ -879,6 +1295,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_disk_explorer()
 
     def on_reload_app(self):
+        self._cancel_paste()
         self.running = False
         self.timer.stop()
         if self.mcp_srv:
@@ -899,23 +1316,67 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             argv.extend(["--mcp-port", str(self.args.mcp_port)])
         os.execv(sys.executable, argv)
 
+    def _update_fdd_btn_labels(self):
+        wp = bool(self.machine and self.lib.pc98_fdc_get_write_protect(self.machine))
+        suffix = " [WP]" if wp else ""
+        for btn, prefix, path in (
+            (getattr(self, "btn_fdd1", None), "FDD1", self._fdd1_path),
+            (getattr(self, "btn_fdd2", None), "FDD2", self._fdd2_path),
+        ):
+            if btn is not None:
+                btn.setText(f"{prefix}: {os.path.basename(path)}{suffix}" if path else f"{prefix}: [Empty]")
+        act_wp = getattr(self, "act_fdd_wp", None)
+        if act_wp is not None:
+            act_wp.setChecked(wp)
+
+    def _set_fdd_write_protect(self, wp):
+        if self.machine:
+            self.lib.pc98_fdc_set_write_protect(self.machine, 1 if wp else 0)
+        self._update_fdd_btn_labels()
+
+    def _maybe_save_dirty_fdd(self, action_label="closing"):
+        if not self.machine or not self.lib.pc98_fdc_is_dirty(self.machine):
+            return True
+        if getattr(self.args, "headless_smoke", False):
+            return True
+        ans = QtWidgets.QMessageBox.question(
+            self,
+            "Save Floppy Changes?",
+            f"The floppy disk image has unsaved writes.\n"
+            f"Write changes back to disk before {action_label}?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
+            QtWidgets.QMessageBox.Cancel,
+        )
+        if ans == QtWidgets.QMessageBox.Cancel:
+            return False
+        if ans == QtWidgets.QMessageBox.Yes:
+            if self.lib.pc98_fdc_save_file(self.machine, None) != 0:
+                QtWidgets.QMessageBox.warning(
+                    self, "Save Error", "Failed to write changes back to the floppy image."
+                )
+                return False
+        return True
+
     def _fdd_menu(self, drive_id, btn, prefix):
         menu = QtWidgets.QMenu(self)
         act_swap = menu.addAction("Insert / Swap Image...")
         act_eject = menu.addAction("Eject")
         act_eject.setEnabled(not btn.text().endswith("[Empty]"))
+        menu.addSeparator()
+        act_wp = menu.addAction("Write Protect")
+        act_wp.setCheckable(True)
+        act_wp.setChecked(bool(self.machine and self.lib.pc98_fdc_get_write_protect(self.machine)))
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
         if chosen == act_swap:
             self._swap_dialog(drive_id, btn, prefix)
         elif chosen == act_eject:
-            if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
-                if drive_id == 1:
-                    self._fdd1_path = None
-                elif drive_id == 2:
-                    self._fdd2_path = None
-                btn.setText(f"{prefix}: [Empty]")
+            self._eject_drive(drive_id, btn, prefix)
+        elif chosen == act_wp:
+            self._set_fdd_write_protect(act_wp.isChecked())
 
     def _swap_dialog(self, drive_id, btn, prefix, filters=None):
+        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd("swapping the floppy"):
+            return
         dlg = QtWidgets.QFileDialog(self, f"Select {prefix} Image", self._last_media_dir)
         dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
@@ -937,7 +1398,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._fdd2_path = path
                     elif drive_id == 3:
                         self._hdd1_path = path
-                    btn.setText(f"{prefix}: {os.path.basename(path)}" + (" [WP]" if drive_id == 3 else ""))
+                    if drive_id in (1, 2):
+                        self._update_fdd_btn_labels()
+                    else:
+                        btn.setText(f"{prefix}: {os.path.basename(path)}")
                     self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
@@ -960,6 +1424,116 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
                 self._hdd1_path = None
                 btn.setText(f"{prefix}: [None]")
+
+    HDD_BYTES_PER_CYLINDER = 512 * 17 * 8
+
+    def _create_hdd_image(self, path, size_mb):
+        """Create a blank Anex86-style HDI image and return its path."""
+        if not path.lower().endswith((".hdi", ".nhd", ".hdd", ".img")):
+            path += ".hdi"
+        size_mb = max(1, int(size_mb))
+        cylinders = max(
+            1, (size_mb * 1024 * 1024) // self.HDD_BYTES_PER_CYLINDER)
+        data_size = cylinders * self.HDD_BYTES_PER_CYLINDER
+        file_size = data_size + 4096
+        header = bytearray(4096)
+        for offset, value in (
+                (0x04, 10),            # Anex86 HDI marker
+                (0x08, 4096),          # data offset
+                (0x0C, file_size),     # total file size
+                (0x10, 512),           # bytes per sector
+                (0x14, 17),            # sectors per track
+                (0x18, 8),             # heads
+                (0x1C, cylinders)):
+            header[offset:offset + 4] = int(value).to_bytes(4, "little")
+        try:
+            with open(path, "wb") as fp:
+                fp.write(header)
+                fp.truncate(file_size)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(
+                self, "Create HDD Image",
+                f"Failed to create {path}:\n{exc}")
+            return None
+        self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+        self.statusBar().showMessage(
+            f"Created HDD image: {path} ({size_mb} MB, {cylinders} cylinders)",
+            5000)
+        return path
+
+    FDD_SPECS = {
+        "2hd_125": (77, 2, 8, 1024, 3, 0x20, 1, 192, 0xFE, 2),
+        "2hd_144": (80, 2, 18, 512, 2, 0x20, 1, 224, 0xF0, 9),
+        "2dd_640": (80, 2, 8, 512, 2, 0x10, 2, 112, 0xFB, 2),
+    }
+
+    def _create_fdd_image(self, path, fmt="2hd_125"):
+        """Create a blank FAT12-formatted D88 floppy image and return its path."""
+        if not path.lower().endswith(".d88"):
+            path += ".d88"
+        cyls, heads, spt, bps, n_code, media_d88, spc, nroot, media_bpb, spf = (
+            self.FDD_SPECS.get(fmt, self.FDD_SPECS["2hd_125"])
+        )
+        total_secs = cyls * heads * spt
+        # Build flat FAT12 payload (all sectors), then pack into D88 tracks.
+        img = bytearray(total_secs * bps)
+        # Boot sector BPB (LBA 0)
+        img[0:3] = b"\xEB\x3C\x90"
+        img[3:11] = b"PC98BIOS"
+        struct.pack_into(
+            "<HBHBHHBHHH", img, 11,
+            bps, spc, 1, 2, nroot, total_secs, media_bpb, spf, spt, heads,
+        )
+        img[510:512] = b"\x55\xAA"
+        fat_sig = bytes([media_bpb, 0xFF, 0xFF])
+        for fat_idx in range(2):
+            off = (1 + fat_idx * spf) * bps
+            img[off:off + 3] = fat_sig
+
+        hdr = bytearray(0x2B0)
+        hdr[0x1B] = media_d88
+        tracks = bytearray()
+        cur_off = 0x2B0
+        for trk in range(cyls * heads):
+            c = trk // heads
+            h = trk % heads
+            struct.pack_into("<I", hdr, 0x20 + trk * 4, cur_off)
+            for s in range(1, spt + 1):
+                lba = (c * heads + h) * spt + (s - 1)
+                sec_hdr = struct.pack(
+                    "<BBBBHBB6sH", c, h, s, n_code, spt, 0, 0, b"\x00" * 6, bps
+                )
+                tracks.extend(sec_hdr)
+                tracks.extend(img[lba * bps:(lba + 1) * bps])
+                cur_off += 16 + bps
+        struct.pack_into("<I", hdr, 0x1C, cur_off)
+        try:
+            with open(path, "wb") as fp:
+                fp.write(hdr)
+                fp.write(tracks)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(
+                self, "Create FDD Image",
+                f"Failed to create {path}:\n{exc}")
+            return None
+        self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+        self.statusBar().showMessage(
+            f"Created FDD image: {path} ({fmt})", 5000)
+        return path
+
+    def _create_fdd_dialog(self):
+        dlg = CreateFddDialog(self, self._last_media_dir)
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
+            return None
+        path, fmt = dlg.values()
+        return self._create_fdd_image(path, fmt)
+
+    def _create_hdd_dialog(self):
+        dlg = CreateHddDialog(self, self._last_media_dir)
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
+            return None
+        path, size_mb = dlg.values()
+        return self._create_hdd_image(path, size_mb)
 
     def _on_tick(self):
         if self.running:
@@ -1035,16 +1609,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.debugger_dock = dock
         dock.setWidget(panel)
-        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, dock)
         self._refresh_debugger()
 
     def _build_menubar(self):
         mb = self.menuBar()
+        mb.installEventFilter(self)
+        self.installEventFilter(self)
         m_file = mb.addMenu("&File")
         m_file.addAction("FDD1: Insert / Swap...", lambda: self._swap_dialog(1, self.btn_fdd1, "FDD1"))
         m_file.addAction("FDD1: Eject", lambda: self._eject_drive(1, self.btn_fdd1, "FDD1"))
         m_file.addAction("FDD2: Insert / Swap...", lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
         m_file.addAction("FDD2: Eject", lambda: self._eject_drive(2, self.btn_fdd2, "FDD2"))
+        self.act_fdd_wp = m_file.addAction("FDD: Write Protect")
+        self.act_fdd_wp.setCheckable(True)
+        self.act_fdd_wp.setChecked(True)
+        self.act_fdd_wp.toggled.connect(self._set_fdd_write_protect)
+        m_file.addAction("Create FDD Image...", lambda: self._create_fdd_dialog())
+        m_file.addAction("Create HDD Image...", lambda: self._create_hdd_dialog())
         m_file.addSeparator()
         m_io = m_file.addMenu("I/O R/W History")
         mode_grp = QtGui.QActionGroup(self)
@@ -1070,8 +1651,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_io.addAction("Save History (CSV)...", self._save_io_history)
         m_io.addAction("Clear Heatmap & History", self._clear_io_history)
         m_file.addSeparator()
+        m_file.addAction("Save Screenshot (PNG)...",
+                         lambda: self._save_screenshot())
         m_file.addAction("Reload App", self.on_reload_app)
         m_file.addAction("Exit", self.close)
+
+        m_clip = mb.addMenu("&Clipboard")
+        m_clip.addAction("Copy Screen Text\tCtrl+Shift+C",
+                         lambda: self._copy_screen_text())
+        m_clip.addAction("Paste Text to Guest\tCtrl+Shift+V",
+                         lambda: self._paste_from_clipboard())
+        m_clip.addSeparator()
+        m_clip.addAction("Cancel Paste", lambda: self._cancel_paste())
 
         m_emu = mb.addMenu("&Emulation")
         m_emu.addAction("Boot / Resume", self.on_boot)
@@ -1097,6 +1688,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_view.addAction(self.serial_dock.toggleViewAction())
         m_view.addAction(self.disk_dock.toggleViewAction())
         m_view.addAction(self.heatmap_dock.toggleViewAction())
+        m_view.addSeparator()
+        m_view.addAction("Reset Dock Tabs", self._reset_dock_tabs)
 
     def _build_extra_docks(self):
         # 1. HEX Dump dock (split right of Debugger)
@@ -1124,7 +1717,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.hex_view.viewport().installEventFilter(self)
         hl.addWidget(self.hex_view, 1)
         self.hex_dock.setWidget(hw)
-        self.tabifyDockWidget(self.debugger_dock, self.hex_dock)
 
         # 2. File View dock (tabified with HEX Dump)
         self.file_dock = QtWidgets.QDockWidget("File View", self)
@@ -1165,7 +1757,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.file_view.setFocusPolicy(QtCore.Qt.NoFocus)
         fl.addWidget(self.file_view, 1)
         self.file_dock.setWidget(fw)
-        self.tabifyDockWidget(self.debugger_dock, self.file_dock)
 
         # 3. Serial Dump (COM1) dock (tabified with HEX Dump / File View)
         self.serial_dock = QtWidgets.QDockWidget("Serial", self)
@@ -1197,11 +1788,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_ssend = QtWidgets.QPushButton("Send")
         btn_ssend.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_ssend.clicked.connect(self._send_com1_line)
+        btn_seof = QtWidgets.QPushButton("EOF (1Ah)")
+        btn_seof.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_seof.setToolTip("Send 0x1A (Ctrl+Z / BASIC EOF) to COM1 RX")
+        btn_seof.clicked.connect(self._send_com1_eof)
         stx_row.addWidget(self.serial_tx_edit, 1)
         stx_row.addWidget(btn_ssend)
+        stx_row.addWidget(btn_seof)
         sl.addLayout(stx_row)
         self.serial_dock.setWidget(sw)
-        self.tabifyDockWidget(self.debugger_dock, self.serial_dock)
 
         # 4. Disk Explorer (FDD1 / FDD2) dock (split vertically below HEX Dump)
         self.disk_dock = QtWidgets.QDockWidget("Disk Explorer", self)
@@ -1217,10 +1812,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.disk_tree.itemDoubleClicked.connect(self._on_disk_item_open)
         dl.addWidget(self.disk_tree, 1)
         self.disk_dock.setWidget(dw)
-        self.splitDockWidget(self.debugger_dock, self.disk_dock, QtCore.Qt.Vertical)
 
-        # 5. Mem / I/O Map dock (tabified with Disk Explorer)
-        self.heatmap_dock = QtWidgets.QDockWidget("Mem/IO Map", self)
+        # 5. Memory (Mem / I/O Map) dock — first tab in Memory -> HEXDUMP -> DISASM order
+        self.heatmap_dock = QtWidgets.QDockWidget("Memory", self)
         self.heatmap_dock.setObjectName("HeatmapDock")
         self.heatmap_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
         mw = QtWidgets.QWidget()
@@ -1279,15 +1873,38 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.heatmap_hex_view.viewport().installEventFilter(self)
         self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px; background: #11151c;")
         ml.addWidget(self.heatmap_hex_view, 1)
+        self.setDockOptions(
+            QtWidgets.QMainWindow.AllowTabbedDocks
+            | QtWidgets.QMainWindow.AllowNestedDocks
+            | QtWidgets.QMainWindow.GroupedDragging
+        )
         self.heatmap_dock.setWidget(mw)
-        self.tabifyDockWidget(self.disk_dock, self.heatmap_dock)
-        self.disk_dock.raise_()
+        self._reset_dock_tabs()
 
         self._refresh_hex_dump()
         self._refresh_disk_explorer()
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
-        QtCore.QTimer.singleShot(0, lambda: (self.debugger_dock.raise_(), self.disk_dock.raise_()))
+        QtCore.QTimer.singleShot(0, lambda: self.heatmap_dock.raise_())
+
+    def _reset_dock_tabs(self):
+        docks = (
+            self.heatmap_dock,
+            self.hex_dock,
+            self.debugger_dock,
+            self.file_dock,
+            self.serial_dock,
+            self.disk_dock,
+        )
+        for d in docks:
+            d.setFloating(False)
+            d.show()
+        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, self.heatmap_dock)
+        prev = self.heatmap_dock
+        for d in docks[1:]:
+            self.tabifyDockWidget(prev, d)
+            prev = d
+        self.heatmap_dock.raise_()
 
     def _jump_hex_addr(self):
         txt = self.hex_addr_edit.text().strip()
@@ -1321,16 +1938,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not hasattr(self, "serial_view") or not self.machine:
             return
         ev = (Pc98SerialEvent * 64)()
-        n = self.lib.pc98_serial_dump_read(self.machine, ev, 64)
-        if n == 0:
-            return
-        tx_bytes = [ev[i].byte for i in range(n) if ev[i].is_tx]
-        rx_bytes = [ev[i].byte for i in range(n) if not ev[i].is_tx]
-        for tag, bs in (("TX", tx_bytes), ("RX", rx_bytes)):
-            if bs:
-                hp = " ".join(f"{b:02X}" for b in bs[:16])
-                ap = "".join(chr(b) if 32 <= b < 127 else "." for b in bs[:16])
-                self.serial_view.appendPlainText(f"[{tag}] {hp:<47} | {ap}")
+        while True:
+            n = self.lib.pc98_serial_dump_read(self.machine, ev, 64)
+            if n == 0:
+                break
+            tx_bytes = [ev[i].byte for i in range(n) if ev[i].is_tx]
+            rx_bytes = [ev[i].byte for i in range(n) if not ev[i].is_tx]
+            for tag, bs in (("TX", tx_bytes), ("RX", rx_bytes)):
+                for off in range(0, len(bs), 16):
+                    chunk = bs[off:off + 16]
+                    hp = " ".join(f"{b:02X}" for b in chunk)
+                    ap = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+                    self.serial_view.appendPlainText(f"[{tag}] {hp:<47} | {ap}")
+            if n < 64:
+                break
 
     def _send_com1_line(self):
         txt = self.serial_tx_edit.text()
@@ -1341,6 +1962,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lib.pc98_com_push(self.machine, buf, len(data))
         self.serial_view.appendPlainText(f"[HOST->COM1] {txt!r} ({len(data)} B)")
         self.serial_tx_edit.clear()
+
+    def _send_com1_eof(self):
+        if not self.machine:
+            return
+        buf = (ctypes.c_uint8 * 1)(0x1A)
+        self.lib.pc98_com_push(self.machine, buf, 1)
+        self.serial_view.appendPlainText("[HOST->COM1] <EOF 1Ah> (1 B)")
 
     def _upload_com1_file(self):
         if not self.machine:
@@ -1627,9 +2255,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         QtWidgets.QToolTip.showText(event.globalPosition().toPoint(), tip, self.iomap_lbl)
 
     def eventFilter(self, obj, event):
+        etype = event.type()
+        if obj is self and etype == QtCore.QEvent.ShortcutOverride:
+            if event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
+                event.accept()
+                return True
+        if obj is self.menuBar() and etype in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+            if event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
+                if not event.isAutoRepeat():
+                    self._handle_host_key(event, int(etype == QtCore.QEvent.KeyRelease))
+                return True
         for view in (getattr(self, "heatmap_hex_view", None), getattr(self, "hex_view", None)):
             if view is not None and obj is view.viewport():
-                etype = event.type()
                 if etype == QtCore.QEvent.MouseMove:
                     self._show_hex_hover_tooltip(view, event)
                 elif etype == QtCore.QEvent.Leave:
@@ -1802,12 +2439,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_hex_prev = data
 
     def _eject_drive(self, drive_id, btn, prefix):
+        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd("ejecting the floppy"):
+            return
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
             if drive_id == 1:
                 self._fdd1_path = None
             elif drive_id == 2:
                 self._fdd2_path = None
-            btn.setText(f"{prefix}: [Empty]")
+            if drive_id in (1, 2):
+                self._update_fdd_btn_labels()
+            else:
+                btn.setText(f"{prefix}: [Empty]")
 
     def _toggle_bp_item(self, item):
         phys = item.data(QtCore.Qt.UserRole)
@@ -1950,6 +2592,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         btn.setStyleSheet(
                             "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
                         )
+            ins_btn = self._kbd_led_btns.get("INS")
+            if ins_btn is not None:
+                ins_val = ctypes.c_uint8(0)
+                self.lib.pc98_mem_read(self.machine, 0x0B05, ctypes.byref(ins_val), 1)
+                if ins_val.value & 0x01:
+                    ins_btn.setStyleSheet(
+                        "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; "
+                        "background-color: #1f4d2e; border: 1px solid #38d96c; color: #7bed9f; }"
+                    )
+                else:
+                    ins_btn.setStyleSheet(
+                        "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; }"
+                    )
 
     def _refresh_screen(self):
         mode = self.layer_mode
@@ -2002,6 +2657,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             )
 
     def closeEvent(self, event):
+        if not self._maybe_save_dirty_fdd("closing"):
+            event.ignore()
+            return
+        self._cancel_paste()
         self.timer.stop()
         if self.mcp_srv:
             self.mcp_srv.shutdown()
@@ -2013,6 +2672,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
 
     def mcp_call_tool(self, name, args):
+        self._pulse_mcp_lamp()
         if name == "pc98_get_state":
             regs = Pc98Regs()
             self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
@@ -2362,7 +3022,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self._fdd2_path = path
                 else:
                     self._hdd1_path = path
-                btn.setText(f"{prefix}: {os.path.basename(path)}" + (" [WP]" if drv == 3 else ""))
+                btn.setText(f"{prefix}: {os.path.basename(path)}")
                 self._refresh_disk_explorer()
                 return {"ok": True, "drive": drv, "path": path}
             if self.lib.pc98_swap_media(self.machine, drv, None) == 0:

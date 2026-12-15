@@ -85,6 +85,7 @@ void core_list(void);
 int core_run(void);
 int core_run_from(unsigned int line);
 void out_str(const char *s);
+void basic_putc(int c);
 void out_num(int value);
 void out_unum(unsigned int value);
 void out_hex(unsigned int value);
