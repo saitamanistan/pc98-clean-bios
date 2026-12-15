@@ -211,10 +211,27 @@ class GuiKeyboardTest(unittest.TestCase):
                 FakeAltEvent(QtCore.Qt.Key_AltGr, QtCore.Qt.AltModifier, 0, 0), 0))
             self.assertTrue(win._handle_host_key(
                 FakeAltEvent(QtCore.Qt.Key_AltGr, QtCore.Qt.NoModifier, 0, 0), 1))
+            # Wayland evdev scancode 100 (nvk=0) -> Right Alt -> XFER (0x35)
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.AltModifier, 100, 0), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.NoModifier, 100, 0), 1))
+            # X11/Wayland Meta_L/Meta_R fallback -> Left=0x51, Right=0x35
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Meta, QtCore.Qt.AltModifier, 64, 0xFFE7), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Meta, QtCore.Qt.NoModifier, 64, 0xFFE7), 1))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Meta, QtCore.Qt.AltModifier, 108, 0xFFE8), 0))
+            self.assertTrue(win._handle_host_key(
+                FakeAltEvent(QtCore.Qt.Key_Meta, QtCore.Qt.NoModifier, 108, 0xFFE8), 1))
             self.assertEqual(events, [
                 (0x51, 0), (0x51, 1),
                 (0x35, 0), (0x35, 1),
                 (0x35, 0), (0x35, 1),
+                (0x35, 0), (0x35, 1),
+                (0x35, 0), (0x35, 1),
+                (0x51, 0), (0x51, 1),
                 (0x35, 0), (0x35, 1),
             ])
         finally:
