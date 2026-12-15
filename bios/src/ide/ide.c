@@ -265,6 +265,22 @@ static uint8_t ide_dma_build_prd(uint32_t phys, uint32_t len)
  * describe the buffer, or because the engine did not complete the
  * request.  A redo by PIO is data-safe in both directions: it moves
  * the same bytes between the same sectors and the same buffer. */
+#ifdef __WATCOMC__
+static uint16_t ide_read_msw(void);
+#pragma aux ide_read_msw = \
+    "db 0fh" \
+    "db 01h" \
+    "db 0e0h" \
+    value [ax];
+#else
+static uint16_t ide_read_msw(void)
+{
+    uint16_t msw;
+    __asm__ volatile ("smsw %0" : "=r"(msw));
+    return msw;
+}
+#endif
+
 static int ide_try_dma(struct saved_regs __far *r, uint8_t al,
                        uint8_t command, uint16_t heads, uint16_t sectors,
                        uint32_t first, uint16_t count, uint8_t *result)
@@ -273,7 +289,8 @@ static int ide_try_dma(struct saved_regs __far *r, uint8_t al,
     uint32_t len = (uint32_t)count * 512UL;
     uint8_t i;
 
-    if ((phys & 1) || !ide_dma_build_prd(phys, len))
+    if ((ide_read_msw() & 1u) || r->es >= 0xA000u ||
+        (phys & 1) || !ide_dma_build_prd(phys, len))
         return 0;
 
     outb(IDE_CHANNEL_SELECT, 0x00);
