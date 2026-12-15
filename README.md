@@ -39,6 +39,32 @@ implementation is transcribed or paraphrased into this tree.
   - FDD1/FDD2 mount with default Write Protect (`[WP]`) and deferred save prompt, FAT12 Disk Explorer, `Create HDD Image...` (Anex86 `.hdi`), `Create FDD Image...` (`.d88` FAT12), and Serial COM1 console with EOF/BASIC end-code buttons.
   - UTF-8 TVRAM clipboard copy/paste (`Ctrl+Shift+C` / `V`), PNG screenshots, and embedded MCP server (`http://127.0.0.1:9898/mcp`).
 
+## Quick Start
+
+### Quick Run
+
+Launch the PySide6 Back Console directly with `uv`:
+
+```sh
+uv run pc98-gui
+uv run pc98-gui --freedos
+```
+
+### Quick Image (FreeDOS(98))
+
+Create a bootable FreeDOS(98) 2HD floppy image (`.img`) or Anex86 hard disk image (`.hdi`), optionally bundling PC-98 tools into `A:\BIN\`:
+
+```sh
+# 2HD bootable floppy image
+uv run create bootdisk freedos -o build/freedos98-boot.img
+
+# Bootable 20 MiB HDD (.hdi) with memory managers and PC-98 tools
+uv run create boothd freedos --himem --emm --install vz --install sumire --install tsubaki --install tsukushi -o build/freedos98-hd.hdi
+
+# List supported packages and free-software sources
+uv run create boothd freedos --show-packages
+```
+
 ## Layout
 
 - `spec/` — the specification tree, organised by ROM
