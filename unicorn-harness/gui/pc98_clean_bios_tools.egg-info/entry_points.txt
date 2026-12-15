@@ -1,0 +1,3 @@
+[console_scripts]
+create = create_cli:main
+pc98-gui = back_console:main

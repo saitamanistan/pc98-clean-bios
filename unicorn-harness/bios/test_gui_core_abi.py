@@ -5,6 +5,7 @@
 
 import ctypes
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -113,6 +114,13 @@ def _load_lib():
     lib.pc98_mem_read.restype = ctypes.c_int
     lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_swap_media.restype = ctypes.c_int
+    lib.pc98_fdc_set_write_protect.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_fdc_get_write_protect.argtypes = [ctypes.c_void_p]
+    lib.pc98_fdc_get_write_protect.restype = ctypes.c_int
+    lib.pc98_fdc_is_dirty.argtypes = [ctypes.c_void_p]
+    lib.pc98_fdc_is_dirty.restype = ctypes.c_int
+    lib.pc98_fdc_save_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.pc98_fdc_save_file.restype = ctypes.c_int
     lib.pc98_reg_write.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
     lib.pc98_reg_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32)]
     lib.pc98_run.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
@@ -603,6 +611,143 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
         self.assertEqual(regs.bx, 5)
         self.assertEqual(regs.cx, 0)
+
+    def test_dma_write_invalidates_tb_cache(self):
+        """Regression: FDD DMA (uc_mem_write) must invalidate QEMU's JIT TB
+        cache so overwritten code pages do not execute stale translated blocks."""
+        # 1. Execute 2000:0000 containing `mov ax, 0x5678; hlt` to populate TB cache.
+        self._write_code(0x20000, bytes.fromhex("b87856f4"))
+        self.lib.pc98_run(self.m, 0x2000, 0x0000, 100)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.ax, 0x5678)
+
+        # 2. Build a minimal 1-sector D88 whose C=0,H=0,R=1 payload is `mov ax, 0x1234; hlt`.
+        payload = bytes.fromhex("b83412f4") + bytes(512 - 4)
+        sec_hdr = struct.pack("<BBBBHBB6sH", 0, 0, 1, 2, 1, 0, 0, b"\x00" * 6, 512)
+        hdr = bytearray(0x2B0)
+        struct.pack_into("<I", hdr, 0x1C, 0x2B0 + len(sec_hdr) + len(payload))
+        struct.pack_into("<I", hdr, 0x20, 0x2B0)
+        with tempfile.TemporaryDirectory() as tmp:
+            d88_path = os.path.join(tmp, "dma_tb.d88")
+            with open(d88_path, "wb") as f:
+                f.write(hdr)
+                f.write(sec_hdr)
+                f.write(payload)
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 1, d88_path.encode()), 0)
+
+            # 3. Program DMAC ch2 for 512-byte write-to-memory at phys 0x20000.
+            for port, val in (
+                (0x19, 0x00),  # clear flip-flop
+                (0x09, 0x00),  # ch2 addr low
+                (0x09, 0x00),  # ch2 addr high
+                (0x23, 0x02),  # ch2 page 0x02 -> 0x20000
+                (0x0B, 0xFF),  # ch2 count low (511)
+                (0x0B, 0x01),  # ch2 count high
+                (0x17, 0x46),  # single mode, write-to-mem (0x04), ch2
+                (0x15, 0x02),  # unmask ch2
+            ):
+                self.lib.pc98_port_out(self.m, port, val, 1)
+
+            # 4. Enable FDC 1MB mode (0xBE=1), motor/ready (0x94=0x98), and issue READ DATA.
+            self.lib.pc98_port_out(self.m, 0xBE, 0x01, 1)
+            self.lib.pc98_port_out(self.m, 0x94, 0x98, 1)
+            for val in (0x46, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF):
+                self.lib.pc98_port_out(self.m, 0x92, val, 1)
+
+            got = (ctypes.c_uint8 * 4)()
+            self.lib.pc98_mem_read(self.m, 0x20000, got, 4)
+            self.assertEqual(bytes(got), bytes.fromhex("b83412f4"))
+
+        # 5. Re-execute 2000:0000 and verify it runs the DMA-loaded code, not stale TB.
+        self.lib.pc98_run(self.m, 0x2000, 0x0000, 100)
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.ax, 0x1234)
+
+    def test_tvram_fullwidth_consecutive_pair_renders_right_half(self):
+        """Regression: Apps writing fullwidth kanji directly to TVRAM (e.g. MAOIX)
+        often write identical 16-bit codes in both cells without setting bit 7.
+        Verify cell 2 of a pair renders the right half, and a 2nd consecutive
+        copy starts a fresh left/right pair."""
+        foff = 0x1800 + (0x24 - 0x21) * 0xC00 + (0x4E - 0x20) * 32
+        font = bytearray(foff + 32)
+        font[foff:foff + 16] = b"\xFF" * 16
+        font[foff + 16:foff + 32] = b"\xAA" * 16
+        fbuf = (ctypes.c_uint8 * len(font))(*font)
+        self.lib.pc98_load_font(self.m, fbuf, len(font))
+
+        # Write two consecutive copies of 4E04h (no bit 7) at cols 1..4 on row 0.
+        self._write_code(0xA0000, b"\x20\x00" + b"\x04\x4E" * 4)
+        self._write_code(0xA2000, b"\xE1\x00" * 5)
+
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 1)
+
+        def col_byte(col):
+            b = 0
+            for px in range(8):
+                idx = (col * 8 + px) * 3
+                if rgb[idx] or rgb[idx + 1] or rgb[idx + 2]:
+                    b |= 0x80 >> px
+            return b
+
+        self.assertEqual([col_byte(1), col_byte(2), col_byte(3), col_byte(4)],
+                         [0xFF, 0xAA, 0xFF, 0xAA])
+
+    def test_fdd_write_protect_and_deferred_save(self):
+        """#73: Mounted FDD images default to write-protected; disabling WP
+        buffers writes in memory (dirty=1) until pc98_fdc_save_file() flushes."""
+        orig_payload = b"\xAA" * 512
+        new_payload = b"MODIFIED" + b"\x55" * (512 - 8)
+        sec_hdr = struct.pack("<BBBBHBB6sH", 0, 0, 1, 2, 1, 0, 0, b"\x00" * 6, 512)
+        hdr = bytearray(0x2B0)
+        struct.pack_into("<I", hdr, 0x1C, 0x2B0 + len(sec_hdr) + len(orig_payload))
+        struct.pack_into("<I", hdr, 0x20, 0x2B0)
+        with tempfile.TemporaryDirectory() as tmp:
+            d88_path = os.path.join(tmp, "wp_test.d88")
+            with open(d88_path, "wb") as f:
+                f.write(hdr)
+                f.write(sec_hdr)
+                f.write(orig_payload)
+
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 1, d88_path.encode()), 0)
+            self.assertEqual(self.lib.pc98_fdc_get_write_protect(self.m), 1)
+            self.assertEqual(self.lib.pc98_fdc_is_dirty(self.m), 0)
+
+            self._write_code(0x20000, new_payload)
+            self.lib.pc98_port_out(self.m, 0xBE, 0x01, 1)
+            self.lib.pc98_port_out(self.m, 0x94, 0x98, 1)
+
+            def run_fdc_write():
+                for port, val in (
+                    (0x19, 0x00), (0x09, 0x00), (0x09, 0x00), (0x23, 0x02),
+                    (0x0B, 0xFF), (0x0B, 0x01), (0x17, 0x4A), (0x15, 0x02),
+                ):
+                    self.lib.pc98_port_out(self.m, port, val, 1)
+                for val in (0x45, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF):
+                    self.lib.pc98_port_out(self.m, 0x92, val, 1)
+                return [self.lib.pc98_port_in(self.m, 0x92, 1) for _ in range(7)]
+
+            # 1. With WP ON (default): WRITE DATA returns ST0=0x40, ST1=0x02 and leaves clean.
+            res_wp = run_fdc_write()
+            self.assertEqual(res_wp[0] & 0xC0, 0x40)
+            self.assertEqual(res_wp[1] & 0x02, 0x02)
+            self.assertEqual(self.lib.pc98_fdc_is_dirty(self.m), 0)
+
+            # 2. With WP OFF: WRITE DATA succeeds in memory (dirty=1), file still unchanged.
+            self.lib.pc98_fdc_set_write_protect(self.m, 0)
+            self.assertEqual(self.lib.pc98_fdc_get_write_protect(self.m), 0)
+            res_ok = run_fdc_write()
+            self.assertEqual(res_ok[0] & 0xC0, 0x00)
+            self.assertEqual(self.lib.pc98_fdc_is_dirty(self.m), 1)
+            with open(d88_path, "rb") as f:
+                self.assertEqual(f.read()[0x2B0 + 16:], orig_payload)
+
+            # 3. pc98_fdc_save_file() persists dirty sectors and clears dirty flag.
+            self.assertEqual(self.lib.pc98_fdc_save_file(self.m, None), 0)
+            self.assertEqual(self.lib.pc98_fdc_is_dirty(self.m), 0)
+            with open(d88_path, "rb") as f:
+                self.assertEqual(f.read()[0x2B0 + 16:], new_payload)
 
 
 if __name__ == "__main__":
