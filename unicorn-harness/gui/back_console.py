@@ -16,6 +16,7 @@ import ctypes
 import glob
 import math
 import os
+import struct
 import sys
 import time
 
@@ -355,6 +356,73 @@ class ActivityLamp(QtWidgets.QWidget):
         self._led.setStyleSheet(
             f"background-color: {bg}; border: 1px solid {border}; border-radius: 6px;"
         )
+
+
+class CreateFddDialog(QtWidgets.QDialog):
+    """Small dialog for creating a blank formatted D88 floppy image."""
+
+    FORMATS = (
+        ("2HD (1.25 MB: 77C / 2H / 8S x 1024B)", "2hd_125"),
+        ("2HD (1.44 MB: 80C / 2H / 18S x 512B)", "2hd_144"),
+        ("2DD (640 KB: 80C / 2H / 8S x 512B)", "2dd_640"),
+    )
+
+    def __init__(self, parent, directory):
+        super().__init__(parent)
+        self.setWindowTitle("Create FDD Image")
+        self.path_edit = QtWidgets.QLineEdit()
+        default = os.path.join(
+            directory, time.strftime("pc98-fdd-%Y%m%d-%H%M%S.d88"))
+        self.path_edit.setText(default)
+        browse = QtWidgets.QPushButton("Browse...")
+        browse.setFocusPolicy(QtCore.Qt.NoFocus)
+        browse.clicked.connect(self._browse)
+        path_row = QtWidgets.QWidget()
+        path_layout = QtWidgets.QHBoxLayout(path_row)
+        path_layout.setContentsMargins(0, 0, 0, 0)
+        path_layout.addWidget(self.path_edit, 1)
+        path_layout.addWidget(browse)
+
+        self.fmt_combo = QtWidgets.QComboBox()
+        for label, key in self.FORMATS:
+            self.fmt_combo.addItem(label, key)
+
+        note = QtWidgets.QLabel(
+            "Creates a blank FAT12-formatted D88 image ready for DIR/COPY.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        form = QtWidgets.QFormLayout(self)
+        form.addRow("File:", path_row)
+        form.addRow("Format:", self.fmt_combo)
+        form.addRow(note)
+        form.addRow(buttons)
+        self.resize(520, 160)
+
+    def _browse(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Create FDD Image", self.path_edit.text(),
+            "D88 Image (*.d88);;All Files (*)")
+        if path:
+            self.path_edit.setText(path)
+
+    def accept(self):
+        if not self.path_edit.text().strip():
+            QtWidgets.QMessageBox.warning(
+                self, "Create FDD Image", "Choose an image file name first.")
+            return
+        super().accept()
+
+    def values(self):
+        path = self.path_edit.text().strip()
+        if not path.lower().endswith(".d88"):
+            path += ".d88"
+        return path, self.fmt_combo.currentData()
 
 
 class CreateHddDialog(QtWidgets.QDialog):
@@ -1393,6 +1461,73 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             5000)
         return path
 
+    FDD_SPECS = {
+        "2hd_125": (77, 2, 8, 1024, 3, 0x20, 1, 192, 0xFE, 2),
+        "2hd_144": (80, 2, 18, 512, 2, 0x20, 1, 224, 0xF0, 9),
+        "2dd_640": (80, 2, 8, 512, 2, 0x10, 2, 112, 0xFB, 2),
+    }
+
+    def _create_fdd_image(self, path, fmt="2hd_125"):
+        """Create a blank FAT12-formatted D88 floppy image and return its path."""
+        if not path.lower().endswith(".d88"):
+            path += ".d88"
+        cyls, heads, spt, bps, n_code, media_d88, spc, nroot, media_bpb, spf = (
+            self.FDD_SPECS.get(fmt, self.FDD_SPECS["2hd_125"])
+        )
+        total_secs = cyls * heads * spt
+        # Build flat FAT12 payload (all sectors), then pack into D88 tracks.
+        img = bytearray(total_secs * bps)
+        # Boot sector BPB (LBA 0)
+        img[0:3] = b"\xEB\x3C\x90"
+        img[3:11] = b"PC98BIOS"
+        struct.pack_into(
+            "<HBHBHHBHHH", img, 11,
+            bps, spc, 1, 2, nroot, total_secs, media_bpb, spf, spt, heads,
+        )
+        img[510:512] = b"\x55\xAA"
+        fat_sig = bytes([media_bpb, 0xFF, 0xFF])
+        for fat_idx in range(2):
+            off = (1 + fat_idx * spf) * bps
+            img[off:off + 3] = fat_sig
+
+        hdr = bytearray(0x2B0)
+        hdr[0x1B] = media_d88
+        tracks = bytearray()
+        cur_off = 0x2B0
+        for trk in range(cyls * heads):
+            c = trk // heads
+            h = trk % heads
+            struct.pack_into("<I", hdr, 0x20 + trk * 4, cur_off)
+            for s in range(1, spt + 1):
+                lba = (c * heads + h) * spt + (s - 1)
+                sec_hdr = struct.pack(
+                    "<BBBBHBB6sH", c, h, s, n_code, spt, 0, 0, b"\x00" * 6, bps
+                )
+                tracks.extend(sec_hdr)
+                tracks.extend(img[lba * bps:(lba + 1) * bps])
+                cur_off += 16 + bps
+        struct.pack_into("<I", hdr, 0x1C, cur_off)
+        try:
+            with open(path, "wb") as fp:
+                fp.write(hdr)
+                fp.write(tracks)
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(
+                self, "Create FDD Image",
+                f"Failed to create {path}:\n{exc}")
+            return None
+        self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+        self.statusBar().showMessage(
+            f"Created FDD image: {path} ({fmt})", 5000)
+        return path
+
+    def _create_fdd_dialog(self):
+        dlg = CreateFddDialog(self, self._last_media_dir)
+        if dlg.exec() != QtWidgets.QDialog.Accepted:
+            return None
+        path, fmt = dlg.values()
+        return self._create_fdd_image(path, fmt)
+
     def _create_hdd_dialog(self):
         dlg = CreateHddDialog(self, self._last_media_dir)
         if dlg.exec() != QtWidgets.QDialog.Accepted:
@@ -1489,6 +1624,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.act_fdd_wp.setCheckable(True)
         self.act_fdd_wp.setChecked(True)
         self.act_fdd_wp.toggled.connect(self._set_fdd_write_protect)
+        m_file.addAction("Create FDD Image...", lambda: self._create_fdd_dialog())
         m_file.addAction("Create HDD Image...", lambda: self._create_hdd_dialog())
         m_file.addSeparator()
         m_io = m_file.addMenu("I/O R/W History")
