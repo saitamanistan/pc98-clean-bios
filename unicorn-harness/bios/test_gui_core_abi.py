@@ -694,6 +694,22 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual([col_byte(1), col_byte(2), col_byte(3), col_byte(4)],
                          [0xFF, 0xAA, 0xFF, 0xAA])
 
+        # Sumire-style: fullwidth left cell followed by 0x0020 space in right cell.
+        self._write_code(0xA0000 + 80 * 2, b"\x04\x4E\x20\x00\x20\x00")
+        self._write_code(0xA2000 + 80 * 2, b"\xE1\x00" * 3)
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 1)
+
+        def row1_col_byte(col):
+            b = 0
+            for px in range(8):
+                idx = ((16 * 640) + col * 8 + px) * 3
+                if rgb[idx] or rgb[idx + 1] or rgb[idx + 2]:
+                    b |= 0x80 >> px
+            return b
+
+        self.assertEqual([row1_col_byte(0), row1_col_byte(1), row1_col_byte(2)],
+                         [0xFF, 0xAA, 0x00])
+
     def test_fdd_write_protect_and_deferred_save(self):
         """#73: Mounted FDD images default to write-protected; disabling WP
         buffers writes in memory (dirty=1) until pc98_fdc_save_file() flushes."""
