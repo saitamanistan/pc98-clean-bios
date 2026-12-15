@@ -657,6 +657,36 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
         self.assertEqual(regs.ax, 0x1234)
 
+    def test_tvram_fullwidth_consecutive_pair_renders_right_half(self):
+        """Regression: Apps writing fullwidth kanji directly to TVRAM (e.g. MAOIX)
+        often write identical 16-bit codes in both cells without setting bit 7.
+        Verify cell 2 of a pair renders the right half, and a 2nd consecutive
+        copy starts a fresh left/right pair."""
+        foff = 0x1800 + (0x24 - 0x21) * 0xC00 + (0x4E - 0x20) * 32
+        font = bytearray(foff + 32)
+        font[foff:foff + 16] = b"\xFF" * 16
+        font[foff + 16:foff + 32] = b"\xAA" * 16
+        fbuf = (ctypes.c_uint8 * len(font))(*font)
+        self.lib.pc98_load_font(self.m, fbuf, len(font))
+
+        # Write two consecutive copies of 4E04h (no bit 7) at cols 1..4 on row 0.
+        self._write_code(0xA0000, b"\x20\x00" + b"\x04\x4E" * 4)
+        self._write_code(0xA2000, b"\xE1\x00" * 5)
+
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 1)
+
+        def col_byte(col):
+            b = 0
+            for px in range(8):
+                idx = (col * 8 + px) * 3
+                if rgb[idx] or rgb[idx + 1] or rgb[idx + 2]:
+                    b |= 0x80 >> px
+            return b
+
+        self.assertEqual([col_byte(1), col_byte(2), col_byte(3), col_byte(4)],
+                         [0xFF, 0xAA, 0xFF, 0xAA])
+
 
 if __name__ == "__main__":
     unittest.main()
