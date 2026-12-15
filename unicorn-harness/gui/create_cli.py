@@ -104,15 +104,57 @@ PACKAGE_CATALOG: dict[str, dict[str, str]] = {
     },
     "fdapm": {
         "description": "FDAPM - FreeDOS power/idle manager (reduces host CPU usage)",
-        "origin": "FreeDOS (ibiblio)",
+        "origin": "FreeDOS 1.3 (ibiblio)",
         "env_var": "FDAPM_PATH",
-        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/util/system/fdapm/",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/base/fdapm.zip",
     },
     "shsucdx": {
         "description": "SHSUCDX - Lightweight CD-ROM redirector for DOS",
-        "origin": "FreeDOS (ibiblio)",
+        "origin": "FreeDOS 1.3 (ibiblio)",
         "env_var": "SHSUCDX_PATH",
-        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/dos/shsucdx/",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/base/shsucdx.zip",
+    },
+    "edit": {
+        "description": "EDIT - FreeDOS text editor",
+        "origin": "FreeDOS 1.3 (ibiblio)",
+        "env_var": "EDIT_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/base/edit.zip",
+    },
+    "mem": {
+        "description": "MEM - FreeDOS memory status utility",
+        "origin": "FreeDOS 1.3 (ibiblio)",
+        "env_var": "MEM_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/base/mem.zip",
+    },
+    "debug": {
+        "description": "DEBUG - FreeDOS 8086/286/386 debugger",
+        "origin": "FreeDOS 1.3 (ibiblio)",
+        "env_var": "DEBUG_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/base/debug.zip",
+    },
+    "tree": {
+        "description": "TREE - FreeDOS directory tree viewer",
+        "origin": "FreeDOS 1.3 (ibiblio)",
+        "env_var": "TREE_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/base/tree.zip",
+    },
+    "xcopy": {
+        "description": "XCOPY - FreeDOS recursive file copy utility",
+        "origin": "FreeDOS 1.3 (ibiblio)",
+        "env_var": "XCOPY_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/base/xcopy.zip",
+    },
+    "unzip": {
+        "description": "UNZIP - Info-ZIP archive extractor for DOS",
+        "origin": "FreeDOS 1.3 (ibiblio)",
+        "env_var": "UNZIP_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/archiver/unzip.zip",
+    },
+    "less": {
+        "description": "LESS - Text file pager for DOS",
+        "origin": "FreeDOS 1.3 (ibiblio)",
+        "env_var": "LESS_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.3/unix/less.zip",
     },
 }
 
@@ -257,6 +299,13 @@ def _install_package_on_the_fly(
             _add_tool_path(files, pkg_name.upper(), str(local_p), pkg_name.upper() + "_PATH")
         return
 
+    if urllib.request.urlparse(url_or_path).path.lower().endswith((".html", ".htm")):
+        meta_env = PACKAGE_CATALOG.get(pkg_name, {}).get("env_var", pkg_name.upper() + "_PATH")
+        raise RuntimeError(
+            f"'{pkg_name}' uses an interactive download page ({url_or_path}). "
+            f"Download the archive manually and pass --install {pkg_name}=<LOCAL_PATH> or set {meta_env}."
+        )
+
     cache_dir.mkdir(parents=True, exist_ok=True)
     filename = Path(urllib.request.urlparse(url_or_path).path).name or f"{pkg_name}.bin"
     cached_file = cache_dir / f"{pkg_name}-{filename}"
@@ -271,13 +320,18 @@ def _install_package_on_the_fly(
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         _extract_archive(cached_file, tmp_dir)
-        allowed_exts = {".com", ".exe", ".sys", ".def"} if pkg_name == "vz" else None
+        is_freedos_repo = "ibiblio.org" in url_or_path and (tmp_dir / "BIN").is_dir()
+        allowed_exts = {".com", ".exe", ".sys", ".def"} if pkg_name == "vz" else (
+            {".com", ".exe", ".sys", ".ovl", ".cfg", ".ini", ".hlp"} if is_freedos_repo else None
+        )
         for entry in sorted(tmp_dir.rglob("*")):
             if entry.is_file():
                 if allowed_exts is not None:
                     if entry.suffix.lower() not in allowed_exts:
                         continue
                     if pkg_name == "vz" and "VZ-PC98" not in entry.parts:
+                        continue
+                    if is_freedos_repo and "BIN" not in entry.parts:
                         continue
                 files.append((entry.name.upper(), entry.read_bytes()))
 
