@@ -42,6 +42,7 @@ typedef struct {
     uint8_t gdc_mod;
     uint16_t gdc_mask;
     uint8_t gdc_pitch;
+    uint8_t gdc_display_zoom;
     uint8_t gdc_pram[16];
     int io_armed;
     int n_mem_hooks;
@@ -300,7 +301,9 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
     if (idx < sizeof(g->gdc_params))
         g->gdc_params[idx] = val;
     g->gdc_param_cnt++;
-    if (g->gdc_cmd == 0x47u && idx == 1) {
+    if (g->gdc_cmd == 0x46u && idx == 0) {
+        g->gdc_display_zoom = (uint8_t)(val >> 4);
+    } else if (g->gdc_cmd == 0x47u && idx == 1) {
         g->gdc_pitch = val;
     } else if (g->gdc_cmd == 0x49u) {
         if (idx == 0)
@@ -351,6 +354,7 @@ void *gfx_create(void)
     g->gdc_ead = 0x4000;
     g->gdc_mask = 0xFFFFu;
     g->gdc_pitch = 40;
+    g->gdc_display_zoom = 0;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
     return g;
@@ -386,6 +390,7 @@ void gfx_reset(void *vg)
     g->gdc_ead = 0x4000;
     g->gdc_mask = 0xFFFFu;
     g->gdc_pitch = 40;
+    g->gdc_display_zoom = 0;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
     g->palette[0] = 0x37u;
@@ -550,14 +555,36 @@ int gfx_draw_bank(void *vg) { return ((gfx_dev *)vg)->draw_bank; }
 int gfx_grcg_mode(void *vg) { return ((gfx_dev *)vg)->grcg_mode; }
 int gfx_mode_68(void *vg) { return ((gfx_dev *)vg)->mode_68; }
 int gfx_mode_6a(void *vg) { return ((gfx_dev *)vg)->mode_6a; }
+static unsigned gfx_vertical_repeat(const gfx_dev *g)
+{
+    unsigned zoom = (unsigned)g->gdc_display_zoom + 1u;
+    unsigned sl1 = ((unsigned)(g->gdc_pram[3] & 0x3Fu) << 4) |
+                   (g->gdc_pram[2] >> 4);
+    /* Port 68h commands 08h/09h clear/set the 200LINE flip-flop. */
+    if (zoom == 1u && ((g->mode_68 & 0x10u) || sl1 == 200u))
+        return 2u;
+    return zoom;
+}
+
 int gfx_is_200(void *vg)
 {
+    return vg && gfx_vertical_repeat(vg) == 2u;
+}
+
+/* Command, pitch, display zoom, mode 6Ah, PRAM, digital, analog RGB. */
+void gfx_debug_state(const void *vg, uint8_t out[72])
+{
     const gfx_dev *g = vg;
-    uint32_t sl1;
+    memset(out, 0, 72);
     if (!g)
-        return 0;
-    sl1 = ((uint32_t)(g->gdc_pram[3] & 0x3Fu) << 4) | (g->gdc_pram[2] >> 4);
-    return sl1 == 200u ? 1 : 0;
+        return;
+    out[0] = g->gdc_cmd;
+    out[1] = g->gdc_pitch;
+    out[2] = (uint8_t)gfx_vertical_repeat(g);
+    out[3] = g->mode_6a;
+    memcpy(out + 4, g->gdc_pram, sizeof(g->gdc_pram));
+    memcpy(out + 20, g->palette, sizeof(g->palette));
+    memcpy(out + 24, g->analog_pal, sizeof(g->analog_pal));
 }
 
 void gfx_palette(void *vg, uint8_t *out)
@@ -600,16 +627,13 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
     /* Layer 1: GVRAM (lm 0 = Composite, 2 = GVRAM only) */
     if (g && (lm == 0 || lm == 2)) {
         int analog16 = (g->mode_6a & 0x01u) != 0;
-        uint32_t sl1 = ((uint32_t)(g->gdc_pram[3] & 0x3Fu) << 4) | (g->gdc_pram[2] >> 4);
         uint32_t sad1_bytes = ((uint32_t)g->gdc_pram[0] | ((uint32_t)(g->gdc_pram[1] & 0x3Fu) << 8)) * 2u;
-        int is_200 = (lm == 0) && ((low_mem && (low_mem[0x054Cu] & 0x40u) != 0) || sl1 == 200u);
-        uint32_t base_off = (lm == 0 && sl1 == 200u) ? sad1_bytes : 0u;
-        int pal_nonzero = (g->palette[0] | g->palette[1] | g->palette[2] | g->palette[3]) != 0;
+        unsigned repeat = gfx_vertical_repeat(g);
         for (p = 0; p < N_PLANES; p++)
             gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
 
         for (y = 0; y < 400u; y++) {
-            uint32_t row_off = (base_off + (is_200 ? (y >> 1) : y) * 80u) & 0x7FFFu;
+            uint32_t row_off = (sad1_bytes + (y / repeat) * 80u) & 0x7FFFu;
             uint8_t *dst = out_rgb24 + y * 640u * 3u;
             for (x = 0; x < 640u; x++) {
                 uint32_t boff = row_off + (x >> 3);
@@ -624,15 +648,12 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                     cr = (uint8_t)(g->analog_pal[idx][0] * 17u);
                     cg = (uint8_t)(g->analog_pal[idx][1] * 17u);
                     cb = (uint8_t)(g->analog_pal[idx][2] * 17u);
-                } else if (pal_nonzero) {
-                    uint8_t reg = g->palette[3u - (idx & 3u)];
+                } else {
+                    /* AE: 0/4, AA: 1/5, AC: 2/6, A8: 3/7. */
+                    static const uint8_t reg_for_color[4] = {3, 1, 2, 0};
+                    uint8_t reg = g->palette[reg_for_color[idx & 3u]];
                     uint8_t nib = (idx & 4u) ? (reg & 0x0Fu) : ((reg >> 4) & 0x0Fu);
                     rgb_from_grb3(nib, &cr, &cg, &cb);
-                } else {
-                    uint8_t hi = (idx & 8u) ? 255u : 170u;
-                    cb = (idx & 1u) ? hi : 0u;
-                    cr = (idx & 2u) ? hi : 0u;
-                    cg = (idx & 4u) ? hi : 0u;
                 }
                 dst[x * 3u + 0u] = cr;
                 dst[x * 3u + 1u] = cg;

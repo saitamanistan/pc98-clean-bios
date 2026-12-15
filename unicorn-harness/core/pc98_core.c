@@ -5,6 +5,7 @@
  */
 #include "pc98_core.h"
 #include "pc98_gfx.h"
+#include "pc98_opna.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -227,11 +228,14 @@ typedef struct {
     int dirty;
     char img_path[1024];
     uint8_t default_n;
-    uint32_t drives_mask;
     fd_sector_t *sectors;
     size_t n_sectors;
     size_t cap_sectors;
+} fd_media_t;
 
+typedef struct {
+    fd_media_t media[4];
+    uint32_t drives_mask;
     uint8_t mode;
     uint8_t ctrl;
     int ndma;
@@ -251,6 +255,7 @@ typedef struct {
     size_t data_in_need;
     int data_in_kind; /* 1=write, 2=format */
     uint8_t in_c, in_h, in_r, in_n;
+    uint8_t in_unit;
     uint8_t in_spt, in_fill;
 
     uint8_t result[8];
@@ -272,7 +277,7 @@ static uint8_t sector_n_from_len(uint32_t len)
     return n;
 }
 
-static void fdc_clear_media(fdc_t *f)
+static void fd_media_clear(fd_media_t *f)
 {
     size_t i;
     for (i = 0; i < f->n_sectors; i++)
@@ -288,7 +293,14 @@ static void fdc_clear_media(fdc_t *f)
     f->default_n = 3;
 }
 
-static fd_sector_t *fdc_find_sector(const fdc_t *f, uint8_t c, uint8_t h,
+static void fdc_clear_media(fdc_t *f)
+{
+    unsigned i;
+    for (i = 0; i < 4; i++)
+        fd_media_clear(&f->media[i]);
+}
+
+static fd_sector_t *fdc_find_sector(const fd_media_t *f, uint8_t c, uint8_t h,
                                     uint8_t r)
 {
     size_t i;
@@ -300,7 +312,7 @@ static fd_sector_t *fdc_find_sector(const fdc_t *f, uint8_t c, uint8_t h,
     return NULL;
 }
 
-static int fdc_put_sector(fdc_t *f, uint8_t c, uint8_t h, uint8_t r,
+static int fdc_put_sector(fd_media_t *f, uint8_t c, uint8_t h, uint8_t r,
                           const uint8_t *data, uint16_t len)
 {
     fd_sector_t *s = fdc_find_sector(f, c, h, r);
@@ -336,7 +348,7 @@ static int fdc_put_sector(fdc_t *f, uint8_t c, uint8_t h, uint8_t r,
     return 0;
 }
 
-static int fdc_put_sector_at(fdc_t *f, uint8_t c, uint8_t h, uint8_t r,
+static int fdc_put_sector_at(fd_media_t *f, uint8_t c, uint8_t h, uint8_t r,
                              const uint8_t *data, uint16_t len,
                              uint32_t img_offset)
 {
@@ -414,29 +426,30 @@ static void fdc_finish_data_in(fdc_t *f)
 {
     int kind = f->data_in_kind;
     uint8_t *buf = f->data_in;
+    fd_media_t *m = &f->media[f->in_unit & 3u];
     f->data_in = NULL;
     f->data_in_len = 0;
     f->data_in_need = 0;
     f->data_in_kind = 0;
     if (kind == 1) {
-        if (!f->has_media) {
+        if (!m->has_media) {
             uint8_t err[7] = {0x40, 0x01, 0, f->in_c, f->in_h, f->in_r, f->in_n};
             fdc_set_result(f, err, 7);
-        } else if (f->write_protected) {
+        } else if (m->write_protected) {
             uint8_t err[7] = {0x40, 0x02, 0, f->in_c, f->in_h, f->in_r, f->in_n};
             fdc_set_result(f, err, 7);
         } else {
             uint16_t sz = (uint16_t)(128u << f->in_n);
-            fdc_put_sector(f, f->in_c, f->in_h, f->in_r, buf, sz);
-            f->dirty = 1;
+            fdc_put_sector(m, f->in_c, f->in_h, f->in_r, buf, sz);
+            m->dirty = 1;
             uint8_t ok[7] = {0, 0, 0, f->in_c, f->in_h, f->in_r, f->in_n};
             fdc_set_result(f, ok, 7);
         }
     } else if (kind == 2) {
-        if (!f->has_media) {
+        if (!m->has_media) {
             uint8_t err[7] = {0x40, 0x01, 0, 0, 0, 0, 0};
             fdc_set_result(f, err, 7);
-        } else if (f->write_protected) {
+        } else if (m->write_protected) {
             uint8_t err[7] = {0x40, 0x02, 0, 0, 0, 0, 0};
             fdc_set_result(f, err, 7);
         } else {
@@ -452,12 +465,12 @@ static void fdc_finish_data_in(fdc_t *f)
                 fill_buf = malloc(sz);
                 if (fill_buf) {
                     memset(fill_buf, f->in_fill, sz);
-                    fdc_put_sector(f, c, h, r, fill_buf, sz);
+                    fdc_put_sector(m, c, h, r, fill_buf, sz);
                     free(fill_buf);
                 }
                 lc = c; lh = h; lr = r; ln = n;
             }
-            f->dirty = 1;
+            m->dirty = 1;
             uint8_t ok[7] = {0, 0, 0, lc, lh, lr, ln};
             fdc_set_result(f, ok, 7);
         }
@@ -468,58 +481,61 @@ static void fdc_finish_data_in(fdc_t *f)
 static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
                         const uint8_t *p)
 {
+    uint8_t unit = 0;
+    fd_media_t *m;
+    if (cmd == 0x04 || cmd == 0x07 || cmd == 0x0F || cmd == 0x0A ||
+        cmd == 0x4A || cmd == 0x06 || cmd == 0x46 || cmd == 0x05 ||
+        cmd == 0x45 || cmd == 0x0D || cmd == 0x4D) {
+        unit = p[0] & 3u;
+        f->last_unit = unit;
+    }
+    m = &f->media[unit];
     if (cmd == 0x03) {
         f->ndma = (p[1] & 0x01) != 0;
         return;
     }
     if (cmd == 0x04) {
-        uint8_t unit = p[0] & 3u;
         uint8_t st3 = (uint8_t)(0x08u | unit);
         if (!(f->drives_mask & (1u << unit)))
             st3 |= 0x80u;
-        else if (unit == 0 && f->has_media)
+        else if (m->has_media)
             st3 |= 0x20u;
-        if (f->write_protected)
+        if (m->write_protected)
             st3 |= 0x40u;
         fdc_set_result(f, &st3, 1);
         return;
     }
     if (cmd == 0x07) {
-        uint8_t unit = p[0] & 3u;
-        f->last_unit = unit;
         f->cyl[unit] = 0;
         f->seek_done = 1;
         return;
     }
     if (cmd == 0x0F) {
-        uint8_t unit = p[0] & 3u;
-        f->last_unit = unit;
         f->cyl[unit] = p[1];
         f->seek_done = 1;
         return;
     }
     if (cmd == 0x0A || cmd == 0x4A) {
-        uint8_t unit, head, cur_c;
+        uint8_t head, cur_c;
         size_t i;
-        if (!f->has_media) {
+        if (!m->has_media) {
             uint8_t err[7] = {0x40, 0x01, 0, 0, 0, 0, 0};
             fdc_set_result(f, err, 7);
             return;
         }
-        unit = p[0] & 3u;
         head = (p[0] >> 2) & 1u;
         cur_c = f->cyl[unit];
-        for (i = 0; i < f->n_sectors; i++) {
-            if (f->sectors[i].c == cur_c && f->sectors[i].h == head) {
-                uint8_t res[7] = {0, 0, 0, f->sectors[i].c, f->sectors[i].h,
-                                  f->sectors[i].r,
-                                  sector_n_from_len(f->sectors[i].len)};
+        for (i = 0; i < m->n_sectors; i++) {
+            if (m->sectors[i].c == cur_c && m->sectors[i].h == head) {
+                uint8_t res[7] = {0, 0, 0, m->sectors[i].c, m->sectors[i].h,
+                                  m->sectors[i].r,
+                                  sector_n_from_len(m->sectors[i].len)};
                 fdc_set_result(f, res, 7);
                 return;
             }
         }
         {
-            uint8_t res[7] = {0, 0, 0, cur_c, head, 1, f->default_n};
+            uint8_t res[7] = {0, 0, 0, cur_c, head, 1, m->default_n};
             fdc_set_result(f, res, 7);
         }
         return;
@@ -527,12 +543,12 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
     if (cmd == 0x06 || cmd == 0x46) {
         uint8_t c = p[1], h = p[2], r = p[3], n = p[4];
         fd_sector_t *s;
-        if (!f->has_media) {
+        if (!m->has_media) {
             uint8_t err[7] = {0x40, 0x01, 0, 0, 0, 0, 0};
             fdc_set_result(f, err, 7);
             return;
         }
-        s = fdc_find_sector(f, c, h, r);
+        s = fdc_find_sector(m, c, h, r);
         if (!s || sector_n_from_len(s->len) != n) {
             uint8_t err[7] = {0x40, 0x04, 0, c, h, r, n};
             fdc_set_result(f, err, 7);
@@ -568,14 +584,15 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
             f->data_in_need = sz;
             f->data_in_kind = 1;
             f->in_c = c; f->in_h = h; f->in_r = r; f->in_n = n;
+            f->in_unit = unit;
             return;
         }
-        if (!f->has_media) {
+        if (!m->has_media) {
             uint8_t err[7] = {0x40, 0x01, 0, c, h, r, n};
             fdc_set_result(f, err, 7);
             return;
         }
-        if (f->write_protected) {
+        if (m->write_protected) {
             uint8_t err[7] = {0x40, 0x02, 0, c, h, r, n};
             fdc_set_result(f, err, 7);
             return;
@@ -594,8 +611,8 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
                 fdc_set_result(f, err, 7);
                 return;
             }
-            fdc_put_sector(f, c, h, r, tmp, (uint16_t)sz);
-            f->dirty = 1;
+            fdc_put_sector(m, c, h, r, tmp, (uint16_t)sz);
+            m->dirty = 1;
             free(tmp);
             {
                 uint8_t ok[7] = {0, 0, 0, c, h, r, n};
@@ -612,6 +629,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         f->data_in_len = 0;
         f->data_in_need = need;
         f->data_in_kind = 2;
+        f->in_unit = unit;
         f->in_spt = spt;
         f->in_fill = fill;
         return;
@@ -1177,6 +1195,9 @@ struct pc98_machine {
     uint8_t kcg_dot;
     uint8_t mode1[8];
 
+    pc98_opna_t *opna;
+    int opna_irq_level, opna_irq_pending, opna_slave_isr, opna_master_isr;
+
     /* PIC & PIT */
     pc98_pic_state_t pic[2]; /* 0 = master (02h), 1 = slave (0Ah) */
     uint64_t timer_ticks;
@@ -1212,8 +1233,8 @@ struct pc98_machine {
     uint8_t cal_time[7];
 
     /* GDC VSYNC */
-    int gdc_vsync_high[2];
-    int gdc_status_reads[2];
+    uint64_t vsync_frame;
+    int vsync_armed, vsync_pending, irq2_in_service;
 
     /* Keyboard / COM1 / Printer */
     uint8_t *kbd_rx;
@@ -1977,16 +1998,22 @@ static void cal_serial_write(pc98_machine_t *m, uint8_t value)
     m->cal_port = value;
 }
 
-static uint8_t gdc_status(pc98_machine_t *m, int which)
+/* PC-9801 standard 24.83 kHz display timing: 56.42 Hz vertical. */
+#define VSYNC_FRAME_NS (100000000000ULL / 5642u)
+
+static uint64_t vsync_clock_ns(void)
 {
-    if (!m->cfg.gdc_vsync)
-        return 0x04;
-    m->gdc_status_reads[which]++;
-    if (m->gdc_status_reads[which] >= m->cfg.gdc_vsync_period) {
-        m->gdc_status_reads[which] = 0;
-        m->gdc_vsync_high[which] = !m->gdc_vsync_high[which];
-    }
-    return (uint8_t)(0x04u | (m->gdc_vsync_high[which] ? 0x20u : 0x00u));
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 0;
+    return (uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec;
+}
+
+static uint8_t gdc_status(const pc98_machine_t *m)
+{
+    return 0x04u | ((m->cfg.gdc_vsync &&
+                     vsync_clock_ns() % VSYNC_FRAME_NS < VSYNC_FRAME_NS / 20u)
+                    ? 0x20u : 0u);
 }
 
 /* ---- PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh ----------------
@@ -2078,6 +2105,12 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (m->ext_in_cb && m->ext_in_cb(m->ext_cb_ud, port, size, &ext_val))
         return ext_val;
 
+    if (m->opna) {
+        if (port >= 0x188u && port <= 0x18Eu && !(port & 1u))
+            return opna_read(m->opna, (port - 0x188u) / 2u);
+        if (port == 0xA460u)
+            return 0x40u;
+    }
     if (port == 0x7FD9)
         return mouseif_read_porta(m);
     if (port == 0x7FDB)
@@ -2095,9 +2128,9 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         return (m->ide.bmdma_addr >> ((port - 0x754u) * 8u)) & 0xFFu;
     if (port == 0x430 || port == 0x432)
         return (port == 0x430 && m->ide.present) ? 0x01u : 0x00u;
-    if (port == 0x60) return gdc_status(m, 0);
+    if (port == 0x60) return gdc_status(m);
     if (port == 0x62) return 0x00;
-    if (port == 0xA0) return gdc_status(m, 1);
+    if (port == 0xA0) return gdc_status(m);
     if (port == 0xA2) return 0x00;
     if (port == 0x43)
         return 0x85u | (m->kbd_len ? 0x02u : 0x00u);
@@ -2158,6 +2191,15 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     if (m->ext_out_cb && m->ext_out_cb(m->ext_cb_ud, port, size, val))
         return;
 
+    if (m->opna && port >= 0x188u && port <= 0x18Eu && !(port & 1u)) {
+        opna_write(m->opna, (port - 0x188u) / 2u, b);
+        return;
+    }
+    if (port == 0x64) {
+        m->vsync_armed = 1;
+        return;
+    }
+
     if (port == 0x7FD9) {
         m->mouse_porta = b;
         return;
@@ -2204,8 +2246,15 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         if (b & 0x10u) {
             m->pic[port == 0x08 ? 1 : 0].stage = 1;
         } else if (port == 0x00 && (b & 0x20u)) {
-            if (!(b & 0x40u) || (b & 0x07u) == 0)
+            if ((b & 0x40u) ? (b & 7u) == 0 : m->irq0_in_service)
                 m->irq0_in_service = 0;
+            else if ((b & 0x40u) ? (b & 7u) == 2 : m->irq2_in_service)
+                m->irq2_in_service = 0;
+            else if (!(b & 0x40u) || (b & 7u) == 7)
+                m->opna_master_isr = 0;
+        } else if (port == 0x08 && (b & 0x20u) &&
+                   (!(b & 0x40u) || (b & 7u) == 4)) {
+            m->opna_slave_isr = 0;
         }
     } else if (port == 0x02 || port == 0x0A) {
         pc98_pic_state_t *p = &m->pic[port == 0x0A ? 1 : 0];
@@ -2494,7 +2543,11 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
 
     dmac_reset(&m->dmac);
     fdc_reset(&m->fdc);
-    m->fdc.default_n = 3;
+    {
+        unsigned i;
+        for (i = 0; i < 4; i++)
+            m->fdc.media[i].default_n = 3;
+    }
     m->fdc.drives_mask = m->cfg.fd_drives_mask;
     ide_init(&m->ide, m->cfg.ide_present);
     pp1284_init(&m->pp1284, m->cfg.pp1284_present);
@@ -2540,6 +2593,7 @@ void pc98_destroy(pc98_machine_t *m)
 {
     if (!m)
         return;
+    opna_destroy(m->opna);
     if (m->excp_ctx) {
         uc_context_free(m->excp_ctx);
         m->excp_ctx = NULL;
@@ -2665,14 +2719,21 @@ void pc98_fdc_clear_media(pc98_machine_t *m)
         fdc_clear_media(&m->fdc);
 }
 
-int pc98_fdc_load_raw(pc98_machine_t *m, const uint8_t *data, uint32_t len,
-                      uint16_t *out_bps, uint8_t *out_spt, uint8_t *out_heads,
-                      uint16_t *out_cyls)
+void pc98_fdc_clear_media_drive(pc98_machine_t *m, int drive_id)
+{
+    if (m && drive_id >= 1 && drive_id <= 4)
+        fd_media_clear(&m->fdc.media[drive_id - 1]);
+}
+
+static int fdc_load_raw_media(fd_media_t *media, const uint8_t *data,
+                              uint32_t len, uint16_t *out_bps,
+                              uint8_t *out_spt, uint8_t *out_heads,
+                              uint16_t *out_cyls)
 {
     uint16_t bps, bpb_total, heads, spt;
     uint32_t total_sectors, n_cyls, idx;
     uint8_t n_code;
-    if (!m || !data || len < 512)
+    if (!media || !data || len < 512)
         return -1;
     bps = (uint16_t)(data[0x0B] | (data[0x0C] << 8));
     bpb_total = (uint16_t)(data[0x13] | (data[0x14] << 8));
@@ -2685,14 +2746,14 @@ int pc98_fdc_load_raw(pc98_machine_t *m, const uint8_t *data, uint32_t len,
     if (total_sectors == 0 || (uint64_t)total_sectors * bps > len)
         return -1;
     n_code = sector_n_from_len(bps);
-    fdc_clear_media(&m->fdc);
-    m->fdc.default_n = n_code;
+    fd_media_clear(media);
+    media->default_n = n_code;
     for (idx = 0; idx < total_sectors; idx++) {
         uint8_t c = (uint8_t)(idx / ((uint32_t)spt * heads));
         uint32_t rem = idx % ((uint32_t)spt * heads);
         uint8_t h = (uint8_t)(rem / spt);
         uint8_t r = (uint8_t)(rem % spt + 1u);
-        if (fdc_put_sector_at(&m->fdc, c, h, r, data + idx * bps, bps,
+        if (fdc_put_sector_at(media, c, h, r, data + idx * bps, bps,
                               idx * bps) != 0)
             return -1;
     }
@@ -2705,16 +2766,25 @@ int pc98_fdc_load_raw(pc98_machine_t *m, const uint8_t *data, uint32_t len,
     return 0;
 }
 
+int pc98_fdc_load_raw(pc98_machine_t *m, const uint8_t *data, uint32_t len,
+                      uint16_t *out_bps, uint8_t *out_spt, uint8_t *out_heads,
+                      uint16_t *out_cyls)
+{
+    return m ? fdc_load_raw_media(&m->fdc.media[0], data, len, out_bps,
+                                  out_spt, out_heads, out_cyls) : -1;
+}
+
 static uint32_t read_le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+static int fdc_load_fdi_media(fd_media_t *media, const uint8_t *data,
+                              uint32_t len)
 {
     uint32_t hdr_size, data_size, bps, spt, heads, cyls, total, idx;
-    if (!m || !data || len < 4096u)
+    if (!media || !data || len < 4096u)
         return -1;
     hdr_size = read_le32(data + 0x08);
     data_size = read_le32(data + 0x0C);
@@ -2731,14 +2801,14 @@ int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len)
     if ((uint64_t)hdr_size + (uint64_t)total * bps > len)
         return -1;
     (void)data_size;
-    fdc_clear_media(&m->fdc);
-    m->fdc.default_n = sector_n_from_len(bps);
+    fd_media_clear(media);
+    media->default_n = sector_n_from_len(bps);
     for (idx = 0; idx < total; idx++) {
         uint8_t c = (uint8_t)(idx / (spt * heads));
         uint32_t rem = idx % (spt * heads);
         uint8_t h = (uint8_t)(rem / spt);
         uint8_t r = (uint8_t)(rem % spt + 1u);
-        if (fdc_put_sector_at(&m->fdc, c, h, r,
+        if (fdc_put_sector_at(media, c, h, r,
                               data + hdr_size + idx * bps, (uint16_t)bps,
                               hdr_size + idx * bps) != 0)
             return -1;
@@ -2746,16 +2816,22 @@ int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len)
     return 0;
 }
 
-int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    return m ? fdc_load_fdi_media(&m->fdc.media[0], data, len) : -1;
+}
+
+static int fdc_load_d88_media(fd_media_t *media, const uint8_t *data,
+                              uint32_t len)
 {
     uint32_t disk_size, t;
     uint8_t max_n = 0;
-    if (!m || !data || len < 0x2B0u)
+    if (!media || !data || len < 0x2B0u)
         return -1;
     disk_size = read_le32(data + 0x1C);
     if (disk_size == 0 || disk_size > len)
         disk_size = len;
-    fdc_clear_media(&m->fdc);
+    fd_media_clear(media);
     for (t = 0; t < 164u; t++) {
         uint32_t off = read_le32(data + 0x20u + t * 4u);
         uint16_t n_sec, i;
@@ -2779,24 +2855,30 @@ int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len)
             off += 16u;
             if (off + dsize > disk_size)
                 return -1;
-            if (fdc_put_sector_at(&m->fdc, c, h, r, data + off, dsize, off) != 0)
+            if (fdc_put_sector_at(media, c, h, r, data + off, dsize, off) != 0)
                 return -1;
             if (n > max_n)
                 max_n = n;
             off += dsize;
         }
     }
-    if (m->fdc.n_sectors == 0)
+    if (media->n_sectors == 0)
         return -1;
-    m->fdc.default_n = max_n;
+    media->default_n = max_n;
     return 0;
 }
 
-int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    return m ? fdc_load_d88_media(&m->fdc.media[0], data, len) : -1;
+}
+
+static int fdc_load_nfd_media(fd_media_t *media, const uint8_t *data,
+                              uint32_t len)
 {
     uint32_t hdr_size;
     uint8_t max_n = 0;
-    if (!m || !data || len < 0x120u)
+    if (!media || !data || len < 0x120u)
         return -1;
     if (memcmp(data, "T98FDDIMAGE.R0", 14) == 0) {
         uint32_t data_off, max_entries, i;
@@ -2807,7 +2889,7 @@ int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len)
         max_entries = (hdr_size - 0x120u) / 16u;
         if (max_entries > 164u * 26u)
             max_entries = 164u * 26u;
-        fdc_clear_media(&m->fdc);
+        fd_media_clear(media);
         for (i = 0; i < max_entries; i++) {
             const uint8_t *ent = data + 0x120u + i * 16u;
             uint8_t c = ent[0], h = ent[1], r = ent[2], n = ent[3];
@@ -2817,16 +2899,16 @@ int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len)
             sz = (uint16_t)(128u << (n & 7u));
             if ((uint64_t)data_off + sz > len)
                 return -1;
-            if (fdc_put_sector_at(&m->fdc, c, h, r, data + data_off, sz,
+            if (fdc_put_sector_at(media, c, h, r, data + data_off, sz,
                                   data_off) != 0)
                 return -1;
             if (n > max_n)
                 max_n = n;
             data_off += sz;
         }
-        if (m->fdc.n_sectors == 0)
+        if (media->n_sectors == 0)
             return -1;
-        m->fdc.default_n = max_n;
+        media->default_n = max_n;
         return 0;
     }
     if (memcmp(data, "T98FDDIMAGE.R1", 14) == 0) {
@@ -2834,7 +2916,7 @@ int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len)
         hdr_size = read_le32(data + 0x110u);
         if (hdr_size < 0x120u + 164u * 4u || hdr_size > len)
             return -1;
-        fdc_clear_media(&m->fdc);
+        fd_media_clear(media);
         for (t = 0; t < 164u; t++) {
             uint32_t toff = read_le32(data + 0x120u + t * 4u);
             uint16_t n_sec, n_diag, i;
@@ -2854,7 +2936,7 @@ int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len)
                 uint16_t sz = (uint16_t)(128u << (n & 7u));
                 if ((uint64_t)data_off + sz > len)
                     return -1;
-                if (fdc_put_sector_at(&m->fdc, c, h, r, data + data_off, sz,
+                if (fdc_put_sector_at(media, c, h, r, data + data_off, sz,
                                       data_off) != 0)
                     return -1;
                 if (n > max_n)
@@ -2862,12 +2944,17 @@ int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len)
                 data_off += sz;
             }
         }
-        if (m->fdc.n_sectors == 0)
+        if (media->n_sectors == 0)
             return -1;
-        m->fdc.default_n = max_n;
+        media->default_n = max_n;
         return 0;
     }
     return -1;
+}
+
+int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    return m ? fdc_load_nfd_media(&m->fdc.media[0], data, len) : -1;
 }
 
 static int str_ends_ci(const char *s, const char *suf)
@@ -2883,14 +2970,17 @@ static int str_ends_ci(const char *s, const char *suf)
     return 1;
 }
 
-int pc98_fdc_load_file(pc98_machine_t *m, const char *path)
+int pc98_fdc_load_file_drive(pc98_machine_t *m, int drive_id,
+                             const char *path)
 {
     FILE *fp;
     long sz;
     uint8_t *buf;
     int rc;
-    if (!m || !path)
+    fd_media_t *media;
+    if (!m || !path || drive_id < 1 || drive_id > 4)
         return -1;
+    media = &m->fdc.media[drive_id - 1];
     fp = fopen(path, "rb");
     if (!fp)
         return -1;
@@ -2911,20 +3001,26 @@ int pc98_fdc_load_file(pc98_machine_t *m, const char *path)
     }
     fclose(fp);
     if (str_ends_ci(path, ".fdi"))
-        rc = pc98_fdc_load_fdi(m, buf, (uint32_t)sz);
+        rc = fdc_load_fdi_media(media, buf, (uint32_t)sz);
     else if (str_ends_ci(path, ".d88"))
-        rc = pc98_fdc_load_d88(m, buf, (uint32_t)sz);
+        rc = fdc_load_d88_media(media, buf, (uint32_t)sz);
     else if (str_ends_ci(path, ".nfd"))
-        rc = pc98_fdc_load_nfd(m, buf, (uint32_t)sz);
+        rc = fdc_load_nfd_media(media, buf, (uint32_t)sz);
     else
-        rc = pc98_fdc_load_raw(m, buf, (uint32_t)sz, NULL, NULL, NULL, NULL);
+        rc = fdc_load_raw_media(media, buf, (uint32_t)sz,
+                                NULL, NULL, NULL, NULL);
     free(buf);
     if (rc == 0) {
-        snprintf(m->fdc.img_path, sizeof(m->fdc.img_path), "%s", path);
-        m->fdc.dirty = 0;
-        m->fdc.write_protected = 1;
+        snprintf(media->img_path, sizeof(media->img_path), "%s", path);
+        media->dirty = 0;
+        media->write_protected = 1;
     }
     return rc;
+}
+
+int pc98_fdc_load_file(pc98_machine_t *m, const char *path)
+{
+    return pc98_fdc_load_file_drive(m, 1, path);
 }
 
 int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
@@ -2932,7 +3028,7 @@ int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
 {
     if (!m || !data || len > 0xFFFFu)
         return -1;
-    return fdc_put_sector(&m->fdc, c, h, r, data, (uint16_t)len);
+    return fdc_put_sector(&m->fdc.media[0], c, h, r, data, (uint16_t)len);
 }
 
 int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
@@ -2942,7 +3038,7 @@ int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
     uint32_t n;
     if (!m || !out)
         return -1;
-    s = fdc_find_sector(&m->fdc, c, h, r);
+    s = fdc_find_sector(&m->fdc.media[0], c, h, r);
     if (!s)
         return -1;
     n = s->len < cap ? s->len : cap;
@@ -2952,7 +3048,7 @@ int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
 
 void pc98_fdc_set_default_n(pc98_machine_t *m, uint8_t n)
 {
-    if (m) m->fdc.default_n = n;
+    if (m) m->fdc.media[0].default_n = n;
 }
 
 void pc98_fdc_set_drives_mask(pc98_machine_t *m, uint32_t mask)
@@ -2962,35 +3058,53 @@ void pc98_fdc_set_drives_mask(pc98_machine_t *m, uint32_t mask)
 
 void pc98_fdc_set_write_protect(pc98_machine_t *m, int wp)
 {
-    if (m) m->fdc.write_protected = wp ? 1 : 0;
+    pc98_fdc_set_write_protect_drive(m, 1, wp);
 }
 
 int pc98_fdc_get_write_protect(const pc98_machine_t *m)
 {
-    return m ? m->fdc.write_protected : 1;
+    return pc98_fdc_get_write_protect_drive(m, 1);
 }
 
 int pc98_fdc_is_dirty(const pc98_machine_t *m)
 {
-    return m ? m->fdc.dirty : 0;
+    return pc98_fdc_is_dirty_drive(m, 1);
 }
 
-int pc98_fdc_save_file(pc98_machine_t *m, const char *path_or_null)
+void pc98_fdc_set_write_protect_drive(pc98_machine_t *m, int drive_id, int wp)
+{
+    if (m && drive_id >= 1 && drive_id <= 4)
+        m->fdc.media[drive_id - 1].write_protected = wp ? 1 : 0;
+}
+
+int pc98_fdc_get_write_protect_drive(const pc98_machine_t *m, int drive_id)
+{
+    return (m && drive_id >= 1 && drive_id <= 4)
+        ? m->fdc.media[drive_id - 1].write_protected : 1;
+}
+
+int pc98_fdc_is_dirty_drive(const pc98_machine_t *m, int drive_id)
+{
+    return (m && drive_id >= 1 && drive_id <= 4)
+        ? m->fdc.media[drive_id - 1].dirty : 0;
+}
+
+static int fdc_save_media_file(fd_media_t *media, const char *path_or_null)
 {
     const char *target;
     FILE *fp;
     size_t i;
     int err = 0;
-    if (!m || !m->fdc.has_media)
+    if (!media || !media->has_media)
         return -1;
-    target = (path_or_null && path_or_null[0]) ? path_or_null : m->fdc.img_path;
+    target = (path_or_null && path_or_null[0]) ? path_or_null : media->img_path;
     if (!target || !target[0])
         return -1;
     fp = fopen(target, "r+b");
     if (!fp)
         return -1;
-    for (i = 0; i < m->fdc.n_sectors; i++) {
-        const fd_sector_t *s = &m->fdc.sectors[i];
+    for (i = 0; i < media->n_sectors; i++) {
+        const fd_sector_t *s = &media->sectors[i];
         if (s->img_offset == 0xFFFFFFFFu || !s->data || s->len == 0)
             continue;
         if (fseek(fp, (long)s->img_offset, SEEK_SET) != 0 ||
@@ -3005,9 +3119,22 @@ int pc98_fdc_save_file(pc98_machine_t *m, const char *path_or_null)
         err = 1;
     if (err)
         return -1;
-    if (!path_or_null || !path_or_null[0] || strcmp(target, m->fdc.img_path) == 0)
-        m->fdc.dirty = 0;
+    if (!path_or_null || !path_or_null[0] || strcmp(target, media->img_path) == 0)
+        media->dirty = 0;
     return 0;
+}
+
+int pc98_fdc_save_file_drive(pc98_machine_t *m, int drive_id,
+                             const char *path_or_null)
+{
+    if (!m || drive_id < 1 || drive_id > 4)
+        return -1;
+    return fdc_save_media_file(&m->fdc.media[drive_id - 1], path_or_null);
+}
+
+int pc98_fdc_save_file(pc98_machine_t *m, const char *path_or_null)
+{
+    return pc98_fdc_save_file_drive(m, 1, path_or_null);
 }
 
 void pc98_cmt_set_stream(pc98_machine_t *m, const uint8_t *data, uint32_t len)
@@ -3371,19 +3498,76 @@ static void mouseif_advance(pc98_machine_t *m, uint64_t count)
     mouseif_try_irq(m);
 }
 
+static void vsync_advance(pc98_machine_t *m)
+{
+    uint32_t flags = 0;
+    uint64_t frame;
+    if (!m->cfg.gdc_vsync)
+        return;
+    frame = vsync_clock_ns() / VSYNC_FRAME_NS;
+    if (frame != m->vsync_frame) {
+        m->vsync_frame = frame;
+        if (m->vsync_armed) {
+            m->vsync_armed = 0;
+            m->vsync_pending = 1;
+        }
+    }
+    if (!m->vsync_pending || m->irq2_in_service || m->irq0_in_service ||
+        !m->pic[0].has_mask || (m->pic[0].mask & 4u))
+        return;
+    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &flags);
+    if (!(flags & 0x200u))
+        return;
+    m->vsync_pending = 0;
+    m->irq2_in_service = 1;
+    m->in_hw_irq = 1;
+    cb_intr(m->uc, 0x0Au, m);
+    m->in_hw_irq = 0;
+}
+
+static void opna_advance_machine(pc98_machine_t *m)
+{
+    uint32_t flags = 0;
+    int level;
+    if (!m->opna)
+        return;
+    opna_advance(m->opna);
+    level = opna_irq(m->opna);
+    if (level && !m->opna_irq_level)
+        m->opna_irq_pending = 1;
+    m->opna_irq_level = level;
+    if (!m->opna_irq_pending || m->opna_slave_isr || m->opna_master_isr ||
+        m->irq0_in_service || m->irq2_in_service || !m->pic[0].has_mask ||
+        !m->pic[1].has_mask || (m->pic[0].mask & 0x80u) ||
+        (m->pic[1].mask & 0x10u))
+        return;
+    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &flags);
+    if (!(flags & 0x200u))
+        return;
+    m->opna_irq_pending = 0;
+    m->opna_slave_isr = m->opna_master_isr = 1;
+    m->in_hw_irq = 1;
+    cb_intr(m->uc, 0x14u, m);
+    m->in_hw_irq = 0;
+}
+
 static void timer_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
     mouseif_advance(m, count);
-    if (!m->cfg.timer_irq || m->timer_suspend)
-        return;
-    m->pit_elapsed += count;
-    iv = timer_interval(m);
-    while (m->pit_elapsed >= iv) {
-        m->pit_elapsed -= iv;
-        m->irq0_pending = 1;
+    if (m->cfg.timer_irq && !m->timer_suspend) {
+        m->pit_elapsed += count;
+        iv = timer_interval(m);
+        while (m->pit_elapsed >= iv) {
+            m->pit_elapsed -= iv;
+            m->irq0_pending = 1;
+        }
+        try_irq0(m);
     }
-    try_irq0(m);
+    if (!m->was_stopped)
+        vsync_advance(m);
+    if (!m->was_stopped)
+        opna_advance_machine(m);
 }
 
 static void apply_soft_reset(pc98_machine_t *m)
@@ -3533,7 +3717,7 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
 {
     uint64_t remaining = budget;
     m->dos_idle_yield = 0;
-    if (!m->cfg.timer_irq || m->timer_suspend) {
+    if ((!m->cfg.timer_irq || m->timer_suspend) && !m->cfg.gdc_vsync && !m->opna) {
         while (remaining > 0) {
             uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, remaining);
             if (m->soft_reset_pending) {
@@ -3573,6 +3757,10 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
     while (remaining > 0) {
         uint64_t iv = timer_interval(m);
         uint64_t chunk = remaining < iv ? remaining : iv;
+        if (m->opna && chunk > 512u)
+            chunk = 512u;
+        if (m->cfg.gdc_vsync && chunk > 4096u)
+            chunk = 4096u;
         uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, chunk);
         if (m->soft_reset_pending) {
             uint64_t cost = chunk < 500u ? chunk : 500u;
@@ -4156,7 +4344,7 @@ struct pc98_snapshot {
     uint64_t cal_out, cal_shift;
     int cal_shift_count;
     uint8_t cal_cmd_shift, cal_time[7];
-    int gdc_vsync_high[2], gdc_status_reads[2];
+    int vsync_armed, vsync_pending, irq2_in_service;
     uint8_t mode1[8], gaiji[GAIJI_SIZE];
     uint16_t cg_code;
     uint8_t cg_line, cg_right, kcg_dot;
@@ -4214,8 +4402,9 @@ pc98_snapshot_t *pc98_snapshot_capture(pc98_machine_t *m)
     s->cal_shift_count = m->cal_shift_count;
     s->cal_cmd_shift = m->cal_cmd_shift;
     memcpy(s->cal_time, m->cal_time, 7);
-    memcpy(s->gdc_vsync_high, m->gdc_vsync_high, sizeof(s->gdc_vsync_high));
-    memcpy(s->gdc_status_reads, m->gdc_status_reads, sizeof(s->gdc_status_reads));
+    s->vsync_armed = m->vsync_armed;
+    s->vsync_pending = m->vsync_pending;
+    s->irq2_in_service = m->irq2_in_service;
     memcpy(s->mode1, m->mode1, sizeof(s->mode1));
     memcpy(s->gaiji, m->gaiji, sizeof(s->gaiji));
     s->cg_code = m->cg_code;
@@ -4278,8 +4467,10 @@ int pc98_snapshot_restore(pc98_machine_t *m, const pc98_snapshot_t *s)
     m->cal_shift_count = s->cal_shift_count;
     m->cal_cmd_shift = s->cal_cmd_shift;
     memcpy(m->cal_time, s->cal_time, 7);
-    memcpy(m->gdc_vsync_high, s->gdc_vsync_high, sizeof(s->gdc_vsync_high));
-    memcpy(m->gdc_status_reads, s->gdc_status_reads, sizeof(s->gdc_status_reads));
+    m->vsync_frame = vsync_clock_ns() / VSYNC_FRAME_NS;
+    m->vsync_armed = s->vsync_armed;
+    m->vsync_pending = s->vsync_pending;
+    m->irq2_in_service = s->irq2_in_service;
     memcpy(m->mode1, s->mode1, sizeof(s->mode1));
     memcpy(m->gaiji, s->gaiji, sizeof(s->gaiji));
     m->cg_code = s->cg_code;
@@ -4412,7 +4603,7 @@ int pc98_step_into(pc98_machine_t *m)
         apply_soft_reset(m);
     if (m->pm_ss_fixup)
         apply_pm_ss_fixup(m);
-    if (m->cfg.timer_irq && !m->timer_suspend)
+    if ((m->cfg.timer_irq && !m->timer_suspend) || m->cfg.gdc_vsync || m->opna)
         timer_advance(m, 1);
     if (m->last_stop.reason == PC98_STOP_NONE) {
         uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
@@ -4465,6 +4656,11 @@ void pc98_reset_cpu(pc98_machine_t *m)
     m->dos_idle_yield = 0;
     memset(&m->last_stop, 0, sizeof(m->last_stop));
     memset(&m->counters, 0, sizeof(m->counters));
+    m->vsync_frame = vsync_clock_ns() / VSYNC_FRAME_NS;
+    m->vsync_armed = m->vsync_pending = m->irq2_in_service = 0;
+    opna_reset(m->opna);
+    m->opna_irq_level = m->opna_irq_pending = 0;
+    m->opna_master_isr = m->opna_slave_isr = 0;
     if (m->gfx)
         gfx_reset(m->gfx);
 }
@@ -4879,6 +5075,42 @@ void pc98_get_access_counters(const pc98_machine_t *m,
     out->clear_excp = m->diag_clear_excp;
 }
 
+int pc98_enable_opna(pc98_machine_t *m)
+{
+    if (!m)
+        return -1;
+    if (!m->opna) {
+        const uint8_t memsw4 = 0x08; /* FM music enabled by default. */
+        m->opna = opna_create();
+        if (m->opna)
+            uc_mem_write(m->uc, 0xA3FEEu, &memsw4, sizeof(memsw4));
+    }
+    return m->opna ? 0 : -1;
+}
+
+size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
+{
+    return m && pcm ? opna_read_pcm(m->opna, pcm, frames) : 0;
+}
+
+void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14])
+{
+    if (out)
+        opna_ssg_debug(m ? m->opna : NULL, out);
+}
+
+void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24])
+{
+    if (out)
+        opna_debug(m ? m->opna : NULL, out);
+}
+
+void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72])
+{
+    if (out)
+        gfx_debug_state(m ? m->gfx : NULL, out);
+}
+
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out)
 {
     if (!out)
@@ -4900,8 +5132,7 @@ void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out)
         out->wa_prxcrt = m->low_buf[0x054Cu];
         out->wa_prxdupd = m->low_buf[0x054Du];
     }
-    out->is_200 = (uint8_t)(((m->gfx && gfx_is_200(m->gfx)) ||
-                             (m->low_buf && (m->low_buf[0x054Cu] & 0x40u) != 0)) ? 1u : 0u);
+    out->is_200 = (uint8_t)(m->gfx && gfx_is_200(m->gfx));
 }
 
 void pc98_serial_dump_enable(pc98_machine_t *m, int enable)
@@ -5016,15 +5247,14 @@ int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null)
     if (drive_id == 1 || drive_id == 2) {
         uint32_t mask = m->cfg.fd_drives_mask ? m->cfg.fd_drives_mask : 1u;
         if (!path_or_null || !path_or_null[0]) {
-            if (drive_id == 1)
-                pc98_fdc_clear_media(m);
+            pc98_fdc_clear_media_drive(m, drive_id);
             mask &= ~(1u << (drive_id - 1));
             pc98_fdc_set_drives_mask(m, mask);
             return 0;
         }
         mask |= (1u << (drive_id - 1));
         pc98_fdc_set_drives_mask(m, mask);
-        return pc98_fdc_load_file(m, path_or_null);
+        return pc98_fdc_load_file_drive(m, drive_id, path_or_null);
     }
     if (drive_id == 3) {
         if (!path_or_null || !path_or_null[0]) {

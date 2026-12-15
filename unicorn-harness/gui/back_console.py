@@ -16,11 +16,19 @@ import ctypes
 import glob
 import math
 import os
+import shutil
 import struct
 import sys
+import tempfile
+import threading
 import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
+
+try:
+    from PySide6 import QtMultimedia
+except (ImportError, OSError):
+    QtMultimedia = None
 import capstone
 import unicorn  # noqa: F401
 import tvram_text
@@ -144,6 +152,10 @@ class Pc98AccessCounters(ctypes.Structure):
     )]
 
 
+_OPNA_COUNTER_INDEX = next(i for i, (name, _) in enumerate(Pc98AccessCounters._fields_)
+                           if name == "fm_opna")
+
+
 class Pc98StopInfo(ctypes.Structure):
     _fields_ = [
         ("reason", ctypes.c_uint32),
@@ -227,12 +239,176 @@ class Pc98Mode(ctypes.Structure):
     ]
 
 
+class _LockedCore:
+    """Serialize access to the native machine while a frame worker is active."""
+
+    def __init__(self, lib):
+        self._lib = lib
+        self.lock = threading.RLock()
+
+    def __getattr__(self, name):
+        value = getattr(self._lib, name)
+        if not callable(value):
+            return value
+
+        def call(*args):
+            with self.lock:
+                return value(*args)
+        return call
+
+
+class _FrameWorker(threading.Thread):
+    """Synthesize frames off the GUI thread; the GUI consumes the latest one."""
+
+    def __init__(self, window):
+        super().__init__(name="pc98-frame-renderer", daemon=True)
+        self.window = window
+        self.stop_event = threading.Event()
+        self.frame_lock = threading.Lock()
+        self.snapshot_lock = threading.Lock()
+        self.latest_frame = None
+        self.latest_snapshot = None
+        self.stop_pending = False
+
+    def _capture_snapshot(self, window, machine):
+        regs = Pc98Regs()
+        counters = Pc98AccessCounters()
+        crt = Pc98CrtInfo()
+        stop = Pc98StopInfo()
+        rep = ctypes.c_uint8(0)
+        leds = ctypes.c_uint8(0)
+        key_flags = (ctypes.c_uint8 * 1)()
+        ins_state = (ctypes.c_uint8 * 1)()
+        heat_dirty = (ctypes.c_uint8 * 256)()
+        io_rw = (ctypes.c_uint8 * 256)()
+        io_values = (ctypes.c_uint8 * 256)()
+        window.lib.pc98_get_regs(machine, ctypes.byref(regs))
+        window.lib.pc98_get_access_counters(machine, ctypes.byref(counters))
+        window.lib.pc98_last_stop_reason(machine, ctypes.byref(stop))
+        window.lib.pc98_get_crt_info(machine, ctypes.byref(crt))
+        gdc = (ctypes.c_uint8 * 72)()
+        window.lib.pc98_get_gdc_debug(machine, gdc)
+        opna = (ctypes.c_uint8 * 24)()
+        ssg = (ctypes.c_uint8 * 14)()
+        window.lib.pc98_get_opna_debug(machine, opna)
+        window.lib.pc98_get_opna_ssg_debug(machine, ssg)
+        window.lib.pc98_kbd_get_state(machine, ctypes.byref(rep), ctypes.byref(leds))
+        window.lib.pc98_mem_read(machine, 0x053A, key_flags, 1)
+        window.lib.pc98_mem_read(machine, 0x0B05, ins_state, 1)
+        window.lib.pc98_heatmap_diff(machine, window._heat_shadow, heat_dirty)
+        window.lib.pc98_io_map_drain(machine, io_rw, io_values)
+        return {
+            "regs": tuple(getattr(regs, name) for name, _ in Pc98Regs._fields_),
+            "counters": tuple(getattr(counters, name)
+                              for name, _ in Pc98AccessCounters._fields_),
+            "crt": tuple(getattr(crt, name) for name, _ in Pc98CrtInfo._fields_),
+            "gdc": bytes(gdc),
+            "opna": bytes(opna),
+            "ssg": bytes(ssg),
+            "stop": (stop.reason, stop.phys_addr, stop.port, stop.value, stop.is_out),
+            "rep": rep.value,
+            "leds": leds.value,
+            "key_flags": key_flags[0],
+            "ins_state": ins_state[0],
+            "heat_dirty": bytes(heat_dirty),
+            "io_rw": bytes(io_rw),
+            "io_values": bytes(io_values),
+        }
+
+    def run(self):
+        interval = 1.0 / 60.0
+        next_frame = time.monotonic()
+        next_snapshot = next_frame
+        next_background_frame = next_frame
+        cpu_budget = 0.0
+        while not self.stop_event.is_set():
+            window = self.window
+            machine = window.machine
+            if machine:
+                if window.running and cpu_budget < 0.008:
+                    while window.running and cpu_budget < 0.008:
+                        stop = Pc98StopInfo()
+                        slice_start = time.monotonic()
+                        with window.lib.lock:
+                            machine = window.machine
+                            if not machine:
+                                break
+                            window.lib.pc98_run_continue(machine, 10000)
+                            window.lib.pc98_last_stop_reason(machine, ctypes.byref(stop))
+                        if stop.reason in (2, 3, 4, 6):
+                            self.stop_pending = True
+                            cpu_budget = 0.008
+                            break
+                        cpu_budget += max(0.0001, time.monotonic() - slice_start)
+                        # Give the GUI thread a chance to take the core lock
+                        # between execution slices, even under an infinite loop.
+                        time.sleep(0)
+                now = time.monotonic()
+                if now >= next_snapshot:
+                    with window.lib.lock:
+                        machine = window.machine
+                        snapshot = self._capture_snapshot(window, machine) if machine else None
+                    if snapshot is not None:
+                        with self.snapshot_lock:
+                            self.latest_snapshot = snapshot
+                    next_snapshot = time.monotonic() + 0.1
+                now = time.monotonic()
+                if now >= next_frame:
+                    if window.screen_active or now >= next_background_frame:
+                        with window.lib.lock:
+                            machine = window.machine
+                            if machine:
+                                mode = window.layer_mode
+                                if window.running and (int(now * 2.0) & 1) == 1:
+                                    mode |= 0x100
+                                buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+                                n = window.lib.pc98_render_frame_rgb24(
+                                    machine, buf, ctypes.sizeof(buf), mode)
+                                if n == 640 * 400 * 3:
+                                    with self.frame_lock:
+                                        notify = self.latest_frame is None
+                                        self.latest_frame = bytes(buf)
+                                    if notify:
+                                        window.frame_available.emit()
+                        if window.screen_active:
+                            next_background_frame = now
+                        else:
+                            next_background_frame = next_frame + 4 * interval
+                    # Keep the deadlines anchored to the original cadence.
+                    now = time.monotonic()
+                    elapsed_intervals = int((now - next_frame) / interval)
+                    next_frame += (elapsed_intervals + 1) * interval
+                    cpu_budget = 0.0
+            delay = min(0.005, max(0.0, next_frame - time.monotonic()))
+            self.stop_event.wait(delay)
+
+    def stop(self):
+        self.stop_event.set()
+
+    def take_frame(self):
+        with self.frame_lock:
+            frame, self.latest_frame = self.latest_frame, None
+        return frame
+
+    def take_snapshot(self):
+        with self.snapshot_lock:
+            return self.latest_snapshot
+
+
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
     for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
         ctypes.CDLL(so, mode=ctypes.RTLD_GLOBAL)
         break
-    lib = ctypes.CDLL(CORE_LIB)
+    # DrvFS can return stale executable mappings for rebuilt libraries.
+    core_path = os.path.realpath(CORE_LIB)
+    if sys.platform == "linux" and core_path.startswith("/mnt/"):
+        with tempfile.TemporaryDirectory(prefix="pc98-core-") as directory:
+            local_core = os.path.join(directory, os.path.basename(core_path))
+            shutil.copyfile(core_path, local_core)
+            lib = ctypes.CDLL(local_core)
+    else:
+        lib = ctypes.CDLL(core_path)
     lib.pc98_config_default.argtypes = [ctypes.POINTER(Pc98Config)]
     lib.pc98_create_standalone.argtypes = [ctypes.POINTER(Pc98Config)]
     lib.pc98_create_standalone.restype = ctypes.c_void_p
@@ -256,6 +432,13 @@ def load_core():
     lib.pc98_fdc_is_dirty.restype = ctypes.c_int
     lib.pc98_fdc_save_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
     lib.pc98_fdc_save_file.restype = ctypes.c_int
+    lib.pc98_fdc_set_write_protect_drive.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    lib.pc98_fdc_get_write_protect_drive.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_fdc_get_write_protect_drive.restype = ctypes.c_int
+    lib.pc98_fdc_is_dirty_drive.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_fdc_is_dirty_drive.restype = ctypes.c_int
+    lib.pc98_fdc_save_file_drive.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+    lib.pc98_fdc_save_file_drive.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read.restype = ctypes.c_int
@@ -297,6 +480,17 @@ def load_core():
     lib.pc98_int_log_read.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98IntLogEntry), ctypes.c_uint32]
     lib.pc98_int_log_read.restype = ctypes.c_uint32
     lib.pc98_last_stop_reason.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
+    lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+    lib.pc98_enable_opna.restype = ctypes.c_int
+    lib.pc98_read_opna_pcm.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]
+    lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+    lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+    lib.pc98_get_opna_ssg_debug.restype = None
+    lib.pc98_get_opna_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+    lib.pc98_get_opna_debug.restype = None
+    lib.pc98_get_gdc_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+    lib.pc98_get_gdc_debug.restype = None
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
     lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.pc98_heatmap_diff.restype = ctypes.c_uint32
@@ -490,11 +684,157 @@ class CreateHddDialog(QtWidgets.QDialog):
         return path, int(self.size_combo.currentData())
 
 
+class Pc98Screen(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(640, 400)
+        self.setAttribute(QtCore.Qt.WA_OpaquePaintEvent)
+        self.pixel_1to1 = True
+        self._frame = None
+        self._image = QtGui.QImage()
+
+    def set_frame(self, frame):
+        # Keep the backing bytes alive for the QImage.
+        self._frame = frame
+        self._image = QtGui.QImage(
+            frame, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.fillRect(self.rect(), QtCore.Qt.black)
+        if not self._image.isNull():
+            size = self._image.size()
+            if not self.pixel_1to1:
+                size.scale(self.size(), QtCore.Qt.KeepAspectRatio)
+            target = QtCore.QRect(QtCore.QPoint(), size)
+            target.moveCenter(self.rect().center())
+            painter.drawImage(target, self._image)
+
+
+class OpnaAudioOutput(QtCore.QObject):
+    """Owns the Qt sound sink and its PCM pump on the output thread."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.sink = None
+        self.io = None
+        self.pending = b""
+        self.pcm = (ctypes.c_int16 * 1920)()
+        self.timer = QtCore.QTimer(self)
+        self.timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self.timer.timeout.connect(self.pump)
+
+    @QtCore.Slot(object, object, bool)
+    def configure(self, device, audio_format, muted):
+        self.timer.stop()
+        self.stop()
+        if self.sink is not None:
+            self.sink.deleteLater()
+            self.sink = None
+        if device is None:
+            return
+        self.sink = QtMultimedia.QAudioSink(device, audio_format, self)
+        self.sink.setBufferSize(15360)  # 80 ms at 48 kHz, stereo int16.
+        self.set_muted(muted)
+        self.timer.start(5)
+
+    @QtCore.Slot(bool)
+    def set_muted(self, muted):
+        if self.sink is not None:
+            self.sink.setVolume(0.0 if muted else 1.0)
+
+    @QtCore.Slot()
+    def stop(self):
+        if self.sink is not None and self.io is not None:
+            self.sink.stop()
+            self.io = None
+        self.pending = b""
+
+    @QtCore.Slot()
+    def shutdown(self):
+        self.timer.stop()
+        self.stop()
+
+    @QtCore.Slot()
+    def pump(self):
+        window = self.window
+        if not window.running:
+            self.stop()
+            return
+        if self.io is None:
+            self.io = self.sink.start()
+        if self.io is None:
+            return
+        if self.pending:
+            written = self.io.write(self.pending)
+            self.pending = self.pending[max(0, written):]
+            if self.pending:
+                return
+        available = min(960, self.sink.bytesFree() // 4)
+        if available <= 0 or not window.lib.lock.acquire(blocking=False):
+            return
+        try:
+            frames = (window.lib.pc98_read_opna_pcm(window.machine, self.pcm, available)
+                      if window.machine else 0)
+        finally:
+            window.lib.lock.release()
+        if frames:
+            data = ctypes.string_at(self.pcm, frames * 4)
+            written = self.io.write(data)
+            self.pending = data[max(0, written):]
+
+
+class FmKeyboard(QtWidgets.QWidget):
+    """Chromatic keyboard for one YM2608 channel."""
+    def __init__(self):
+        super().__init__()
+        self.note = None
+        self.setMinimumHeight(37)
+
+    def set_note(self, note):
+        if note != self.note:
+            self.note = note
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        white = (0, 2, 4, 5, 7, 9, 11)
+        black = ((1, 1), (3, 2), (6, 4), (8, 5), (10, 6))
+        note_octave = self.note // 12 - 1 if self.note is not None else 0
+        first_octave = min(-1, note_octave)
+        last_octave = max(8, note_octave)
+        width = self.width() / (7 * (last_octave - first_octave + 1))
+        outline = QtGui.QColor("#505761")
+        active = QtGui.QColor("#6fbdf5")
+        painter.setPen(outline)
+        for column_group, octave in enumerate(range(first_octave, last_octave + 1)):
+            base = 12 * (octave + 1)  # MIDI C0 is 12.
+            for column, semitone in enumerate(white):
+                x = (column_group * 7 + column) * width
+                painter.setBrush(active if self.note == base + semitone else QtGui.QColor("#edf1f6"))
+                painter.drawRect(QtCore.QRectF(x, 0, width, 23))
+            for semitone, boundary in black:
+                x = (column_group * 7 + boundary - 0.31) * width
+                painter.setBrush(active if self.note == base + semitone else QtGui.QColor("#202633"))
+                painter.drawRect(QtCore.QRectF(x, 0, width * 0.62, 14))
+            painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
+            painter.drawText(QtCore.QRectF(column_group * 7 * width, 23, 7 * width, 14),
+                             QtCore.Qt.AlignCenter, f"C{octave}")
+            painter.setPen(outline)
+
+
 class BackConsoleWindow(QtWidgets.QMainWindow):
+    frame_available = QtCore.Signal()
+    opna_output_configured = QtCore.Signal(object, object, bool)
+    opna_output_muted = QtCore.Signal(bool)
+    opna_output_stopped = QtCore.Signal()
+
     def __init__(self, args):
         super().__init__()
         self.args = args
-        self.lib = load_core()
+        self.lib = _LockedCore(load_core())
         self.cfg = Pc98Config()
         self.lib.pc98_config_default(ctypes.byref(self.cfg))
         self.cfg.ext_mib = 15
@@ -580,14 +920,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._on_tick)
-        self.timer.start(16)  # ~60 Hz UI refresh
+        self.timer.start(50)
+        self.frame_available.connect(self._refresh_screen, QtCore.Qt.QueuedConnection)
         self._paste_groups = collections.deque()
         self._paste_done = 0
         self._paste_skipped = 0
         self._paste_timer = QtCore.QTimer(self)
         self._paste_timer.setInterval(10)
         self._paste_timer.timeout.connect(self._paste_pump)
-        self._refresh_screen()
+        self.screen_active = True
+        self.frame_worker = _FrameWorker(self)
+        self.frame_worker.start()
+        self._setup_opna_audio()
 
         self.mcp_srv = None
         if not args.no_mcp:
@@ -597,6 +941,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 print(f"warning: MCP server disabled ({exc})", file=sys.stderr)
 
     def _load_initial_roms_and_media(self):
+        if getattr(self.args, "opna", True):
+            self.lib.pc98_enable_opna(self.machine)
         # Load banks and font from dist/roms/ (or build/ fallback)
         roms_dir = os.path.join(ROOT, "dist", "roms")
         for idx in range(8):
@@ -657,7 +1003,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
         if self.machine:
-            self.lib.pc98_fdc_set_write_protect(self.machine, 1)
+            self.lib.pc98_fdc_set_write_protect_drive(self.machine, 1, 1)
+            self.lib.pc98_fdc_set_write_protect_drive(self.machine, 2, 1)
         self._update_fdd_btn_labels()
         hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
         self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
@@ -717,10 +1064,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         top_row.addWidget(self.btn_1to1)
         layout.addLayout(top_row)
 
-        self.screen_lbl = QtWidgets.QLabel()
-        self.screen_lbl.setMinimumSize(640, 400)
-        self.screen_lbl.setAlignment(QtCore.Qt.AlignCenter)
-        self.screen_lbl.setStyleSheet("background-color: #000000; border: 1px solid #30394a;")
+        self.screen_lbl = Pc98Screen()
         layout.addWidget(self.screen_lbl, 1)
 
         self.crt_mode_lbl = QtWidgets.QLabel()
@@ -1218,7 +1562,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _on_toggle_1to1(self, checked):
         self.pixel_1to1 = checked
-        self._refresh_screen()
+        self.screen_lbl.pixel_1to1 = checked
+        self.screen_lbl.update()
         if checked:
             self.adjustSize()
 
@@ -1274,20 +1619,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_debugger()
 
     def on_reset(self):
+        self._stop_opna_audio()
         self._cancel_paste()
         for btn in self._kbd_led_btns.values():
             with QtCore.QSignalBlocker(btn):
                 btn.setChecked(False)
         self._active_host_keys.clear()
-        if self.machine:
-            self.lib.pc98_destroy(self.machine)
-        self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
-        self.lib.pc98_serial_dump_enable(self.machine, 1)
-        self.prev_counters = Pc98AccessCounters()
-        self._heat_levels = [0.0] * 256
-        self._heat_counts = [0] * 256
-        self._exec_bps.clear()
-        self._load_initial_roms_and_media()
+        with self.lib.lock:
+            if self.machine:
+                self.lib.pc98_destroy(self.machine)
+            self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+            self.lib.pc98_serial_dump_enable(self.machine, 1)
+            self.prev_counters = Pc98AccessCounters()
+            self._heat_levels = [0.0] * 256
+            self._heat_counts = [0] * 256
+            self._exec_bps.clear()
+            self._load_initial_roms_and_media()
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()
@@ -1298,18 +1645,24 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._cancel_paste()
         self.running = False
         self.timer.stop()
+        self._shutdown_opna_audio()
+        self.frame_worker.stop()
+        self.frame_worker.join(timeout=2.0)
         if self.mcp_srv:
             self.mcp_srv.shutdown()
             self.mcp_srv.server_close()
             self.mcp_srv = None
-        if self.machine:
-            self.lib.pc98_destroy(self.machine)
-            self.machine = None
+        with self.lib.lock:
+            if self.machine:
+                self.lib.pc98_destroy(self.machine)
+                self.machine = None
         argv = [sys.executable, os.path.abspath(__file__)]
         if self._fdd1_path:
             argv.extend(["--fdd1", self._fdd1_path])
         if self._fdd2_path:
             argv.extend(["--fdd2", self._fdd2_path])
+        if not self.args.opna:
+            argv.append("--no-opna")
         if self.args.no_mcp:
             argv.append("--no-mcp")
         elif self.args.mcp_port != 9800:
@@ -1317,25 +1670,39 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         os.execv(sys.executable, argv)
 
     def _update_fdd_btn_labels(self):
-        wp = bool(self.machine and self.lib.pc98_fdc_get_write_protect(self.machine))
-        suffix = " [WP]" if wp else ""
-        for btn, prefix, path in (
-            (getattr(self, "btn_fdd1", None), "FDD1", self._fdd1_path),
-            (getattr(self, "btn_fdd2", None), "FDD2", self._fdd2_path),
+        for drive_id, btn, prefix, path in (
+            (1, getattr(self, "btn_fdd1", None), "FDD1", self._fdd1_path),
+            (2, getattr(self, "btn_fdd2", None), "FDD2", self._fdd2_path),
         ):
             if btn is not None:
+                wp = bool(self.machine and self.lib.pc98_fdc_get_write_protect_drive(
+                    self.machine, drive_id))
+                suffix = " [WP]" if wp else ""
                 btn.setText(f"{prefix}: {os.path.basename(path)}{suffix}" if path else f"{prefix}: [Empty]")
         act_wp = getattr(self, "act_fdd_wp", None)
         if act_wp is not None:
-            act_wp.setChecked(wp)
+            signals_blocked = act_wp.blockSignals(True)
+            act_wp.setChecked(all(
+                not self.machine or self.lib.pc98_fdc_get_write_protect_drive(self.machine, d)
+                for d in (1, 2) if (self._fdd1_path if d == 1 else self._fdd2_path)
+            ))
+            act_wp.blockSignals(signals_blocked)
 
-    def _set_fdd_write_protect(self, wp):
+    def _set_fdd_write_protect(self, wp, drive_id=None):
         if self.machine:
-            self.lib.pc98_fdc_set_write_protect(self.machine, 1 if wp else 0)
+            drives = (drive_id,) if drive_id in (1, 2) else (1, 2)
+            for drive in drives:
+                self.lib.pc98_fdc_set_write_protect_drive(
+                    self.machine, drive, 1 if wp else 0)
         self._update_fdd_btn_labels()
 
-    def _maybe_save_dirty_fdd(self, action_label="closing"):
-        if not self.machine or not self.lib.pc98_fdc_is_dirty(self.machine):
+    def _maybe_save_dirty_fdd(self, action_label="closing", drive_id=None):
+        if not self.machine:
+            return True
+        drives = (drive_id,) if drive_id in (1, 2) else (1, 2)
+        dirty_drives = [d for d in drives
+                        if self.lib.pc98_fdc_is_dirty_drive(self.machine, d)]
+        if not dirty_drives:
             return True
         if getattr(self.args, "headless_smoke", False):
             return True
@@ -1350,11 +1717,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if ans == QtWidgets.QMessageBox.Cancel:
             return False
         if ans == QtWidgets.QMessageBox.Yes:
-            if self.lib.pc98_fdc_save_file(self.machine, None) != 0:
-                QtWidgets.QMessageBox.warning(
-                    self, "Save Error", "Failed to write changes back to the floppy image."
-                )
-                return False
+            for drive in dirty_drives:
+                if self.lib.pc98_fdc_save_file_drive(self.machine, drive, None) != 0:
+                    QtWidgets.QMessageBox.warning(
+                        self, "Save Error",
+                        f"Failed to write changes back to the FDD{drive} image."
+                    )
+                    return False
         return True
 
     def _fdd_menu(self, drive_id, btn, prefix):
@@ -1365,17 +1734,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         menu.addSeparator()
         act_wp = menu.addAction("Write Protect")
         act_wp.setCheckable(True)
-        act_wp.setChecked(bool(self.machine and self.lib.pc98_fdc_get_write_protect(self.machine)))
+        act_wp.setChecked(bool(self.machine and self.lib.pc98_fdc_get_write_protect_drive(
+            self.machine, drive_id)))
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
         if chosen == act_swap:
             self._swap_dialog(drive_id, btn, prefix)
         elif chosen == act_eject:
             self._eject_drive(drive_id, btn, prefix)
         elif chosen == act_wp:
-            self._set_fdd_write_protect(act_wp.isChecked())
+            self._set_fdd_write_protect(act_wp.isChecked(), drive_id)
 
     def _swap_dialog(self, drive_id, btn, prefix, filters=None):
-        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd("swapping the floppy"):
+        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd(
+                "swapping the floppy", drive_id):
             return
         dlg = QtWidgets.QFileDialog(self, f"Select {prefix} Image", self._last_media_dir)
         dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
@@ -1535,27 +1906,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         path, size_mb = dlg.values()
         return self._create_hdd_image(path, size_mb)
 
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QtCore.QEvent.ActivationChange, QtCore.QEvent.WindowStateChange):
+            self.screen_active = self.isActiveWindow() and not self.isMinimized()
+
     def _on_tick(self):
-        if self.running:
-            t_start = time.monotonic()
-            stop = Pc98StopInfo()
-            for _ in range(4):
-                self.lib.pc98_run_continue(self.machine, 250000)
-                self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
-                if stop.reason in (2, 3, 4, 6):  # EXEC_BP, IO_BP, MAGIC, MEM_WP
-                    self.on_stop()
-                    break
-                if time.monotonic() - t_start >= 0.010:
-                    break
-        self._tick_div = (self._tick_div + 1) % 30
-        if not self.running or self._tick_div % 2 == 0:
-            self._update_lamps()
-            self._refresh_screen()
+        if self.frame_worker.stop_pending:
+            self.frame_worker.stop_pending = False
+            self.on_stop()
+        self._tick_div = (self._tick_div + 1) % 10
+        self._update_lamps()
+        self._refresh_opna_view()
+        self._refresh_heatmap()
         if self._tick_div % 3 == 0:
-            self._refresh_heatmap()
-        if self._tick_div % 10 == 0:
             self._refresh_serial_dump()
-        if self._tick_div % 15 == 0:
+        if self._tick_div % 5 == 0:
             self._update_status()
             if not self.running:
                 self._refresh_debugger()
@@ -1879,6 +2245,48 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             | QtWidgets.QMainWindow.GroupedDragging
         )
         self.heatmap_dock.setWidget(mw)
+        self.gdc_dock = QtWidgets.QDockWidget("GDC / Palette", self)
+        self.gdc_dock.setObjectName("gdc_dock")
+        self.gdc_view = QtWidgets.QTextBrowser()
+        self.gdc_dock.setWidget(self.gdc_view)
+        self._last_gdc_debug = None
+        self.gdc_dock.visibilityChanged.connect(self._refresh_gdc_view)
+        self.opna_dock = QtWidgets.QDockWidget("FM / OPNA", self)
+        self.opna_dock.setObjectName("opna_dock")
+        opna_panel = QtWidgets.QWidget()
+        opna_layout = QtWidgets.QVBoxLayout(opna_panel)
+        output_row = QtWidgets.QHBoxLayout()
+        output_row.addWidget(QtWidgets.QLabel("Output"))
+        self.opna_output = QtWidgets.QComboBox()
+        self.opna_output.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.opna_output.setMinimumContentsLength(12)
+        output_row.addWidget(self.opna_output, 1)
+        self.opna_mute = QtWidgets.QPushButton("Mute")
+        self.opna_mute.setCheckable(True)
+        output_row.addWidget(self.opna_mute)
+        opna_layout.addLayout(output_row)
+        self.opna_view = QtWidgets.QLabel()
+        self.opna_view.setWordWrap(True)
+        opna_layout.addWidget(self.opna_view)
+        self.opna_channels = []
+        for channel in range(1, 7):
+            label = QtWidgets.QLabel(f"FM {channel}")
+            keyboard = FmKeyboard()
+            opna_layout.addWidget(label)
+            opna_layout.addWidget(keyboard)
+            self.opna_channels.append((label, keyboard))
+        opna_layout.addWidget(QtWidgets.QLabel("SSG"))
+        self.opna_ssg = []
+        for channel in ("A", "B", "C"):
+            label = QtWidgets.QLabel(f"{channel} · —")
+            opna_layout.addWidget(label)
+            self.opna_ssg.append(label)
+        opna_layout.addStretch()
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(opna_panel)
+        self.opna_dock.setWidget(scroll)
+        self.opna_dock.visibilityChanged.connect(self._refresh_opna_view)
         self._reset_dock_tabs()
 
         self._refresh_hex_dump()
@@ -1895,6 +2303,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.file_dock,
             self.serial_dock,
             self.disk_dock,
+            self.gdc_dock,
+            self.opna_dock,
         )
         for d in docks:
             d.setFloating(False)
@@ -1905,6 +2315,182 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.tabifyDockWidget(prev, d)
             prev = d
         self.heatmap_dock.raise_()
+
+    def _refresh_gdc_view(self):
+        if not self.gdc_dock.isVisible() or not hasattr(self, "frame_worker"):
+            return
+        snapshot = self.frame_worker.take_snapshot()
+        if not snapshot:
+            return
+        state = snapshot["gdc"]
+        if state == self._last_gdc_debug:
+            return
+        self._last_gdc_debug = state
+        cmd, pitch, zoom, mode = state[:4]
+        pram = state[4:20]
+        digital = state[20:24]
+        analog = bool(mode & 1)
+        def palette_table(is_analog):
+            rows = []
+            for index in range(16 if is_analog else 8):
+                if is_analog:
+                    start = 24 + 3 * index
+                    r, g, b = (value * 17 for value in state[start:start + 3])
+                else:
+                    reg = digital[(3, 1, 2, 0)[index & 3]]
+                    color = reg if index & 4 else reg >> 4
+                    r, g, b = (255 if color & bit else 0 for bit in (2, 4, 1))
+                rows.append(
+                    f'<tr><td>{index:X}</td><td bgcolor="#{r:02X}{g:02X}{b:02X}">'
+                    f'&nbsp;&nbsp;&nbsp;&nbsp;</td><td>{r:02X} {g:02X} {b:02X}</td></tr>'
+                )
+            name = "Analog 16" if is_analog else "Digital 8"
+            return (
+                f"<h4>{name}</h4>"
+                "<table><tr><th>Index</th><th>Color</th><th>RGB</th></tr>"
+                + "".join(rows) + "</table>"
+            )
+
+        sad = pram[0] | ((pram[1] & 0x3F) << 8)
+        lines = ((pram[3] & 0x3F) << 4) | (pram[2] >> 4)
+        self.gdc_view.setHtml(
+            f"<p>Graphics GDC command: {cmd:02X}h<br>Pitch: {pitch}<br>"
+            f"Vertical repeat: ×{zoom}<br>SAD1: {sad:04X}h (word)<br>SL1: {lines}<br>"
+            f"PRAM: {pram.hex(' ').upper()}</p>"
+            f"<p>6Ah = {mode:02X}h<br>"
+            f"Digital registers A8 / AA / AC / AE: {digital.hex(' ').upper()}</p>"
+            + palette_table(analog)
+        )
+
+    def _setup_opna_audio(self):
+        self.opna_audio_label = "Audio output unavailable"
+        self.opna_audio_thread = None
+        self.opna_audio_worker = None
+        self.opna_output.addItem("Default", None)
+        self.opna_output.setEnabled(False)
+        self.opna_mute.setEnabled(False)
+        if not getattr(self.args, "opna", True):
+            self.opna_audio_label = "Disabled"
+            return
+        if QtMultimedia is None or getattr(self.args, "headless_smoke", False):
+            return
+        self.opna_media_devices = QtMultimedia.QMediaDevices(self)
+        self.opna_audio_format = QtMultimedia.QAudioFormat()
+        self.opna_audio_format.setSampleRate(48000)
+        self.opna_audio_format.setChannelCount(2)
+        self.opna_audio_format.setSampleFormat(QtMultimedia.QAudioFormat.Int16)
+        self.opna_output.setEnabled(True)
+        self.opna_mute.setEnabled(True)
+        self.opna_output.currentIndexChanged.connect(self._select_opna_output)
+        self.opna_mute.toggled.connect(self._mute_opna_output)
+        self.opna_media_devices.audioOutputsChanged.connect(self._update_opna_outputs)
+        self.opna_audio_thread = QtCore.QThread(self)
+        self.opna_audio_thread.setObjectName("pc98-audio-output")
+        self.opna_audio_worker = OpnaAudioOutput(self)
+        self.opna_audio_worker.moveToThread(self.opna_audio_thread)
+        self.opna_audio_thread.finished.connect(self.opna_audio_worker.deleteLater)
+        self.opna_output_configured.connect(self.opna_audio_worker.configure, QtCore.Qt.QueuedConnection)
+        self.opna_output_muted.connect(self.opna_audio_worker.set_muted, QtCore.Qt.QueuedConnection)
+        self.opna_output_stopped.connect(self.opna_audio_worker.stop, QtCore.Qt.QueuedConnection)
+        self.opna_audio_thread.start()
+        self._update_opna_outputs()
+
+    def _update_opna_outputs(self):
+        selected = self.opna_output.currentData()
+        with QtCore.QSignalBlocker(self.opna_output):
+            self.opna_output.clear()
+            self.opna_output.addItem("Default", None)
+            for device in self.opna_media_devices.audioOutputs():
+                self.opna_output.addItem(device.description(), bytes(device.id()))
+            index = self.opna_output.findData(selected) if selected is not None else 0
+            self.opna_output.setCurrentIndex(max(0, index))
+        self._select_opna_output()
+
+    def _select_opna_output(self):
+        selected = self.opna_output.currentData()
+        device = self.opna_media_devices.defaultAudioOutput()
+        if selected is not None:
+            device = next((d for d in self.opna_media_devices.audioOutputs()
+                           if bytes(d.id()) == selected), device)
+        if device.isNull():
+            self.opna_audio_label = "No output device"
+            device = None
+        elif not device.isFormatSupported(self.opna_audio_format):
+            self.opna_audio_label = f"{device.description()} · 48 kHz stereo unavailable"
+            device = None
+        else:
+            self.opna_audio_label = f"{device.description()} · 48 kHz stereo"
+        self.opna_output_configured.emit(device, self.opna_audio_format, self.opna_mute.isChecked())
+        self._refresh_opna_view()
+
+    def _mute_opna_output(self, muted):
+        self.opna_output_muted.emit(muted)
+        self.opna_mute.setText("Unmute" if muted else "Mute")
+        self._refresh_opna_view()
+
+    def _stop_opna_audio(self):
+        self.opna_output_stopped.emit()
+
+    def _shutdown_opna_audio(self):
+        if self.opna_audio_thread is not None:
+            QtCore.QMetaObject.invokeMethod(
+                self.opna_audio_worker, "shutdown", QtCore.Qt.BlockingQueuedConnection)
+            self.opna_audio_thread.quit()
+            self.opna_audio_thread.wait()
+            self.opna_audio_thread = None
+            self.opna_audio_worker = None
+
+    def _refresh_opna_view(self):
+        if not self.opna_dock.isVisible() or not hasattr(self, "frame_worker"):
+            return
+        snapshot = self.frame_worker.take_snapshot()
+        if not snapshot:
+            return
+        data = snapshot["opna"]
+        if not data[0]:
+            self.opna_view.setText("OPNA disabled")
+            return
+        count = snapshot["counters"][_OPNA_COUNTER_INDEX]
+        muted = self.opna_mute.isChecked()
+        ssg = snapshot["ssg"]
+        state = (data, ssg, count, self.opna_audio_label, muted)
+        if state == getattr(self, "_last_opna_debug", None):
+            return
+        self._last_opna_debug = state
+        names = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
+        for index, (label, keyboard) in enumerate(self.opna_channels):
+            key, lo, hi = data[6 + index * 3:9 + index * 3]
+            fnum = lo | ((hi & 7) << 8)
+            block = (hi >> 3) & 7
+            midi = None
+            note = "—"
+            if key and fnum:
+                hz = fnum * (2.0 ** (block - 1)) * 7987200 / (144 * 2**20)
+                midi = round(69 + 12 * math.log2(hz / 440))
+                note = f"{names[midi % 12]}{midi // 12 - 1}"
+            label.setText(f"FM {index + 1}   {note}   ·   Key-on {key:X}")
+            keyboard.set_note(midi)
+        for index, label in enumerate(self.opna_ssg):
+            tone = not bool(ssg[7] & (1 << index))
+            noise = not bool(ssg[7] & (8 << index))
+            period = ssg[2 * index] | ((ssg[2 * index + 1] & 15) << 8)
+            level = ssg[8 + index]
+            volume = "Env" if level & 0x10 else str(level & 15)
+            note = "—"
+            if tone and (level & 0x1F):
+                hz = 7987200 / (64 * max(1, period))
+                midi = round(69 + 12 * math.log2(hz / 440))
+                note = f"{names[midi % 12]}{midi // 12 - 1}"
+            label.setText(f"{'ABC'[index]}   {note}   ·   "
+                          f"Tone {'on' if tone else 'off'}   ·   "
+                          f"Noise {'on' if noise else 'off'}   ·   Vol {volume}")
+        timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
+        self.opna_view.setText(
+            f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"
+            f"IRQ12: {'on' if data[1] else 'off'} · Timers: {timers or 'off'} · "
+            f"Busy: {'yes' if data[3] else 'no'}\n"
+            f"Address: {data[4]:02X}h / {data[5]:02X}h · I/O: {count}"
+        )
 
     def _jump_hex_addr(self):
         txt = self.hex_addr_edit.text().strip()
@@ -1938,7 +2524,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not hasattr(self, "serial_view") or not self.machine:
             return
         ev = (Pc98SerialEvent * 64)()
-        while True:
+        for _ in range(16):
             n = self.lib.pc98_serial_dump_read(self.machine, ev, 64)
             if n == 0:
                 break
@@ -2099,9 +2685,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _refresh_heatmap(self):
         if not hasattr(self, "heatmap_lbl") or not self.machine:
             return
-        self.lib.pc98_heatmap_diff(self.machine, self._heat_shadow, self._heat_dirty)
+        snapshot = self.frame_worker.take_snapshot() if hasattr(self, "frame_worker") else None
+        heat_dirty = snapshot["heat_dirty"] if snapshot else bytes(256)
         for i in range(256):
-            if self._heat_dirty[i]:
+            if heat_dirty[i]:
                 self._heat_levels[i] = 1.0
                 self._heat_score[i] = min(1.0, self._heat_score[i] + 0.18)
                 self._heat_counts[i] += 1
@@ -2135,13 +2722,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         # Render I/O Map (00h..FFh R/W)
         if hasattr(self, "iomap_lbl"):
-            self.lib.pc98_io_map_drain(self.machine, self._io_rw_buf, self._io_val_buf)
+            io_rw = snapshot["io_rw"] if snapshot else bytes(256)
+            io_values = snapshot["io_values"] if snapshot else bytes(256)
             io_img = QtGui.QImage(w, h, QtGui.QImage.Format_RGB888)
             io_img.fill(QtGui.QColor("#11151c"))
             ip = QtGui.QPainter(io_img)
             now_rel = time.monotonic() - self._io_log_t0
             for i in range(256):
-                rw = self._io_rw_buf[i]
+                rw = io_rw[i]
                 if rw & 1:
                     self._io_r_levels[i] = 1.0
                     self._io_r_score[i] = min(1.0, self._io_r_score[i] + 0.18)
@@ -2161,7 +2749,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     if self._io_w_score[i] > 0.0:
                         self._io_w_score[i] = max(0.0, self._io_w_score[i] - 0.008)
                 if rw:
-                    val = int(self._io_val_buf[i])
+                    val = int(io_values[i])
                     self._io_last_vals[i] = val
                     if self._io_capturing:
                         self._io_history.append((now_rel, i, int(rw), val))
@@ -2338,7 +2926,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_heatmap_hex()
 
     def _refresh_heatmap_hex(self):
-        if not hasattr(self, "heatmap_hex_view") or not self.machine:
+        if (not hasattr(self, "heatmap_hex_view") or not self.machine
+                or self.running):
             return
         base = self._heat_sel_cell * 0x1000
         self.heatmap_sel_lbl.setText(f"Cell: {base:05X}h-{base + 0xFFF:05X}h (4 KiB)")
@@ -2439,7 +3028,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_hex_prev = data
 
     def _eject_drive(self, drive_id, btn, prefix):
-        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd("ejecting the floppy"):
+        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd(
+                "ejecting the floppy", drive_id):
             return
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
             if drive_id == 1:
@@ -2556,8 +3146,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.bp_status_lbl.setText("Double-click disassembly line to toggle BP")
 
     def _update_lamps(self):
+        snapshot = self.frame_worker.take_snapshot() if hasattr(self, "frame_worker") else None
+        if snapshot is None:
+            return
         cur = Pc98AccessCounters()
-        self.lib.pc98_get_access_counters(self.machine, ctypes.byref(cur))
+        for (name, _), value in zip(Pc98AccessCounters._fields_, snapshot["counters"]):
+            setattr(cur, name, value)
         for k, lamp in self.lamps.items():
             lamp.decay()
         if cur.fdd1 != self.prev_counters.fdd1:
@@ -2576,11 +3170,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.lamps["kbd"].pulse()
         self.prev_counters = cur
         if self._kbd_led_btns and self.machine:
-            b = ctypes.c_uint8(0)
-            self.lib.pc98_mem_read(self.machine, 0x053A, ctypes.byref(b), 1)
+            key_flags = snapshot["key_flags"]
             for name, mask in (("SHIFT", 0x01), ("GRPH", 0x08),
                                ("KANA", 0x04), ("CAPS", 0x02), ("CTRL", 0x10)):
-                on = bool(b.value & mask) or self._kbd_led_btns[name].isChecked()
+                on = bool(key_flags & mask) or self._kbd_led_btns[name].isChecked()
                 btn = self._kbd_led_btns.get(name)
                 if btn:
                     if on:
@@ -2594,9 +3187,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         )
             ins_btn = self._kbd_led_btns.get("INS")
             if ins_btn is not None:
-                ins_val = ctypes.c_uint8(0)
-                self.lib.pc98_mem_read(self.machine, 0x0B05, ctypes.byref(ins_val), 1)
-                if ins_val.value & 0x01:
+                if snapshot["ins_state"] & 0x01:
                     ins_btn.setStyleSheet(
                         "QPushButton { font-size: 11px; padding: 3px 6px; min-width: 28px; "
                         "background-color: #1f4d2e; border: 1px solid #38d96c; color: #7bed9f; }"
@@ -2607,22 +3198,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     )
 
     def _refresh_screen(self):
-        mode = self.layer_mode
-        if self.running and (int(time.monotonic() * 2.0) & 1) == 1:
-            mode |= 0x100
-        n = self.lib.pc98_render_frame_rgb24(
-            self.machine, self.rgb_buf, ctypes.sizeof(self.rgb_buf), mode
-        )
-        if n == 640 * 400 * 3:
-            img = QtGui.QImage(
-                self.rgb_buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888
-            )
-            pix = QtGui.QPixmap.fromImage(img)
-            if not self.pixel_1to1:
-                pix = pix.scaled(
-                    self.screen_lbl.size(), QtCore.Qt.KeepAspectRatio, QtCore.Qt.FastTransformation
-                )
-            self.screen_lbl.setPixmap(pix)
+        frame = self.frame_worker.take_frame() if hasattr(self, "frame_worker") else None
+        if frame is not None:
+            self.screen_lbl.set_frame(frame)
             self.frame_count += 1
 
     def _update_status(self):
@@ -2631,18 +3209,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.fps = self.frame_count / (now - self.last_fps_t)
             self.frame_count = 0
             self.last_fps_t = now
+        snapshot = self.frame_worker.take_snapshot() if hasattr(self, "frame_worker") else None
         regs = Pc98Regs()
-        self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
+        if snapshot:
+            for (name, _), value in zip(Pc98Regs._fields_, snapshot["regs"]):
+                setattr(regs, name, value)
+        self._refresh_gdc_view()
         state = "RUNNING" if self.running else "PAUSED"
         self.lbl_status.setText(
             f"{state} | CS:IP {regs.cs:04X}:{regs.ip:04X} | {self.fps:.1f} FPS"
         )
         if hasattr(self, "crt_mode_lbl"):
             crt = Pc98CrtInfo()
-            self.lib.pc98_get_crt_info(self.machine, ctypes.byref(crt))
-            rep = ctypes.c_uint8(0)
-            leds = ctypes.c_uint8(0)
-            self.lib.pc98_kbd_get_state(self.machine, ctypes.byref(rep), ctypes.byref(leds))
+            if snapshot:
+                for (name, _), value in zip(Pc98CrtInfo._fields_, snapshot["crt"]):
+                    setattr(crt, name, value)
+            rep = snapshot["rep"] if snapshot else 0
+            leds = snapshot["leds"] if snapshot else 0
             cols = "40x25" if (crt.mode_68 & 0x08) else "80x25"
             atrsel = "GraphAttr" if (crt.mode_68 & 0x01) else "VertAttr"
             kcg = "Code" if (crt.mode_68 & 0x20) else "Dot"
@@ -2653,7 +3236,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 f"TXT: {cols} {atrsel} KCG:{kcg} (68h={crt.mode_68:02X}) | "
                 f"GFX: {gfx_col} {res} D{crt.disp_bank}/W{crt.draw_bank} GRCG:{grcg} | "
                 f"WA: 053C={crt.wa_crt_mode:02X} 054C={crt.wa_prxcrt:02X} | "
-                f"KBD: Rep={rep.value:02X} LED={leds.value:02X}"
+                f"KBD: Rep={rep:02X} LED={leds:02X}"
             )
 
     def closeEvent(self, event):
@@ -2662,13 +3245,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             return
         self._cancel_paste()
         self.timer.stop()
+        self._shutdown_opna_audio()
+        self.frame_worker.stop()
+        self.frame_worker.join(timeout=2.0)
         if self.mcp_srv:
             self.mcp_srv.shutdown()
             self.mcp_srv.server_close()
             self.mcp_srv = None
-        if self.machine:
-            self.lib.pc98_destroy(self.machine)
-            self.machine = None
+        with self.lib.lock:
+            if self.machine:
+                self.lib.pc98_destroy(self.machine)
+                self.machine = None
         super().closeEvent(event)
 
     def mcp_call_tool(self, name, args):
@@ -3048,6 +3635,8 @@ def main():
     ap.add_argument("--fdd1", default=None, help="Path to FDD1 floppy image")
     ap.add_argument("--fdd2", default=None, help="Path to FDD2 floppy image")
     ap.add_argument("--hdd1", default=None, help="Path to HDD1 image (.hdi/.nhd/.hdd)")
+    ap.add_argument("--no-opna", dest="opna", action="store_false",
+                    help="Disable the YM2608 FM sound device")
     ap.add_argument("--mcp-port", type=int, default=9800,
                     help="Local MCP HTTP port (default 9800)")
     ap.add_argument("--no-mcp", action="store_true",

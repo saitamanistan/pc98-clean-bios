@@ -51,7 +51,7 @@ naming via the census). A field whose role is given as
 | 04D0h | 1 | ITF_BOOTREQ (project) | Boot-device request from the ITF boot menu (`itf/spec-itf.md` section 8): 0 auto, 1 FD only, 2 IDE only. Project-defined cell with no genuine name; written by the ITF, consumed by POST before its work-area clear. |
 | 04D1h | 1 | ITF_TABSEEN (project) | Boot-menu trigger from the ITF key polls (`itf/spec-itf.md` section 8): cleared by the ITF before its first poll, set on a TAB make code seen during the check. Project-defined cell with no genuine name; deliberately a work-area cell, not a variable in the ROM image (the image runs with DS = 0, so an image variable aliases free RAM -- fork-measured 2026-12-09). |
 | 04D8h | 1 | DISK_ROM_REPORT (project) | The report cell POST passes in BX to a disk option ROM's install entry; the IDE ROM writes its report byte D8h there, the SASI ROM D9h (`option-rom/spec-ide-rom.md`, `option-rom/spec-sasi-rom.md`). Project-defined cell with no genuine name; the offset is the same one the reference POST passes. |
-| 0500h | 1 | BIOS_FLAG0 | BIOS flag 0. Bit 5 (20h) is set by the post-IPL hand-back continuation at E800:0002 (project-measured). |
+| 0500h | 1 | BIOS_FLAG0 | BIOS flag 0. Bit 0 advertises the analog 16-color graphics option and is set by default. Bit 5 (20h) is set by the post-IPL hand-back continuation at E800:0002 (project-measured). |
 | 0501h | 1 | BIOS_FLAG1 | BIOS flag 1: bits 2:0 = conventional memory size in 128 KiB units minus 1 (`4` = 640 KiB); bit 5 (`20h`) = 5 MHz-series system clock (`24h` on a 640 KiB machine; Ref-observed in reference ITF and read by FreeDOS(98) kernel relocation). |
 | 0502h | 32 | KB_BUF | Keyboard code ring buffer (0502h–0521h). |
 | 0522h | 2 | KB_SHIFT_TBL | Keyboard buffer management cell; the census groups 0522h/0524h as the head/count region cleared by INT 18h AH = 03h. |
@@ -66,7 +66,7 @@ naming via the census). A field whose role is given as
 | 053Dh | 1 | CRT_CNT | CRT counter (name only). |
 | 0548h | 2 | CRT_W_VRAMADR | CRT work: text VRAM address (name only). |
 | 054Ah | 2 | CRT_W_RASTER | CRT work: raster (name only). |
-| 054Ch | 1 | PRXCRT | CRT extension state (NP21W-measured, 2026-12-04): bit 7 = graphics display started (INT 18h AH=40h/41h); bit 6 = 24 kHz CRT timing class; bit 0 gates INT 18h AH=4Ah. |
+| 054Ch | 1 | PRXCRT | CRT extension state (NP21W-measured, 2026-12-04): bit 7 = graphics display started (INT 18h AH=40h/41h); bit 6 = 24 kHz CRT timing class; POST sets bit 2 on the default analog-capable machine; bit 0 gates INT 18h AH=4Ah. |
 | 054Dh | 1 | PRXDUPD | Extension state (NP21W-measured, 2026-12-04): bits 1:0 = the last drawing operation (INT 18h AH=45h-49h); bit 2 = 400-line GDC clock timing, toggled by the AH=42h ALL transition rule; bit 3 = flash drawing mode (AH=4Ah); bit 7 = 256-colour mode engaged (AH=4Dh). |
 | 054Eh | 2 | PRXGLS / PRXGCPTN | Graphics pattern work: INT 18h AH=47h/48h store the 2 pattern bytes here, AH=49h stores its 8 pattern bytes at 054Eh-0555h (NP21W-measured, 2026-12-04). |
 | 0556h | 4 | RS_CH0_OFST / RS_CH0_SEG | RS-232C channel-0 far pointer. Non-null records the open channel and gates INT 19h AH = 02h–06h. |
