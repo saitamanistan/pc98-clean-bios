@@ -649,6 +649,8 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
         uint16_t cur_byte = (uint16_t)(low_mem[0x054Au] | ((uint16_t)low_mem[0x054Bu] << 8));
         uint32_t cur_cell = cur_byte >> 1;
         for (row = 0; row < 25u; row++) {
+            int prev_full_left = 0;
+            uint8_t prev_lo7 = 0, prev_hi7 = 0;
             for (col = 0; col < 80u; col++) {
                 uint32_t cell = row * 80u + col;
                 if (g && g->text_gdc_pram_set) {
@@ -665,8 +667,10 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                         }
                         top += len;
                     }
-                    if (!found)
+                    if (!found) {
+                        prev_full_left = 0;
                         continue;
+                    }
                 }
                 int is_cursor = cur_on && (cell == cur_cell);
                 uint8_t ch_lo = low_mem[0xA0000u + cell * 2u];
@@ -676,6 +680,29 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                 int reverse = (attr & 0x04u) != 0;
                 uint8_t grb = (uint8_t)((attr >> 5) & 0x07u);
                 uint8_t fg_r, fg_g, fg_b;
+                int cell_is_right = 0;
+                int cell_is_full_left = 0;
+                uint8_t cell_lo7 = 0, cell_hi7 = 0;
+                if (visible && ch_hi != 0) {
+                    uint8_t lo7 = ch_lo & 0x7Fu;
+                    uint8_t hi7 = ch_hi & 0x7Fu;
+                    uint8_t krow = (uint8_t)(lo7 + 0x20u);
+                    int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
+                    if (krow >= 0x21u && krow <= 0x7Cu &&
+                        hi7 >= 0x21u && hi7 <= 0x7Eu) {
+                        cell_is_right = ((ch_lo | ch_hi) & 0x80u) != 0 ||
+                            (!half && prev_full_left &&
+                             lo7 == prev_lo7 && hi7 == prev_hi7);
+                        if (!half && !cell_is_right) {
+                            cell_is_full_left = 1;
+                            cell_lo7 = lo7;
+                            cell_hi7 = hi7;
+                        }
+                    }
+                }
+                prev_full_left = cell_is_full_left;
+                prev_lo7 = cell_lo7;
+                prev_hi7 = cell_hi7;
                 if (!visible && !is_cursor)
                     continue;
                 rgb_from_grb3(grb, &fg_r, &fg_g, &fg_b);
@@ -694,7 +721,7 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                             uint8_t lo7 = ch_lo & 0x7Fu;
                             uint8_t hi7 = ch_hi & 0x7Fu;
                             uint8_t krow = (uint8_t)(lo7 + 0x20u);
-                            int is_right = ((ch_lo | ch_hi) & 0x80u) != 0;
+                            int is_right = cell_is_right;
                             if (krow >= 0x21u && krow <= 0x7Cu &&
                                 hi7 >= 0x21u && hi7 <= 0x7Eu) {
                                 int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
