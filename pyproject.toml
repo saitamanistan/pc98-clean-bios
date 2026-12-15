@@ -12,13 +12,14 @@ dependencies = [
 
 [project.scripts]
 pc98-gui = "back_console:main"
+create = "create_cli:main"
 
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["back_console"]
+py-modules = ["back_console", "create_cli"]
 
 [tool.setuptools.package-dir]
 "" = "unicorn-harness/gui"
