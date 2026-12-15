@@ -272,6 +272,26 @@ class GuiKeyboardTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_create_fdd_image_formats(self):
+        import tempfile
+        import fat_reader
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None, hdd1=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True,
+        )
+        win = back_console.BackConsoleWindow(args)
+        try:
+            win.timer.stop()
+            with tempfile.TemporaryDirectory() as tmp:
+                for fmt in ("2hd_125", "2hd_144", "2dd_640"):
+                    out = win._create_fdd_image(os.path.join(tmp, f"{fmt}.d88"), fmt)
+                    self.assertIsNotNone(out)
+                    self.assertEqual(win.lib.pc98_swap_media(win.machine, 1, out.encode()), 0)
+                    info = fat_reader.parse_fat12_root(out)
+                    self.assertEqual(info["entries"], [])
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
