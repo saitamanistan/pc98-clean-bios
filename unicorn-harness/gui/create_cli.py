@@ -34,16 +34,34 @@ FREE_SOFTWARE_SOURCES: list[dict[str, str]] = [
         "description": "FreeDOS(98) kernel & 2HD boot image (fd98_2hd.img), HIMEMX, JEMM386",
     },
     {
-        "name": "Mado no Mori (窓の杜)",
-        "category": "DOS / PC-98 Archive",
-        "url": "https://forest.watch.impress.co.jp/",
-        "description": "Classic Japanese freeware/shareware archive (FILMTN, FD, LHA, etc.)",
+        "name": "FreeCOM DBCS (PC-98)",
+        "category": "Command Shell",
+        "url": "https://github.com/lpproj/freecom_dbcs2/releases",
+        "description": "DBCS-enabled COMMAND.COM for FreeDOS(98)",
+    },
+    {
+        "name": "VZ Editor (Open Source)",
+        "category": "Text Editor",
+        "url": "https://github.com/vcraftjp/VZEditor",
+        "description": "VZ Editor 1.60 PC-98 source & binaries (BSD-3-Clause)",
+    },
+    {
+        "name": "FreeDOS Archive (ibiblio)",
+        "category": "DOS Utilities",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/",
+        "description": "Official FreeDOS packages (EDIT, FDAPM, SHSUCDX, UNZIP, etc.)",
     },
     {
         "name": "Vector (PC-98 / DOS)",
         "category": "DOS / PC-98 Archive",
         "url": "https://www.vector.co.jp/vpack/filearea/dos/",
-        "description": "Vector DOS software library (VZ, FILMTN, FD, LHA, utilities)",
+        "description": "Vector DOS software library (FILMTN, FD, LHA, PC-98 utilities)",
+    },
+    {
+        "name": "Mado no Mori (窓の杜)",
+        "category": "DOS / PC-98 Archive",
+        "url": "https://forest.watch.impress.co.jp/",
+        "description": "Classic Japanese freeware/shareware archive",
     },
 ]
 
@@ -56,15 +74,45 @@ PACKAGE_CATALOG: dict[str, dict[str, str]] = {
     },
     "fd": {
         "description": "FD - Classic DOS file & directory utility",
-        "origin": "Mado no Mori / Vector",
+        "origin": "Vector",
         "env_var": "FD_PATH",
         "url": "https://www.vector.co.jp/vpack/filearea/dos/util/file/file/fd_miel.html",
     },
+    "filmtn": {
+        "description": "FILMTN - Two-pane file manager for PC-98 DOS",
+        "origin": "Vector",
+        "env_var": "FILMTN_PATH",
+        "url": "https://www.vector.co.jp/soft/dos/util/se003594.html",
+    },
     "lha": {
         "description": "LHA - LZH archiver/extractor for DOS",
-        "origin": "Mado no Mori / Vector",
+        "origin": "Vector",
         "env_var": "LHA_PATH",
         "url": "https://www.vector.co.jp/soft/dos/util/se002413.html",
+    },
+    "ng": {
+        "description": "Ng (Nihongo MicroGnuEmacs) - Lightweight Japanese Emacs-like editor for PC-98",
+        "origin": "Vector",
+        "env_var": "NG_PATH",
+        "url": "https://www.vector.co.jp/soft/dos/writing/se003263.html",
+    },
+    "jless": {
+        "description": "JLESS - Japanese text pager (less) for PC-98 DOS",
+        "origin": "Vector",
+        "env_var": "JLESS_PATH",
+        "url": "https://www.vector.co.jp/soft/dos/util/se002016.html",
+    },
+    "fdapm": {
+        "description": "FDAPM - FreeDOS power/idle manager (reduces host CPU usage)",
+        "origin": "FreeDOS (ibiblio)",
+        "env_var": "FDAPM_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/util/system/fdapm/",
+    },
+    "shsucdx": {
+        "description": "SHSUCDX - Lightweight CD-ROM redirector for DOS",
+        "origin": "FreeDOS (ibiblio)",
+        "env_var": "SHSUCDX_PATH",
+        "url": "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/dos/shsucdx/",
     },
 }
 
