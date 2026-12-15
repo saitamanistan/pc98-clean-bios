@@ -497,6 +497,8 @@ def load_core():
     lib.pc98_read_opna_pcm.argtypes = [
         ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]
     lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+    lib.pc98_set_opna_mix.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    lib.pc98_set_opna_mix.restype = None
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_opna_ssg_debug.restype = None
     lib.pc98_get_opna_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -2308,17 +2310,25 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_mute.setCheckable(True)
         output_row.addWidget(self.opna_mute)
         opna_layout.addLayout(output_row)
-        gain_row = QtWidgets.QHBoxLayout()
-        gain_row.addWidget(QtWidgets.QLabel("Volume"))
-        self.opna_volume = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        self.opna_volume.setRange(0, 400)
-        self.opna_volume.setValue(100)
-        self.opna_volume.setTickInterval(100)
-        self.opna_volume_label = QtWidgets.QLabel("100%")
-        self.opna_volume_label.setMinimumWidth(40)
-        gain_row.addWidget(self.opna_volume, 1)
-        gain_row.addWidget(self.opna_volume_label)
-        opna_layout.addLayout(gain_row)
+        def add_slider_row(title):
+            row = QtWidgets.QHBoxLayout()
+            lbl_title = QtWidgets.QLabel(title)
+            lbl_title.setMinimumWidth(46)
+            row.addWidget(lbl_title)
+            slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+            slider.setRange(0, 400)
+            slider.setValue(100)
+            slider.setTickInterval(100)
+            lbl_val = QtWidgets.QLabel("100%")
+            lbl_val.setMinimumWidth(40)
+            row.addWidget(slider, 1)
+            row.addWidget(lbl_val)
+            opna_layout.addLayout(row)
+            return slider, lbl_val
+
+        self.opna_volume, self.opna_volume_label = add_slider_row("Volume")
+        self.opna_fm_volume, self.opna_fm_volume_label = add_slider_row("FM")
+        self.opna_ssg_volume, self.opna_ssg_volume_label = add_slider_row("SSG")
         self.opna_view = QtWidgets.QLabel()
         self.opna_view.setWordWrap(True)
         opna_layout.addWidget(self.opna_view)
@@ -2429,6 +2439,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_output.setEnabled(False)
         self.opna_mute.setEnabled(False)
         self.opna_volume.valueChanged.connect(self._set_opna_volume)
+        self.opna_fm_volume.valueChanged.connect(self._set_opna_mix)
+        self.opna_ssg_volume.valueChanged.connect(self._set_opna_mix)
         if not getattr(self.args, "opna", True):
             self.opna_audio_label = "Disabled"
             return
@@ -2492,6 +2504,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _set_opna_volume(self, percent):
         self.opna_volume_label.setText(f"{percent}%")
         self.opna_output_gain.emit(percent / 100.0)
+
+    def _set_opna_mix(self, _value=0):
+        fm = self.opna_fm_volume.value()
+        ssg = self.opna_ssg_volume.value()
+        self.opna_fm_volume_label.setText(f"{fm}%")
+        self.opna_ssg_volume_label.setText(f"{ssg}%")
+        if self.machine:
+            self.lib.pc98_set_opna_mix(self.machine, fm, ssg)
 
     def _stop_opna_audio(self):
         self.opna_output_stopped.emit()

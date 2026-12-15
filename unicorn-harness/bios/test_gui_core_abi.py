@@ -824,6 +824,15 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_opna_mix_api_accepts_fm_and_ssg_percent(self):
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_set_opna_mix.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        self.lib.pc98_set_opna_mix.restype = None
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+        self.lib.pc98_set_opna_mix(self.m, 200, 50)
+        self.lib.pc98_set_opna_mix(self.m, -10, 5000)
+
 
 if __name__ == "__main__":
     unittest.main()

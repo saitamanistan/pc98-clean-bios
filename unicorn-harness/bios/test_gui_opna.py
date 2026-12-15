@@ -141,6 +141,27 @@ class GuiOpnaTest(unittest.TestCase):
             scaled = out._pcm_bytes(2)
             import struct
             self.assertEqual(struct.unpack("<4h", scaled), (2500, 32767, -32768, -250))
+
+            self.assertEqual(win.opna_fm_volume.minimum(), 0)
+            self.assertEqual(win.opna_fm_volume.maximum(), 400)
+            self.assertEqual(win.opna_fm_volume.value(), 100)
+            self.assertEqual(win.opna_fm_volume_label.text(), "100%")
+            self.assertEqual(win.opna_ssg_volume.minimum(), 0)
+            self.assertEqual(win.opna_ssg_volume.maximum(), 400)
+            self.assertEqual(win.opna_ssg_volume.value(), 100)
+            self.assertEqual(win.opna_ssg_volume_label.text(), "100%")
+
+            calls = []
+            orig_mix = win.lib.pc98_set_opna_mix
+            win.lib.pc98_set_opna_mix = lambda m, fm, ssg: calls.append((fm, ssg))
+            try:
+                win.opna_fm_volume.setValue(220)
+                win.opna_ssg_volume.setValue(60)
+                self.assertEqual(win.opna_fm_volume_label.text(), "220%")
+                self.assertEqual(win.opna_ssg_volume_label.text(), "60%")
+                self.assertEqual(calls, [(220, 100), (220, 60)])
+            finally:
+                win.lib.pc98_set_opna_mix = orig_mix
         finally:
             win.close()
 

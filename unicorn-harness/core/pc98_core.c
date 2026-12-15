@@ -5129,6 +5129,11 @@ size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
     return m && pcm ? opna_read_pcm(m->opna, pcm, frames) : 0;
 }
 
+void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent)
+{
+    opna_set_mix(m ? m->opna : NULL, fm_percent, ssg_percent);
+}
+
 void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14])
 {
     if (out)
