@@ -114,6 +114,13 @@ def _load_lib():
     lib.pc98_mem_read.restype = ctypes.c_int
     lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_swap_media.restype = ctypes.c_int
+    lib.pc98_fdc_set_write_protect.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_fdc_get_write_protect.argtypes = [ctypes.c_void_p]
+    lib.pc98_fdc_get_write_protect.restype = ctypes.c_int
+    lib.pc98_fdc_is_dirty.argtypes = [ctypes.c_void_p]
+    lib.pc98_fdc_is_dirty.restype = ctypes.c_int
+    lib.pc98_fdc_save_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.pc98_fdc_save_file.restype = ctypes.c_int
     lib.pc98_reg_write.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
     lib.pc98_reg_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32)]
     lib.pc98_run.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
@@ -686,6 +693,61 @@ class GuiCoreAbiTests(unittest.TestCase):
 
         self.assertEqual([col_byte(1), col_byte(2), col_byte(3), col_byte(4)],
                          [0xFF, 0xAA, 0xFF, 0xAA])
+
+    def test_fdd_write_protect_and_deferred_save(self):
+        """#73: Mounted FDD images default to write-protected; disabling WP
+        buffers writes in memory (dirty=1) until pc98_fdc_save_file() flushes."""
+        orig_payload = b"\xAA" * 512
+        new_payload = b"MODIFIED" + b"\x55" * (512 - 8)
+        sec_hdr = struct.pack("<BBBBHBB6sH", 0, 0, 1, 2, 1, 0, 0, b"\x00" * 6, 512)
+        hdr = bytearray(0x2B0)
+        struct.pack_into("<I", hdr, 0x1C, 0x2B0 + len(sec_hdr) + len(orig_payload))
+        struct.pack_into("<I", hdr, 0x20, 0x2B0)
+        with tempfile.TemporaryDirectory() as tmp:
+            d88_path = os.path.join(tmp, "wp_test.d88")
+            with open(d88_path, "wb") as f:
+                f.write(hdr)
+                f.write(sec_hdr)
+                f.write(orig_payload)
+
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 1, d88_path.encode()), 0)
+            self.assertEqual(self.lib.pc98_fdc_get_write_protect(self.m), 1)
+            self.assertEqual(self.lib.pc98_fdc_is_dirty(self.m), 0)
+
+            self._write_code(0x20000, new_payload)
+            self.lib.pc98_port_out(self.m, 0xBE, 0x01, 1)
+            self.lib.pc98_port_out(self.m, 0x94, 0x98, 1)
+
+            def run_fdc_write():
+                for port, val in (
+                    (0x19, 0x00), (0x09, 0x00), (0x09, 0x00), (0x23, 0x02),
+                    (0x0B, 0xFF), (0x0B, 0x01), (0x17, 0x4A), (0x15, 0x02),
+                ):
+                    self.lib.pc98_port_out(self.m, port, val, 1)
+                for val in (0x45, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF):
+                    self.lib.pc98_port_out(self.m, 0x92, val, 1)
+                return [self.lib.pc98_port_in(self.m, 0x92, 1) for _ in range(7)]
+
+            # 1. With WP ON (default): WRITE DATA returns ST0=0x40, ST1=0x02 and leaves clean.
+            res_wp = run_fdc_write()
+            self.assertEqual(res_wp[0] & 0xC0, 0x40)
+            self.assertEqual(res_wp[1] & 0x02, 0x02)
+            self.assertEqual(self.lib.pc98_fdc_is_dirty(self.m), 0)
+
+            # 2. With WP OFF: WRITE DATA succeeds in memory (dirty=1), file still unchanged.
+            self.lib.pc98_fdc_set_write_protect(self.m, 0)
+            self.assertEqual(self.lib.pc98_fdc_get_write_protect(self.m), 0)
+            res_ok = run_fdc_write()
+            self.assertEqual(res_ok[0] & 0xC0, 0x00)
+            self.assertEqual(self.lib.pc98_fdc_is_dirty(self.m), 1)
+            with open(d88_path, "rb") as f:
+                self.assertEqual(f.read()[0x2B0 + 16:], orig_payload)
+
+            # 3. pc98_fdc_save_file() persists dirty sectors and clears dirty flag.
+            self.assertEqual(self.lib.pc98_fdc_save_file(self.m, None), 0)
+            self.assertEqual(self.lib.pc98_fdc_is_dirty(self.m), 0)
+            with open(d88_path, "rb") as f:
+                self.assertEqual(f.read()[0x2B0 + 16:], new_payload)
 
 
 if __name__ == "__main__":

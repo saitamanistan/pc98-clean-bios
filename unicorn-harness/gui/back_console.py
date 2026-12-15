@@ -248,6 +248,13 @@ def load_core():
     lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
     lib.pc98_swap_media.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_swap_media.restype = ctypes.c_int
+    lib.pc98_fdc_set_write_protect.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.pc98_fdc_get_write_protect.argtypes = [ctypes.c_void_p]
+    lib.pc98_fdc_get_write_protect.restype = ctypes.c_int
+    lib.pc98_fdc_is_dirty.argtypes = [ctypes.c_void_p]
+    lib.pc98_fdc_is_dirty.restype = ctypes.c_int
+    lib.pc98_fdc_save_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.pc98_fdc_save_file.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read.restype = ctypes.c_int
@@ -575,16 +582,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addWidget(btn_step_over)
         tb.addSeparator()
 
-        self.btn_fdd1 = QtWidgets.QPushButton(
-            f"FDD1: {os.path.basename(self._fdd1_path)}" if self._fdd1_path else "FDD1: [Empty]"
-        )
+        self.btn_fdd1 = QtWidgets.QPushButton()
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd1.clicked.connect(lambda: self._fdd_menu(1, self.btn_fdd1, "FDD1"))
-        self.btn_fdd2 = QtWidgets.QPushButton(
-            f"FDD2: {os.path.basename(self._fdd2_path)}" if self._fdd2_path else "FDD2: [Empty]"
-        )
+        self.btn_fdd2 = QtWidgets.QPushButton()
         self.btn_fdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd2.clicked.connect(lambda: self._fdd_menu(2, self.btn_fdd2, "FDD2"))
+        if self.machine:
+            self.lib.pc98_fdc_set_write_protect(self.machine, 1)
+        self._update_fdd_btn_labels()
         hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
         self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -1242,23 +1248,67 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             argv.extend(["--mcp-port", str(self.args.mcp_port)])
         os.execv(sys.executable, argv)
 
+    def _update_fdd_btn_labels(self):
+        wp = bool(self.machine and self.lib.pc98_fdc_get_write_protect(self.machine))
+        suffix = " [WP]" if wp else ""
+        for btn, prefix, path in (
+            (getattr(self, "btn_fdd1", None), "FDD1", self._fdd1_path),
+            (getattr(self, "btn_fdd2", None), "FDD2", self._fdd2_path),
+        ):
+            if btn is not None:
+                btn.setText(f"{prefix}: {os.path.basename(path)}{suffix}" if path else f"{prefix}: [Empty]")
+        act_wp = getattr(self, "act_fdd_wp", None)
+        if act_wp is not None:
+            act_wp.setChecked(wp)
+
+    def _set_fdd_write_protect(self, wp):
+        if self.machine:
+            self.lib.pc98_fdc_set_write_protect(self.machine, 1 if wp else 0)
+        self._update_fdd_btn_labels()
+
+    def _maybe_save_dirty_fdd(self, action_label="closing"):
+        if not self.machine or not self.lib.pc98_fdc_is_dirty(self.machine):
+            return True
+        if getattr(self.args, "headless_smoke", False):
+            return True
+        ans = QtWidgets.QMessageBox.question(
+            self,
+            "Save Floppy Changes?",
+            f"The floppy disk image has unsaved writes.\n"
+            f"Write changes back to disk before {action_label}?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
+            QtWidgets.QMessageBox.Cancel,
+        )
+        if ans == QtWidgets.QMessageBox.Cancel:
+            return False
+        if ans == QtWidgets.QMessageBox.Yes:
+            if self.lib.pc98_fdc_save_file(self.machine, None) != 0:
+                QtWidgets.QMessageBox.warning(
+                    self, "Save Error", "Failed to write changes back to the floppy image."
+                )
+                return False
+        return True
+
     def _fdd_menu(self, drive_id, btn, prefix):
         menu = QtWidgets.QMenu(self)
         act_swap = menu.addAction("Insert / Swap Image...")
         act_eject = menu.addAction("Eject")
         act_eject.setEnabled(not btn.text().endswith("[Empty]"))
+        menu.addSeparator()
+        act_wp = menu.addAction("Write Protect")
+        act_wp.setCheckable(True)
+        act_wp.setChecked(bool(self.machine and self.lib.pc98_fdc_get_write_protect(self.machine)))
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
         if chosen == act_swap:
             self._swap_dialog(drive_id, btn, prefix)
         elif chosen == act_eject:
-            if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
-                if drive_id == 1:
-                    self._fdd1_path = None
-                elif drive_id == 2:
-                    self._fdd2_path = None
-                btn.setText(f"{prefix}: [Empty]")
+            self._eject_drive(drive_id, btn, prefix)
+        elif chosen == act_wp:
+            self._set_fdd_write_protect(act_wp.isChecked())
 
     def _swap_dialog(self, drive_id, btn, prefix, filters=None):
+        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd("swapping the floppy"):
+            return
         dlg = QtWidgets.QFileDialog(self, f"Select {prefix} Image", self._last_media_dir)
         dlg.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
@@ -1280,7 +1330,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._fdd2_path = path
                     elif drive_id == 3:
                         self._hdd1_path = path
-                    btn.setText(f"{prefix}: {os.path.basename(path)}")
+                    if drive_id in (1, 2):
+                        self._update_fdd_btn_labels()
+                    else:
+                        btn.setText(f"{prefix}: {os.path.basename(path)}")
                     self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
@@ -1432,6 +1485,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_file.addAction("FDD1: Eject", lambda: self._eject_drive(1, self.btn_fdd1, "FDD1"))
         m_file.addAction("FDD2: Insert / Swap...", lambda: self._swap_dialog(2, self.btn_fdd2, "FDD2"))
         m_file.addAction("FDD2: Eject", lambda: self._eject_drive(2, self.btn_fdd2, "FDD2"))
+        self.act_fdd_wp = m_file.addAction("FDD: Write Protect")
+        self.act_fdd_wp.setCheckable(True)
+        self.act_fdd_wp.setChecked(True)
+        self.act_fdd_wp.toggled.connect(self._set_fdd_write_protect)
         m_file.addAction("Create HDD Image...", lambda: self._create_hdd_dialog())
         m_file.addSeparator()
         m_io = m_file.addMenu("I/O R/W History")
@@ -2246,12 +2303,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_hex_prev = data
 
     def _eject_drive(self, drive_id, btn, prefix):
+        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd("ejecting the floppy"):
+            return
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
             if drive_id == 1:
                 self._fdd1_path = None
             elif drive_id == 2:
                 self._fdd2_path = None
-            btn.setText(f"{prefix}: [Empty]")
+            if drive_id in (1, 2):
+                self._update_fdd_btn_labels()
+            else:
+                btn.setText(f"{prefix}: [Empty]")
 
     def _toggle_bp_item(self, item):
         phys = item.data(QtCore.Qt.UserRole)
@@ -2459,6 +2521,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             )
 
     def closeEvent(self, event):
+        if not self._maybe_save_dirty_fdd("closing"):
+            event.ignore()
+            return
         self._cancel_paste()
         self.timer.stop()
         if self.mcp_srv:
