@@ -26,7 +26,7 @@ typedef struct {
     int a20_enabled;           /* 1 = model A20 gate/wrap at 100000h-10FFFFh */
     int gdc_vsync;             /* 1 = toggle GDC status bit 5 every N reads */
     int gdc_vsync_period;      /* reads per VSYNC half-period (default 200) */
-    int timer_irq;             /* 1 = instruction-counted PIT/PIC IRQ0 */
+    int timer_irq;             /* 1 = instruction-counted PIT/PIC IRQ0, 2 = realtime */
     uint32_t timer_cpu_hz;     /* virtual CPU clock for PIT (default 8000000) */
     int ide_present;           /* 1 = primary-master ATA PIO stub present */
     int pp1284_present;        /* 1 = IEEE 1284 parallel block present */

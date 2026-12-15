@@ -1206,6 +1206,7 @@ struct pc98_machine {
     int pit_has_latch;
     uint8_t pit_latch;
     uint64_t pit_elapsed;
+    uint64_t pit_last_ns;
     int irq0_in_service;
     int irq0_pending;
     int timer_suspend;
@@ -2225,11 +2226,14 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         m->pit_access = (uint8_t)((b >> 4) & 3u);
         m->pit_has_latch = 0;
     } else if (port == 0x71) {
+        int committed = 0;
         if (m->pit_access == 1) {
             m->pit_divisor = b ? b : 0x10000u;
+            committed = 1;
         } else if (m->pit_access == 2) {
             uint32_t d = (uint32_t)b << 8;
             m->pit_divisor = d ? d : 0x10000u;
+            committed = 1;
         } else {
             if (!m->pit_has_latch) {
                 m->pit_latch = b;
@@ -2238,7 +2242,12 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 uint32_t d = (uint32_t)m->pit_latch | ((uint32_t)b << 8);
                 m->pit_divisor = d ? d : 0x10000u;
                 m->pit_has_latch = 0;
+                committed = 1;
             }
+        }
+        if (committed && m->cfg.timer_irq == 2) {
+            m->pit_elapsed = 0;
+            m->pit_last_ns = vsync_clock_ns();
         }
     }
 
@@ -2526,6 +2535,7 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     m->sys_port_c = 0xFFu;
     m->pit_divisor = 0x10000u;
     m->pit_access = 3;
+    m->pit_last_ns = vsync_clock_ns();
     /* Genuine 8255 mouse power-on state (NP21W mouseif_reset): port C
      * high, mode 93h, no latched mickeys, all three buttons released. */
     m->mouse_portb = 0x00;
@@ -3367,6 +3377,16 @@ static uint64_t timer_interval(const pc98_machine_t *m)
     return v ? v : 1ULL;
 }
 
+static uint64_t timer_interval_ns(const pc98_machine_t *m)
+{
+    uint8_t clk = 0;
+    uint64_t pit_hz;
+    uc_mem_read(m->uc, 0x0501u, &clk, 1);
+    pit_hz = (clk & 0x80u) ? 1996800ULL : 2457600ULL;
+    uint64_t ns = ((uint64_t)m->pit_divisor * 1000000000ULL) / pit_hz;
+    return ns ? ns : 1ULL;
+}
+
 static void apply_soft_reset(pc98_machine_t *m);
 static void apply_pm_ss_fixup(pc98_machine_t *m);
 static void clear_unicorn_old_exception(pc98_machine_t *m);
@@ -3556,11 +3576,23 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
     uint64_t iv;
     mouseif_advance(m, count);
     if (m->cfg.timer_irq && !m->timer_suspend) {
-        m->pit_elapsed += count;
-        iv = timer_interval(m);
-        while (m->pit_elapsed >= iv) {
-            m->pit_elapsed -= iv;
-            m->irq0_pending = 1;
+        if (m->cfg.timer_irq == 2) {
+            uint64_t now = vsync_clock_ns();
+            uint64_t dt = now - m->pit_last_ns;
+            m->pit_last_ns = now;
+            m->pit_elapsed += dt;
+            iv = timer_interval_ns(m);
+            if (m->pit_elapsed >= iv) {
+                m->pit_elapsed %= iv;
+                m->irq0_pending = 1;
+            }
+        } else {
+            m->pit_elapsed += count;
+            iv = timer_interval(m);
+            while (m->pit_elapsed >= iv) {
+                m->pit_elapsed -= iv;
+                m->irq0_pending = 1;
+            }
         }
         try_irq0(m);
     }
@@ -3759,7 +3791,7 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
         uint64_t chunk = remaining < iv ? remaining : iv;
         if (m->opna && chunk > 512u)
             chunk = 512u;
-        if (m->cfg.gdc_vsync && chunk > 4096u)
+        if ((m->cfg.gdc_vsync || m->cfg.timer_irq == 2) && chunk > 4096u)
             chunk = 4096u;
         uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, chunk);
         if (m->soft_reset_pending) {
@@ -4338,6 +4370,7 @@ struct pc98_snapshot {
     int pit_has_latch;
     uint8_t pit_latch;
     uint64_t pit_elapsed;
+    uint64_t pit_last_ns;
     int irq0_in_service;
     int irq0_pending;
     uint8_t cal_mode, cal_port, cal_cmd;
@@ -4457,6 +4490,7 @@ int pc98_snapshot_restore(pc98_machine_t *m, const pc98_snapshot_t *s)
     m->pit_has_latch = s->pit_has_latch;
     m->pit_latch = s->pit_latch;
     m->pit_elapsed = s->pit_elapsed;
+    m->pit_last_ns = vsync_clock_ns();
     m->irq0_in_service = s->irq0_in_service;
     m->irq0_pending = s->irq0_pending;
     m->cal_mode = s->cal_mode;
@@ -4658,6 +4692,8 @@ void pc98_reset_cpu(pc98_machine_t *m)
     memset(&m->counters, 0, sizeof(m->counters));
     m->vsync_frame = vsync_clock_ns() / VSYNC_FRAME_NS;
     m->vsync_armed = m->vsync_pending = m->irq2_in_service = 0;
+    m->pit_elapsed = 0;
+    m->pit_last_ns = vsync_clock_ns();
     opna_reset(m->opna);
     m->opna_irq_level = m->opna_irq_pending = 0;
     m->opna_master_isr = m->opna_slave_isr = 0;

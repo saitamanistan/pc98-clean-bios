@@ -321,20 +321,30 @@ class _FrameWorker(threading.Thread):
         next_snapshot = next_frame
         next_background_frame = next_frame
         cpu_budget = 0.0
+        frame_insns = 0
         while not self.stop_event.is_set():
             window = self.window
             machine = window.machine
             if machine:
-                if window.running and cpu_budget < 0.008:
+                ips_limit = window.cpu_ips_limit
+                if window.running and cpu_budget < 0.008 and (
+                        ips_limit <= 0 or frame_insns < int(ips_limit * interval)):
                     while window.running and cpu_budget < 0.008:
+                        slice_insns = 10000
+                        if ips_limit > 0:
+                            rem_insns = int(ips_limit * interval) - frame_insns
+                            if rem_insns <= 0:
+                                break
+                            slice_insns = min(slice_insns, rem_insns)
                         stop = Pc98StopInfo()
                         slice_start = time.monotonic()
                         with window.lib.lock:
                             machine = window.machine
                             if not machine:
                                 break
-                            window.lib.pc98_run_continue(machine, 10000)
+                            window.lib.pc98_run_continue(machine, slice_insns)
                             window.lib.pc98_last_stop_reason(machine, ctypes.byref(stop))
+                        frame_insns += slice_insns
                         if stop.reason in (2, 3, 4, 6):
                             self.stop_pending = True
                             cpu_budget = 0.008
@@ -379,6 +389,7 @@ class _FrameWorker(threading.Thread):
                     elapsed_intervals = int((now - next_frame) / interval)
                     next_frame += (elapsed_intervals + 1) * interval
                     cpu_budget = 0.0
+                    frame_insns = 0
             delay = min(0.005, max(0.0, next_frame - time.monotonic()))
             self.stop_event.wait(delay)
 
@@ -791,7 +802,7 @@ class FmKeyboard(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         self.note = None
-        self.setMinimumHeight(37)
+        self.setMinimumHeight(24)
 
     def set_note(self, note):
         if note != self.note:
@@ -819,10 +830,6 @@ class FmKeyboard(QtWidgets.QWidget):
                 x = (column_group * 7 + boundary - 0.31) * width
                 painter.setBrush(active if self.note == base + semitone else QtGui.QColor("#202633"))
                 painter.drawRect(QtCore.QRectF(x, 0, width * 0.62, 14))
-            painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
-            painter.drawText(QtCore.QRectF(column_group * 7 * width, 23, 7 * width, 14),
-                             QtCore.Qt.AlignCenter, f"C{octave}")
-            painter.setPen(outline)
 
 
 class BackConsoleWindow(QtWidgets.QMainWindow):
@@ -840,7 +847,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.ext_mib = 15
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
-        self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "1"))
+        self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "2"))
         self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
         self.cfg.fd_drives_mask = 0x3
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
@@ -850,6 +857,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._load_initial_roms_and_media()
 
         self.running = False
+        self.cpu_ips_limit = 0
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.pixel_1to1 = True
         self._last_media_dir = ROOT
@@ -2038,6 +2046,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_emu.addAction("Step Into", self.on_step_into)
         m_emu.addAction("Step Over", self.on_step_over)
 
+        m_hw = mb.addMenu("&Hardware")
+        m_cpu = m_hw.addMenu("CPU Speed")
+        cpu_grp = QtGui.QActionGroup(self)
+        for label, ips in (
+            ("Unlimited", 0),
+            ("V30 8MHz (~1 MIPS)", 1_000_000),
+            ("386SX 16MHz (~2.5 MIPS)", 2_500_000),
+            ("386DX 33MHz (~6 MIPS)", 6_000_000),
+            ("486DX2 66MHz (~20 MIPS)", 20_000_000),
+        ):
+            act_cpu = m_cpu.addAction(label)
+            act_cpu.setCheckable(True)
+            act_cpu.setChecked(ips == self.cpu_ips_limit)
+            act_cpu.triggered.connect(lambda checked=False, v=ips: self._set_cpu_ips_limit(v))
+            cpu_grp.addAction(act_cpu)
+
         m_view = mb.addMenu("&View")
         m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
         m_view.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
@@ -2054,6 +2078,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_view.addAction(self.serial_dock.toggleViewAction())
         m_view.addAction(self.disk_dock.toggleViewAction())
         m_view.addAction(self.heatmap_dock.toggleViewAction())
+        m_view.addAction(self.gdc_dock.toggleViewAction())
+        m_view.addAction(self.opna_dock.toggleViewAction())
         m_view.addSeparator()
         m_view.addAction("Reset Dock Tabs", self._reset_dock_tabs)
 
@@ -2279,8 +2305,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_ssg = []
         for channel in ("A", "B", "C"):
             label = QtWidgets.QLabel(f"{channel} · —")
+            keyboard = FmKeyboard()
             opna_layout.addWidget(label)
-            self.opna_ssg.append(label)
+            opna_layout.addWidget(keyboard)
+            self.opna_ssg.append((label, keyboard))
         opna_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -2294,6 +2322,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
         QtCore.QTimer.singleShot(0, lambda: self.heatmap_dock.raise_())
+
+    def _set_cpu_ips_limit(self, ips):
+        self.cpu_ips_limit = max(0, int(ips))
 
     def _reset_dock_tabs(self):
         docks = (
@@ -2470,12 +2501,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
             label.setText(f"FM {index + 1}   {note}   ·   Key-on {key:X}")
             keyboard.set_note(midi)
-        for index, label in enumerate(self.opna_ssg):
+        for index, (label, keyboard) in enumerate(self.opna_ssg):
             tone = not bool(ssg[7] & (1 << index))
             noise = not bool(ssg[7] & (8 << index))
             period = ssg[2 * index] | ((ssg[2 * index + 1] & 15) << 8)
             level = ssg[8 + index]
             volume = "Env" if level & 0x10 else str(level & 15)
+            midi = None
             note = "—"
             if tone and (level & 0x1F):
                 hz = 7987200 / (64 * max(1, period))
@@ -2484,6 +2516,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             label.setText(f"{'ABC'[index]}   {note}   ·   "
                           f"Tone {'on' if tone else 'off'}   ·   "
                           f"Noise {'on' if noise else 'off'}   ·   Vol {volume}")
+            keyboard.set_note(midi)
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
         self.opna_view.setText(
             f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"
