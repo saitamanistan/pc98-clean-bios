@@ -10,6 +10,7 @@ Provides:
 """
 
 import argparse
+import array
 import collections
 import csv
 import ctypes
@@ -732,6 +733,7 @@ class OpnaAudioOutput(QtCore.QObject):
         self.sink = None
         self.io = None
         self.pending = b""
+        self.gain = 1.0
         self.pcm = (ctypes.c_int16 * 1920)()
         self.timer = QtCore.QTimer(self)
         self.timer.setTimerType(QtCore.Qt.PreciseTimer)
@@ -755,6 +757,20 @@ class OpnaAudioOutput(QtCore.QObject):
     def set_muted(self, muted):
         if self.sink is not None:
             self.sink.setVolume(0.0 if muted else 1.0)
+
+    @QtCore.Slot(float)
+    def set_gain(self, gain):
+        self.gain = max(0.0, float(gain))
+
+    def _pcm_bytes(self, frames):
+        if self.gain == 1.0:
+            return ctypes.string_at(self.pcm, frames * 4)
+        g = self.gain
+        scaled = array.array(
+            "h",
+            (max(-32768, min(32767, int(self.pcm[i] * g))) for i in range(frames * 2)),
+        )
+        return scaled.tobytes()
 
     @QtCore.Slot()
     def stop(self):
@@ -792,7 +808,7 @@ class OpnaAudioOutput(QtCore.QObject):
         finally:
             window.lib.lock.release()
         if frames:
-            data = ctypes.string_at(self.pcm, frames * 4)
+            data = self._pcm_bytes(frames)
             written = self.io.write(data)
             self.pending = data[max(0, written):]
 
@@ -836,6 +852,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     frame_available = QtCore.Signal()
     opna_output_configured = QtCore.Signal(object, object, bool)
     opna_output_muted = QtCore.Signal(bool)
+    opna_output_gain = QtCore.Signal(float)
     opna_output_stopped = QtCore.Signal()
 
     def __init__(self, args):
@@ -2291,6 +2308,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_mute.setCheckable(True)
         output_row.addWidget(self.opna_mute)
         opna_layout.addLayout(output_row)
+        gain_row = QtWidgets.QHBoxLayout()
+        gain_row.addWidget(QtWidgets.QLabel("Volume"))
+        self.opna_volume = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.opna_volume.setRange(0, 400)
+        self.opna_volume.setValue(100)
+        self.opna_volume.setTickInterval(100)
+        self.opna_volume_label = QtWidgets.QLabel("100%")
+        self.opna_volume_label.setMinimumWidth(40)
+        gain_row.addWidget(self.opna_volume, 1)
+        gain_row.addWidget(self.opna_volume_label)
+        opna_layout.addLayout(gain_row)
         self.opna_view = QtWidgets.QLabel()
         self.opna_view.setWordWrap(True)
         opna_layout.addWidget(self.opna_view)
@@ -2400,6 +2428,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_output.addItem("Default", None)
         self.opna_output.setEnabled(False)
         self.opna_mute.setEnabled(False)
+        self.opna_volume.valueChanged.connect(self._set_opna_volume)
         if not getattr(self.args, "opna", True):
             self.opna_audio_label = "Disabled"
             return
@@ -2422,6 +2451,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_audio_thread.finished.connect(self.opna_audio_worker.deleteLater)
         self.opna_output_configured.connect(self.opna_audio_worker.configure, QtCore.Qt.QueuedConnection)
         self.opna_output_muted.connect(self.opna_audio_worker.set_muted, QtCore.Qt.QueuedConnection)
+        self.opna_output_gain.connect(self.opna_audio_worker.set_gain, QtCore.Qt.QueuedConnection)
         self.opna_output_stopped.connect(self.opna_audio_worker.stop, QtCore.Qt.QueuedConnection)
         self.opna_audio_thread.start()
         self._update_opna_outputs()
@@ -2458,6 +2488,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_output_muted.emit(muted)
         self.opna_mute.setText("Unmute" if muted else "Mute")
         self._refresh_opna_view()
+
+    def _set_opna_volume(self, percent):
+        self.opna_volume_label.setText(f"{percent}%")
+        self.opna_output_gain.emit(percent / 100.0)
 
     def _stop_opna_audio(self):
         self.opna_output_stopped.emit()

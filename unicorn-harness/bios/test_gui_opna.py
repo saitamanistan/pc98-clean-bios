@@ -115,6 +115,35 @@ class GuiOpnaTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_opna_volume_slider_and_pcm_gain(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            self.assertEqual(win.opna_volume.minimum(), 0)
+            self.assertEqual(win.opna_volume.maximum(), 400)
+            self.assertEqual(win.opna_volume.value(), 100)
+            self.assertEqual(win.opna_volume_label.text(), "100%")
+
+            win.opna_volume.setValue(250)
+            self.assertEqual(win.opna_volume_label.text(), "250%")
+
+            out = back_console.OpnaAudioOutput(win)
+            out.set_gain(2.5)
+            out.pcm[0] = 1000
+            out.pcm[1] = 20000
+            out.pcm[2] = -20000
+            out.pcm[3] = -100
+            scaled = out._pcm_bytes(2)
+            import struct
+            self.assertEqual(struct.unpack("<4h", scaled), (2500, 32767, -32768, -250))
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
