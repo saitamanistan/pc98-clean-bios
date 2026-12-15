@@ -46,6 +46,12 @@ FREE_SOFTWARE_SOURCES: list[dict[str, str]] = [
         "description": "VZ Editor 1.60 PC-98 source & binaries (BSD-3-Clause)",
     },
     {
+        "name": "PC98Guest (uraraworks)",
+        "category": "PC-98 DOS Tools",
+        "url": "https://github.com/uraraworks/PC98Guest/releases",
+        "description": "Sumire (filer), Tsubaki (editor), Tsukushi (kanji FEP) for FreeDOS(98)",
+    },
+    {
         "name": "Vector (PC-98 / DOS)",
         "category": "DOS / PC-98 Archive",
         "url": "https://www.vector.co.jp/vpack/filearea/dos/",
@@ -65,6 +71,24 @@ PACKAGE_CATALOG: dict[str, dict[str, str]] = {
         "origin": "GitHub (vcraftjp/VZEditor)",
         "env_var": "VZ_PATH",
         "url": "https://github.com/vcraftjp/VZEditor/archive/refs/heads/master.zip",
+    },
+    "sumire": {
+        "description": "Sumire (すみれ) - Lightweight filer for PC-98 DOS",
+        "origin": "GitHub (uraraworks/PC98Guest)",
+        "env_var": "SUMIRE_PATH",
+        "url": "https://github.com/uraraworks/PC98Guest/releases/download/sumire-v0.1.1/sumire-v0.1.1.zip",
+    },
+    "tsubaki": {
+        "description": "Tsubaki (つばき) - Lightweight text editor for FreeDOS(98)",
+        "origin": "GitHub (uraraworks/PC98Guest)",
+        "env_var": "TSUBAKI_PATH",
+        "url": "https://github.com/uraraworks/PC98Guest/releases/download/tsubaki-v0.1.0/tsubaki-v0.1.0.zip",
+    },
+    "tsukushi": {
+        "description": "Tsukushi (つくし) - Kana-kanji conversion FEP + dictionary for FreeDOS(98)",
+        "origin": "GitHub (uraraworks/PC98Guest)",
+        "env_var": "TSUKUSHI_PATH",
+        "url": "https://github.com/uraraworks/PC98Guest/releases/download/tsukushi-v0.1.2/tsukushi-v0.1.2.zip",
     },
     "fd": {
         "description": "FD - Classic DOS file & directory utility",
@@ -260,7 +284,11 @@ def _install_package_on_the_fly(
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         _extract_archive(cached_file, tmp_dir)
-        allowed_exts = {".com", ".exe", ".sys", ".def"} if pkg_name == "vz" else None
+        allowed_exts = (
+            {".com", ".exe", ".sys", ".def", ".dic"}
+            if pkg_name in ("vz", "sumire", "tsubaki", "tsukushi")
+            else None
+        )
         for entry in sorted(tmp_dir.rglob("*")):
             if entry.is_file():
                 if allowed_exts is not None:
