@@ -53,6 +53,7 @@ class GuiOpnaTest(unittest.TestCase):
             try:
                 win._refresh_opna_view()
                 self.assertEqual(win.opna_ssg[0][1].note, 69)
+                self.assertIn("SSG A", win.opna_ssg[0][0].text())
                 self.assertIn("A4", win.opna_ssg[0][0].text())
                 self.assertIsNone(win.opna_ssg[1][1].note)
                 self.assertIsNone(win.opna_ssg[2][1].note)

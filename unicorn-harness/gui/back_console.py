@@ -2300,6 +2300,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_dock.setObjectName("opna_dock")
         opna_panel = QtWidgets.QWidget()
         opna_layout = QtWidgets.QVBoxLayout(opna_panel)
+        opna_layout.setContentsMargins(6, 6, 6, 6)
+        opna_layout.setSpacing(2)
         output_row = QtWidgets.QHBoxLayout()
         output_row.addWidget(QtWidgets.QLabel("Output"))
         self.opna_output = QtWidgets.QComboBox()
@@ -2339,10 +2341,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             opna_layout.addWidget(label)
             opna_layout.addWidget(keyboard)
             self.opna_channels.append((label, keyboard))
-        opna_layout.addWidget(QtWidgets.QLabel("SSG"))
         self.opna_ssg = []
         for channel in ("A", "B", "C"):
-            label = QtWidgets.QLabel(f"{channel} · —")
+            label = QtWidgets.QLabel(f"SSG {channel} · —")
             keyboard = FmKeyboard()
             opna_layout.addWidget(label)
             opna_layout.addWidget(keyboard)
@@ -2567,7 +2568,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 hz = 7987200 / (64 * max(1, period))
                 midi = round(69 + 12 * math.log2(hz / 440))
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
-            label.setText(f"{'ABC'[index]}   {note}   ·   "
+            label.setText(f"SSG {'ABC'[index]}   {note}   ·   "
                           f"Tone {'on' if tone else 'off'}   ·   "
                           f"Noise {'on' if noise else 'off'}   ·   Vol {volume}")
             keyboard.set_note(midi)
