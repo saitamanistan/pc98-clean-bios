@@ -237,6 +237,41 @@ class GuiKeyboardTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_fdd_write_protect_ui_and_close_save_prompt(self):
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None, hdd1=None,
+            mcp_port=0, no_mcp=True, headless_smoke=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        try:
+            win.timer.stop()
+            # Default WP is ON
+            self.assertTrue(win.act_fdd_wp.isChecked())
+            win._fdd1_path = "/tmp/sample.d88"
+            win._update_fdd_btn_labels()
+            self.assertEqual(win.btn_fdd1.text(), "FDD1: sample.d88 [WP]")
+
+            win._set_fdd_write_protect(False)
+            self.assertFalse(win.act_fdd_wp.isChecked())
+            self.assertEqual(win.btn_fdd1.text(), "FDD1: sample.d88")
+
+            # Dirty check prompts user on close; Yes calls pc98_fdc_save_file
+            saved = []
+            win.lib.pc98_fdc_is_dirty = lambda m: 1
+            win.lib.pc98_fdc_save_file = lambda m, p: (saved.append(p), 0)[1]
+            orig_q = back_console.QtWidgets.QMessageBox.question
+            back_console.QtWidgets.QMessageBox.question = (
+                lambda *a, **kw: back_console.QtWidgets.QMessageBox.Yes
+            )
+            try:
+                self.assertTrue(win._maybe_save_dirty_fdd("closing"))
+            finally:
+                back_console.QtWidgets.QMessageBox.question = orig_q
+            self.assertEqual(saved, [None])
+            win.lib.pc98_fdc_is_dirty = lambda m: 0
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
