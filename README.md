@@ -20,6 +20,25 @@ specification — which functions exist, their register contracts,
 return conventions, and work-area side effects. No reference
 implementation is transcribed or paraphrased into this tree.
 
+## Features
+
+- **Clean-Room PC-98 BIOS & ITF (Open Watcom C)**:
+  - Spec-driven BIOS services (`INT 18h` keyboard/CRT/GDC, `INT 1Ah` RTC/timer, `INT 1Bh` FDD & IDE HDD with DMA and V86/Protected-Mode PIO fallback, `INT 1Ch` timer, `INT 1Fh` memory/kanji/XMS, `INT D2h` IDE BIOS).
+  - 386+ / Protected Mode / V86 / Paging awareness (boots MS-DOS 3.30D / 6.x, FreeDOS(98), `EMM386`, `HIMEM`, VZ Editor, and Japanese FEP drivers such as NECAI and WX3).
+  - 16-bit Kanji ROM font synthesis, gaiji RAM, and PC-98 memory/DIP switch handling.
+- **Standalone N88-BASIC(86) Compatible Interpreter (32 KiB + Banked Extensions)**:
+  - Boots directly without external ROMs (`n86basic` CLI, SDL, and Back Console).
+  - Graphics (`SCREEN`, `LINE`, `CIRCLE`, `PAINT`, `PSET`, etc.), banked numeric/math and kanji/`DATA` modules.
+  - REPL line editor with `INS`/`DEL` editing, `STOP`/`Ctrl+C` program and serial-wait break, and `COM1` RS-232C support (`OPEN "COM:"`, `PRINT #1`, `SAVE "COM:"`, `LOAD "COM:"`).
+- **Unicorn C Core (`libunicorn_pc98.so`)**:
+  - Fast C emulation of PC-98 hardware: 8259 PIC, 8253 PIT, uPD765A FDC, IDE HDD + BMDMA, uPD7220 Text/Graphic GDC (Digital 8 / Analog 16, 200L/400L, GDC PRAM split display), uPD4990A RTC, 8251 COM1, and PC-98 Bus Mouse (uPD8255 / IRQ13 / `INT 15h` @ 120 Hz).
+  - Protected Mode & V86 IDT interrupt delivery, paging translation, and automatic QEMU TB cache invalidation on DMA writes.
+- **PySide6 Back Console, Debugger & Embedded MCP Server**:
+  - Live 640×400 Composite / TVRAM / GVRAM view, CRT mode & LED indicators (`CAPS` host-synced, `KANA`, `INS`, MCP activity lamp), and virtual keyboard with host key mapping (Left/Right `Alt` -> `NFER`/`XFER`, including Wayland).
+  - Memory -> HEXDUMP -> DISASM panels (`capstone`), Pause/Resume, Step Into/Over, 1 MiB Memory Write & `00h–FFh` I/O R/W heatmaps, and execution/memory/I/O breakpoints & watchpoints.
+  - FDD1/FDD2 mount with default Write Protect (`[WP]`) and deferred save prompt, FAT12 Disk Explorer, `Create HDD Image...` (Anex86 `.hdi`), `Create FDD Image...` (`.d88` FAT12), and Serial COM1 console with EOF/BASIC end-code buttons.
+  - UTF-8 TVRAM clipboard copy/paste (`Ctrl+Shift+C` / `V`), PNG screenshots, and embedded MCP server (`http://127.0.0.1:9898/mcp`).
+
 ## Layout
 
 - `spec/` — the specification tree, organised by ROM
@@ -74,10 +93,10 @@ bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --scree
 
 An interactive PySide6 debugger and emulator front-end (`unicorn-harness/gui/back_console.py`) built on top of `libunicorn_pc98.so`:
 
-- **Display**: Live 640×400 **Composite / TVRAM / GVRAM** views with 1:1 pixel toggle and CRT mode indicator (`Digital8`/`Analog16`, `200L`/`400L`, `68h`, `053Ch`/`054Ch`, keyboard LEDs/repeat). The toolbar's far-right **MCP** lamp pulses on every embedded MCP request.
-- **CPU Debugger**: Pause/Resume, Step Into/Over, live register & disassembly view (`capstone`), execution and I/O breakpoints.
+- **Display**: Live 640×400 **Composite / TVRAM / GVRAM** views with 1:1 pixel toggle and CRT mode indicator (`Digital8`/`Analog16`, `200L`/`400L`, `68h`, `053Ch`/`054Ch`, keyboard LEDs/`CAPS` host sync/`INS` lamp/repeat). The toolbar's far-right **MCP** lamp pulses on every embedded MCP request.
+- **CPU Debugger**: Pause/Resume, Step Into/Over, live register, Memory -> HEXDUMP -> DISASM panels (`capstone`), execution, memory watchpoint, and I/O breakpoints.
 - **Mem / I/O Map**: Real-time 1 MiB (4 KiB/cell) memory write heatmap and `00h–FFh` I/O R/W heatmap with decaying hotspots, PC-98 port descriptions on hover, 4 KiB live HEX dump with per-byte heat colors, and optional CSV I/O history export (`File -> I/O R/W History`).
-- **Disk & File Tools**: FDD1/FDD2 mount/eject, FAT12 Disk Explorer & File View (CP932 / Hex), Serial COM1 dump, and an embedded MCP server (`http://127.0.0.1:9898/mcp`). `File -> Create HDD Image...` makes a blank Anex86-style HDI (20-200 MB); HDD images are always writable and no `[WP]` badge is shown.
+- **Disk & File Tools**: FDD1/FDD2 mount/eject (Write Protect ON by default with `[WP]` badge and save-on-close/eject prompt), FAT12 Disk Explorer & File View (CP932 / Hex), Serial COM1 console (with EOF / BASIC end-code buttons), and an embedded MCP server (`http://127.0.0.1:9898/mcp`). `File -> Create HDD Image...` makes a blank Anex86-style HDI (20-200 MB), and `File -> Create FDD Image...` makes a blank FAT12-formatted `.d88` (2HD 1.25 MB / 1.44 MB, 2DD 640 KB); HDD images are always writable and no `[WP]` badge is shown.
 - **Clipboard**: `Ctrl+Shift+C` copies the 80×25 TVRAM text to the host clipboard as UTF-8 (ASCII, half-width kana, and JIS X 0208 kanji; gaiji become spaces); `Ctrl+Shift+V` types host clipboard text into the guest (ASCII, with the BIOS key buffer paced). Also available under `Clipboard` in the menu.
 - **Screenshots**: `File -> Save Screenshot (PNG)...` saves the current view as a 640×400 PNG.
 
