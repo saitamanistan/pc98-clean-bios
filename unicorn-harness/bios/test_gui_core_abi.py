@@ -765,6 +765,104 @@ class GuiCoreAbiTests(unittest.TestCase):
             with open(d88_path, "rb") as f:
                 self.assertEqual(f.read()[0x2B0 + 16:], new_payload)
 
+    def test_realtime_pit_irq0_paces_240hz_by_wall_clock(self):
+        import time
+
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+            ]
+
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 2
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            # INT 08h handler at 0000:1000: inc word [0300h]; mov al, 20h; out 0, al; iret
+            handler = bytes([
+                0x50,
+                0x2E, 0xFF, 0x06, 0x00, 0x03,
+                0xB0, 0x20, 0xE6, 0x00,
+                0x58, 0xCF,
+            ])
+            self.lib.pc98_mem_write(m, 0x1000, handler, len(handler))
+            self.lib.pc98_mem_write(m, 0x0020, struct.pack("<HH", 0x1000, 0x0000), 4)
+            self.lib.pc98_mem_write(m, 0x0300, b"\x00\x00", 2)
+            # Loop at 0000:2000: sti; jmp $
+            self.lib.pc98_mem_write(m, 0x2000, bytes([0xFB, 0xEB, 0xFE]), 3)
+            # Program PIT ch.0 divisor 0x2800 (240 Hz -> ~4.17 ms) and unmask IRQ0
+            self.lib.pc98_port_out(m, 0x77, 0x36, 1)
+            self.lib.pc98_port_out(m, 0x71, 0x00, 1)
+            self.lib.pc98_port_out(m, 0x71, 0x28, 1)
+            self.lib.pc98_port_out(m, 0x02, 0xFE, 1)
+
+            self.lib.pc98_run(m, 0x0000, 0x2000, 10000)
+            deadline = time.monotonic() + 0.030
+            while time.monotonic() < deadline:
+                self.lib.pc98_run_continue(m, 50000)
+                time.sleep(0.001)
+
+            buf = (ctypes.c_uint8 * 2)()
+            self.lib.pc98_mem_read(m, 0x0300, buf, 2)
+            ticks = int.from_bytes(bytes(buf), "little")
+            # ~30 ms at 240 Hz should be ~7 ticks (allow 3..15)
+            self.assertGreaterEqual(ticks, 3)
+            self.assertLessEqual(ticks, 15)
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_opna_mix_api_accepts_fm_and_ssg_percent(self):
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_set_opna_mix.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        self.lib.pc98_set_opna_mix.restype = None
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+        self.lib.pc98_set_opna_mix(self.m, 200, 50)
+        self.lib.pc98_set_opna_mix(self.m, -10, 5000)
+
+    def test_gvram_200line_scanlines_blank_odd_rows(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        # Enable 200-line mode (port 0x68 command 0x09) and digital palette 0xFF
+        self.lib.pc98_port_out(self.m, 0x68, 0x09, 1)
+        self.lib.pc98_port_out(self.m, 0x6A, 0x00, 1)
+        self.lib.pc98_port_out(self.m, 0xA8, 0x77, 1)
+        self.lib.pc98_port_out(self.m, 0xAA, 0x77, 1)
+        self.lib.pc98_port_out(self.m, 0xAC, 0x77, 1)
+        self.lib.pc98_port_out(self.m, 0xAE, 0x77, 1)
+        # Set first 8 pixels of row 0 in plane 0 (0xA8000)
+        self.lib.pc98_mem_write(self.m, 0xA8000, b"\xFF", 1)
+
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 2),
+            640 * 400 * 3,
+        )
+        self.assertNotEqual(bytes(buf[0:3]), b"\x00\x00\x00")
+        self.assertEqual(bytes(buf[640 * 3:640 * 3 + 3]), bytes(buf[0:3]))
+
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 2 | 0x200),
+            640 * 400 * 3,
+        )
+        self.assertNotEqual(bytes(buf[0:3]), b"\x00\x00\x00")
+        self.assertEqual(bytes(buf[640 * 3:640 * 3 + 3]), b"\x00\x00\x00")
+
 
 if __name__ == "__main__":
     unittest.main()
