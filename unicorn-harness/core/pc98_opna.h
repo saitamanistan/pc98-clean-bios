@@ -12,6 +12,8 @@ void opna_destroy(pc98_opna_t *opna);
 void opna_reset(pc98_opna_t *opna);
 uint8_t opna_read(pc98_opna_t *opna, unsigned offset);
 void opna_write(pc98_opna_t *opna, unsigned offset, uint8_t value);
+uint8_t opna_pcm86_read(pc98_opna_t *opna, uint32_t port);
+void opna_pcm86_write(pc98_opna_t *opna, uint32_t port, uint8_t value);
 void opna_advance(pc98_opna_t *opna);
 int opna_irq(const pc98_opna_t *opna);
 size_t opna_read_pcm(pc98_opna_t *opna, int16_t *pcm, size_t frames);
