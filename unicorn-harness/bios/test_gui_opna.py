@@ -89,6 +89,19 @@ class GuiOpnaTest(unittest.TestCase):
             self.assertFalse(scan_act.isChecked())
             scan_act.trigger()
             self.assertTrue(win.scanlines_200)
+
+            self.assertIn("OpenGL Renderer", action_texts)
+            gl_act = next(a for a in view_menu.actions() if a.text() == "OpenGL Renderer")
+            self.assertFalse(gl_act.isChecked())
+            self.assertIsInstance(win.screen_lbl, back_console.Pc98Screen)
+            if back_console.QtOpenGLWidgets is not None:
+                win.screen_lbl.set_frame(b"\x11" * (640 * 400 * 3))
+                gl_act.trigger()
+                self.assertTrue(gl_act.isChecked())
+                self.assertIsInstance(win.screen_lbl, back_console.Pc98OpenGLScreen)
+                self.assertIsNotNone(win.screen_lbl._frame)
+                gl_act.trigger()
+                self.assertIsInstance(win.screen_lbl, back_console.Pc98Screen)
         finally:
             win.close()
 

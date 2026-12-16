@@ -30,6 +30,10 @@ try:
     from PySide6 import QtMultimedia
 except (ImportError, OSError):
     QtMultimedia = None
+try:
+    from PySide6 import QtOpenGLWidgets
+except (ImportError, OSError):
+    QtOpenGLWidgets = None
 import capstone
 import unicorn  # noqa: F401
 import tvram_text
@@ -700,6 +704,17 @@ class CreateHddDialog(QtWidgets.QDialog):
         return path, int(self.size_combo.currentData())
 
 
+def _paint_pc98_screen(widget, painter):
+    painter.fillRect(widget.rect(), QtCore.Qt.black)
+    if not widget._image.isNull():
+        size = widget._image.size()
+        if not widget.pixel_1to1:
+            size.scale(widget.size(), QtCore.Qt.KeepAspectRatio)
+        target = QtCore.QRect(QtCore.QPoint(), size)
+        target.moveCenter(widget.rect().center())
+        painter.drawImage(target, widget._image)
+
+
 class Pc98Screen(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
@@ -717,15 +732,30 @@ class Pc98Screen(QtWidgets.QWidget):
         self.update()
 
     def paintEvent(self, event):
-        painter = QtGui.QPainter(self)
-        painter.fillRect(self.rect(), QtCore.Qt.black)
-        if not self._image.isNull():
-            size = self._image.size()
-            if not self.pixel_1to1:
-                size.scale(self.size(), QtCore.Qt.KeepAspectRatio)
-            target = QtCore.QRect(QtCore.QPoint(), size)
-            target.moveCenter(self.rect().center())
-            painter.drawImage(target, self._image)
+        _paint_pc98_screen(self, QtGui.QPainter(self))
+
+
+if QtOpenGLWidgets is not None:
+    class Pc98OpenGLScreen(QtOpenGLWidgets.QOpenGLWidget):
+        def __init__(self):
+            super().__init__()
+            self.setMinimumSize(640, 400)
+            self.pixel_1to1 = True
+            self._frame = None
+            self._image = QtGui.QImage()
+
+        def set_frame(self, frame):
+            self._frame = frame
+            self._image = QtGui.QImage(
+                frame, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
+            self.update()
+
+        def paintEvent(self, event):
+            painter = QtGui.QPainter(self)
+            _paint_pc98_screen(self, painter)
+            painter.end()
+else:
+    Pc98OpenGLScreen = None
 
 
 class OpnaAudioOutput(QtCore.QObject):
@@ -1094,8 +1124,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         top_row.addWidget(self.btn_1to1)
         layout.addLayout(top_row)
 
-        self.screen_lbl = Pc98Screen()
-        layout.addWidget(self.screen_lbl, 1)
+        self.screen_stack = QtWidgets.QStackedWidget()
+        self._screen_sw = Pc98Screen()
+        self._screen_gl = None
+        self.screen_stack.addWidget(self._screen_sw)
+        self.screen_lbl = self._screen_sw
+        layout.addWidget(self.screen_stack, 1)
 
         self.crt_mode_lbl = QtWidgets.QLabel()
         self.crt_mode_lbl.setStyleSheet(
@@ -1598,6 +1632,21 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if checked:
             self.adjustSize()
 
+    def _set_opengl_mode(self, enabled):
+        prev_frame = self.screen_lbl._frame
+        if enabled and Pc98OpenGLScreen is not None:
+            if self._screen_gl is None:
+                self._screen_gl = Pc98OpenGLScreen()
+                self.screen_stack.addWidget(self._screen_gl)
+            target = self._screen_gl
+        else:
+            target = self._screen_sw
+        target.pixel_1to1 = self.pixel_1to1
+        if prev_frame is not None:
+            target.set_frame(prev_frame)
+        self.screen_lbl = target
+        self.screen_stack.setCurrentWidget(target)
+
     def _resume_past_bp(self):
         regs = Pc98Regs()
         self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
@@ -2099,6 +2148,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_scanlines.setCheckable(True)
         act_scanlines.setChecked(self.scanlines_200)
         act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
+        act_gl = m_view.addAction("OpenGL Renderer")
+        act_gl.setCheckable(True)
+        act_gl.setEnabled(QtOpenGLWidgets is not None)
+        act_gl.setChecked(False)
+        act_gl.toggled.connect(self._set_opengl_mode)
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())
