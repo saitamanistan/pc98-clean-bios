@@ -122,6 +122,10 @@ def main():
     if len(ide) > 0x2000:
         print("ide.bin is %d bytes; the D8000h window holds 8192" % len(ide))
         return 1
+    sasi = open(os.path.join(SRC, "sasi", "sasi.bin"), "rb").read()
+    if len(sasi) > 0x2000:
+        print("sasi.bin is %d bytes; the D0000h window holds 8192" % len(sasi))
+        return 1
     basic = open(os.path.join(BIOS_ROOT, "basic", "basic.bin"), "rb").read()
     if len(basic) != 2 * BANK:
         print("basic.bin is %d bytes; banks 5-6 must be %d"
@@ -169,6 +173,8 @@ def main():
     b4[0x7FF0:0x7FF0 + len(ITF_RESET_JMP)] = ITF_RESET_JMP
     ide_img = bytearray([0xFF] * 8192)
     ide_img[:len(ide)] = ide
+    sasi_img = bytearray([0xFF] * 8192)
+    sasi_img[:len(sasi)] = sasi
     b3 = bytearray(BANK)
     b3[:8192] = ide_img
     banks = [
@@ -188,6 +194,7 @@ def main():
                  banks[5] + banks[6] + banks[7])
     write_atomic(os.path.join(OUT, "pc98itf.bin"), banks[4])
     write_atomic(os.path.join(OUT, "pc98ide.bin"), bytes(ide_img))
+    write_atomic(os.path.join(OUT, "pc98sasi.bin"), bytes(sasi_img))
     write_atomic(os.path.join(OUT, "pc98basic.bin"), banks[2])
     # NP21W naming convention
     write_atomic(os.path.join(OUT, "BIOS.ROM"),
