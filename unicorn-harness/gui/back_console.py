@@ -2508,8 +2508,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.opna_ssg.append((label, keyboard))
         self.opna_adpcm_label = QtWidgets.QLabel("ADPCM · STOP")
         opna_layout.addWidget(self.opna_adpcm_label)
-        self.opna_rhythm_label = QtWidgets.QLabel("Rhythm · —")
+        self.opna_rhythm_label = QtWidgets.QLabel("Rhythm")
         opna_layout.addWidget(self.opna_rhythm_label)
+        rhythm_row = QtWidgets.QHBoxLayout()
+        rhythm_row.setSpacing(4)
+        self.opna_rhythm_boxes = {}
+        self._rhythm_lvl = [0.0] * 6
+        for name in ("BD", "SD", "TOP", "HH", "TOM", "RIM"):
+            box = QtWidgets.QLabel(name)
+            box.setAlignment(QtCore.Qt.AlignCenter)
+            box.setMinimumHeight(22)
+            box.setStyleSheet(self._rhythm_box_style(0.0))
+            rhythm_row.addWidget(box, 1)
+            self.opna_rhythm_boxes[name] = box
+        opna_layout.addLayout(rhythm_row)
         opna_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -2699,6 +2711,24 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.opna_audio_thread = None
             self.opna_audio_worker = None
 
+    @staticmethod
+    def _rhythm_box_style(level_norm):
+        base = "font-family: monospace; font-size: 11px; font-weight: bold; border-radius: 3px; padding: 2px 4px;"
+        if level_norm <= 0.02:
+            return base + " background: #1b2028; color: #5b6575; border: 1px solid #2d3542;"
+        t = max(0.0, min(1.0, level_norm))
+        if t < 0.5:
+            u = t * 2.0
+            r = int(28 + u * (34 - 28))
+            g = int(77 + u * (197 - 77))
+            b = int(46 + u * (94 - 46))
+        else:
+            u = (t - 0.5) * 2.0
+            r = int(34 + u * (245 - 34))
+            g = int(197 + u * (158 - 197))
+            b = int(94 + u * (11 - 94))
+        return base + f" background: rgb({r},{g},{b}); color: #ffffff; border: 1px solid #e2e8f0;"
+
     def _refresh_opna_view(self):
         if not self.opna_dock.isVisible() or not hasattr(self, "frame_worker"):
             return
@@ -2759,11 +2789,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         )
         rhythm = snapshot.get("rhythm") or (0,) * 8
         r_mask, r_tl = rhythm[0] & 0x3F, rhythm[1] & 0x3F
-        drums = " ".join(
-            name for bit, name in enumerate(("BD", "SD", "TOP", "HH", "TOM", "RIM"))
-            if r_mask & (1 << bit)
-        )
-        self.opna_rhythm_label.setText(f"Rhythm · {drums or '—'} · Lvl {r_tl}")
+        self.opna_rhythm_label.setText(f"Rhythm · TL {r_tl}")
+        for bit, name in enumerate(("BD", "SD", "TOP", "HH", "TOM", "RIM")):
+            if r_mask & (1 << bit):
+                ch_lvl = rhythm[2 + bit] & 0x1F
+                eff = (ch_lvl / 31.0) * (r_tl / 63.0)
+                self._rhythm_lvl[bit] = max(0.08, eff)
+            else:
+                self._rhythm_lvl[bit] *= 0.65
+                if self._rhythm_lvl[bit] < 0.02:
+                    self._rhythm_lvl[bit] = 0.0
+            self.opna_rhythm_boxes[name].setStyleSheet(
+                self._rhythm_box_style(self._rhythm_lvl[bit])
+            )
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
         self.opna_view.setText(
             f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"

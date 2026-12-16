@@ -455,16 +455,17 @@ class GuiOpnaTest(unittest.TestCase):
                 "opna": (1,) + (0,) * 23,
                 "ssg": (0,) * 14,
                 "adpcm": (0,) * 8,
-                "rhythm": (0x09, 0x3F, 0, 0, 0, 0, 0, 0),
+                "rhythm": (0x09, 0x3F, 0xDF, 0xC0, 0xC0, 0xCA, 0xC0, 0xC0),
                 "counters": (0,) * len(back_console.Pc98AccessCounters._fields_),
             })
             try:
                 win._refresh_opna_view()
-                txt = win.opna_rhythm_label.text()
-                self.assertIn("BD", txt)
-                self.assertIn("HH", txt)
-                self.assertNotIn("SD", txt)
-                self.assertIn("63", txt)
+                bd_css = win.opna_rhythm_boxes["BD"].styleSheet()
+                hh_css = win.opna_rhythm_boxes["HH"].styleSheet()
+                sd_css = win.opna_rhythm_boxes["SD"].styleSheet()
+                self.assertNotEqual(bd_css, sd_css)
+                self.assertNotEqual(hh_css, sd_css)
+                self.assertNotEqual(bd_css, hh_css)
             finally:
                 win.frame_worker = orig_worker
         finally:
