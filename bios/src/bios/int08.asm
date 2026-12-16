@@ -45,5 +45,15 @@ timer_continue_hw_ proc near
     ret
 timer_continue_hw_ endp
 
+public int0a_entry_
+int0a_entry_ proc near
+    push ax
+    out 64h, al
+    mov al, 20h
+    out 00h, al
+    pop ax
+    iret
+int0a_entry_ endp
+
 CODE_TAIL ends
 end

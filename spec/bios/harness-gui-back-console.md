@@ -30,14 +30,17 @@ Status: **test-system specification** (specification & UI mockup; implementation
 
 The SHIFT, GRPH, KANA, CAPS and CTRL buttons latch on click and release on the next click, allowing combinations with other special keys. Active buttons are highlighted; BIOS shift-state bits also highlight physically held modifiers. CAPS is scan code 71h and GRPH is 73h. Host CTRL and SHIFT map to their PC-98 counterparts; host ALT maps to XFER (35h), with make and break sent on press and release.
 
-Text rendering follows the text GDC PRAM display areas (ports 62h/60h, commands 70h–7Fh). Each area selects a text-VRAM start address and raster-line length; areas are displayed in slot order. The current renderer supports 80 columns and 16 raster lines per text row. When no area is configured, it uses the existing linear 80x25 fallback. Other text modes and non-row-aligned area lengths remain unverified.
+- **Bus Mouse Input (`Pc98Screen`):** Moving or clicking the host pointer over the main screen (`Pc98Screen`) forwards relative `(dx, dy)` pixel deltas and button state (`bit 0 = left`, `bit 1 = right`, `bit 2 = middle`) to `pc98_mouseif_move(m, dx, dy, buttons)`. Leaving the screen resets the previous pointer position so re-entry does not inject a jump.
+- **4:3 CRT Aspect Ratio (`View -> 4:3 CRT Aspect Ratio`):** Toggles display scaling between square-pixel `640×400` (16:10, default) and `640×480` (4:3 CRT proportions, scaled to fit the screen widget if smaller).
+
+Text rendering follows the text GDC PRAM display areas (ports 62h/60h, commands 70h–7Fh). Each area selects a text-VRAM start address and raster-line length; areas are displayed in slot order. The current renderer supports 80 columns and 16 raster lines per text row, and resolves user-defined gaiji rows `76h`–`77h` (`lo == 56h`/`57h`) from the CG gaiji RAM written via ports `A1h`/`A3h`/`A5h`/`A9h`. When no area is configured, it uses the existing linear 80x25 fallback. Other text modes and non-row-aligned area lengths remain unverified.
 
 ## 2. Access Lamps (Activity Counters)
 
 The C core maintains monotonic activity counters polled by the GUI each frame (with visual decay):
 - **Storage:** `FDD1`, `FDD2`, `IDE/HDD`, `CMT`
 - **Serial (RS-232C / COM1):** `TX` and `RX`
-- **Audio:** `FM OPN/OPNA` (port `0x188`–`0x18E` register writes & `IRQ12`)
+- **Audio:** `FM OPN/OPNA` (port `0x188`–`0x18E` register writes & `IRQ12`). The audio output pump (`OpnaAudioOutput.pump`) pre-fills `QAudioSink` with `bufferSize() // 2` bytes (4-byte frame-aligned) on stream start and reads `pc98_read_opna_pcm` directly under OPNA's internal mutex without waiting on the CPU/frame execution lock, preventing buffer underruns while the emulator runs. The `FM / OPNA` dock displays FM 1–6, SSG A–C, Rhythm (`BD`, `SD`, `TOP`, `HH`, `TOM`, `RIM` per-voice boxes whose color scales with channel level `18h`–`1Dh` and Total Level `11h` when triggered via Bank 0 `10h`), and ADPCM-B playback state (Bank 1 registers `00h`–`0Bh`: Play/Repeat/Stop, L/R pan, Delta-N, Level); the `Volume` slider spans `0%–600%` (default `400%`, direct `percent / 100.0` PCM gain) and `FM`/`SSG` mix sliders span `0%–150%` (default `100%`).
 - **Input:** `KBD` (scan code / `IRQ1`)
 
 ## 3. Live Memory Map (Write Heatmap)
