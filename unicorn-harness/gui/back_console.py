@@ -24,6 +24,9 @@ import tempfile
 import threading
 import time
 
+os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia.*=false")
+os.environ.setdefault("PIPEWIRE_DEBUG", "0")
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 try:
@@ -241,20 +244,44 @@ class Pc98Mode(ctypes.Structure):
 
 
 class _LockedCore:
-    """Serialize access to the native machine while a frame worker is active."""
+    """Serialize access to the native machine while the C CPU worker is active."""
+
+    _NO_EMU_LOCK = frozenset({
+        "pc98_render_frame_rgb24",
+        "pc98_read_opna_pcm",
+        "pc98_worker_set_running",
+        "pc98_worker_take_stop",
+        "pc98_emu_lock",
+        "pc98_emu_unlock",
+        "pc98_destroy",
+    })
 
     def __init__(self, lib):
         self._lib = lib
         self.lock = threading.RLock()
+        self._machine = None
+
+    def set_machine(self, machine):
+        self._machine = machine
 
     def __getattr__(self, name):
         value = getattr(self._lib, name)
         if not callable(value):
             return value
+        if name in ("pc98_render_frame_rgb24", "pc98_read_opna_pcm"):
+            return value
 
         def call(*args):
             with self.lock:
-                return value(*args)
+                m = self._machine
+                use_emu = bool(m) and name not in self._NO_EMU_LOCK
+                if use_emu:
+                    self._lib.pc98_emu_lock(m)
+                try:
+                    return value(*args)
+                finally:
+                    if use_emu:
+                        self._lib.pc98_emu_unlock(m)
         return call
 
 
@@ -338,41 +365,20 @@ class _FrameWorker(threading.Thread):
             next_frame += interval
         next_snapshot = now0
         next_background_frame = now0
-        frame_insns = 0
+        last_worker_state = None
         while not self.stop_event.is_set():
             window = self.window
             machine = window.machine
             if machine:
-                ips_limit = window.cpu_ips_limit
-                now_run = time.monotonic()
-                frame_budget = self._frame_budget(
-                    ips_limit, interval, now_run - (next_frame - interval))
-                if window.running and now_run < next_frame and (
-                        ips_limit <= 0 or frame_insns < frame_budget):
-                    while window.running and time.monotonic() < next_frame:
-                        slice_insns = 10000
-                        if ips_limit > 0:
-                            cur_budget = self._frame_budget(
-                                ips_limit, interval,
-                                time.monotonic() - (next_frame - interval))
-                            rem_insns = cur_budget - frame_insns
-                            if rem_insns <= 0:
-                                break
-                            slice_insns = min(slice_insns, rem_insns)
-                        stop = Pc98StopInfo()
-                        with window.lib.lock:
-                            machine = window.machine
-                            if not machine:
-                                break
-                            window.lib.pc98_run_continue(machine, slice_insns)
-                            window.lib.pc98_last_stop_reason(machine, ctypes.byref(stop))
-                        frame_insns += slice_insns
-                        if stop.reason in (2, 3, 4, 6):
-                            self.stop_pending = True
-                            break
-                        # Give the GUI thread a chance to take the core lock
-                        # between execution slices, even under an infinite loop.
-                        time.sleep(0)
+                state = (machine, bool(window.running), int(window.cpu_ips_limit))
+                if state != last_worker_state:
+                    window.lib.pc98_worker_set_running(
+                        machine, 1 if state[1] else 0, state[2])
+                    last_worker_state = state
+                if window.running:
+                    stop = Pc98StopInfo()
+                    if window.lib.pc98_worker_take_stop(machine, ctypes.byref(stop)):
+                        self.stop_pending = True
                 now = time.monotonic()
                 if now >= next_snapshot:
                     with window.lib.lock:
@@ -385,23 +391,22 @@ class _FrameWorker(threading.Thread):
                 now = time.monotonic()
                 if now >= next_frame:
                     if window.screen_active or now >= next_background_frame:
-                        with window.lib.lock:
-                            machine = window.machine
-                            if machine:
-                                mode = window.layer_mode
-                                if window.running and (int(now * 2.0) & 1) == 1:
-                                    mode |= 0x100
-                                if window.scanlines_200:
-                                    mode |= 0x200
-                                buf = (ctypes.c_uint8 * (640 * 400 * 3))()
-                                n = window.lib.pc98_render_frame_rgb24(
-                                    machine, buf, ctypes.sizeof(buf), mode)
-                                if n == 640 * 400 * 3:
-                                    with self.frame_lock:
-                                        notify = self.latest_frame is None
-                                        self.latest_frame = bytes(buf)
-                                    if notify:
-                                        window.frame_available.emit()
+                        machine = window.machine
+                        if machine:
+                            mode = window.layer_mode
+                            if window.running and (int(now * 2.0) & 1) == 1:
+                                mode |= 0x100
+                            if window.scanlines_200:
+                                mode |= 0x200
+                            buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+                            n = window.lib.pc98_render_frame_rgb24(
+                                machine, buf, ctypes.sizeof(buf), mode)
+                            if n == 640 * 400 * 3:
+                                with self.frame_lock:
+                                    notify = self.latest_frame is None
+                                    self.latest_frame = bytes(buf)
+                                if notify:
+                                    window.frame_available.emit()
                         if window.screen_active:
                             next_background_frame = now
                         else:
@@ -410,11 +415,9 @@ class _FrameWorker(threading.Thread):
                     now = time.monotonic()
                     elapsed_intervals = int((now - next_frame) / interval)
                     next_frame += (elapsed_intervals + 1) * interval
-                    frame_insns = 0
-            max_wait = 0.001 if (
-                window.machine and window.running and window.cpu_ips_limit > 0
-            ) else 0.005
-            delay = min(max_wait, max(0.0, next_frame - time.monotonic()))
+            else:
+                last_worker_state = None
+            delay = min(0.005, max(0.0, next_frame - time.monotonic()))
             self.stop_event.wait(delay)
 
     def stop(self):
@@ -475,6 +478,14 @@ def load_core():
     lib.pc98_fdc_save_file_drive.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_fdc_save_file_drive.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
+    lib.pc98_emu_lock.argtypes = [ctypes.c_void_p]
+    lib.pc98_emu_lock.restype = None
+    lib.pc98_emu_unlock.argtypes = [ctypes.c_void_p]
+    lib.pc98_emu_unlock.restype = None
+    lib.pc98_worker_set_running.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint64]
+    lib.pc98_worker_set_running.restype = None
+    lib.pc98_worker_take_stop.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98StopInfo)]
+    lib.pc98_worker_take_stop.restype = ctypes.c_int
     lib.pc98_mouseif_move.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
     lib.pc98_mouseif_move.restype = None
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
@@ -950,6 +961,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
         self.cfg.fd_drives_mask = 0x3
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+        self.lib.set_machine(self.machine)
         self._fdd1_path = args.fdd1
         self._fdd2_path = args.fdd2
         self._hdd1_path = getattr(args, "hdd1", None)
@@ -1094,28 +1106,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.setMovable(False)
         tb.setObjectName("ControlsToolBar")
         self.addToolBar(tb)
-
-        btn_boot = QtWidgets.QPushButton("BOOT")
-        btn_boot.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_boot.clicked.connect(self.on_boot)
-        btn_reset = QtWidgets.QPushButton("RESET")
-        btn_reset.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_reset.clicked.connect(self.on_reset)
-        self.btn_stop = QtWidgets.QPushButton("PAUSE")
-        self.btn_stop.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.btn_stop.clicked.connect(self.on_toggle_pause)
-        btn_step_in = QtWidgets.QPushButton("STEP IN")
-        btn_step_in.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_step_in.clicked.connect(self.on_step_into)
-        btn_step_over = QtWidgets.QPushButton("OVER")
-        btn_step_over.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_step_over.clicked.connect(self.on_step_over)
-        tb.addWidget(btn_boot)
-        tb.addWidget(btn_reset)
-        tb.addWidget(self.btn_stop)
-        tb.addWidget(btn_step_in)
-        tb.addWidget(btn_step_over)
-        tb.addSeparator()
 
         self.btn_fdd1 = QtWidgets.QPushButton()
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -1778,27 +1768,46 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_debugger()
 
     def on_reset(self):
+        was_running = self.running
+        self.running = False
         self._stop_opna_audio()
         self._cancel_paste()
+        self.frame_worker.stop()
+        self.frame_worker.join(timeout=2.0)
         for btn in self._kbd_led_btns.values():
             with QtCore.QSignalBlocker(btn):
                 btn.setChecked(False)
         self._active_host_keys.clear()
         with self.lib.lock:
             if self.machine:
+                self.lib.set_machine(None)
                 self.lib.pc98_destroy(self.machine)
             self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+            self.lib.set_machine(self.machine)
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
             self._heat_levels = [0.0] * 256
             self._heat_counts = [0] * 256
             self._exec_bps.clear()
             self._load_initial_roms_and_media()
+        self.running = was_running
+        self.frame_worker = _FrameWorker(self)
+        self.frame_worker.start()
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()
         self._refresh_hex_dump()
         self._refresh_disk_explorer()
+
+    def on_soft_reset(self):
+        self._cancel_paste()
+        with self.lib.lock:
+            if self.machine:
+                self.lib.pc98_reset_cpu(self.machine)
+        self._refresh_screen()
+        self._update_status()
+        self._refresh_debugger()
+        self._refresh_hex_dump()
 
     def on_reload_app(self):
         self._save_ui_settings()
@@ -1814,6 +1823,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.mcp_srv = None
         with self.lib.lock:
             if self.machine:
+                self.lib.set_machine(None)
                 self.lib.pc98_destroy(self.machine)
                 self.machine = None
         argv = [sys.executable, os.path.abspath(__file__)]
@@ -2098,6 +2108,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         vbox.setContentsMargins(8, 8, 8, 8)
         vbox.setSpacing(6)
 
+        ctrl_row = QtWidgets.QHBoxLayout()
+        btn_boot = QtWidgets.QPushButton("BOOT")
+        btn_boot.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_boot.clicked.connect(self.on_boot)
+        btn_reset = QtWidgets.QPushButton("RESET")
+        btn_reset.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_reset.clicked.connect(self.on_reset)
+        self.btn_stop = QtWidgets.QPushButton("PAUSE")
+        self.btn_stop.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_stop.clicked.connect(self.on_toggle_pause)
+        btn_step_in = QtWidgets.QPushButton("STEP IN")
+        btn_step_in.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_step_in.clicked.connect(self.on_step_into)
+        btn_step_over = QtWidgets.QPushButton("OVER")
+        btn_step_over.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_step_over.clicked.connect(self.on_step_over)
+        for btn in (btn_boot, btn_reset, self.btn_stop, btn_step_in, btn_step_over):
+            ctrl_row.addWidget(btn)
+        vbox.addLayout(ctrl_row)
+
         self.regs_lbl = QtWidgets.QLabel()
         self.regs_lbl.setStyleSheet(
             "font-family: monospace; font-size: 12px; background: #11151c; "
@@ -2194,6 +2224,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_emu.addAction("Boot / Resume", self.on_boot)
         m_emu.addAction("Stop / Pause", self.on_stop)
         m_emu.addAction("Reset (Cold)", self.on_reset)
+        m_emu.addAction("Reset (Soft)", self.on_soft_reset)
         m_emu.addSeparator()
         m_emu.addAction("Step Into", self.on_step_into)
         m_emu.addAction("Step Over", self.on_step_over)
@@ -3611,6 +3642,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.mcp_srv = None
         with self.lib.lock:
             if self.machine:
+                self.lib.set_machine(None)
                 self.lib.pc98_destroy(self.machine)
                 self.machine = None
         super().closeEvent(event)

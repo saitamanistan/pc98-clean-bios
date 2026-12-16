@@ -1135,6 +1135,116 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_get_opna_rhythm_debug(self.m, out)
         self.assertEqual(out[0] & 0x3F, 0x00)  # cleared after read
 
+    def test_opna_adpcm_b_cpu_playback_sets_brdy(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+        for reg, val in (
+            (0x00, 0x01),
+            (0x00, 0x00),
+            (0x10, 0x80),
+            (0x10, 0x00),
+            (0x01, 0xC0),
+            (0x09, 0xFF),
+            (0x0A, 0xFF),
+            (0x0B, 0xFF),
+            (0x00, 0x80),
+            (0x08, 0x55),
+        ):
+            self.lib.pc98_port_out(self.m, 0x18C, reg, 1)
+            self.lib.pc98_port_out(self.m, 0x18E, val, 1)
+        time.sleep(0.005)
+        status_after = self.lib.pc98_port_in(self.m, 0x18C, 1)
+        self.assertNotEqual(status_after & 0x08, 0)
+        # Second write after buffer underrun must still re-assert BRDY
+        self.lib.pc98_port_out(self.m, 0x18C, 0x08, 1)
+        self.lib.pc98_port_out(self.m, 0x18E, 0xAA, 1)
+        time.sleep(0.005)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0x18C, 1) & 0x08, 0)
+
+    def test_worker_thread_runs_independently_and_renders_frame(self):
+        import time
+        self.lib.pc98_worker_set_running.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_uint64
+        ]
+        self.lib.pc98_worker_take_stop.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.lib.pc98_worker_take_stop.restype = ctypes.c_int
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        self.lib.pc98_emu_lock.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_emu_unlock.argtypes = [ctypes.c_void_p]
+        # Place a simple tight counter loop at 0000:1000: INC AX; JMP 1000h
+        code = bytes([0x40, 0xEB, 0xFD])
+        self.lib.pc98_mem_write(self.m, 0x1000, code, len(code))
+        self.lib.pc98_run(self.m, 0x0000, 0x1000, 1)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        ax0 = regs.ax
+        self.lib.pc98_worker_set_running(self.m, 1, 0)
+        try:
+            time.sleep(0.015)
+            buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+            self.assertEqual(
+                self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0),
+                640 * 400 * 3,
+            )
+            self.lib.pc98_emu_lock(self.m)
+            try:
+                self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+            finally:
+                self.lib.pc98_emu_unlock(self.m)
+            self.assertNotEqual(regs.ax, ax0)
+        finally:
+            self.lib.pc98_worker_set_running(self.m, 0, 0)
+
+    def test_text_gdc_stop_command_hides_tvram_in_composite(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        font = bytearray(0x2000)
+        font[0x800 + ord("A") * 16 : 0x800 + ord("A") * 16 + 16] = b"\xFF" * 16
+        self.lib.pc98_load_font(self.m, (ctypes.c_uint8 * len(font))(*font), len(font))
+        self.lib.pc98_mem_write(self.m, 0xA0000, bytes([ord("A"), 0x00]), 2)
+        self.lib.pc98_mem_write(self.m, 0xA2000, bytes([0xE1, 0x00]), 2)
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertGreater(max(buf[:640 * 16 * 3]), 0)
+        # Text GDC STOP (0Ch) hides TVRAM in Composite (0), but TVRAM debug view (1) still shows it.
+        self.lib.pc98_port_out(self.m, 0x62, 0x0C, 1)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertEqual(max(buf[:640 * 16 * 3]), 0)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 1), 640 * 400 * 3)
+        self.assertGreater(max(buf[:640 * 16 * 3]), 0)
+        # VSYNC_MASTER (0Dh) must NOT re-enable TVRAM display when stopped.
+        self.lib.pc98_port_out(self.m, 0x62, 0x0D, 1)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertEqual(max(buf[:640 * 16 * 3]), 0)
+        # Text GDC START (6Bh) restores TVRAM in Composite (0).
+        self.lib.pc98_port_out(self.m, 0x62, 0x6B, 1)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertGreater(max(buf[:640 * 16 * 3]), 0)
+
+    def test_text_gdc_csrw_moves_cursor_offscreen(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        self.lib.pc98_mem_write(self.m, 0x053E, bytes([0x01, 0x00]), 2)
+        self.lib.pc98_mem_write(self.m, 0x054A, bytes([0x00, 0x00]), 2)
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertGreater(max(buf[:8 * 3]), 0)
+        # CSRW (49h) to 0FFFh moves the hardware cursor offscreen.
+        self.lib.pc98_port_out(self.m, 0x62, 0x49, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0xFF, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0x0F, 1)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertEqual(max(buf[:8 * 3]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
