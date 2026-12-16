@@ -318,9 +318,13 @@ class _FrameWorker(threading.Thread):
 
     def run(self):
         interval = 100.0 / 5642.0  # Match PC-98 24.83 kHz GDC VSYNC (56.42 Hz).
-        next_frame = time.monotonic()
-        next_snapshot = next_frame
-        next_background_frame = next_frame
+        now0 = time.monotonic()
+        # Sample halfway between VSYNC edges so the guest finishes drawing first.
+        next_frame = ((now0 // interval) + 0.5) * interval
+        if next_frame <= now0:
+            next_frame += interval
+        next_snapshot = now0
+        next_background_frame = now0
         frame_insns = 0
         while not self.stop_event.is_set():
             window = self.window
