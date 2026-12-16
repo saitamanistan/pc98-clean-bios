@@ -91,6 +91,7 @@ struct pc98_opna {
     Chip control;
     Clock::time_point control_time = Clock::now();
     uint64_t remainder = 0;
+    uint64_t control_sample_phase = 0;
     std::array<uint8_t, 2> address{};
     std::array<uint8_t, 6> keys{};
     std::array<uint16_t, 6> pitch{};
@@ -207,6 +208,7 @@ void opna_reset(pc98_opna_t *opna) {
     opna->control.reset();
     opna->control_time = Clock::now();
     opna->remainder = 0;
+    opna->control_sample_phase = 0;
     opna->address = {};
     opna->keys = {};
     opna->pitch = {};
@@ -268,7 +270,15 @@ void opna_advance(pc98_opna_t *opna) {
     const uint64_t ns = std::min<int64_t>(elapsed, 50000000);
     const uint64_t scaled = ns * CHIP_HZ + opna->remainder;
     opna->remainder = scaled % 1000000000u;
-    opna->control.advance(scaled / 1000000000u);
+    const uint64_t clocks = scaled / 1000000000u;
+    opna->control.advance(clocks);
+    const uint64_t sample_rate = opna->control.synth.sample_rate(CHIP_HZ);
+    opna->control_sample_phase += clocks * sample_rate;
+    ymfm::ym2608::output_data sample{};
+    while (opna->control_sample_phase >= CHIP_HZ) {
+        opna->control_sample_phase -= CHIP_HZ;
+        opna->control.synth.generate(&sample);
+    }
 }
 
 int opna_irq(const pc98_opna_t *opna) { return opna && opna->control.irq; }
