@@ -540,6 +540,14 @@ UNVERIFIED for each item unless a measurement is cited.
   services that arm it are implemented alongside.
   Pinned by CORE-POST-INT08-EOI and CORE-TIMER-IRQ.
   (`src/bios/int08.S`, `int08_entry`; `src/bios/timer.c`)
+- **INT 0Ah (IRQ2, CRT VSYNC) is a served vector.** Its handler
+  re-arms VSYNC (`out 64h, al`) and acknowledges the master PIC
+  (`out 00h, 20h`) while preserving `AX` before returning (`iret`).
+  Guests that hook `INT 0Ah` chain to the original BIOS vector via
+  `lcall` expecting it to send the master PIC EOI; a bare `IRET`
+  stub leaves `IRQ2` in service forever and blocks all subsequent
+  VSYNC interrupts. Pinned by `CORE-POST-INT0A-EOI`.
+  (`src/bios/int08.asm`, `int0a_entry`)
 - **POST arms the interval timer.** Before the hand-off,
   POST programs PIT channel 0 to mode 3 with the 10 ms
   divisor (24576 at the 2.4576 MHz clock: control 77h =

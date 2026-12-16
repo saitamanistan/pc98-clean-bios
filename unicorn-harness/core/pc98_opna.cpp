@@ -11,6 +11,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -25,9 +26,12 @@ struct Chip : ymfm::ymfm_interface {
     uint64_t busy_end = 0;
     std::array<uint64_t, 2> timer{};
     bool irq = false;
+    std::array<uint8_t, 8192> rhythm_rom{};
+    std::vector<uint8_t> adpcm_ram;
     ymfm::ym2608 synth{*this};
 
-    Chip() {
+    Chip() : adpcm_ram(256u * 1024u, 0u) {
+        rhythm_rom.fill(0x08u);
         synth.set_fidelity(ymfm::OPN_FIDELITY_MIN);
         reset();
     }
@@ -46,6 +50,17 @@ struct Chip : ymfm::ymfm_interface {
     void ymfm_set_busy_end(uint32_t clocks) override { busy_end = clock + clocks; }
     bool ymfm_is_busy() override { return clock < busy_end; }
     void ymfm_update_irq(bool asserted) override { irq = asserted; }
+    uint8_t ymfm_external_read(ymfm::access_class type, uint32_t address) override {
+        if (type == ymfm::ACCESS_ADPCM_A)
+            return rhythm_rom[address & 0x1FFFu];
+        if (type == ymfm::ACCESS_ADPCM_B && !adpcm_ram.empty())
+            return adpcm_ram[address & 0x3FFFFu];
+        return 0;
+    }
+    void ymfm_external_write(ymfm::access_class type, uint32_t address, uint8_t data) override {
+        if (type == ymfm::ACCESS_ADPCM_B && !adpcm_ram.empty())
+            adpcm_ram[address & 0x3FFFFu] = data;
+    }
 
     void advance(uint64_t clocks) {
         const uint64_t end = clock + clocks;
@@ -80,6 +95,10 @@ struct pc98_opna {
     std::array<uint8_t, 6> keys{};
     std::array<uint16_t, 6> pitch{};
     std::array<uint8_t, 14> ssg{};
+    std::array<uint8_t, 16> adpcm{};
+    std::atomic<uint8_t> rhythm_latch{0};
+    std::atomic<uint8_t> rhythm_tl{0};
+    std::array<uint8_t, 6> rhythm_ch{};
     std::mutex lock;
     std::condition_variable wake;
     std::deque<Write> writes;
@@ -87,11 +106,13 @@ struct pc98_opna {
     size_t head = 0;
     size_t size = 0;
     bool stopping = false;
+    std::array<uint8_t, 8192> rhythm_rom{};
+    bool rhythm_dirty = false;
     std::atomic<int> fm_gain_pct{100};
     std::atomic<int> ssg_gain_pct{100};
     std::thread worker;
 
-    pc98_opna() : worker(&pc98_opna::run, this) {}
+    pc98_opna() : worker(&pc98_opna::run, this) { rhythm_rom.fill(0x08u); }
     ~pc98_opna() {
         {
             std::lock_guard<std::mutex> guard(lock);
@@ -126,6 +147,10 @@ struct pc98_opna {
                 wake.wait_until(guard, next, [this] { return stopping; });
                 if (stopping)
                     return;
+                if (rhythm_dirty) {
+                    audio.rhythm_rom = rhythm_rom;
+                    rhythm_dirty = false;
+                }
                 while (!writes.empty() && writes.front().time <= next) {
                     current.push_back(writes.front());
                     writes.pop_front();
@@ -186,6 +211,10 @@ void opna_reset(pc98_opna_t *opna) {
     opna->keys = {};
     opna->pitch = {};
     opna->ssg = {};
+    opna->adpcm = {};
+    opna->rhythm_latch.store(0, std::memory_order_relaxed);
+    opna->rhythm_tl.store(0, std::memory_order_relaxed);
+    opna->rhythm_ch = {};
     opna->queue(RESET, 0);
 }
 uint8_t opna_read(pc98_opna_t *opna, unsigned offset) {
@@ -205,6 +234,16 @@ void opna_write(pc98_opna_t *opna, unsigned offset, uint8_t value) {
         uint8_t reg = opna->address[bank];
         if (!bank && reg < opna->ssg.size())
             opna->ssg[reg] = value;
+        if (!bank && reg == 0x10 && !(value & 0x80u)) {
+            uint8_t prev = opna->rhythm_latch.load(std::memory_order_relaxed);
+            opna->rhythm_latch.store((uint8_t)(prev | (value & 0x3Fu)), std::memory_order_relaxed);
+        }
+        if (!bank && reg == 0x11)
+            opna->rhythm_tl.store(value & 0x3Fu, std::memory_order_relaxed);
+        if (!bank && reg >= 0x18 && reg <= 0x1D)
+            opna->rhythm_ch[reg - 0x18] = value;
+        if (bank == 1 && reg < opna->adpcm.size())
+            opna->adpcm[reg] = value;
         if (!bank && reg == 0x28 && (value & 3) != 3) {
             unsigned channel = (value & 3) + ((value & 4) ? 3 : 0);
             opna->keys[channel] = value >> 4;
@@ -252,6 +291,17 @@ void opna_set_mix(pc98_opna_t *opna, int fm_percent, int ssg_percent) {
     opna->fm_gain_pct.store(std::clamp(fm_percent, 0, 1000), std::memory_order_relaxed);
     opna->ssg_gain_pct.store(std::clamp(ssg_percent, 0, 1000), std::memory_order_relaxed);
 }
+int opna_load_rhythm_rom(pc98_opna_t *opna, const uint8_t *data, size_t len) {
+    if (!opna)
+        return -1;
+    std::lock_guard<std::mutex> guard(opna->lock);
+    opna->rhythm_rom.fill(0x08u);
+    if (data && len > 0)
+        std::memcpy(opna->rhythm_rom.data(), data, std::min(len, opna->rhythm_rom.size()));
+    opna->control.rhythm_rom = opna->rhythm_rom;
+    opna->rhythm_dirty = true;
+    return 0;
+}
 void opna_debug(const pc98_opna_t *opna, uint8_t out[24]) {
     std::memset(out, 0, 24);
     if (!opna)
@@ -274,4 +324,30 @@ void opna_ssg_debug(const pc98_opna_t *opna, uint8_t out[14]) {
         std::memcpy(out, opna->ssg.data(), opna->ssg.size());
     else
         std::memset(out, 0, 14);
+}
+
+void opna_adpcm_debug(const pc98_opna_t *opna, uint8_t out[8]) {
+    if (!opna) {
+        std::memset(out, 0, 8);
+        return;
+    }
+    out[0] = opna->adpcm[0x00];
+    out[1] = opna->adpcm[0x01];
+    out[2] = opna->adpcm[0x09];
+    out[3] = opna->adpcm[0x0A];
+    out[4] = opna->adpcm[0x0B];
+    out[5] = opna->adpcm[0x02];
+    out[6] = opna->adpcm[0x03];
+    out[7] = opna->adpcm[0x04];
+}
+
+void opna_rhythm_debug(pc98_opna_t *opna, uint8_t out[8]) {
+    if (!opna) {
+        std::memset(out, 0, 8);
+        return;
+    }
+    out[0] = opna->rhythm_latch.exchange(0, std::memory_order_relaxed);
+    out[1] = opna->rhythm_tl.load(std::memory_order_relaxed);
+    for (unsigned i = 0; i < 6; ++i)
+        out[2 + i] = opna->rhythm_ch[i];
 }

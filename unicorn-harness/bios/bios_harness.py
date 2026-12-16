@@ -2401,7 +2401,7 @@ def case_post_ivt_fill(banks):
         return "fail", err
     m = Machine(banks, media=None)
     run_post(m)
-    served = {0x08, 0x09, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F}
+    served = {0x08, 0x09, 0x0A, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F}
     stub = ivt(m, 0x1D)
     problems = []
     for vec in range(0x20):
@@ -2510,6 +2510,33 @@ def case_post_int08_eoi(banks):
     if ax != 0x1234:
         return "fail", "AX = %04x after the handler, want 1234" % ax
     return "pass", "INT 08h handler sends the master EOI and preserves AX"
+
+
+def case_post_int0a_eoi(banks):
+    """minimal-boot.md section 2 (POST, PIC contract):
+    INT 0Ah (IRQ2, CRT VSYNC) is a served vector whose handler
+    re-arms VSYNC (out 64h) and acknowledges the master PIC
+    (out 00h, 20h) while preserving AX."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x0A)
+    if (seg, off) == ivt(m, 0x1D):
+        return "fail", "IVT[0Ah] is the bare IRET stub"
+    if seg != 0xF800:
+        return "fail", "IVT[0Ah] segment %04x, want f800" % seg
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1234})
+    if not any(op == "out" and port == 0x64 for op, port, _ in m.port_log):
+        return "fail", "the INT 0Ah handler did not re-arm VSYNC (out 64h)"
+    if ("out", 0x00, 0x20) not in m.port_log:
+        return "fail", "the INT 0Ah handler sent no EOI (out 00h, 20h)"
+    ax = m.uc.reg_read(UC_X86_REG_AX)
+    if ax != 0x1234:
+        return "fail", "AX = %04x after the handler, want 1234" % ax
+    return "pass", "INT 0Ah handler re-arms VSYNC, sends master EOI, and preserves AX"
 
 
 def case_disp_clear(banks):
@@ -8419,6 +8446,7 @@ CASE_FUNCS = {
     "CORE-POST-PIC-HANDOVER": case_post_pic_handover,
     "CORE-POST-TIMER-ARM": case_post_timer_arm,
     "CORE-POST-INT08-EOI": case_post_int08_eoi,
+    "CORE-POST-INT0A-EOI": case_post_int0a_eoi,
     "CORE-ITF-A20-RESTORE": case_itf_a20_restore,
     "CORE-ITF-PACK": case_itf_pack,
     "CORE-ITF-DISP": case_itf_disp,

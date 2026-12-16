@@ -22,7 +22,7 @@
  * This macro is the single place to bump when the
  * version changes; the harness case CORE-POST-BANNER
  * pins the banner text built from it. */
-#define BIOS_VERSION "0.1.9"
+#define BIOS_VERSION "0.1.10"
 
 /* Saved-register frame built by the interrupt entry stubs:
  * ES lowest, AX highest (push order AX..ES).  Handlers return
@@ -193,6 +193,7 @@ extern void int1f_entry(void);   /* INT 1Fh hook + AH=90h block move */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
 extern void iret_stub(void);     /* bare IRET for unserved vectors */
 extern void int08_entry(void);   /* INT 08h, the interval-timer IRQ */
+extern void int0a_entry(void);   /* INT 0Ah, CRT VSYNC IRQ */
 
 /* The INT 1Ch interval-timer services (timer.c and
  * int08.S, in the bank-7 tail section .text.timer):

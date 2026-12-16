@@ -292,6 +292,103 @@ class GuiKeyboardTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_keypad_modifier_sends_pc98_numpad_scancodes(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            sent = []
+            win._send_key = lambda sc, brk: sent.append((sc, brk))
+            for qt_key, text, expected_sc in (
+                (QtCore.Qt.Key_4, "4", 0x46),
+                (QtCore.Qt.Key_6, "6", 0x48),
+                (QtCore.Qt.Key_Plus, "+", 0x49),
+            ):
+                press = QtGui.QKeyEvent(
+                    QtCore.QEvent.KeyPress,
+                    qt_key,
+                    QtCore.Qt.KeypadModifier,
+                    text,
+                )
+                release = QtGui.QKeyEvent(
+                    QtCore.QEvent.KeyRelease,
+                    qt_key,
+                    QtCore.Qt.KeypadModifier,
+                    text,
+                )
+                win.keyPressEvent(press)
+                win.keyReleaseEvent(release)
+                self.assertEqual(sent[-2:], [(expected_sc, 0), (expected_sc, 1)])
+        finally:
+            win.close()
+
+    def test_screen_mouse_forwards_to_bus_mouse(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            scr = win.screen_lbl
+            self.assertTrue(scr.hasMouseTracking())
+
+            def move(x, y, buttons=QtCore.Qt.NoButton):
+                ev = QtGui.QMouseEvent(
+                    QtCore.QEvent.MouseMove,
+                    QtCore.QPointF(x, y),
+                    QtCore.Qt.NoButton,
+                    buttons,
+                    QtCore.Qt.NoModifier,
+                )
+                scr.mouseMoveEvent(ev)
+
+            def btn(kind, button, buttons):
+                ev = QtGui.QMouseEvent(
+                    kind,
+                    QtCore.QPointF(112, 95),
+                    button,
+                    buttons,
+                    QtCore.Qt.NoModifier,
+                )
+                if kind == QtCore.QEvent.MouseButtonPress:
+                    scr.mousePressEvent(ev)
+                else:
+                    scr.mouseReleaseEvent(ev)
+
+            # First move sets anchor (no delta); second move sends (+12, -5) with left button
+            move(100, 100, QtCore.Qt.NoButton)
+            move(112, 95, QtCore.Qt.LeftButton)
+
+            # Latch 8255 mouse counters (port C bit 7: 0 -> 1) and read X/Y nibbles + buttons
+            win.lib.pc98_port_out(win.machine, 0x7FDF, 0x93, 1)
+            win.lib.pc98_port_out(win.machine, 0x7FDD, 0x80, 1)  # SXY=0, SHL=0 (X low + buttons)
+            x_lo = win.lib.pc98_port_in(win.machine, 0x7FD9, 1)
+            win.lib.pc98_port_out(win.machine, 0x7FDD, 0xA0, 1)  # SXY=0, SHL=1 (X high)
+            x_hi = win.lib.pc98_port_in(win.machine, 0x7FD9, 1)
+            win.lib.pc98_port_out(win.machine, 0x7FDD, 0xC0, 1)  # SXY=1, SHL=0 (Y low)
+            y_lo = win.lib.pc98_port_in(win.machine, 0x7FD9, 1)
+            win.lib.pc98_port_out(win.machine, 0x7FDD, 0xE0, 1)  # SXY=1, SHL=1 (Y high)
+            y_hi = win.lib.pc98_port_in(win.machine, 0x7FD9, 1)
+            dx = ((x_hi & 0x0F) << 4) | (x_lo & 0x0F)
+            dy = ((y_hi & 0x0F) << 4) | (y_lo & 0x0F)
+            self.assertEqual(dx, 12)
+            self.assertEqual(dy, 0xFB)  # -5 in 8-bit two's complement
+            self.assertEqual(x_lo & 0xE0, 0x60)  # left button pressed (bit7=0, bit6=1, bit5=1)
+
+            # Leaving and re-entering at (200, 200) must not inject a jump
+            scr.leaveEvent(QtCore.QEvent(QtCore.QEvent.Leave))
+            move(200, 200, QtCore.Qt.NoButton)
+            btn(QtCore.QEvent.MouseButtonPress, QtCore.Qt.RightButton, QtCore.Qt.RightButton)
+            win.lib.pc98_port_out(win.machine, 0x7FDD, 0x00, 1)
+            win.lib.pc98_port_out(win.machine, 0x7FDD, 0x80, 1)
+            x_lo2 = win.lib.pc98_port_in(win.machine, 0x7FD9, 1)
+            self.assertEqual(x_lo2 & 0x0F, 0)
+            self.assertEqual(x_lo2 & 0xE0, 0xC0)  # right button pressed (bit5=0)
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
