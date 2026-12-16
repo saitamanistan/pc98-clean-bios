@@ -4565,10 +4565,16 @@ void basic_repl_line(void) {
         if (tokbuf[k] == 0xB1) {
             if (!basic_load(tokbuf + k)) return;
         } else {
-            txt = tokbuf + k + 1;
-            read_lineref(&line);
-            skip_ws();
-            if (rd()) { error_output(2, 0); return; }
+            const unsigned char *p = tokbuf + k + 1;
+            while (*p >= 0x01 && *p <= 0x0A) p++;
+            if (*p == '"') {
+                if (!basic_load(tokbuf + k)) return;
+            } else {
+                txt = tokbuf + k + 1;
+                read_lineref(&line);
+                skip_ws();
+                if (rd()) { error_output(2, 0); return; }
+            }
         }
         if (core_run_from(line)) {
             if (!has_runtime_error_message()) error_output(2, 0);

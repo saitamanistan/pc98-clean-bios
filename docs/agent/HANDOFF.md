@@ -198,3 +198,6 @@ FreeDOS(98) HDD ブート（`create_cli.py` `_build_hdi_image` / `build/freedos9
 2. LBA 1 パーティションテーブルの `sid` が `0xA1` だったのを PC-98 DOS 標準の `0x81` に修正。
 3. LBA 0（IPL1）の `0x0FE..0x0FF` に `0x55 0xAA` がなく `0x1FE` のみだったため、FreeDOS(98) `InitDisk` が IBM-PC MBR ディスクと誤認して `HD0` パーティションを認識できていなかった。`0x0FE` にも `0x55 0xAA` を設定。
 修正後、`pc98-back-console` 上で `build/freedos98-hd.hdi` から `A: SASI1:512 [FreeDOS98]` として `A:\>` プロンプトまでの起動を確認。`test_boothd_pc98_signatures_and_relocated_pbr` を `test_create_cli.py` に追加。
+
+追記 2026-12-16 21:00:00 +09:00
+`feat/basic-int-c4-160` ブランチで Issue #160 を実装。`bios/basic` に `INT C4h` コールバックディスパッチャ（`c4_default_` / `basic_c4_dispatch`）、自動起動行（`0060:0202`）の実行、`RUN"..."` / `LOAD"..."` の `INT C6h`（`DI=0/6/3`）連携を実装し、`bios/basic` 単体テスト 11件 + CPU ハーネス 429件すべて通過。実 FD イメージの検証でも `RUN"..."` から `INT B0h` / `INT C6h` によるファイルオープン・全セクタ読み込み・クローズ・`core_repl()` 復帰まで到達することを確認（対象ファイル自体が JIS 漢字テキストデータだったため BASIC 構文評価後にプロンプトへ戻る正常系挙動を確認）。

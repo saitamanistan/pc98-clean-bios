@@ -121,3 +121,6 @@ UIメモリパネル順・CAPSトグル/ホスト連動・Serial EOFボタン・
 
 追記 2026-12-15 14:18:00 +09:00
 `uv run create bootdisk freedos` の `--filmtn`/`--vz`/`--fd`/`--lha` および `--show-packages` 対応は完了。
+
+追記 2026-12-16 21:00:00 +09:00
+#160: `bios/basic` の `INT C4h` 基盤・`RUN"..."` / `LOAD"..."` の `INT C6h` 連携・自動起動行実行を実装し、`harness.py` 429/429 通過。未実装の `INT C4h` サブファンクション（`DI` 拡張）は必要に応じて追加する。

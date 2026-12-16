@@ -234,6 +234,87 @@ static __attribute__((noinline)) const unsigned char *skip_sp(const unsigned cha
     return p;
 }
 
+#ifdef __WATCOMC__
+uint16_t ow_disk_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
+#pragma aux ow_disk_c6 = \
+    "int 0c6h" \
+    parm [ax] [bx] [cx] [di] \
+    value [ax] \
+    modify [ax bx cx dx si di es];
+#endif
+
+static int disk_basic_load(const char *name)
+{
+    unsigned int len = 0, fcb, cap, pos = 0;
+    int first, b, li = 0, is_bin = 0;
+    volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+    uint16_t __far *wa16 = (uint16_t __far *)0x00600000UL;
+    unsigned char __far *base = (unsigned char __far *)basic_prog_base();
+
+    while (name[len]) len++;
+    basic_parse_disk_name(name, len);
+    fcb = wa16[0x050a >> 1];
+    wa16[0x1538 >> 1] = (uint16_t)fcb;
+    wa[fcb + 1] = 0x41;
+    wa[fcb + 0x14] = 0x00;
+    wa16[(fcb + 0x18) >> 1] = 1;
+#ifdef __WATCOMC__
+    ow_disk_c6(0, (uint16_t)fcb, 0, 0x0000);
+    first = ow_disk_c6(0, (uint16_t)fcb, 0, 0x0006);
+#else
+    return -1;
+#endif
+    if ((first & 0xFF00u) != 0) {
+#ifdef __WATCOMC__
+        ow_disk_c6(wa[0x152b], (uint16_t)fcb, 0, 0x0003);
+#endif
+        return -1;
+    }
+    *(unsigned int __far *)base = 0;
+    cap = basic_prog_cap();
+    if ((first & 0xFFu) == 0xFFu) {
+        is_bin = 1;
+    } else {
+        b = first & 0xFF;
+        if (b != '\r' && b != '\n' && b != 0x1A)
+            basic_linebuf[li++] = (char)b;
+    }
+    for (;;) {
+#ifdef __WATCOMC__
+        uint16_t r = ow_disk_c6(0, (uint16_t)fcb, 0, 0x0006);
+#else
+        uint16_t r = 0x371Au;
+#endif
+        if ((r & 0xFF00u) != 0)
+            break;
+        b = r & 0xFF;
+        if (is_bin) {
+            if (pos < cap)
+                base[pos++] = (unsigned char)b;
+        } else {
+            if (b == 0x1A)
+                break;
+            if (b == '\r' || b == '\n') {
+                if (li > 0) {
+                    basic_linebuf[li] = 0;
+                    basic_repl_line();
+                    li = 0;
+                }
+            } else if (li < 254) {
+                basic_linebuf[li++] = (char)b;
+            }
+        }
+    }
+    if (!is_bin && li > 0) {
+        basic_linebuf[li] = 0;
+        basic_repl_line();
+    }
+#ifdef __WATCOMC__
+    ow_disk_c6(wa[0x152b], (uint16_t)fcb, 0, 0x0003);
+#endif
+    return 0;
+}
+
 int basic_load(const unsigned char *t)
 {
     const unsigned char *p = t + 1;
@@ -273,6 +354,11 @@ int basic_load(const unsigned char *t)
     if (!((name[0] | 0x20) == 'c' && (name[1] | 0x20) == 'a' &&
           (name[2] | 0x20) == 's' &&
           (name[3] == '1' || name[3] == '2') && name[4] == ':')) {
+        if (basic_disk_present()) {
+            if (disk_basic_load(name) == 0)
+                goto loaded;
+            goto io_err;
+        }
     sn_err:
         basic_command_error(2);
         return 0;

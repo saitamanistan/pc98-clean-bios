@@ -150,3 +150,6 @@ Back Console を再起動して INS/DEL 編集および Disk Explorer タブ・V
 
 追記 2026-12-15 14:18:00 +09:00
 - [x] `uv run create bootdisk freedos` に `--filmtn`/`--vz`/`--fd`/`--lha` と `--show-packages` を追加し、単体テスト6件通過。
+
+追記 2026-12-16 21:00:00 +09:00
+`feat/basic-int-c4-160` を push し、Issue #160 向けの PR 作成または実ディスクでの追加確認を行う。

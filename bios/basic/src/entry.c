@@ -10,6 +10,7 @@
 extern unsigned int g_prog_seg;
 extern void core_boot(void);
 extern void core_repl(void);
+extern void c4_default(void);
 extern void c6_default(void);
 extern void int_default(void);
 extern void cold_restack(void) __attribute__((noreturn));
@@ -171,6 +172,113 @@ static uint8_t resident_start(void)
 #endif
 }
 
+struct BasicC4Regs {
+    uint16_t ax, bx, cx, dx, si, di, bp, ds, es;
+    uint16_t ip, cs, flags;
+};
+
+int basic_disk_present(void)
+{
+    return IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000;
+}
+
+void basic_parse_disk_name(const char *s, unsigned int len)
+{
+    unsigned int i = 0, j, k;
+    uint8_t drive = 1;
+    if (len >= 2 && s[1] == ':' && s[0] >= '1' && s[0] <= '9') {
+        drive = (uint8_t)(s[0] - '0');
+        i = 2;
+    }
+    WA8(0x152a) = 0;
+    WA8(0x152b) = drive;
+    for (j = 0; j < 9; j++)
+        WA8((uint16_t)(0x152c + j)) = ' ';
+    k = 0;
+    while (i < len && s[i] != '.' && k < 6) {
+        char ch = s[i++];
+        if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+        WA8((uint16_t)(0x152c + k++)) = (uint8_t)ch;
+    }
+    while (i < len && s[i] != '.') i++;
+    if (i < len && s[i] == '.') {
+        i++;
+        k = 6;
+        while (i < len && k < 9) {
+            char ch = s[i++];
+            if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+            WA8((uint16_t)(0x152c + k++)) = (uint8_t)ch;
+        }
+    }
+}
+
+void basic_c4_dispatch(struct BasicC4Regs *r)
+{
+    uint16_t fn = r->di;
+    r->flags &= (uint16_t)~1u;
+    if (fn == 0x00) {
+        basic_command_error(r->ax & 0xFFu);
+        r->flags |= 1u;
+        return;
+    }
+    if (fn == 0x03) {
+        basic_command_error(BASIC_ERR_TYPE_MISMATCH);
+        r->flags |= 1u;
+        return;
+    }
+    if (fn == 0x0D) {
+        uint16_t ptr = WA16(0x06ea);
+        uint8_t ch;
+        while ((ch = WA8(ptr)) == ' ' || (ch >= 0x01 && ch <= 0x0A))
+            ptr++;
+        WA16(0x06ea) = ptr;
+        r->ax = (uint16_t)((r->ax & 0xFF00u) | ch);
+        if (ch == 0 || ch == ':')
+            r->flags |= 1u;
+        return;
+    }
+    if (fn == 0x0E) {
+        uint16_t ptr = WA16(0x06ea);
+        uint8_t ch;
+        while ((ch = WA8(ptr)) == ' ' || (ch >= 0x01 && ch <= 0x0A))
+            ptr++;
+        if (ch == '"') {
+            uint16_t start = (uint16_t)(ptr + 1);
+            uint16_t end = start;
+            while (WA8(end) != 0 && WA8(end) != '"')
+                end++;
+            WA8(0x1414) = 3;
+            WA16(0x141a) = 0x1544;
+            WA8(0x1544) = (uint8_t)(end - start);
+            WA8(0x1545) = 0;
+            WA16(0x1546) = start;
+            WA16(0x06ea) = (WA8(end) == '"') ? (uint16_t)(end + 1) : end;
+        } else {
+            uint16_t val = 0;
+            while (WA8(ptr) >= '0' && WA8(ptr) <= '9') {
+                val = (uint16_t)(val * 10u + (uint16_t)(WA8(ptr) - '0'));
+                ptr++;
+            }
+            WA8(0x1414) = 2;
+            WA16(0x141a) = val;
+            WA16(0x06ea) = ptr;
+        }
+        return;
+    }
+    if (fn == 0x13) {
+        uint16_t desc = WA16(0x141a);
+        uint8_t slen = WA8(desc);
+        uint16_t sptr = WA16((uint16_t)(desc + 2));
+        char tmp[32];
+        unsigned int i;
+        if (slen > sizeof(tmp)) slen = (uint8_t)sizeof(tmp);
+        for (i = 0; i < slen; i++)
+            tmp[i] = (char)WA8((uint16_t)(sptr + i));
+        basic_parse_disk_name(tmp, slen);
+        return;
+    }
+}
+
 static void resident_load(void)
 {
 #ifdef __WATCOMC__
@@ -307,8 +415,11 @@ void basic_cold_main(void)
     WA16(0x153c) = 0x00ff;
     WA16(0x153e) = 0x00ff;
     WA16(0x1540) = 0x00ff;
+    WA8(0x152b) = 1;
 
     SYS16(0x05fe) = 0x0060;
+    IVT16(0x0310) = (uint16_t)c4_default;
+    IVT16(0x0312) = 0x9000;
     IVT16(0x0318) = (uint16_t)c6_default;
     IVT16(0x031a) = 0x9000;
     IVT16(0x02d0) = (uint16_t)int_default;
@@ -339,10 +450,27 @@ void basic_cold_continue(void)
                 mdl_halt();
             }
             resident_load();
-            resident_execute();
-            out_text(banner);
-            out_free_bytes();
-            out_text(ok_text);
+            {
+                uint16_t off = WA16(0x1406);
+                int i = 0;
+                while (i < 254 && WA8((uint16_t)(off + i)) != 0) {
+                    basic_linebuf[i] = (char)WA8((uint16_t)(off + i));
+                    i++;
+                }
+                basic_linebuf[i] = 0;
+                if (i > 0) {
+                    basic_repl_line();
+                    out_text(banner);
+                    out_free_bytes();
+                    out_text(ok_text);
+                    core_repl();
+                } else {
+                    resident_execute();
+                    out_text(banner);
+                    out_free_bytes();
+                    out_text(ok_text);
+                }
+            }
             mdl_halt();
         }
     }

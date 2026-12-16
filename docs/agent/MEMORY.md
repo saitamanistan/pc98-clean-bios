@@ -128,3 +128,6 @@ BASIC エディタ: mdl_qemu.c が INS(38h)->0x12、DEL(39h)->0x7F へ変換し�
 
 追記 2026-12-15 14:18:00 +09:00
 `unicorn-harness/gui/create_cli.py`: `create_freedos_bootdisk` には既に `filmtn`/`vz`/`fd`/`lha` 引数があったため、`build_parser()` と `main()` に `--filmtn`/`--vz`/`--fd`/`--lha` および `--show-packages`（`show_packages()`）を配線。
+
+追記 2026-12-16 21:00:00 +09:00
+`INT C6h DI=0x03`（`CLOSE`）は `AL` にドライブ番号（1始まり、`WA8(0x152b)`）を要求する（`1200:0943` が `mov ah, 1; int 0xb0` するため `AL=0` だと `1000:04B4` がアンダーフローして `INT B1h` へ飛ぶ）。また `cold_handover` テストは `0060:0202` が空の場合に `resident_execute()`（`DI=0`）を呼ぶ既存契約があるため、自動起動文字列が空でない場合のみ `basic_repl_line()` を実行する形に両立させた。

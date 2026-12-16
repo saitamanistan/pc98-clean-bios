@@ -77,6 +77,8 @@ uint16_t basic_ram_end_seg(void);
 unsigned char __far *basic_near_far(void *pointer);
 void basic_prog_store(unsigned int number, const unsigned char *body, int length);
 int basic_load(const unsigned char *tokens);
+int basic_disk_present(void);
+void basic_parse_disk_name(const char *s, unsigned int len);
 extern char basic_linebuf[];
 void basic_repl_line(void);
 void basic_command_error(unsigned int code);
