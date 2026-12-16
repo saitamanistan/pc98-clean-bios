@@ -310,13 +310,6 @@ int19_entry_ proc near
     jmp short irq_common
 int19_entry_ endp
 
-public int1a_entry_
-int1a_entry_ proc near
-    push ax
-    mov ax, offset int1a_dispatch_
-    jmp short irq_common
-int1a_entry_ endp
-
 public int1c_entry_
 int1c_entry_ proc near
     push ax
@@ -434,6 +427,26 @@ wa_wr16_ proc near
     pop bx
     ret
 wa_wr16_ endp
+
+; MS-DOS IO.SYS (when BIOS_FLAG0 bit 0 = 1 and BIOS_FLAG1 bit 3 = 0)
+; hooks INT 1Ah and chains to (orig_int1a + 0x19) after executing
+; sti; push ds; push dx. Keep 0x19 bytes before int1a_after_patch
+; and pop dx; pop ds there so both direct INT 1Ah and patched
+; chaining see a balanced stack.
+public int1a_entry_
+int1a_entry_ proc near
+    sti
+    push ds
+    push dx
+    jmp short int1a_after_patch
+    db 20 dup (90h)
+int1a_after_patch:
+    pop dx
+    pop ds
+    push ax
+    mov ax, offset int1a_dispatch_
+    jmp irq_common
+int1a_entry_ endp
 
 _TEXT ends
 end
