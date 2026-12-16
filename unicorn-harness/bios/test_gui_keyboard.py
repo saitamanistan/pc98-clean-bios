@@ -292,6 +292,38 @@ class GuiKeyboardTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_keypad_modifier_sends_pc98_numpad_scancodes(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            sent = []
+            win._send_key = lambda sc, brk: sent.append((sc, brk))
+            for qt_key, text, expected_sc in (
+                (QtCore.Qt.Key_4, "4", 0x46),
+                (QtCore.Qt.Key_6, "6", 0x48),
+                (QtCore.Qt.Key_Plus, "+", 0x49),
+            ):
+                press = QtGui.QKeyEvent(
+                    QtCore.QEvent.KeyPress,
+                    qt_key,
+                    QtCore.Qt.KeypadModifier,
+                    text,
+                )
+                release = QtGui.QKeyEvent(
+                    QtCore.QEvent.KeyRelease,
+                    qt_key,
+                    QtCore.Qt.KeypadModifier,
+                    text,
+                )
+                win.keyPressEvent(press)
+                win.keyReleaseEvent(release)
+                self.assertEqual(sent[-2:], [(expected_sc, 0), (expected_sc, 1)])
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

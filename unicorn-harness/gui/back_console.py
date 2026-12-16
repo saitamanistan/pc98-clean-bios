@@ -1225,6 +1225,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         QtCore.Qt.Key_Hiragana: 0x72,
     }
 
+    _QT_KEYPAD_TO_PC98 = {
+        QtCore.Qt.Key_Minus: 0x40,
+        QtCore.Qt.Key_Slash: 0x41,
+        QtCore.Qt.Key_7: 0x42,
+        QtCore.Qt.Key_8: 0x43,
+        QtCore.Qt.Key_9: 0x44,
+        QtCore.Qt.Key_Asterisk: 0x45,
+        QtCore.Qt.Key_4: 0x46,
+        QtCore.Qt.Key_5: 0x47,
+        QtCore.Qt.Key_6: 0x48,
+        QtCore.Qt.Key_Plus: 0x49,
+        QtCore.Qt.Key_1: 0x4A,
+        QtCore.Qt.Key_2: 0x4B,
+        QtCore.Qt.Key_3: 0x4C,
+        QtCore.Qt.Key_Equal: 0x4D,
+        QtCore.Qt.Key_0: 0x4E,
+        QtCore.Qt.Key_Comma: 0x4F,
+        QtCore.Qt.Key_Period: 0x50,
+    }
+
     _CHAR_TO_PC98 = {
         "!": (0x01, True), "\"": (0x02, True), "#": (0x03, True), "$": (0x04, True),
         "%": (0x05, True), "&": (0x06, True), "'": (0x07, True), "(": (0x08, True),
@@ -1357,6 +1377,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._send_key(0x74, 0)
                     self._send_key(sc, 0)
                     return True
+
+        if mods & QtCore.Qt.KeypadModifier:
+            sc = self._QT_KEYPAD_TO_PC98.get(key)
+            if sc is not None:
+                self._active_host_keys[key] = (sc, None)
+                self._send_key(sc, 0)
+                return True
 
         txt = event.text()
         if txt and len(txt) == 1:
