@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+import tempfile
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -215,6 +216,63 @@ class GuiOpnaTest(unittest.TestCase):
                 self.assertEqual(win2.opna_fm_volume.value(), 140)
                 self.assertEqual(win2.opna_ssg_volume.value(), 75)
                 self.assertTrue(win2.opna_mute.isChecked())
+            finally:
+                win2.close()
+
+    def test_hardware_menu_sound_buffer_presets_and_persistence(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        self.assertEqual(back_console.OpnaAudioOutput.buffer_bytes(80), 15360)
+        self.assertEqual(back_console.OpnaAudioOutput.buffer_bytes(40), 7680)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "ui.ini")
+            settings1 = QtCore.QSettings(ini_path, QtCore.QSettings.IniFormat)
+            args1 = argparse.Namespace(
+                bank7=None, font=None, fdd1=None, fdd2=None,
+                mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+                settings=settings1,
+            )
+            win1 = back_console.BackConsoleWindow(args1)
+            win1.timer.stop()
+            try:
+                self.assertEqual(win1.opna_buffer_ms, 80)
+                hw_menu = next(
+                    a.menu() for a in win1.menuBar().actions() if a.text().replace("&", "") == "Hardware"
+                )
+                buf_menu = next(
+                    a.menu() for a in hw_menu.actions() if a.menu() and a.text() == "Sound Buffer"
+                )
+                actions = {a.text(): a for a in buf_menu.actions() if not a.isSeparator()}
+                self.assertIn("20 ms", actions)
+                self.assertIn("40 ms", actions)
+                self.assertIn("80 ms (Default)", actions)
+                self.assertIn("120 ms", actions)
+                self.assertIn("200 ms", actions)
+                self.assertTrue(actions["80 ms (Default)"].isChecked())
+
+                actions["40 ms"].trigger()
+                self.assertEqual(win1.opna_buffer_ms, 40)
+                self.assertTrue(actions["40 ms"].isChecked())
+            finally:
+                win1.close()
+
+            settings2 = QtCore.QSettings(ini_path, QtCore.QSettings.IniFormat)
+            args2 = argparse.Namespace(
+                bank7=None, font=None, fdd1=None, fdd2=None,
+                mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+                settings=settings2,
+            )
+            win2 = back_console.BackConsoleWindow(args2)
+            win2.timer.stop()
+            try:
+                self.assertEqual(win2.opna_buffer_ms, 40)
+                hw_menu = next(
+                    a.menu() for a in win2.menuBar().actions() if a.text().replace("&", "") == "Hardware"
+                )
+                buf_menu = next(
+                    a.menu() for a in hw_menu.actions() if a.menu() and a.text() == "Sound Buffer"
+                )
+                actions = {a.text(): a for a in buf_menu.actions() if not a.isSeparator()}
+                self.assertTrue(actions["40 ms"].isChecked())
             finally:
                 win2.close()
 
