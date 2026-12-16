@@ -494,8 +494,8 @@ void adpcm_b_channel::clock()
 			set_reset_status(STATUS_EOS);
 			debug::log_keyon("%s\n", "ADPCM EOS");
 
-			// clear playing flag if we're not repeating
-			if (!m_regs.repeat())
+			// clear playing flag if we're not repeating (only for external memory; CPU-driven mode streams until stopped)
+			if (!m_regs.repeat() && m_regs.external())
 				set_reset_status(0, STATUS_INTERNAL_PLAYING);
 		}
 	}

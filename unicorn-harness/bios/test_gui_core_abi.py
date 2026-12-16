@@ -1159,6 +1159,11 @@ class GuiCoreAbiTests(unittest.TestCase):
         time.sleep(0.005)
         status_after = self.lib.pc98_port_in(self.m, 0x18C, 1)
         self.assertNotEqual(status_after & 0x08, 0)
+        # Second write after buffer underrun must still re-assert BRDY
+        self.lib.pc98_port_out(self.m, 0x18C, 0x08, 1)
+        self.lib.pc98_port_out(self.m, 0x18E, 0xAA, 1)
+        time.sleep(0.005)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0x18C, 1) & 0x08, 0)
 
 
 if __name__ == "__main__":
