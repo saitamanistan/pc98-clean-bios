@@ -26,7 +26,7 @@ typedef struct {
     int a20_enabled;           /* 1 = model A20 gate/wrap at 100000h-10FFFFh */
     int gdc_vsync;             /* 1 = toggle GDC status bit 5 every N reads */
     int gdc_vsync_period;      /* reads per VSYNC half-period (default 200) */
-    int timer_irq;             /* 1 = instruction-counted PIT/PIC IRQ0 */
+    int timer_irq;             /* 1 = instruction-counted PIT/PIC IRQ0, 2 = realtime */
     uint32_t timer_cpu_hz;     /* virtual CPU clock for PIT (default 8000000) */
     int ide_present;           /* 1 = primary-master ATA PIO stub present */
     int pp1284_present;        /* 1 = IEEE 1284 parallel block present */
@@ -79,6 +79,7 @@ int pc98_load_font(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 
 /* FD media: raw image via BPB, or individual sectors */
 void pc98_fdc_clear_media(pc98_machine_t *m);
+void pc98_fdc_clear_media_drive(pc98_machine_t *m, int drive_id);
 int pc98_fdc_load_raw(pc98_machine_t *m, const uint8_t *data, uint32_t len,
                       uint16_t *out_bps, uint8_t *out_spt, uint8_t *out_heads,
                       uint16_t *out_cyls);
@@ -86,6 +87,8 @@ int pc98_fdc_load_fdi(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_d88(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_nfd(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_fdc_load_file(pc98_machine_t *m, const char *path);
+int pc98_fdc_load_file_drive(pc98_machine_t *m, int drive_id,
+                             const char *path);
 int pc98_ide_load_file(pc98_machine_t *m, const char *path);
 int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
                         const uint8_t *data, uint32_t len);
@@ -97,6 +100,11 @@ void pc98_fdc_set_write_protect(pc98_machine_t *m, int wp);
 int pc98_fdc_get_write_protect(const pc98_machine_t *m);
 int pc98_fdc_is_dirty(const pc98_machine_t *m);
 int pc98_fdc_save_file(pc98_machine_t *m, const char *path_or_null);
+int pc98_fdc_save_file_drive(pc98_machine_t *m, int drive_id,
+                             const char *path_or_null);
+void pc98_fdc_set_write_protect_drive(pc98_machine_t *m, int drive_id, int wp);
+int pc98_fdc_get_write_protect_drive(const pc98_machine_t *m, int drive_id);
+int pc98_fdc_is_dirty_drive(const pc98_machine_t *m, int drive_id);
 
 /* CMT / Keyboard / COM1 / Printer / Calendar */
 void pc98_cmt_set_stream(pc98_machine_t *m, const uint8_t *data, uint32_t len);
@@ -354,6 +362,14 @@ uint32_t pc98_int_log_read(const pc98_machine_t *m, pc98_int_log_entry_t *out,
 /* Access counters, COM1 dump, zero-hook heatmap, media swap, key inject */
 void pc98_get_access_counters(const pc98_machine_t *m,
                               pc98_access_counters_t *out);
+/* 4 GDC fields, 16 PRAM bytes, 4 digital registers, 16 RGB triples. */
+int pc98_enable_opna(pc98_machine_t *m);
+/* Interleaved signed 16-bit stereo frames at 48 kHz. */
+size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames);
+void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent);
+void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14]);
+void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24]);
+void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72]);
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out);
 void pc98_serial_dump_enable(pc98_machine_t *m, int enable);
 uint32_t pc98_serial_dump_read(pc98_machine_t *m, pc98_serial_event_t *out,

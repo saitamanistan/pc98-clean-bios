@@ -419,6 +419,10 @@ void post_main(uint16_t seg)
     for (i = 0; i < 6; i++)
         wa_wr8((uint16_t)(0x04F8 + i), tramp[i]);
     wa_wr8(0x0597, itf_crtbios);
+    /* BIOS_FLAG0 bit 0 advertises the 16-color graphics option. */
+    wa_wr8(0x0500, 0x01);
+    /* The CRT extension flag must agree with the graphics option. */
+    wa_wr8(WA_PRXCRT, 0x04);
     /* Publish SYS_TYPE (0480h = 53h, low 2 bits = 3) so 386+ software
      * sees a 386+ system instead of 00h (8086/286). */
     wa_wr8(0x0480, 0x53);

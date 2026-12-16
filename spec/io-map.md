@@ -173,7 +173,8 @@ model, with its option ROM window at D0000h (see memory-map.md).
 | 138h, 13Ah | R/W | RS-232C FIFO block: control |
 | 88h | R/W | Sound board (26K class, OPN/YM2203): address / status |
 | 8Ah | R/W | Sound board (26K class): data |
-| 188h–18Eh | R/W | Sound board (86 class, OPNA/YM2608): address/data, both register banks |
+| 188h–18Eh | R/W | Sound board (86 class, OPNA/YM2608): even ports cover the status/address and data pairs of both register banks. Back Console enables the board by default. Timer IRQ uses slave PIC IR4 (IRQ12, vector 14h). SSG register 0Eh reads FFh for that IRQ strap and a neutral joystick. Back Console initializes memory switch 4 (A3FEEh) to 08h when installing the board. |
+| A460h | R | Sound board identification (40h when OPNA is enabled). |
 | D8h–DEh | R/W | Optional sound-board timer (AMD-98 class, NP21W cbus model) |
 | 7FD9h | W | Bus mouse: mode/command |
 | 7FDBh, 7FDDh, 7FDFh | R/W | Bus mouse: counters and buttons |

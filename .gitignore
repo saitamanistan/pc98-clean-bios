@@ -5,6 +5,7 @@ build/
 dist/
 .tools/
 .venv/
+.venv-win/
 .env
 __pycache__/
 *.elf
