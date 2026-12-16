@@ -483,8 +483,8 @@ void adpcm_b_channel::clock()
 		m_prev_output = m_output;
 		m_output = m_accumulator;
 
-		// if we've drained all the nibbles, that means we're at a repeat point or end of sample
-		if (m_nibbles == 0)
+		// if we've drained all the nibbles in external memory mode, that means we're at a repeat point or end of sample
+		if (m_nibbles == 0 && m_regs.external())
 		{
 			// reset the ADPCM state (but leave output alone)
 			m_accumulator = 0;
@@ -494,8 +494,8 @@ void adpcm_b_channel::clock()
 			set_reset_status(STATUS_EOS);
 			debug::log_keyon("%s\n", "ADPCM EOS");
 
-			// clear playing flag if we're not repeating (only for external memory; CPU-driven mode streams until stopped)
-			if (!m_regs.repeat() && m_regs.external())
+			// clear playing flag if we're not repeating
+			if (!m_regs.repeat())
 				set_reset_status(0, STATUS_INTERNAL_PLAYING);
 		}
 	}
