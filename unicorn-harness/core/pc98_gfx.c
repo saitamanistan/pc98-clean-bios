@@ -524,7 +524,7 @@ static void gdc_write_cmd(gfx_dev *g, uint8_t cmd)
     g->gdc_param_cnt = 0;
     if (cmd <= 1u || cmd == 0x0Cu || cmd == 0x0Eu)
         g->gdc_display_on = 0;
-    else if (cmd == 0x6Bu || cmd == 0x0Fu)
+    else if (cmd == 0x0Du || cmd == 0x6Bu || cmd == 0x0Fu)
         g->gdc_display_on = 1;
     if ((cmd & 0xFCu) == 0x20u) {
         g->gdc_mod = cmd & 3u;

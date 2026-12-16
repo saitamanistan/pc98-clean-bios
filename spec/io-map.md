@@ -245,6 +245,6 @@ board118 model) and is not fixed in this map.
   configuration background (no port tables were taken from it
   for this map).
 
-For the harness GDC renderer, port `6Ah` commands `82h`–`85h` select the graphics clock and PITCH units. Port `68h` commands `04h` and `05h` select 80- and 40-column text respectively. GDC START is `6Bh`, STOP is `0Ch`, and `0Dh` selects VSYNC master.
+For the harness GDC renderer, port `6Ah` commands `82h`–`85h` select the graphics clock and PITCH units. Port `68h` commands `04h` and `05h` select 80- and 40-column text respectively. Text GDC (`62h`) START is `6Bh`, STOP is `0Ch`, and `0Dh` is ignored for display-enable (`VSYNC_MASTER` compat); Graphics GDC (`A2h`) enables display on `0Dh` (`BCTRL`), `0Fh` (`SYNC`), and `6Bh` (`START`), and blanks on `00h`/`01h`/`0Ch`/`0Eh`.
 
 Port `6Ah` command `07h` unlocks the mode flip-flop, allowing `05h` to select EGC or `04h` to select GRCG. `06h` locks the selection in place. Once EGC is selected, its registers remain writable with the flip-flop locked. VRAM accesses use EGC when it is selected and GRCG CG mode (`7Ch` bit 7) is enabled. EGC accesses use the CPU VRAM bank. ROP takes shifted source, pattern and destination bits in that order as a three-bit truth-table index.

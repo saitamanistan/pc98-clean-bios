@@ -1157,7 +1157,12 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
         self.assertEqual(pixel(0, 1), (0, 0, 255))
         command(0x0C)
-        command(0x0D)  # VSYNC_MASTER must not resume display.
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 0))
+        command(0x0D)  # BCTRL display enable resumes graphics display.
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 255))
+        command(0x0C)
         self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
         self.assertEqual(pixel(0, 1), (0, 0, 0))
         command(0x6B)
