@@ -474,6 +474,29 @@ class GuiOpnaTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_execution_buttons_live_in_disasm_dock_not_toolbar(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            tb = win.findChild(QtWidgets.QToolBar, "ControlsToolBar")
+            dock = win.findChild(QtWidgets.QDockWidget, "DebuggerDock")
+            self.assertIsNotNone(tb)
+            self.assertIsNotNone(dock)
+            tb_texts = {b.text() for b in tb.findChildren(QtWidgets.QPushButton)}
+            dock_texts = {b.text() for b in dock.findChildren(QtWidgets.QPushButton)}
+            for label in ("BOOT", "RESET", "STEP IN", "OVER"):
+                self.assertNotIn(label, tb_texts)
+                self.assertIn(label, dock_texts)
+            self.assertNotIn(win.btn_stop, tb.findChildren(QtWidgets.QPushButton))
+            self.assertIn(win.btn_stop, dock.findChildren(QtWidgets.QPushButton))
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
