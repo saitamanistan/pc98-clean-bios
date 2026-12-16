@@ -320,10 +320,12 @@ class _FrameWorker(threading.Thread):
         ssg = (ctypes.c_uint8 * 14)()
         adpcm = (ctypes.c_uint8 * 8)()
         rhythm = (ctypes.c_uint8 * 8)()
+        pcm86 = (ctypes.c_uint8 * 8)()
         window.lib.pc98_get_opna_debug(machine, opna)
         window.lib.pc98_get_opna_ssg_debug(machine, ssg)
         window.lib.pc98_get_opna_adpcm_debug(machine, adpcm)
         window.lib.pc98_get_opna_rhythm_debug(machine, rhythm)
+        window.lib.pc98_get_opna_pcm86_debug(machine, pcm86)
         window.lib.pc98_kbd_get_state(machine, ctypes.byref(rep), ctypes.byref(leds))
         window.lib.pc98_mem_read(machine, 0x053A, key_flags, 1)
         window.lib.pc98_mem_read(machine, 0x0B05, ins_state, 1)
@@ -339,6 +341,7 @@ class _FrameWorker(threading.Thread):
             "ssg": bytes(ssg),
             "adpcm": tuple(adpcm),
             "rhythm": tuple(rhythm),
+            "pcm86": tuple(pcm86),
             "stop": (stop.reason, stop.phys_addr, stop.port, stop.value, stop.is_out),
             "rep": rep.value,
             "leds": leds.value,
@@ -454,6 +457,8 @@ def load_core():
     lib.pc98_load_bank.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_load_ide_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_load_ide_rom.restype = ctypes.c_int
+    lib.pc98_load_sasi_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_load_sasi_rom.restype = ctypes.c_int
     lib.pc98_load_font.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_run_continue.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
     lib.pc98_reset_cpu.argtypes = [ctypes.c_void_p]
@@ -543,6 +548,8 @@ def load_core():
     lib.pc98_get_opna_adpcm_debug.restype = None
     lib.pc98_get_opna_rhythm_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_opna_rhythm_debug.restype = None
+    lib.pc98_get_opna_pcm86_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+    lib.pc98_get_opna_pcm86_debug.restype = None
     lib.pc98_get_opna_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_opna_debug.restype = None
     lib.pc98_get_gdc_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -1093,6 +1100,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             idata = open(ide_path, "rb").read()
             ibuf = (ctypes.c_uint8 * len(idata))(*idata)
             self.lib.pc98_load_ide_rom(self.machine, ibuf, len(idata))
+        sasi_path = os.path.join(roms_dir, "pc98sasi.bin")
+        if not os.path.isfile(sasi_path):
+            sasi_path = os.path.join(os.path.dirname(os.path.dirname(roms_dir)), "dist", "banks", "pc98sasi.bin")
+        if os.path.isfile(sasi_path):
+            sdata = open(sasi_path, "rb").read()
+            sbuf = (ctypes.c_uint8 * len(sdata))(*sdata)
+            self.lib.pc98_load_sasi_rom(self.machine, sbuf, len(sdata))
         if self._fdd1_path and os.path.isfile(self._fdd1_path):
             self.lib.pc98_swap_media(self.machine, 1, self._fdd1_path.encode())
         if self._fdd2_path and os.path.isfile(self._fdd2_path):
@@ -1124,6 +1138,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addWidget(self.btn_fdd1)
         tb.addWidget(self.btn_fdd2)
         tb.addWidget(self.btn_hdd1)
+        self.btn_tb_reset = QtWidgets.QPushButton("RESET")
+        self.btn_tb_reset.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_tb_reset.setToolTip("Cold Reset (PC-98再起動)")
+        self.btn_tb_reset.clicked.connect(self.on_reset)
+        tb.addWidget(self.btn_tb_reset)
         tb.addSeparator()
 
         self.lamps = {
@@ -2552,6 +2571,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             box.setStyleSheet(self._rhythm_box_style(0.0))
             rhythm_row.addWidget(box, 1)
             self.opna_rhythm_boxes[name] = box
+        sep = QtWidgets.QFrame()
+        sep.setFrameShape(QtWidgets.QFrame.VLine)
+        sep.setFixedWidth(1)
+        sep.setStyleSheet("background: #2d3542; border: none;")
+        rhythm_row.addSpacing(4)
+        rhythm_row.addWidget(sep)
+        rhythm_row.addSpacing(4)
+        self.opna_pcm86_box = QtWidgets.QLabel("86PCM")
+        self.opna_pcm86_box.setAlignment(QtCore.Qt.AlignCenter)
+        self.opna_pcm86_box.setMinimumHeight(22)
+        self.opna_pcm86_box.setStyleSheet(self._rhythm_box_style(0.0))
+        rhythm_row.addWidget(self.opna_pcm86_box, 1)
         opna_layout.addLayout(rhythm_row)
         opna_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
@@ -2775,7 +2806,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         ssg = snapshot["ssg"]
         adpcm = snapshot.get("adpcm") or (0,) * 8
         rhythm = snapshot.get("rhythm") or (0,) * 8
-        state = (data, ssg, adpcm, rhythm, count, self.opna_audio_label, muted)
+        pcm86 = snapshot.get("pcm86") or (0,) * 8
+        state = (data, ssg, adpcm, rhythm, pcm86, count, self.opna_audio_label, muted)
         if state == getattr(self, "_last_opna_debug", None):
             return
         self._last_opna_debug = state
@@ -2833,6 +2865,24 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.opna_rhythm_boxes[name].setStyleSheet(
                 self._rhythm_box_style(self._rhythm_lvl[bit])
             )
+        fifoctrl, dactrl, p_vol, _p_mask = pcm86[0], pcm86[1], pcm86[2] & 0x0F, pcm86[3]
+        fifo_cnt = pcm86[4] | (pcm86[5] << 8)
+        p_lvl = pcm86[6]
+        p_rates = (44100, 33075, 22050, 16537, 11025, 8268, 5512, 4134)
+        p_rate = p_rates[fifoctrl & 7]
+        p_bits = "8bit" if (dactrl & 0x40) else "16bit"
+        p_pan = ("L" if (dactrl & 0x20) else "") + ("R" if (dactrl & 0x10) else "") or "--"
+        p_play = bool(fifoctrl & 0x80) and (fifo_cnt > 0 or p_lvl > 0)
+        p_state = "PLAY" if p_play else ("ARM" if (fifoctrl & 0x80) else "STOP")
+        self.opna_pcm86_box.setToolTip(
+            f"86PCM · {p_state} · {p_rate} Hz · {p_bits} {p_pan} · FIFO {fifo_cnt}B"
+        )
+        if p_play:
+            eff = max(0.18, (p_lvl / 255.0)) * ((15 - p_vol) / 15.0)
+            p_norm = max(0.12, min(1.0, eff))
+        else:
+            p_norm = 0.0
+        self.opna_pcm86_box.setStyleSheet(self._rhythm_box_style(p_norm))
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
         self.opna_view.setText(
             f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"

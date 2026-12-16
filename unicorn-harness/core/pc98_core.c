@@ -219,6 +219,7 @@ typedef struct {
     uint8_t c;
     uint8_t h;
     uint8_t r;
+    uint8_t phys_track;
     uint16_t len;
     uint32_t img_offset;
     uint8_t *data;
@@ -302,6 +303,20 @@ static void fdc_clear_media(fdc_t *f)
         fd_media_clear(&f->media[i]);
 }
 
+static fd_sector_t *fdc_find_sector_on_track(const fd_media_t *f,
+                                             uint8_t phys_track,
+                                             uint8_t c, uint8_t h, uint8_t r)
+{
+    size_t i;
+    for (i = 0; i < f->n_sectors; i++) {
+        if (f->sectors[i].phys_track == phys_track &&
+            f->sectors[i].c == c && f->sectors[i].h == h &&
+            f->sectors[i].r == r)
+            return &f->sectors[i];
+    }
+    return NULL;
+}
+
 static fd_sector_t *fdc_find_sector(const fd_media_t *f, uint8_t c, uint8_t h,
                                     uint8_t r)
 {
@@ -314,10 +329,12 @@ static fd_sector_t *fdc_find_sector(const fd_media_t *f, uint8_t c, uint8_t h,
     return NULL;
 }
 
-static int fdc_put_sector(fd_media_t *f, uint8_t c, uint8_t h, uint8_t r,
-                          const uint8_t *data, uint16_t len)
+static int fdc_put_sector_track_at(fd_media_t *f, uint8_t phys_track,
+                                   uint8_t c, uint8_t h, uint8_t r,
+                                   const uint8_t *data, uint16_t len,
+                                   uint32_t img_offset)
 {
-    fd_sector_t *s = fdc_find_sector(f, c, h, r);
+    fd_sector_t *s = fdc_find_sector_on_track(f, phys_track, c, h, r);
     uint8_t *copy = malloc(len);
     if (!copy)
         return -1;
@@ -326,6 +343,8 @@ static int fdc_put_sector(fd_media_t *f, uint8_t c, uint8_t h, uint8_t r,
         free(s->data);
         s->data = copy;
         s->len = len;
+        if (img_offset != 0xFFFFFFFFu)
+            s->img_offset = img_offset;
         f->has_media = 1;
         return 0;
     }
@@ -342,25 +361,28 @@ static int fdc_put_sector(fd_media_t *f, uint8_t c, uint8_t h, uint8_t r,
     f->sectors[f->n_sectors].c = c;
     f->sectors[f->n_sectors].h = h;
     f->sectors[f->n_sectors].r = r;
+    f->sectors[f->n_sectors].phys_track = phys_track;
     f->sectors[f->n_sectors].len = len;
-    f->sectors[f->n_sectors].img_offset = 0xFFFFFFFFu;
+    f->sectors[f->n_sectors].img_offset = img_offset;
     f->sectors[f->n_sectors].data = copy;
     f->n_sectors++;
     f->has_media = 1;
     return 0;
 }
 
+static int fdc_put_sector(fd_media_t *f, uint8_t c, uint8_t h, uint8_t r,
+                          const uint8_t *data, uint16_t len)
+{
+    return fdc_put_sector_track_at(f, (uint8_t)(c * 2u + h), c, h, r, data,
+                                   len, 0xFFFFFFFFu);
+}
+
 static int fdc_put_sector_at(fd_media_t *f, uint8_t c, uint8_t h, uint8_t r,
                              const uint8_t *data, uint16_t len,
                              uint32_t img_offset)
 {
-    fd_sector_t *s;
-    if (fdc_put_sector(f, c, h, r, data, len) != 0)
-        return -1;
-    s = fdc_find_sector(f, c, h, r);
-    if (s)
-        s->img_offset = img_offset;
-    return 0;
+    return fdc_put_sector_track_at(f, (uint8_t)(c * 2u + h), c, h, r, data,
+                                   len, img_offset);
 }
 
 static void fdc_reset(fdc_t *f)
@@ -527,6 +549,18 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         }
         head = (p[0] >> 2) & 1u;
         cur_c = f->cyl[unit];
+        {
+            uint8_t pt = (uint8_t)(cur_c * 2u + head);
+            for (i = 0; i < m->n_sectors; i++) {
+                if (m->sectors[i].phys_track == pt) {
+                    uint8_t res[7] = {0, 0, 0, m->sectors[i].c, m->sectors[i].h,
+                                      m->sectors[i].r,
+                                      sector_n_from_len(m->sectors[i].len)};
+                    fdc_set_result(f, res, 7);
+                    return;
+                }
+            }
+        }
         for (i = 0; i < m->n_sectors; i++) {
             if (m->sectors[i].c == cur_c && m->sectors[i].h == head) {
                 uint8_t res[7] = {0, 0, 0, m->sectors[i].c, m->sectors[i].h,
@@ -550,7 +584,12 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
             fdc_set_result(f, err, 7);
             return;
         }
-        s = fdc_find_sector(m, c, h, r);
+        {
+            uint8_t pt = (uint8_t)(f->cyl[unit] * 2u + ((p[0] >> 2) & 1u));
+            s = fdc_find_sector_on_track(m, pt, c, h, r);
+            if (!s)
+                s = fdc_find_sector(m, c, h, r);
+        }
         if (!s || sector_n_from_len(s->len) != n) {
             uint8_t err[7] = {0x40, 0x04, 0, c, h, r, n};
             fdc_set_result(f, err, 7);
@@ -1101,6 +1140,379 @@ static void ide_write_data_word(ide_t *ide, uint16_t value)
     }
 }
 
+/* ---- C-Bus SASI controller (ports 0080h / 0082h, DMAC ch.0) ---- */
+enum {
+    SASI_PHASE_FREE = 0,
+    SASI_PHASE_COMMAND,
+    SASI_PHASE_DATA_IN,
+    SASI_PHASE_DATA_OUT,
+    SASI_PHASE_STATUS,
+    SASI_PHASE_MSG_IN
+};
+
+typedef struct {
+    int present;
+    int phase;
+    uint8_t out_byte;
+    uint8_t ctrl;
+    uint8_t cmd[10];
+    uint32_t cmd_pos;
+    uint32_t cmd_len;
+    uint8_t *buf;
+    uint32_t buf_cap;
+    uint32_t buf_pos;
+    uint32_t buf_len;
+    uint8_t status_byte;
+    uint8_t msg_byte;
+    uint8_t sense_key;
+    int irq_pending;
+    uint32_t xfer_lba;
+    uint32_t xfer_count;
+    FILE *img_fp;
+    char *img_path;
+    uint8_t *img_cache;
+    uint32_t img_data_off;
+    uint32_t img_total_lbas;
+    uint16_t cylinders;
+    uint8_t heads;
+    uint8_t sectors;
+    uint16_t sector_size;
+} sasi_t;
+
+static void sasi_close_image(sasi_t *s)
+{
+    if (s->img_fp) {
+        fclose(s->img_fp);
+        s->img_fp = NULL;
+    }
+    free(s->img_path);
+    s->img_path = NULL;
+    free(s->img_cache);
+    s->img_cache = NULL;
+    free(s->buf);
+    s->buf = NULL;
+    s->buf_cap = 0;
+    s->buf_pos = 0;
+    s->buf_len = 0;
+    s->img_data_off = 0;
+    s->img_total_lbas = 0;
+    s->cylinders = 0;
+    s->heads = 0;
+    s->sectors = 0;
+    s->sector_size = 256;
+    s->present = 0;
+}
+
+static void sasi_init(sasi_t *s, int present)
+{
+    sasi_close_image(s);
+    memset(s, 0, sizeof(*s));
+    s->present = present;
+    s->phase = SASI_PHASE_FREE;
+    s->sector_size = 256;
+}
+
+static int sasi_ensure_buf(sasi_t *s, uint32_t need)
+{
+    uint8_t *nb;
+    if (need <= s->buf_cap)
+        return 0;
+    nb = realloc(s->buf, need);
+    if (!nb)
+        return -1;
+    s->buf = nb;
+    s->buf_cap = need;
+    return 0;
+}
+
+static int sasi_read_sector_lba(sasi_t *s, uint32_t lba, uint8_t *out)
+{
+    uint32_t bps = s->sector_size;
+    if (!s->present || lba >= s->img_total_lbas)
+        return -1;
+    if (s->img_cache) {
+        memcpy(out, s->img_cache + (size_t)lba * bps, bps);
+        return 0;
+    }
+    if (s->img_fp) {
+        long off = (long)s->img_data_off + (long)lba * (long)bps;
+        if (fseek(s->img_fp, off, SEEK_SET) == 0 &&
+            fread(out, 1, bps, s->img_fp) == bps)
+            return 0;
+    }
+    return -1;
+}
+
+static int sasi_write_sector_lba(sasi_t *s, uint32_t lba, const uint8_t *in)
+{
+    uint32_t bps = s->sector_size;
+    if (!s->present || lba >= s->img_total_lbas)
+        return -1;
+    if (s->img_fp) {
+        long off = (long)s->img_data_off + (long)lba * (long)bps;
+        if (fseek(s->img_fp, off, SEEK_SET) != 0 ||
+            fwrite(in, 1, bps, s->img_fp) != bps || fflush(s->img_fp) != 0)
+            return -1;
+    }
+    if (s->img_cache)
+        memcpy(s->img_cache + (size_t)lba * bps, in, bps);
+    return 0;
+}
+
+static void sasi_finish_data_out(sasi_t *s)
+{
+    uint32_t i;
+    int err = 0;
+    for (i = 0; i < s->xfer_count; i++) {
+        if (sasi_write_sector_lba(s, s->xfer_lba + i,
+                                  s->buf + (size_t)i * s->sector_size) != 0) {
+            err = 1;
+            break;
+        }
+    }
+    s->status_byte = err ? 0x02 : 0x00;
+    s->sense_key = err ? 0x21 : 0x00;
+    s->msg_byte = 0x00;
+    s->phase = SASI_PHASE_STATUS;
+    if (s->ctrl & 0x02u)
+        s->irq_pending = 1;
+}
+
+static void sasi_exec_cmd(sasi_t *s)
+{
+    uint8_t op = s->cmd[0];
+    uint32_t lba = ((uint32_t)(s->cmd[1] & 0x1Fu) << 16) |
+                   ((uint32_t)s->cmd[2] << 8) | s->cmd[3];
+    uint32_t count = s->cmd[4] ? s->cmd[4] : 256u;
+    uint32_t bps = s->sector_size ? s->sector_size : 256u;
+    uint32_t i;
+
+    s->status_byte = 0x00;
+    s->msg_byte = 0x00;
+    s->buf_pos = 0;
+    s->buf_len = 0;
+
+    switch (op) {
+    case 0x00: /* TEST UNIT READY */
+    case 0x01: /* REZERO UNIT */
+        s->sense_key = 0x00;
+        s->phase = SASI_PHASE_STATUS;
+        break;
+    case 0x03: /* REQUEST SENSE */
+        if (sasi_ensure_buf(s, 4) != 0) {
+            s->status_byte = 0x02;
+            s->phase = SASI_PHASE_STATUS;
+            break;
+        }
+        s->buf[0] = s->sense_key;
+        s->buf[1] = 0;
+        s->buf[2] = 0;
+        s->buf[3] = 0;
+        s->buf_len = 4;
+        s->phase = SASI_PHASE_DATA_IN;
+        break;
+    case 0x06: /* FORMAT TRACK */
+    case 0x04: { /* FORMAT UNIT */
+        uint32_t spt = s->sectors ? s->sectors : 33u;
+        uint32_t first = (lba / spt) * spt;
+        if (lba >= s->img_total_lbas || sasi_ensure_buf(s, bps) != 0) {
+            s->status_byte = 0x02;
+            s->sense_key = 0x21;
+        } else {
+            memset(s->buf, 0xE5, bps);
+            for (i = 0; i < spt; i++) {
+                if (sasi_write_sector_lba(s, first + i, s->buf) != 0) {
+                    s->status_byte = 0x02;
+                    s->sense_key = 0x21;
+                    break;
+                }
+            }
+        }
+        s->phase = SASI_PHASE_STATUS;
+        break;
+    }
+    case 0x08: { /* READ(6) */
+        uint32_t bytes = count * bps;
+        if (lba + count > s->img_total_lbas || sasi_ensure_buf(s, bytes) != 0) {
+            s->status_byte = 0x02;
+            s->sense_key = 0x21;
+            s->phase = SASI_PHASE_STATUS;
+            break;
+        }
+        for (i = 0; i < count; i++) {
+            if (sasi_read_sector_lba(s, lba + i, s->buf + (size_t)i * bps) != 0) {
+                s->status_byte = 0x02;
+                s->sense_key = 0x11;
+                s->phase = SASI_PHASE_STATUS;
+                return;
+            }
+        }
+        s->buf_len = bytes;
+        s->phase = SASI_PHASE_DATA_IN;
+        break;
+    }
+    case 0x0A: { /* WRITE(6) */
+        uint32_t bytes = count * bps;
+        if (lba + count > s->img_total_lbas || sasi_ensure_buf(s, bytes) != 0) {
+            s->status_byte = 0x02;
+            s->sense_key = 0x21;
+            s->phase = SASI_PHASE_STATUS;
+            break;
+        }
+        s->xfer_lba = lba;
+        s->xfer_count = count;
+        s->buf_len = bytes;
+        s->phase = SASI_PHASE_DATA_OUT;
+        break;
+    }
+    case 0x0B: /* SEEK(6) */
+        if (lba >= s->img_total_lbas) {
+            s->status_byte = 0x02;
+            s->sense_key = 0x21;
+        }
+        s->phase = SASI_PHASE_STATUS;
+        break;
+    case 0x25: { /* READ CAPACITY(10) */
+        uint32_t last = s->img_total_lbas ? s->img_total_lbas - 1u : 0u;
+        if (sasi_ensure_buf(s, 8) != 0) {
+            s->status_byte = 0x02;
+            s->phase = SASI_PHASE_STATUS;
+            break;
+        }
+        s->buf[0] = (uint8_t)(last >> 24);
+        s->buf[1] = (uint8_t)(last >> 16);
+        s->buf[2] = (uint8_t)(last >> 8);
+        s->buf[3] = (uint8_t)last;
+        s->buf[4] = (uint8_t)(bps >> 24);
+        s->buf[5] = (uint8_t)(bps >> 16);
+        s->buf[6] = (uint8_t)(bps >> 8);
+        s->buf[7] = (uint8_t)bps;
+        s->buf_len = 8;
+        s->phase = SASI_PHASE_DATA_IN;
+        break;
+    }
+    case 0xC2: /* PC-98 SASI geometry query */
+        if (sasi_ensure_buf(s, 8) != 0) {
+            s->status_byte = 0x02;
+            s->phase = SASI_PHASE_STATUS;
+            break;
+        }
+        s->buf[0] = (uint8_t)(s->cylinders & 0xFFu);
+        s->buf[1] = (uint8_t)(s->cylinders >> 8);
+        s->buf[2] = s->heads;
+        s->buf[3] = s->sectors;
+        s->buf[4] = (uint8_t)(bps & 0xFFu);
+        s->buf[5] = (uint8_t)(bps >> 8);
+        s->buf[6] = 0;
+        s->buf[7] = 0;
+        s->buf_len = 8;
+        s->phase = SASI_PHASE_DATA_IN;
+        break;
+    default:
+        s->status_byte = 0x02;
+        s->sense_key = 0x20;
+        s->phase = SASI_PHASE_STATUS;
+        break;
+    }
+    if (s->phase == SASI_PHASE_STATUS && (s->ctrl & 0x02u))
+        s->irq_pending = 1;
+}
+
+static uint8_t sasi_read_status(const sasi_t *s)
+{
+    uint8_t st = 0;
+    switch (s->phase) {
+    case SASI_PHASE_COMMAND:  st = 0x94u; break; /* REQ | C/D | BSY */
+    case SASI_PHASE_DATA_IN:  st = 0xA4u; break; /* REQ | I/O | BSY */
+    case SASI_PHASE_DATA_OUT: st = 0x84u; break; /* REQ | BSY */
+    case SASI_PHASE_STATUS:   st = 0xB4u; break; /* REQ | I/O | C/D | BSY */
+    case SASI_PHASE_MSG_IN:   st = 0xBCu; break; /* REQ | I/O | C/D | MSG | BSY */
+    default:                  st = 0x00u; break;
+    }
+    if (s->irq_pending)
+        st |= 0x02u;
+    return st;
+}
+
+static uint8_t sasi_read_data(sasi_t *s)
+{
+    if (s->phase == SASI_PHASE_DATA_IN) {
+        uint8_t v = (s->buf && s->buf_pos < s->buf_len)
+                        ? s->buf[s->buf_pos++] : 0xFFu;
+        if (s->buf_pos >= s->buf_len) {
+            s->phase = SASI_PHASE_STATUS;
+            if (s->ctrl & 0x02u)
+                s->irq_pending = 1;
+        }
+        return v;
+    }
+    if (s->phase == SASI_PHASE_STATUS) {
+        s->irq_pending = 0;
+        s->phase = SASI_PHASE_MSG_IN;
+        return s->status_byte;
+    }
+    if (s->phase == SASI_PHASE_MSG_IN) {
+        s->phase = SASI_PHASE_FREE;
+        return s->msg_byte;
+    }
+    return 0xFFu;
+}
+
+static void sasi_write_data(sasi_t *s, uint8_t val)
+{
+    s->out_byte = val;
+    if (s->phase == SASI_PHASE_COMMAND) {
+        if (s->cmd_pos == 0)
+            s->cmd_len = ((val & 0xE0u) == 0x20u) ? 10u : 6u;
+        if (s->cmd_pos < sizeof(s->cmd))
+            s->cmd[s->cmd_pos++] = val;
+        if (s->cmd_pos >= s->cmd_len)
+            sasi_exec_cmd(s);
+    } else if (s->phase == SASI_PHASE_DATA_OUT) {
+        if (s->buf && s->buf_pos < s->buf_len)
+            s->buf[s->buf_pos++] = val;
+        if (s->buf_pos >= s->buf_len)
+            sasi_finish_data_out(s);
+    }
+}
+
+static void sasi_write_ctrl(sasi_t *s, dmac_t *dma, uc_engine *uc, uint8_t val)
+{
+    s->ctrl = val;
+    if (val & 0x08u) { /* RST */
+        s->phase = SASI_PHASE_FREE;
+        s->cmd_pos = 0;
+        s->buf_pos = 0;
+        s->buf_len = 0;
+        s->irq_pending = 0;
+        return;
+    }
+    if (val & 0x20u) { /* SEL */
+        if (s->present && (s->out_byte & 0x01u)) {
+            s->phase = SASI_PHASE_COMMAND;
+            s->cmd_pos = 0;
+            s->cmd_len = 6;
+            s->irq_pending = 0;
+        } else {
+            s->phase = SASI_PHASE_FREE;
+        }
+        return;
+    }
+    if ((val & 0x01u) && s->buf && s->buf_len > 0) { /* DMAE */
+        if (s->phase == SASI_PHASE_DATA_IN) {
+            dmac_phase(dma, uc, 0, s->buf_len, s->buf, NULL);
+            s->buf_pos = s->buf_len;
+            s->phase = SASI_PHASE_STATUS;
+            if (s->ctrl & 0x02u)
+                s->irq_pending = 1;
+        } else if (s->phase == SASI_PHASE_DATA_OUT) {
+            dmac_phase(dma, uc, 0, s->buf_len, NULL, s->buf);
+            s->buf_pos = s->buf_len;
+            sasi_finish_data_out(s);
+        }
+    }
+}
+
 /* ---- PP1284 stub -------------------------------------------- */
 typedef struct {
     int present;
@@ -1176,8 +1588,10 @@ struct pc98_machine {
     uint8_t *ext_buf;
     uint8_t *hole_buf;
     uint8_t *rom_opt_buf;
+    uint8_t *rom_sasi_buf;
     uint8_t *rom_bank_buf;     /* E8000-FFFFF banked ROM */
     uc_hook h_rom_wp;
+    uc_hook h_sasi_rom_wp;
     int a20_open;
     int a20_alias_mapped;
     int ext_low_mapped;
@@ -1260,6 +1674,7 @@ struct pc98_machine {
     fdc_t fdc;
     cmt_t cmt;
     ide_t ide;
+    sasi_t sasi;
     pp1284_t pp1284;
 
     /* Stop control */
@@ -1425,7 +1840,8 @@ static void count_port_activity(pc98_machine_t *m, uint32_t port, uint32_t val,
         else
             m->counters.fdd1++;
     } else if ((port >= 0x640 && port <= 0x64E && (port & 1u) == 0) ||
-               port == 0x430 || port == 0x432) {
+               port == 0x430 || port == 0x432 ||
+               port == 0x80 || port == 0x82) {
         m->counters.hdd++;
     } else if (port == 0x91 || port == 0x93 || port == 0x95 || port == 0x97) {
         m->counters.cmt++;
@@ -2173,6 +2589,10 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         return (m->ide.bmdma_addr >> ((port - 0x754u) * 8u)) & 0xFFu;
     if (port == 0x430 || port == 0x432)
         return (port == 0x430 && m->ide.present) ? 0x01u : 0x00u;
+    if (port == 0x80)
+        return sasi_read_data(&m->sasi);
+    if (port == 0x82)
+        return sasi_read_status(&m->sasi);
     if (port == 0x60) return gdc_status(m);
     if (port == 0x62) return 0x00;
     if (port == 0xA0) return gdc_status(m);
@@ -2250,6 +2670,11 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (port == 0x35) return m->sys_port_c;
     if (port == 0xF6) return 0x5Eu | (m->a20_open ? 0u : 1u);
     if (port == 0xF2) return 0x2Eu | (m->a20_open ? 0u : 1u);
+    if (m->gfx) {
+        uint32_t gv = 0;
+        if (gfx_port_in(m->gfx, port, &gv))
+            return gv;
+    }
     return 0xFF;
 }
 
@@ -2409,6 +2834,14 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     }
     if (port == 0x430 || port == 0x432)
         return;
+    if (port == 0x80) {
+        sasi_write_data(&m->sasi, b);
+        return;
+    }
+    if (port == 0x82) {
+        sasi_write_ctrl(&m->sasi, &m->dmac, m->uc, b);
+        return;
+    }
     if (port == 0x642 || port == 0x644 || port == 0x646 || port == 0x648 ||
         port == 0x64A || port == 0x64C || port == 0x64E) {
         ide_write_reg(&m->ide, m->uc, port, b);
@@ -2643,6 +3076,7 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     }
     m->fdc.drives_mask = m->cfg.fd_drives_mask;
     ide_init(&m->ide, m->cfg.ide_present);
+    sasi_init(&m->sasi, 0);
     pp1284_init(&m->pp1284, m->cfg.pp1284_present);
 
     if (m->cfg.gfx_enabled) {
@@ -2722,6 +3156,7 @@ void pc98_destroy(pc98_machine_t *m)
     free(m->fdc.data_out);
     free(m->fdc.data_in);
     ide_close_image(&m->ide);
+    sasi_close_image(&m->sasi);
     free(m->cmt.stream);
     free(m->cmt.tx);
     free(m->cmt.latches);
@@ -2742,6 +3177,7 @@ void pc98_destroy(pc98_machine_t *m)
     free(m->hole_pages);
     free(m->hole_buf);
     free(m->rom_opt_buf);
+    free(m->rom_sasi_buf);
     free(m->rom_bank_buf);
     free(m->ext_buf);
     free(m->low_buf);
@@ -2811,6 +3247,28 @@ int pc98_load_ide_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)
         len = 0x8000u;
     memset(m->rom_opt_buf, 0, 0x8000u);
     memcpy(m->rom_opt_buf, data, len);
+    return 0;
+}
+
+int pc98_load_sasi_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    if (!m || !data || len == 0)
+        return -1;
+    if (!m->rom_sasi_buf) {
+        m->rom_sasi_buf = calloc(1, 0x2000u);
+        if (!m->rom_sasi_buf)
+            return -1;
+        uc_mem_unmap(m->uc, 0xD0000u, 0x2000u);
+        if (uc_mem_map_ptr(m->uc, 0xD0000u, 0x2000u, UC_PROT_READ | UC_PROT_EXEC,
+                           m->rom_sasi_buf) != UC_ERR_OK)
+            return -1;
+        uc_hook_add(m->uc, &m->h_sasi_rom_wp, UC_HOOK_MEM_WRITE_PROT,
+                    (void *)cb_ide_rom_wp, m, 0xD0000u, 0xD1FFFu);
+    }
+    if (len > 0x2000u)
+        len = 0x2000u;
+    memset(m->rom_sasi_buf, 0, 0x2000u);
+    memcpy(m->rom_sasi_buf, data, len);
     return 0;
 }
 
@@ -2971,7 +3429,8 @@ static int fdc_load_d88_media(fd_media_t *media, const uint8_t *data,
             off += 16u;
             if (off + dsize > disk_size)
                 return -1;
-            if (fdc_put_sector_at(media, c, h, r, data + off, dsize, off) != 0)
+            if (fdc_put_sector_track_at(media, (uint8_t)t, c, h, r,
+                                        data + off, dsize, off) != 0)
                 return -1;
             if (n > max_n)
                 max_n = n;
@@ -3010,13 +3469,13 @@ static int fdc_load_nfd_media(fd_media_t *media, const uint8_t *data,
             const uint8_t *ent = data + 0x120u + i * 16u;
             uint8_t c = ent[0], h = ent[1], r = ent[2], n = ent[3];
             uint16_t sz;
-            if (c == 0xFFu)
+            if (c == 0xFFu || (c == 0u && h == 0u && r == 0u && n == 0u))
                 continue;
             sz = (uint16_t)(128u << (n & 7u));
             if ((uint64_t)data_off + sz > len)
                 return -1;
-            if (fdc_put_sector_at(media, c, h, r, data + data_off, sz,
-                                  data_off) != 0)
+            if (fdc_put_sector_track_at(media, (uint8_t)(i / 26u), c, h, r,
+                                        data + data_off, sz, data_off) != 0)
                 return -1;
             if (n > max_n)
                 max_n = n;
@@ -3052,8 +3511,8 @@ static int fdc_load_nfd_media(fd_media_t *media, const uint8_t *data,
                 uint16_t sz = (uint16_t)(128u << (n & 7u));
                 if ((uint64_t)data_off + sz > len)
                     return -1;
-                if (fdc_put_sector_at(media, c, h, r, data + data_off, sz,
-                                      data_off) != 0)
+                if (fdc_put_sector_track_at(media, (uint8_t)t, c, h, r,
+                                            data + data_off, sz, data_off) != 0)
                     return -1;
                 if (n > max_n)
                     max_n = n;
@@ -5248,6 +5707,12 @@ void pc98_get_opna_rhythm_debug(pc98_machine_t *m, uint8_t out[8])
         opna_rhythm_debug(m ? m->opna : NULL, out);
 }
 
+void pc98_get_opna_pcm86_debug(pc98_machine_t *m, uint8_t out[8])
+{
+    if (out)
+        opna_pcm86_debug(m ? m->opna : NULL, out);
+}
+
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24])
 {
     if (out)
@@ -5511,6 +5976,67 @@ uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
     return ret;
 }
 
+static int hdd_parse_header(const char *path, FILE **out_fp, long *out_file_len,
+                            uint32_t *out_data_off, uint32_t *out_bps,
+                            uint32_t *out_spt, uint32_t *out_heads,
+                            uint32_t *out_cyls)
+{
+    FILE *fp;
+    uint8_t hdr[512];
+    long file_len;
+    uint32_t data_off = 0, bps = 512, spt = 17, heads = 8, cyls = 0;
+    const char *ext;
+    if (!path)
+        return -1;
+    fp = fopen(path, "r+b");
+    if (!fp)
+        fp = fopen(path, "rb");
+    if (!fp)
+        return -1;
+    if (fseek(fp, 0, SEEK_END) != 0 || (file_len = ftell(fp)) <= 0 ||
+        fseek(fp, 0, SEEK_SET) != 0) {
+        fclose(fp);
+        return -1;
+    }
+    memset(hdr, 0, sizeof(hdr));
+    if (fread(hdr, 1, sizeof(hdr), fp) < 32) {
+        fclose(fp);
+        return -1;
+    }
+    ext = strrchr(path, '.');
+    if (memcmp(hdr, "T98HDDIMAGE.R0\0", 15) == 0 && file_len >= 512) {
+        data_off = read_le32(hdr + 0x110);
+        cyls = read_le32(hdr + 0x114);
+        heads = (uint32_t)(hdr[0x118] | (hdr[0x119] << 8));
+        spt = (uint32_t)(hdr[0x11A] | (hdr[0x11B] << 8));
+        bps = (uint32_t)(hdr[0x11C] | (hdr[0x11D] << 8));
+    } else if (ext && (strcasecmp(ext, ".hdi") == 0) && file_len >= 4096) {
+        data_off = read_le32(hdr + 0x08);
+        bps = read_le32(hdr + 0x10);
+        spt = read_le32(hdr + 0x14);
+        heads = read_le32(hdr + 0x18);
+        cyls = read_le32(hdr + 0x1C);
+    } else {
+        data_off = 0;
+        bps = 512;
+        spt = 17;
+        heads = 8;
+        cyls = (uint32_t)((uint64_t)file_len / (bps * spt * heads));
+    }
+    if ((long)data_off >= file_len || (bps != 256 && bps != 512)) {
+        fclose(fp);
+        return -1;
+    }
+    *out_fp = fp;
+    *out_file_len = file_len;
+    *out_data_off = data_off;
+    *out_bps = bps;
+    *out_spt = spt;
+    *out_heads = heads;
+    *out_cyls = cyls;
+    return 0;
+}
+
 int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null)
 {
     if (!m)
@@ -5528,13 +6054,67 @@ int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null)
         return pc98_fdc_load_file_drive(m, drive_id, path_or_null);
     }
     if (drive_id == 3) {
+        FILE *fp = NULL;
+        long file_len = 0;
+        uint32_t data_off = 0, bps = 512, spt = 0, heads = 0, cyls = 0;
         if (!path_or_null || !path_or_null[0]) {
             ide_init(&m->ide, 0);
+            sasi_init(&m->sasi, 0);
             return 0;
         }
+        if (hdd_parse_header(path_or_null, &fp, &file_len, &data_off,
+                             &bps, &spt, &heads, &cyls) != 0)
+            return -1;
+        fclose(fp);
+        if (bps == 256) {
+            ide_init(&m->ide, 0);
+            return pc98_sasi_load_file(m, path_or_null);
+        }
+        sasi_init(&m->sasi, 0);
         return pc98_ide_load_file(m, path_or_null);
     }
     return -1;
+}
+
+int pc98_sasi_load_file(pc98_machine_t *m, const char *path)
+{
+    FILE *fp = NULL;
+    long file_len = 0;
+    uint32_t data_off = 0, bps = 256, spt = 33, heads = 4, cyls = 0, total = 0;
+    char *copy;
+    if (!m || !path)
+        return -1;
+    if (hdd_parse_header(path, &fp, &file_len, &data_off,
+                         &bps, &spt, &heads, &cyls) != 0)
+        return -1;
+    total = (uint32_t)(((uint64_t)file_len - data_off) / bps);
+    if (cyls == 0 && spt && heads)
+        cyls = total / (spt * heads);
+    copy = malloc(strlen(path) + 1);
+    if (!copy) { fclose(fp); return -1; }
+    strcpy(copy, path);
+    sasi_init(&m->sasi, 1);
+    m->sasi.img_path = copy;
+    m->sasi.img_fp = fp;
+    m->sasi.img_data_off = data_off;
+    m->sasi.img_total_lbas = total;
+    m->sasi.sector_size = (uint16_t)bps;
+    m->sasi.sectors = (uint8_t)(spt ? spt : 33u);
+    m->sasi.heads = (uint8_t)(heads ? heads : 4u);
+    m->sasi.cylinders = (uint16_t)(cyls ? cyls : 310u);
+    if (total > 0 && (uint64_t)total * bps <= 128u * 1024u * 1024u) {
+        size_t bytes = (size_t)total * bps;
+        uint8_t *cache = malloc(bytes);
+        if (cache) {
+            if (fseek(fp, (long)data_off, SEEK_SET) == 0 &&
+                fread(cache, 1, bytes, fp) == bytes) {
+                m->sasi.img_cache = cache;
+            } else {
+                free(cache);
+            }
+        }
+    }
+    return 0;
 }
 
 int pc98_ide_load_file(pc98_machine_t *m, const char *path)

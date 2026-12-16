@@ -72,7 +72,18 @@ ide/ide_entry.obj: ide/ide_entry.asm
 ide/rt32.obj: ide/rt32.asm
 	$(WASM_CMD) -q -0 -ms $< -fo=$@
 
-banks: bios/bios.bin itf/itf.bin ide/ide.bin
+SASI_OW_OBJS := sasi/sasi_entry.obj sasi/sasi.obj sasi/rt32.obj
+
+sasi/sasi.bin: $(SASI_OW_OBJS) sasi/sasi.lnk
+	$(WLINK_CMD) @sasi/sasi.lnk
+sasi/sasi.obj: sasi/sasi.c bios/bios.h
+	$(WCC_CMD) $(WCC_FLAGS) -zu $< -fo=$@
+sasi/sasi_entry.obj: sasi/sasi_entry.asm
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
+sasi/rt32.obj: sasi/rt32.asm
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
+
+banks: bios/bios.bin itf/itf.bin ide/ide.bin sasi/sasi.bin
 	$(MAKE) -C ../basic
 	python3 pack.py
 
@@ -80,4 +91,5 @@ clean:
 	rm -f bios/*.obj bios/*.bin bios/*.map bios/bios_pad.asm bios/bios_2pass.lnk
 	rm -f itf/*.obj itf/*.bin itf/*.map
 	rm -f ide/*.obj ide/*.bin ide/*.map
+	rm -f sasi/*.obj sasi/*.bin sasi/*.map
 .PHONY: all banks clean
