@@ -316,6 +316,13 @@ class _FrameWorker(threading.Thread):
             "io_values": bytes(io_values),
         }
 
+    @staticmethod
+    def _frame_budget(ips_limit, interval, elapsed):
+        if ips_limit <= 0:
+            return 0
+        clamped = min(interval, max(0.0, elapsed))
+        return min(int(ips_limit * interval), int(ips_limit * clamped))
+
     def run(self):
         interval = 100.0 / 5642.0  # Match PC-98 24.83 kHz GDC VSYNC (56.42 Hz).
         now0 = time.monotonic()
@@ -331,12 +338,18 @@ class _FrameWorker(threading.Thread):
             machine = window.machine
             if machine:
                 ips_limit = window.cpu_ips_limit
-                if window.running and time.monotonic() < next_frame and (
-                        ips_limit <= 0 or frame_insns < int(ips_limit * interval)):
+                now_run = time.monotonic()
+                frame_budget = self._frame_budget(
+                    ips_limit, interval, now_run - (next_frame - interval))
+                if window.running and now_run < next_frame and (
+                        ips_limit <= 0 or frame_insns < frame_budget):
                     while window.running and time.monotonic() < next_frame:
                         slice_insns = 10000
                         if ips_limit > 0:
-                            rem_insns = int(ips_limit * interval) - frame_insns
+                            cur_budget = self._frame_budget(
+                                ips_limit, interval,
+                                time.monotonic() - (next_frame - interval))
+                            rem_insns = cur_budget - frame_insns
                             if rem_insns <= 0:
                                 break
                             slice_insns = min(slice_insns, rem_insns)
@@ -392,7 +405,10 @@ class _FrameWorker(threading.Thread):
                     elapsed_intervals = int((now - next_frame) / interval)
                     next_frame += (elapsed_intervals + 1) * interval
                     frame_insns = 0
-            delay = min(0.005, max(0.0, next_frame - time.monotonic()))
+            max_wait = 0.001 if (
+                window.machine and window.running and window.cpu_ips_limit > 0
+            ) else 0.005
+            delay = min(max_wait, max(0.0, next_frame - time.monotonic()))
             self.stop_event.wait(delay)
 
     def stop(self):
