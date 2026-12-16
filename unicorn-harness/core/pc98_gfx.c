@@ -36,6 +36,7 @@ typedef struct {
     uint8_t text_gdc_pram_set;
     uint8_t text_gdc_csrform_set;
     uint8_t text_gdc_cur_on;
+    uint8_t text_gdc_display_on;
     const uint8_t *gaiji;
     uint32_t gaiji_len;
     uint8_t gdc_cmd;
@@ -362,6 +363,7 @@ void *gfx_create(void)
     g->gdc_mask = 0xFFFFu;
     g->gdc_pitch = 40;
     g->gdc_display_zoom = 0;
+    g->text_gdc_display_on = 1;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
     return g;
@@ -404,6 +406,7 @@ void gfx_reset(void *vg)
     g->gdc_mask = 0xFFFFu;
     g->gdc_pitch = 40;
     g->gdc_display_zoom = 0;
+    g->text_gdc_display_on = 1;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
     g->palette[0] = 0x37u;
@@ -470,6 +473,10 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
     case 0x62:
         g->text_gdc_cmd = b;
         g->text_gdc_param_cnt = 0;
+        if (b == 0x0Cu || b == 0x00u || b == 0x01u)
+            g->text_gdc_display_on = 0u;
+        else if (b == 0x0Du)
+            g->text_gdc_display_on = 1u;
         return 1;
     case 0x60:
         if (g->text_gdc_cmd == 0x4Bu) {
@@ -726,8 +733,9 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
         }
     }
 
-    /* Layer 2: TVRAM (lm 0 = Composite, 1 = TVRAM only) */
-    if (bda_053e && tvram_a0000 && (lm == 0 || lm == 1)) {
+    /* Layer 2: TVRAM (lm 0 = Composite when Text GDC display is on, 1 = TVRAM only) */
+    if (bda_053e && tvram_a0000 && (lm == 0 || lm == 1) &&
+            (lm == 1 || !g || g->text_gdc_display_on)) {
         uint32_t row, col, py, px;
         int blink_en = bda_053e[0x01u] != 0;
         int cur_base_on = (g && g->text_gdc_csrform_set)
