@@ -2742,7 +2742,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         count = snapshot["counters"][_OPNA_COUNTER_INDEX]
         muted = self.opna_mute.isChecked()
         ssg = snapshot["ssg"]
-        state = (data, ssg, count, self.opna_audio_label, muted)
+        adpcm = snapshot.get("adpcm") or (0,) * 8
+        rhythm = snapshot.get("rhythm") or (0,) * 8
+        state = (data, ssg, adpcm, rhythm, count, self.opna_audio_label, muted)
         if state == getattr(self, "_last_opna_debug", None):
             return
         self._last_opna_debug = state
@@ -2796,9 +2798,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 eff = (ch_lvl / 31.0) * (r_tl / 63.0)
                 self._rhythm_lvl[bit] = max(0.08, eff)
             else:
-                self._rhythm_lvl[bit] *= 0.65
-                if self._rhythm_lvl[bit] < 0.02:
-                    self._rhythm_lvl[bit] = 0.0
+                self._rhythm_lvl[bit] = 0.0
             self.opna_rhythm_boxes[name].setStyleSheet(
                 self._rhythm_box_style(self._rhythm_lvl[bit])
             )

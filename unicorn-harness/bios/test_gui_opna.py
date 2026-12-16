@@ -466,6 +466,9 @@ class GuiOpnaTest(unittest.TestCase):
                 self.assertNotEqual(bd_css, sd_css)
                 self.assertNotEqual(hh_css, sd_css)
                 self.assertNotEqual(bd_css, hh_css)
+                win.frame_worker._snap["rhythm"] = (0, 0x3F, 0xDF, 0xC0, 0xC0, 0xCA, 0xC0, 0xC0)
+                win._refresh_opna_view()
+                self.assertEqual(win.opna_rhythm_boxes["BD"].styleSheet(), sd_css)
             finally:
                 win.frame_worker = orig_worker
         finally:
