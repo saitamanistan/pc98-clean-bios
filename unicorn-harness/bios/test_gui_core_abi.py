@@ -1200,6 +1200,30 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_worker_set_running(self.m, 0, 0)
 
+    def test_text_gdc_stop_command_hides_tvram_in_composite(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        font = bytearray(0x2000)
+        font[0x800 + ord("A") * 16 : 0x800 + ord("A") * 16 + 16] = b"\xFF" * 16
+        self.lib.pc98_load_font(self.m, (ctypes.c_uint8 * len(font))(*font), len(font))
+        self.lib.pc98_mem_write(self.m, 0xA0000, bytes([ord("A"), 0x00]), 2)
+        self.lib.pc98_mem_write(self.m, 0xA2000, bytes([0xE1, 0x00]), 2)
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertGreater(max(buf[:640 * 16 * 3]), 0)
+        # Text GDC STOP (0Ch) hides TVRAM in Composite (0), but TVRAM debug view (1) still shows it.
+        self.lib.pc98_port_out(self.m, 0x62, 0x0C, 1)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertEqual(max(buf[:640 * 16 * 3]), 0)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 1), 640 * 400 * 3)
+        self.assertGreater(max(buf[:640 * 16 * 3]), 0)
+        # Text GDC START (0Dh) restores TVRAM in Composite (0).
+        self.lib.pc98_port_out(self.m, 0x62, 0x0D, 1)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertGreater(max(buf[:640 * 16 * 3]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
