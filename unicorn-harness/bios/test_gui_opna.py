@@ -205,6 +205,7 @@ class GuiOpnaTest(unittest.TestCase):
             )
             win2 = back_console.BackConsoleWindow(args2)
             win2.timer.stop()
+            win2.show()
             try:
                 self.assertTrue(win2.gdc_dock.isHidden())
                 self.assertTrue(win2.opna_dock.isHidden())

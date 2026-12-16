@@ -1004,6 +1004,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _build_toolbar(self):
         tb = QtWidgets.QToolBar("Controls")
         tb.setMovable(False)
+        tb.setObjectName("ControlsToolBar")
         self.addToolBar(tb)
 
         btn_boot = QtWidgets.QPushButton("BOOT")
@@ -1675,6 +1676,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_disk_explorer()
 
     def on_reload_app(self):
+        self._save_ui_settings()
         self._cancel_paste()
         self.running = False
         self.timer.stop()
@@ -2374,8 +2376,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _set_cpu_ips_limit(self, ips):
         self.cpu_ips_limit = max(0, int(ips))
 
-    def _reset_dock_tabs(self):
-        docks = (
+    def _all_docks(self):
+        return (
             self.heatmap_dock,
             self.hex_dock,
             self.debugger_dock,
@@ -2385,6 +2387,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.gdc_dock,
             self.opna_dock,
         )
+
+    def _reset_dock_tabs(self):
+        docks = self._all_docks()
         for d in docks:
             d.setFloating(False)
             d.show()
@@ -3339,6 +3344,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _save_ui_settings(self):
         s = self._settings
         s.setValue("dock_state", self.saveState())
+        for dock in self._all_docks():
+            s.setValue(f"dock/visible/{dock.objectName()}", not dock.isHidden())
         s.setValue("view/scanlines_200", self.scanlines_200)
         s.setValue("view/pixel_1to1", self.pixel_1to1)
         s.setValue("view/layer_mode", self.layer_mode)
@@ -3355,6 +3362,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.restoreState(dock_state)
         else:
             QtCore.QTimer.singleShot(0, lambda: self.heatmap_dock.raise_())
+        for dock in self._all_docks():
+            vis = s.value(f"dock/visible/{dock.objectName()}", None)
+            if vis is not None:
+                shown = vis.lower() in ("true", "1", "yes") if isinstance(vis, str) else bool(vis)
+                dock.setVisible(shown)
         self._act_scanlines.setChecked(bool(s.value("view/scanlines_200", False, type=bool)))
         self.btn_1to1.setChecked(bool(s.value("view/pixel_1to1", True, type=bool)))
         layer = int(s.value("view/layer_mode", 0, type=int))
