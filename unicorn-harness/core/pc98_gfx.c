@@ -478,9 +478,9 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
     case 0x62:
         g->text_gdc_cmd = b;
         g->text_gdc_param_cnt = 0;
-        if (b == 0x0Cu || b == 0x00u || b == 0x01u)
+        if (b == 0x0Cu || b == 0x6Cu || b == 0x6Du || b == 0x00u || b == 0x01u)
             g->text_gdc_display_on = 0u;
-        else if (b == 0x0Du)
+        else if (b == 0x0Du || b == 0x6Bu)
             g->text_gdc_display_on = 1u;
         return 1;
     case 0x60:
