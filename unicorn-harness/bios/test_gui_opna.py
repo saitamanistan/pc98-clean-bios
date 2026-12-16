@@ -83,6 +83,12 @@ class GuiOpnaTest(unittest.TestCase):
             action_texts = [a.text() for a in view_menu.actions() if not a.isSeparator()]
             self.assertIn("GDC / Palette", action_texts)
             self.assertIn("FM / OPNA", action_texts)
+            self.assertIn("200-Line Scanlines", action_texts)
+            scan_act = next(a for a in view_menu.actions() if a.text() == "200-Line Scanlines")
+            self.assertFalse(win.scanlines_200)
+            self.assertFalse(scan_act.isChecked())
+            scan_act.trigger()
+            self.assertTrue(win.scanlines_200)
         finally:
             win.close()
 

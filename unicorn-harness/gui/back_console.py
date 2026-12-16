@@ -372,6 +372,8 @@ class _FrameWorker(threading.Thread):
                                 mode = window.layer_mode
                                 if window.running and (int(now * 2.0) & 1) == 1:
                                     mode |= 0x100
+                                if window.scanlines_200:
+                                    mode |= 0x200
                                 buf = (ctypes.c_uint8 * (640 * 400 * 3))()
                                 n = window.lib.pc98_render_frame_rgb24(
                                     machine, buf, ctypes.sizeof(buf), mode)
@@ -878,6 +880,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.running = False
         self.cpu_ips_limit = 0
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
+        self.scanlines_200 = False
         self.pixel_1to1 = True
         self._last_media_dir = ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
@@ -1568,8 +1571,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not path.lower().endswith(".png"):
             path += ".png"
         buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        mode = self.layer_mode | (0x200 if self.scanlines_200 else 0)
         n = self.lib.pc98_render_frame_rgb24(
-            self.machine, buf, ctypes.sizeof(buf), self.layer_mode)
+            self.machine, buf, ctypes.sizeof(buf), mode)
         if n != 640 * 400 * 3:
             self.statusBar().showMessage(
                 "Screenshot failed: renderer returned no frame", 5000)
@@ -2091,6 +2095,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_1to1.setChecked(self.pixel_1to1)
         act_1to1.toggled.connect(self.btn_1to1.setChecked)
         self.btn_1to1.toggled.connect(act_1to1.setChecked)
+        act_scanlines = m_view.addAction("200-Line Scanlines")
+        act_scanlines.setCheckable(True)
+        act_scanlines.setChecked(self.scanlines_200)
+        act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())

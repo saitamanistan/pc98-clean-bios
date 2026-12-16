@@ -616,6 +616,7 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
     gfx_dev *g = vg;
     uint8_t planes[N_PLANES][PLANE_SIZE];
     int hide_cursor = (layer_mode & 0x100) != 0;
+    int scanlines = (layer_mode & 0x200) != 0;
     int lm = layer_mode & 0xFF;
     int p;
     uint32_t y, x;
@@ -633,6 +634,8 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
             gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
 
         for (y = 0; y < 400u; y++) {
+            if (scanlines && repeat > 1u && (y & 1u))
+                continue;
             uint32_t row_off = (sad1_bytes + (y / repeat) * 80u) & 0x7FFFu;
             uint8_t *dst = out_rgb24 + y * 640u * 3u;
             for (x = 0; x < 640u; x++) {

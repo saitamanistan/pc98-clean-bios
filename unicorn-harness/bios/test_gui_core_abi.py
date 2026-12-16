@@ -833,6 +833,36 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_set_opna_mix(self.m, 200, 50)
         self.lib.pc98_set_opna_mix(self.m, -10, 5000)
 
+    def test_gvram_200line_scanlines_blank_odd_rows(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        # Enable 200-line mode (port 0x68 command 0x09) and digital palette 0xFF
+        self.lib.pc98_port_out(self.m, 0x68, 0x09, 1)
+        self.lib.pc98_port_out(self.m, 0x6A, 0x00, 1)
+        self.lib.pc98_port_out(self.m, 0xA8, 0x77, 1)
+        self.lib.pc98_port_out(self.m, 0xAA, 0x77, 1)
+        self.lib.pc98_port_out(self.m, 0xAC, 0x77, 1)
+        self.lib.pc98_port_out(self.m, 0xAE, 0x77, 1)
+        # Set first 8 pixels of row 0 in plane 0 (0xA8000)
+        self.lib.pc98_mem_write(self.m, 0xA8000, b"\xFF", 1)
+
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 2),
+            640 * 400 * 3,
+        )
+        self.assertNotEqual(bytes(buf[0:3]), b"\x00\x00\x00")
+        self.assertEqual(bytes(buf[640 * 3:640 * 3 + 3]), bytes(buf[0:3]))
+
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 2 | 0x200),
+            640 * 400 * 3,
+        )
+        self.assertNotEqual(bytes(buf[0:3]), b"\x00\x00\x00")
+        self.assertEqual(bytes(buf[640 * 3:640 * 3 + 3]), b"\x00\x00\x00")
+
 
 if __name__ == "__main__":
     unittest.main()
