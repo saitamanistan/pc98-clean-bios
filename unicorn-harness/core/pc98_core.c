@@ -2036,9 +2036,13 @@ static uint64_t vsync_clock_ns(void)
 
 static uint8_t gdc_status(const pc98_machine_t *m)
 {
+    uint64_t now_ns;
     if (!m->cfg.gdc_vsync)
         return 0x04u;
-    return 0x04u | (vsync_clock_ns() < m->vsync_pulse_end_ns ? 0x20u : 0u);
+    now_ns = vsync_clock_ns();
+    return 0x04u |
+           (now_ns < m->vsync_pulse_end_ns ? 0x20u : 0u) |
+           ((now_ns % 40274ULL) < 8000ULL ? 0x40u : 0u);
 }
 
 /* ---- PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh ----------------
@@ -2126,7 +2130,9 @@ static void mouseif_out_ctrl(pc98_machine_t *m, uint8_t value)
 static void opna_sync_irq(pc98_machine_t *m)
 {
     int level = opna_irq(m->opna);
-    if (level && !m->opna_irq_level)
+    if (level && (!m->opna_irq_level ||
+                  (!m->opna_slave_isr && !m->opna_master_isr &&
+                   m->pic[1].has_mask && !(m->pic[1].mask & 0x10u))))
         m->opna_irq_pending = 1;
     m->opna_irq_level = level;
 }
@@ -2144,8 +2150,11 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
             opna_sync_irq(m);
             return val;
         }
-        if (port == 0xA460u)
-            return 0x40u;
+        if (port >= 0xA460u && port <= 0xA46Cu && !(port & 1u)) {
+            uint8_t val = opna_pcm86_read(m->opna, port);
+            opna_sync_irq(m);
+            return val;
+        }
     }
     if (port == 0x7FD9)
         return mouseif_read_porta(m);
@@ -2253,6 +2262,11 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
 
     if (m->opna && port >= 0x188u && port <= 0x18Eu && !(port & 1u)) {
         opna_write(m->opna, (port - 0x188u) / 2u, b);
+        opna_sync_irq(m);
+        return;
+    }
+    if (m->opna && port >= 0xA460u && port <= 0xA46Cu && !(port & 1u)) {
+        opna_pcm86_write(m->opna, port, b);
         opna_sync_irq(m);
         return;
     }
@@ -3483,35 +3497,51 @@ static void apply_soft_reset(pc98_machine_t *m);
 static void apply_pm_ss_fixup(pc98_machine_t *m);
 static void clear_unicorn_old_exception(pc98_machine_t *m);
 
-static void try_irq0(pc98_machine_t *m)
+static void deliver_hw_irq(pc98_machine_t *m, uint32_t vec)
+{
+    m->in_hw_irq = 1;
+    cb_intr(m->uc, vec, m);
+    m->in_hw_irq = 0;
+    if (m->pm_ss_fixup)
+        apply_pm_ss_fixup(m);
+}
+
+static int wait_for_if(pc98_machine_t *m)
 {
     uint32_t eflags = 0;
+    int i;
+    if (m->pm_ss_fixup)
+        apply_pm_ss_fixup(m);
+    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
+    if (eflags & 0x200u)
+        return 1;
+    for (i = 0; i < 512; i++) {
+        uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, 1);
+        if (m->clear_old_excp)
+            clear_unicorn_old_exception(m);
+        if (m->soft_reset_pending)
+            apply_soft_reset(m);
+        if (m->pm_ss_fixup)
+            apply_pm_ss_fixup(m);
+        if (m->was_stopped)
+            return 0;
+        uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
+        if (eflags & 0x200u)
+            return 1;
+    }
+    return 0;
+}
+
+static void try_irq0(pc98_machine_t *m)
+{
     uint16_t ivt[2];
     if (!m->cfg.timer_irq || m->timer_suspend || !m->irq0_pending ||
         m->irq0_in_service)
         return;
     if (!m->pic[0].has_mask || (m->pic[0].mask & 0x01u))
         return;
-    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-    if (!(eflags & 0x200u)) {
-        int i;
-        for (i = 0; i < 512; i++) {
-            uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, 1);
-            if (m->clear_old_excp)
-                clear_unicorn_old_exception(m);
-            if (m->soft_reset_pending)
-                apply_soft_reset(m);
-            if (m->pm_ss_fixup)
-                apply_pm_ss_fixup(m);
-            if (m->was_stopped)
-                return;
-            uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-            if (eflags & 0x200u)
-                break;
-        }
-        if (!(eflags & 0x200u))
-            return;
-    }
+    if (!wait_for_if(m))
+        return;
     {
         uint32_t cr0 = 0;
         uc_reg_read(m->uc, UC_X86_REG_CR0, &cr0);
@@ -3521,12 +3551,8 @@ static void try_irq0(pc98_machine_t *m)
                 return;
         }
     }
-    m->in_hw_irq = 1;
     m->diag_irq0++;
-    cb_intr(m->uc, 0x08u, m);
-    m->in_hw_irq = 0;
-    if (m->pm_ss_fixup)
-        apply_pm_ss_fixup(m);
+    deliver_hw_irq(m, 0x08u);
     m->irq0_in_service = 1;
     m->irq0_pending = 0;
     m->timer_ticks++;
@@ -3534,35 +3560,12 @@ static void try_irq0(pc98_machine_t *m)
 
 static void try_irq1(pc98_machine_t *m)
 {
-    uint32_t eflags = 0;
     if (!m || m->kbd_len == 0 || (m->pic[0].mask & 0x02u))
         return;
-    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-    if (!(eflags & 0x200u)) {
-        int i;
-        for (i = 0; i < 512; i++) {
-            uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, 1);
-            if (m->clear_old_excp)
-                clear_unicorn_old_exception(m);
-            if (m->soft_reset_pending)
-                apply_soft_reset(m);
-            if (m->pm_ss_fixup)
-                apply_pm_ss_fixup(m);
-            if (m->was_stopped)
-                return;
-            uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-            if (eflags & 0x200u)
-                break;
-        }
-        if (!(eflags & 0x200u))
-            return;
-    }
-    m->in_hw_irq = 1;
+    if (!wait_for_if(m))
+        return;
     m->diag_irq1++;
-    cb_intr(m->uc, 0x09u, m);
-    m->in_hw_irq = 0;
-    if (m->pm_ss_fixup)
-        apply_pm_ss_fixup(m);
+    deliver_hw_irq(m, 0x09u);
 }
 
 static void mouseif_try_irq(pc98_machine_t *m)
@@ -3613,7 +3616,6 @@ static void mouseif_advance(pc98_machine_t *m, uint64_t count)
 
 static void vsync_advance(pc98_machine_t *m)
 {
-    uint32_t flags = 0;
     uint64_t now_ns;
     uint64_t frame;
     if (!m->cfg.gdc_vsync)
@@ -3631,19 +3633,15 @@ static void vsync_advance(pc98_machine_t *m)
     if (!m->vsync_pending || m->irq2_in_service || m->irq0_in_service ||
         !m->pic[0].has_mask || (m->pic[0].mask & 4u))
         return;
-    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &flags);
-    if (!(flags & 0x200u))
+    if (!wait_for_if(m))
         return;
     m->vsync_pending = 0;
     m->irq2_in_service = 1;
-    m->in_hw_irq = 1;
-    cb_intr(m->uc, 0x0Au, m);
-    m->in_hw_irq = 0;
+    deliver_hw_irq(m, 0x0Au);
 }
 
 static void opna_advance_machine(pc98_machine_t *m)
 {
-    uint32_t flags = 0;
     if (!m->opna)
         return;
     opna_advance(m->opna);
@@ -3653,21 +3651,22 @@ static void opna_advance_machine(pc98_machine_t *m)
         !m->pic[1].has_mask || (m->pic[0].mask & 0x80u) ||
         (m->pic[1].mask & 0x10u))
         return;
-    uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &flags);
-    if (!(flags & 0x200u))
+    if (!wait_for_if(m))
         return;
     m->opna_irq_pending = 0;
     m->opna_slave_isr = m->opna_master_isr = 1;
-    m->in_hw_irq = 1;
-    cb_intr(m->uc, 0x14u, m);
-    m->in_hw_irq = 0;
+    deliver_hw_irq(m, 0x14u);
 }
 
 static void timer_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
     mouseif_advance(m, count);
-    if (m->cfg.timer_irq && !m->timer_suspend) {
+    if (!m->was_stopped)
+        vsync_advance(m);
+    if (!m->was_stopped)
+        opna_advance_machine(m);
+    if (!m->was_stopped && m->cfg.timer_irq && !m->timer_suspend) {
         if (m->cfg.timer_irq == 2) {
             uint64_t now = vsync_clock_ns();
             uint64_t dt = now - m->pit_last_ns;
@@ -3688,10 +3687,6 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
         }
         try_irq0(m);
     }
-    if (!m->was_stopped)
-        vsync_advance(m);
-    if (!m->was_stopped)
-        opna_advance_machine(m);
 }
 
 static void apply_soft_reset(pc98_machine_t *m)

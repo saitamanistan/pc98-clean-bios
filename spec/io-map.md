@@ -81,7 +81,7 @@ reflects whether any slave IRQ is in service; slave EOI (`08h`
 | 43h | R/W | Keyboard status / command |
 | 40h, 42h, 44h, 46h | R/W | Printer interface (data, status, control) |
 | 140h–14Eh | R/W | Printer interface, later-generation block (9821) |
-| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: the µPD7220 status register — bit 7 = light-pen detect, bit 6 = horizontal blank, bit 5 = VSYNC, bit 4 = DMA execute, bit 3 = drawing, bit 2 = FIFO empty, bit 1 = FIFO full, bit 0 = data ready; see the GDC notes below). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h. Command `4Bh` (`CSRFORM`) parameter byte 0 bit 7 (`DC`) controls text cursor visibility in the renderer (falling back to `[053Eh]` before `CSRFORM` is issued) |
+| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: the µPD7220 status register — bit 7 = light-pen detect, bit 6 = horizontal blank, bit 5 = VSYNC, bit 4 = DMA execute, bit 3 = drawing, bit 2 = FIFO empty, bit 1 = FIFO full, bit 0 = data ready; see the GDC notes below). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h. When `gdc_vsync` timing is enabled, bit 6 pulses at the 24.83 kHz horizontal scan rate (40.27 µs period, 8 µs blanking). Command `4Bh` (`CSRFORM`) parameter byte 0 bit 7 (`DC`) controls text cursor visibility in the renderer (falling back to `[053Eh]` before `CSRFORM` is issued) |
 | 62h | R/W | Text GDC command (write) / FIFO data (read) |
 | 64h, 66h | R/W | Text GDC auxiliary registers |
 | 68h | W | GDC mode register 1. One of its flip-flops is the memory-switch write gate (§4) |
@@ -191,7 +191,12 @@ model, with its option ROM window at D0000h (see memory-map.md).
 | 88h | R/W | Sound board (26K class, OPN/YM2203): address / status |
 | 8Ah | R/W | Sound board (26K class): data |
 | 188h–18Eh | R/W | Sound board (86 class, OPNA/YM2608): even ports cover the status/address and data pairs of both register banks. Back Console enables the board by default. Timer IRQ uses slave PIC IR4 (IRQ12, vector 14h); reads and writes on `188h`–`18Eh` synchronize the IRQ12 line state so `1 → 0 → 1` transitions across timer resets (register `27h`) within an `INT 14h` handler or execution chunk are not lost. Rhythm ROM (`ACCESS_ADPCM_A`, 8 KiB) loads `ym2608_adpcm_rom.bin` if present (`pc98_load_opna_rhythm_rom`) and otherwise returns `0x08` (`+2`/`-2` alternating nibbles, silent without DC sawtooth wrap); `ACCESS_ADPCM_B` is backed by 256 KiB ADPCM RAM. SSG register 0Eh reads FFh for that IRQ strap and a neutral joystick. Back Console initializes memory switch 4 (A3FEEh) to 08h when installing the board. |
-| A460h | R | Sound board identification (40h when OPNA is enabled). |
+| A460h | R/W | Sound board identification (`40h` in bits 7:4 when OPNA/86 is enabled; bits 1:0 store OPNA mask/control bits). |
+| A462h, A464h | W | PC-9801-86 reserved / auxiliary control (writes accepted). |
+| A466h | R/W | PC-9801-86 PCM status / volume. Read: bit 7 = FIFO full (32 KiB), bit 6 = FIFO empty, bit 0 = sample-clock phase bit. Write: when bits 7:5 = `5` (`A0h`–`AFh`), bits 3:0 set PCM attenuation (`0` = max, `15` = mute). |
+| A468h | R/W | PC-9801-86 PCM FIFO control: bit 7 = play/run enable, bit 6 = record mode, bit 5 = FIFO IRQ enable, bit 4 = IRQ flag (read: `1` when pending; write `0` to clear), bit 3 = FIFO reset, bits 2:0 = sample rate (`44100`, `33075`, `22050`, `16537`, `11025`, `8268`, `5512`, `4134` Hz). Shares IRQ12 (`INT 14h`) with OPNA (`188h`–`18Eh`). |
+| A46Ah | R/W | PC-9801-86 PCM DAC / threshold control: when `A468h` bit 5 is `0`, bit 6 selects `0` = 16-bit signed big-endian / `1` = 8-bit signed PCM and bits 5:4 select pan (`30h` = stereo, `20h` = left, `10h` = right, `00h` = mute); when `A468h` bit 5 is `1`, sets FIFO interrupt threshold to `(val + 1) * 128` bytes (asserts IRQ12 when remaining FIFO bytes `<= threshold`). |
+| A46Ch | R/W | PC-9801-86 PCM 32 KiB FIFO data port (byte writes enqueue PCM samples; mixed into the 48 kHz output stream). |
 | D8h–DEh | R/W | Optional sound-board timer (AMD-98 class, NP21W cbus model) |
 | 7FD9h | W | Bus mouse: mode/command |
 | 7FDBh, 7FDDh, 7FDFh | R/W | Bus mouse: counters and buttons |
@@ -240,6 +245,6 @@ board118 model) and is not fixed in this map.
   configuration background (no port tables were taken from it
   for this map).
 
-For the harness GDC renderer, port `6Ah` commands `82h`–`85h` select the graphics clock and PITCH units. Port `68h` commands `04h` and `05h` select 80- and 40-column text respectively. GDC START is `6Bh`, STOP is `0Ch`, and `0Dh` selects VSYNC master.
+For the harness GDC renderer, port `6Ah` commands `82h`–`85h` select the graphics clock and PITCH units. Port `68h` commands `04h` and `05h` select 80- and 40-column text respectively. Text GDC (`62h`) START is `6Bh`, STOP is `0Ch`, and `0Dh` is ignored for display-enable (`VSYNC_MASTER` compat); Graphics GDC (`A2h`) enables display on `0Dh` (`BCTRL`), `0Fh` (`SYNC`), and `6Bh` (`START`), and blanks on `00h`/`01h`/`0Ch`/`0Eh`.
 
 Port `6Ah` command `07h` unlocks the mode flip-flop, allowing `05h` to select EGC or `04h` to select GRCG. `06h` locks the selection in place. Once EGC is selected, its registers remain writable with the flip-flop locked. VRAM accesses use EGC when it is selected and GRCG CG mode (`7Ch` bit 7) is enabled. EGC accesses use the CPU VRAM bank. ROP takes shifted source, pattern and destination bits in that order as a three-bit truth-table index.

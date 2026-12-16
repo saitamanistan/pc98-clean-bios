@@ -1048,8 +1048,8 @@ class GuiCoreAbiTests(unittest.TestCase):
                                   (0xB8000, 0), (0xE0000, 0x0F00)):
             self.assertEqual(self._read_video_word(address), expected)
 
-        self._egc_registers((0xFFF0, 0, 0x0C5A, 0, 0xFFFF, 0, 0x1010, 15))
-        # ROP 5Ah XORs shifted CPU data with destination. CPU bit 0 in
+        self._egc_registers((0xFFF0, 0, 0x0C3C, 0, 0xFFFF, 0, 0x1010, 15))
+        # ROP 3Ch XORs shifted CPU data with destination. CPU bit 0 in
         # the high byte moves one dot to its left in reverse mode.
         self._egc_guest(bytes.fromhex("c7 06 00 00 00 01 c7 06 00 00 00 00"), segment=0x1010)
         self.lib.pc98_port_out(self.m, 0x6A, 0x06, 1)
@@ -1077,8 +1077,8 @@ class GuiCoreAbiTests(unittest.TestCase):
         # Registers and transfers use the normal machine I/O path.
         for table in range(256):
             with self.subTest(table=table):
-                self._write_code(0xA8000, b"\xcc\x00")  # Pattern.
-                self._write_code(0xA8010, b"\xaa\x00")  # Destination.
+                self._write_code(0xA8000, b"\xaa\x00")  # Pattern.
+                self._write_code(0xA8010, b"\xcc\x00")  # Destination.
                 self._egc_registers((0xFFFE, 0, 0x0D00 | table, 0, 0xFFFF, 0, 0, 15))
                 # Latch the pattern from VRAM, then write CPU source F0h.
                 self._egc_guest(bytes.fromhex("a1 00 00 c7 06 10 00 f0 00"))
@@ -1157,7 +1157,12 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
         self.assertEqual(pixel(0, 1), (0, 0, 255))
         command(0x0C)
-        command(0x0D)  # VSYNC_MASTER must not resume display.
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 0))
+        command(0x0D)  # BCTRL display enable resumes graphics display.
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 255))
+        command(0x0C)
         self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
         self.assertEqual(pixel(0, 1), (0, 0, 0))
         command(0x6B)
@@ -1438,6 +1443,136 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_port_out(self.m, 0x60, 0x0F, 1)
         self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
         self.assertEqual(max(buf[:8 * 3]), 0)
+
+    def test_pcm86_fifo_playback_renders_nonzero_48khz_audio(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_read_opna_pcm.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t
+        ]
+        self.lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA460, 1) & 0xF0, 0x40)
+        self.lib.pc98_port_out(self.m, 0xA460, 0x01, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA460, 1), 0x41)
+        self.lib.pc98_port_out(self.m, 0xA460, 0x00, 1)
+
+        # Reset FIFO and verify empty status (bit 6).
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xA466, 1) & 0x40, 0)
+
+        # 16-bit signed big-endian stereo, push constant +16384 (0x4000).
+        self.lib.pc98_port_out(self.m, 0xA46A, 0x30, 1)
+        for _ in range(256):
+            for byte in (0x40, 0x00, 0x40, 0x00):
+                self.lib.pc98_port_out(self.m, 0xA46C, byte, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA466, 1) & 0x40, 0)
+
+        # Start playback at 44.1 kHz.
+        self.lib.pc98_port_out(self.m, 0xA468, 0x80, 1)
+        time.sleep(0.01)
+        pcm = (ctypes.c_int16 * 1024)()
+        frames = self.lib.pc98_read_opna_pcm(self.m, pcm, 512)
+        self.assertGreater(frames, 0)
+        self.assertGreater(max(abs(pcm[i]) for i in range(frames * 2)), 1000)
+
+        # FIFO reset clears remaining bytes.
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xA466, 1) & 0x40, 0)
+
+    def test_pcm86_fifo_irq12_triggers_and_clears_via_a468(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        self.lib.pc98_port_out(self.m, 0xA46A, 0x30, 1)
+        for _ in range(128):  # 512 bytes total
+            for byte in (0x20, 0x00, 0x20, 0x00):
+                self.lib.pc98_port_out(self.m, 0xA46C, byte, 1)
+
+        # Enable play + FIFO IRQ (bit 7 | bit 5) and set threshold to 256 bytes (val=1 -> 2*128).
+        self.lib.pc98_port_out(self.m, 0xA468, 0xA0, 1)
+        self.lib.pc98_port_out(self.m, 0xA46A, 0x01, 1)
+        time.sleep(0.01)
+
+        # A468h bit 4 should report pending FIFO IRQ and slave PIC IRR bit 4 (IRQ12) should be set.
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xA468, 1) & 0x10, 0)
+        self.lib.pc98_port_out(self.m, 0x08, 0x0A, 1)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0x08, 1) & 0x10, 0)
+
+        # Writing bit 4 = 0 clears the FIFO IRQ flag.
+        self.lib.pc98_port_out(self.m, 0xA468, 0x80, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA468, 1) & 0x10, 0)
+
+    def test_pcm86_8bit_mono_left_pan_isolates_left_channel(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_read_opna_pcm.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t
+        ]
+        self.lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        # 8-bit signed (bit 6 = 1), left-only pan (bits 5:4 = 2) -> 0x60.
+        self.lib.pc98_port_out(self.m, 0xA46A, 0x60, 1)
+        for _ in range(512):
+            self.lib.pc98_port_out(self.m, 0xA46C, 0x40, 1)
+        self.lib.pc98_port_out(self.m, 0xA468, 0x80, 1)
+        time.sleep(0.01)
+
+        pcm = (ctypes.c_int16 * 1024)()
+        frames = self.lib.pc98_read_opna_pcm(self.m, pcm, 512)
+        self.assertGreater(frames, 0)
+        max_l = max(abs(pcm[i * 2]) for i in range(frames))
+        max_r = max(abs(pcm[i * 2 + 1]) for i in range(frames))
+        self.assertGreater(max_l, 1000)
+        self.assertEqual(max_r, 0)
+
+    def test_gdc_status_hsync_bit6_toggles_when_gdc_vsync_enabled(self):
+        import time
+
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+            ]
+
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.gdc_vsync = 1
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            seen_zero = False
+            seen_one = False
+            deadline = time.monotonic() + 0.01
+            while time.monotonic() < deadline and not (seen_zero and seen_one):
+                st = self.lib.pc98_port_in(m, 0x60, 1)
+                if st & 0x40:
+                    seen_one = True
+                else:
+                    seen_zero = True
+            self.assertTrue(seen_zero, "GDC 60h bit 6 (HSYNC) never went low")
+            self.assertTrue(seen_one, "GDC 60h bit 6 (HSYNC) never went high")
+        finally:
+            self.lib.pc98_destroy(m)
 
 
 if __name__ == "__main__":
