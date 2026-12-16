@@ -361,3 +361,6 @@ EGC スプライトの縦縞・黒枠は `egc_rop()` の `dst`/`pat` ビット�
 
 追記 2026-12-16 20:19:00 +09:00
 PR #158（`fix/gdc-hsync-status`）: `wait_for_if()` 抽出による VSYNC/OPNA `IF=0` 餓死対策を実装・単体テスト通過。Back Console GUI 再起動による実アプリでの動作確認待ち。
+
+追記 2026-12-16 20:30:00 +09:00
+PR #158（`fix/gdc-hsync-status`）: VSYNC/OPNA IRQ 配信時の `pm_ss_fixup` 漏れによる PM `SS` 破損を修正・単体テスト通過。Back Console GUI 再起動による実機アプリ動作確認待ち。

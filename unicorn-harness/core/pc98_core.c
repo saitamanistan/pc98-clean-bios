@@ -3497,10 +3497,21 @@ static void apply_soft_reset(pc98_machine_t *m);
 static void apply_pm_ss_fixup(pc98_machine_t *m);
 static void clear_unicorn_old_exception(pc98_machine_t *m);
 
+static void deliver_hw_irq(pc98_machine_t *m, uint32_t vec)
+{
+    m->in_hw_irq = 1;
+    cb_intr(m->uc, vec, m);
+    m->in_hw_irq = 0;
+    if (m->pm_ss_fixup)
+        apply_pm_ss_fixup(m);
+}
+
 static int wait_for_if(pc98_machine_t *m)
 {
     uint32_t eflags = 0;
     int i;
+    if (m->pm_ss_fixup)
+        apply_pm_ss_fixup(m);
     uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
     if (eflags & 0x200u)
         return 1;
@@ -3540,12 +3551,8 @@ static void try_irq0(pc98_machine_t *m)
                 return;
         }
     }
-    m->in_hw_irq = 1;
     m->diag_irq0++;
-    cb_intr(m->uc, 0x08u, m);
-    m->in_hw_irq = 0;
-    if (m->pm_ss_fixup)
-        apply_pm_ss_fixup(m);
+    deliver_hw_irq(m, 0x08u);
     m->irq0_in_service = 1;
     m->irq0_pending = 0;
     m->timer_ticks++;
@@ -3557,12 +3564,8 @@ static void try_irq1(pc98_machine_t *m)
         return;
     if (!wait_for_if(m))
         return;
-    m->in_hw_irq = 1;
     m->diag_irq1++;
-    cb_intr(m->uc, 0x09u, m);
-    m->in_hw_irq = 0;
-    if (m->pm_ss_fixup)
-        apply_pm_ss_fixup(m);
+    deliver_hw_irq(m, 0x09u);
 }
 
 static void mouseif_try_irq(pc98_machine_t *m)
@@ -3634,9 +3637,7 @@ static void vsync_advance(pc98_machine_t *m)
         return;
     m->vsync_pending = 0;
     m->irq2_in_service = 1;
-    m->in_hw_irq = 1;
-    cb_intr(m->uc, 0x0Au, m);
-    m->in_hw_irq = 0;
+    deliver_hw_irq(m, 0x0Au);
 }
 
 static void opna_advance_machine(pc98_machine_t *m)
@@ -3654,9 +3655,7 @@ static void opna_advance_machine(pc98_machine_t *m)
         return;
     m->opna_irq_pending = 0;
     m->opna_slave_isr = m->opna_master_isr = 1;
-    m->in_hw_irq = 1;
-    cb_intr(m->uc, 0x14u, m);
-    m->in_hw_irq = 0;
+    deliver_hw_irq(m, 0x14u);
 }
 
 static void timer_advance(pc98_machine_t *m, uint64_t count)

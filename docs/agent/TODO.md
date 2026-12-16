@@ -418,3 +418,6 @@ Issue #112とdevelop向けPR #113を作成。ブランチfeat/back-console-av、
 
 追記 2026-12-16 20:19:00 +09:00
 PR #158 へ `wait_for_if()` 修正を push 後、Back Console GUI を再起動して起動時の `INT 60h` 計測待ちを抜けるか確認する。
+
+追記 2026-12-16 20:30:00 +09:00
+PR #158 へ `deliver_hw_irq()` 修正を push 後、Back Console GUI を再起動して白画面（フェード）からタイトル/OP へ進むか確認する。

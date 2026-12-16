@@ -518,3 +518,6 @@ EMM386 環境下の ZUNSOFT 4/5 作目で `1ED6:0386`（`INT 60h AH=05h` PMD 小
 
 追記 2026-12-16 20:19:00 +09:00
 `unicorn-harness/core/pc98_core.c` に `wait_for_if()` を抽出し、`try_irq0()`・`try_irq1()`・`vsync_advance()`・`opna_advance_machine()` で共通利用するよう修正（`IF=0` のチャンク境界で VSYNC IRQ2 と OPNA IRQ12 が餓死して PIT IRQ0 に奪われ続ける問題を解消）。`make -C unicorn-harness/core` で警告なしビルド、`test_gui_core_abi.py` 42件通過。
+
+追記 2026-12-16 20:30:00 +09:00
+`unicorn-harness/core/pc98_core.c` に `deliver_hw_irq()` を抽出し、`vsync_advance()` と `opna_advance_machine()` でも `cb_intr()` 直後に `if (m->pm_ss_fixup) apply_pm_ss_fixup(m);` を実行するよう修正（`wait_for_if()` 先頭にも保護を追加）。`make -C unicorn-harness/core` で警告なしビルド、`test_gui_core_abi.py` 42件通過。

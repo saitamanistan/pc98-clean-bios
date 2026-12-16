@@ -368,3 +368,6 @@ PC-98 EGC の `4A4h` 8bit ROP テーブルは `bit 2 = src (F0h)`, `bit 1 = dst 
 
 追記 2026-12-16 20:19:00 +09:00
 EMM386 V86 モード下で高頻度 PIT Ch0（1ms 級タイマ）使用時、チャンク境界が `IF=0` になりやすい。`try_irq0()`/`try_irq1()` だけが最大 512 命令ステップして `IF=1` を待っていたため、`vsync_advance()` と `opna_advance_machine()` が `IF=0` でスキップされ続け、VSYNC 待ちやサウンドドライバの計測待ち（INT 60h）が進行しないことがあった。`wait_for_if()` により VSYNC/OPNA も同様に `IF=1` までステップ待機するよう統一。
+
+追記 2026-12-16 20:30:00 +09:00
+EMM386 V86 モードから `vsync_advance()`（`INT 0Ah`）や `opna_advance_machine()`（`INT 14h`）で Ring 0 PM へ遷移する際、`cb_intr()` が `m->pm_ss_fixup = 1` を立てた直後に `apply_pm_ss_fixup()` を呼ばずに `try_irq0()` の `wait_for_if()` が `uc_emu_start()` を実行していたため、PM の `SS` キャッシュが V86 のまま命令が走りスタック/低位メモリを破壊していた。`deliver_hw_irq()` で全 HW IRQ 経路に `apply_pm_ss_fixup()` を統一。
