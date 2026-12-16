@@ -2130,7 +2130,9 @@ static void mouseif_out_ctrl(pc98_machine_t *m, uint8_t value)
 static void opna_sync_irq(pc98_machine_t *m)
 {
     int level = opna_irq(m->opna);
-    if (level && !m->opna_irq_level)
+    if (level && (!m->opna_irq_level ||
+                  (!m->opna_slave_isr && !m->opna_master_isr &&
+                   m->pic[1].has_mask && !(m->pic[1].mask & 0x10u))))
         m->opna_irq_pending = 1;
     m->opna_irq_level = level;
 }
