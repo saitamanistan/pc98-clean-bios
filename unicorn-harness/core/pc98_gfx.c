@@ -34,6 +34,10 @@ typedef struct {
     uint8_t text_gdc_param_cnt;
     uint8_t text_gdc_pram[16];
     uint8_t text_gdc_pram_set;
+    uint8_t text_gdc_csrform_set;
+    uint8_t text_gdc_cur_on;
+    const uint8_t *gaiji;
+    uint32_t gaiji_len;
     uint8_t gdc_cmd;
     uint8_t gdc_params[16];
     uint8_t gdc_param_cnt;
@@ -43,6 +47,7 @@ typedef struct {
     uint16_t gdc_mask;
     uint8_t gdc_pitch;
     uint8_t gdc_display_zoom;
+    uint8_t gdc_lr;
     uint8_t gdc_pram[16];
     int io_armed;
     int n_mem_hooks;
@@ -319,6 +324,8 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
         else if (idx == 1)
             g->gdc_mask = (uint16_t)((g->gdc_mask & 0x00FFu) |
                                      ((uint16_t)val << 8));
+    } else if (g->gdc_cmd == 0x4Bu && idx == 0) {
+        g->gdc_lr = val & 0x1Fu;
     } else if ((g->gdc_cmd & 0xF0u) == 0x70u) {
         g->gdc_pram[((g->gdc_cmd & 0x0Fu) + idx) & 0x0Fu] = val;
     }
@@ -371,6 +378,8 @@ void gfx_reset(void *vg)
     uc_engine *uc;
     uc_hook io_hooks[2];
     int io_armed, p;
+    const uint8_t *gaiji;
+    uint32_t gaiji_len;
     if (!g)
         return;
     if (g->uc && g->n_mem_hooks) {
@@ -382,11 +391,15 @@ void gfx_reset(void *vg)
     io_armed = g->io_armed;
     io_hooks[0] = g->io_hooks[0];
     io_hooks[1] = g->io_hooks[1];
+    gaiji = g->gaiji;
+    gaiji_len = g->gaiji_len;
     memset(g, 0, sizeof(*g));
     g->uc = uc;
     g->io_armed = io_armed;
     g->io_hooks[0] = io_hooks[0];
     g->io_hooks[1] = io_hooks[1];
+    g->gaiji = gaiji;
+    g->gaiji_len = gaiji_len;
     g->gdc_ead = 0x4000;
     g->gdc_mask = 0xFFFFu;
     g->gdc_pitch = 40;
@@ -459,7 +472,13 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
         g->text_gdc_param_cnt = 0;
         return 1;
     case 0x60:
-        if ((g->text_gdc_cmd & 0xf0u) == 0x70u) {
+        if (g->text_gdc_cmd == 0x4Bu) {
+            if (g->text_gdc_param_cnt == 0u) {
+                g->text_gdc_cur_on = (b >> 7) & 1u;
+                g->text_gdc_csrform_set = 1u;
+            }
+            g->text_gdc_param_cnt++;
+        } else if ((g->text_gdc_cmd & 0xf0u) == 0x70u) {
             g->text_gdc_pram[((g->text_gdc_cmd & 0x0fu) + g->text_gdc_param_cnt) & 0x0fu] = b;
             g->text_gdc_param_cnt++;
             g->text_gdc_pram_set = 1;
@@ -482,6 +501,13 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
     case 0xA6: {
         uint8_t nb = (uint8_t)(b & 1u);
         if (nb != g->draw_bank) {
+            if (g->uc && g->n_mem_hooks == 0) {
+                int p;
+                for (p = 0; p < N_PLANES; p++) {
+                    uc_mem_read(g->uc, k_plane_base[p],
+                                g->gvram[g->draw_bank & 1][p], PLANE_SIZE);
+                }
+            }
             g->draw_bank = nb;
             sync_all_planes(g);
         }
@@ -560,7 +586,10 @@ static unsigned gfx_vertical_repeat(const gfx_dev *g)
     unsigned zoom = (unsigned)g->gdc_display_zoom + 1u;
     unsigned sl1 = ((unsigned)(g->gdc_pram[3] & 0x3Fu) << 4) |
                    (g->gdc_pram[2] >> 4);
-    /* Port 68h commands 08h/09h clear/set the 200LINE flip-flop. */
+    /* Port 68h commands 08h/09h clear/set the 200LINE flip-flop;
+     * Graphic GDC CSRFORM (4Bh) LR=1 sets 2 scanlines per row. */
+    if (zoom == 1u && g->gdc_lr > 0u)
+        return (unsigned)g->gdc_lr + 1u;
     if (zoom == 1u && ((g->mode_68 & 0x10u) || sl1 == 200u))
         return 2u;
     return zoom;
@@ -606,6 +635,15 @@ static void rgb_from_grb3(uint8_t grb, uint8_t *r, uint8_t *g, uint8_t *b)
     *g = (grb & 4u) ? 255u : 0u;
     *r = (grb & 2u) ? 255u : 0u;
     *b = (grb & 1u) ? 255u : 0u;
+}
+
+void gfx_set_gaiji(void *vg, const uint8_t *gaiji, uint32_t gaiji_len)
+{
+    gfx_dev *g = vg;
+    if (!g)
+        return;
+    g->gaiji = gaiji;
+    g->gaiji_len = gaiji_len;
 }
 
 uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
@@ -669,7 +707,10 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
     if (low_mem && (lm == 0 || lm == 1)) {
         uint32_t row, col, py, px;
         int blink_en = low_mem[0x053Fu] != 0;
-        int cur_on = (low_mem[0x053Eu] != 0) && !(hide_cursor && blink_en);
+        int cur_base_on = (g && g->text_gdc_csrform_set)
+                              ? (g->text_gdc_cur_on != 0)
+                              : (low_mem[0x053Eu] != 0);
+        int cur_on = cur_base_on && !(hide_cursor && blink_en);
         uint16_t cur_byte = (uint16_t)(low_mem[0x054Au] | ((uint16_t)low_mem[0x054Bu] << 8));
         uint32_t cur_cell = cur_byte >> 1;
         for (row = 0; row < 25u; row++) {
@@ -742,17 +783,26 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                 for (py = 0; py < 16u; py++) {
                     uint8_t bits = 0;
                     uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u) * 3u;
-                    if (visible && font) {
+                    if (visible && (font || (g && g->gaiji))) {
                         if (cell_lo7 != 0 || cell_hi7 != 0) {
                             uint8_t krow = (uint8_t)(cell_lo7 + 0x20u);
                             int half = (cell_lo7 == 0x09u || cell_lo7 == 0x0Au || cell_lo7 == 0x0Bu);
                             if (!(half && cell_is_right)) {
-                                uint32_t foff = 0x1800u +
-                                    (uint32_t)(krow - 0x21u) * 0xC00u +
-                                    (uint32_t)(cell_hi7 - 0x20u) * 32u +
-                                    ((!half && cell_is_right) ? 16u : 0u) + py;
-                                if (foff < font_len)
-                                    bits = font[foff];
+                                if ((cell_lo7 == 0x56u || cell_lo7 == 0x57u) && g && g->gaiji) {
+                                    uint32_t goff =
+                                        (uint32_t)(krow - 0x76u) * 0xC00u +
+                                        (uint32_t)(cell_hi7 - 0x20u) * 32u +
+                                        (cell_is_right ? 16u : 0u) + py;
+                                    if (goff < g->gaiji_len)
+                                        bits = g->gaiji[goff];
+                                } else {
+                                    uint32_t foff = 0x1800u +
+                                        (uint32_t)(krow - 0x21u) * 0xC00u +
+                                        (uint32_t)(cell_hi7 - 0x20u) * 32u +
+                                        ((!half && cell_is_right) ? 16u : 0u) + py;
+                                    if (foff < font_len)
+                                        bits = font[foff];
+                                }
                             }
                         } else if (ch_hi == 0) {
                             uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
