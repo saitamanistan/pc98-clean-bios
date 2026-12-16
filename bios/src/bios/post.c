@@ -451,6 +451,7 @@ void post_main(uint16_t seg)
      * inside the dispatcher. */
     ivt_set(0x08, 0xF800, (uint16_t)&int08_entry);
     ivt_set(0x09, 0xF800, (uint16_t)&kbd_isr_entry);
+    ivt_set(0x0A, 0xF800, (uint16_t)&int0a_entry);
     ivt_set(0x18, 0xF800, (uint16_t)&int18_entry);
     ivt_set(0x1B, 0xF800, (uint16_t)&int1b_entry);
     ivt_set(0x19, 0xF800, (uint16_t)&int19_entry);

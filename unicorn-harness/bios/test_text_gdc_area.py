@@ -34,6 +34,35 @@ class TextGdcAreaTest(unittest.TestCase):
         finally:
             lib.gfx_destroy(g)
 
+    def test_csrform_dc_controls_cursor_visibility(self):
+        lib = _load_lib()
+        lib.gfx_create.restype = ctypes.c_void_p
+        lib.gfx_destroy.argtypes = [ctypes.c_void_p]
+        lib.gfx_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+        lib.gfx_render_rgb24.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                        ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        lib.gfx_render_rgb24.restype = ctypes.c_uint32
+        g = lib.gfx_create()
+        mem = (ctypes.c_uint8 * 0x100000)()
+        font = (ctypes.c_uint8 * 0x1800)()
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        # Even if [053Eh] is non-zero, CSRFORM DC=0 hides the cursor and DC=1 shows it.
+        mem[0x053E] = 1
+        try:
+            lib.gfx_port_out(g, 0x62, 0x4B)
+            for b in (0x0F, 0x00, 0x7B):
+                lib.gfx_port_out(g, 0x60, b)
+            lib.gfx_render_rgb24(g, mem, font, len(font), rgb, len(rgb), 1)
+            self.assertEqual(bytes(rgb[0:3]), b"\x00\x00\x00")
+
+            lib.gfx_port_out(g, 0x62, 0x4B)
+            for b in (0x8F, 0x00, 0x7B):
+                lib.gfx_port_out(g, 0x60, b)
+            lib.gfx_render_rgb24(g, mem, font, len(font), rgb, len(rgb), 1)
+            self.assertEqual(bytes(rgb[0:3]), b"\xff\xff\xff")
+        finally:
+            lib.gfx_destroy(g)
+
 
 if __name__ == "__main__":
     unittest.main()
