@@ -1048,8 +1048,8 @@ class GuiCoreAbiTests(unittest.TestCase):
                                   (0xB8000, 0), (0xE0000, 0x0F00)):
             self.assertEqual(self._read_video_word(address), expected)
 
-        self._egc_registers((0xFFF0, 0, 0x0C5A, 0, 0xFFFF, 0, 0x1010, 15))
-        # ROP 5Ah XORs shifted CPU data with destination. CPU bit 0 in
+        self._egc_registers((0xFFF0, 0, 0x0C3C, 0, 0xFFFF, 0, 0x1010, 15))
+        # ROP 3Ch XORs shifted CPU data with destination. CPU bit 0 in
         # the high byte moves one dot to its left in reverse mode.
         self._egc_guest(bytes.fromhex("c7 06 00 00 00 01 c7 06 00 00 00 00"), segment=0x1010)
         self.lib.pc98_port_out(self.m, 0x6A, 0x06, 1)
@@ -1077,8 +1077,8 @@ class GuiCoreAbiTests(unittest.TestCase):
         # Registers and transfers use the normal machine I/O path.
         for table in range(256):
             with self.subTest(table=table):
-                self._write_code(0xA8000, b"\xcc\x00")  # Pattern.
-                self._write_code(0xA8010, b"\xaa\x00")  # Destination.
+                self._write_code(0xA8000, b"\xaa\x00")  # Pattern.
+                self._write_code(0xA8010, b"\xcc\x00")  # Destination.
                 self._egc_registers((0xFFFE, 0, 0x0D00 | table, 0, 0xFFFF, 0, 0, 15))
                 # Latch the pattern from VRAM, then write CPU source F0h.
                 self._egc_guest(bytes.fromhex("a1 00 00 c7 06 10 00 f0 00"))

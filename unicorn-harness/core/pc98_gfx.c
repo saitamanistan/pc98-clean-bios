@@ -217,8 +217,8 @@ static uint16_t egc_rop(unsigned table, uint16_t src, uint16_t pat, uint16_t dst
     for (unsigned term = 0; term < 8; term++) {
         if (table & (1u << term))
             result |= (term & 4u ? src : ~src) &
-                      (term & 2u ? pat : ~pat) &
-                      (term & 1u ? dst : ~dst);
+                      (term & 2u ? dst : ~dst) &
+                      (term & 1u ? pat : ~pat);
     }
     return result;
 }
