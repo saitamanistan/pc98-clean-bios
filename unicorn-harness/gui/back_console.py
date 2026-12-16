@@ -737,7 +737,7 @@ class OpnaAudioOutput(QtCore.QObject):
         self.sink = None
         self.io = None
         self.pending = b""
-        self.gain = 1.0
+        self.gain = 4.0
         self.pcm = (ctypes.c_int16 * 1920)()
         self.timer = QtCore.QTimer(self)
         self.timer.setTimerType(QtCore.Qt.PreciseTimer)
@@ -2326,9 +2326,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             lbl_title.setMinimumWidth(46)
             row.addWidget(lbl_title)
             slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-            slider.setRange(0, 400)
+            slider.setRange(0, 150)
             slider.setValue(100)
-            slider.setTickInterval(100)
+            slider.setTickInterval(50)
             lbl_val = QtWidgets.QLabel("100%")
             lbl_val.setMinimumWidth(40)
             row.addWidget(slider, 1)
@@ -2512,7 +2512,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _set_opna_volume(self, percent):
         self.opna_volume_label.setText(f"{percent}%")
-        self.opna_output_gain.emit(percent / 100.0)
+        self.opna_output_gain.emit((percent / 100.0) * 4.0)
 
     def _set_opna_mix(self, _value=0):
         fm = self.opna_fm_volume.value()

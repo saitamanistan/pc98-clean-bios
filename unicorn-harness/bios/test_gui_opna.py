@@ -132,12 +132,15 @@ class GuiOpnaTest(unittest.TestCase):
         win.timer.stop()
         try:
             self.assertEqual(win.opna_volume.minimum(), 0)
-            self.assertEqual(win.opna_volume.maximum(), 400)
+            self.assertEqual(win.opna_volume.maximum(), 150)
             self.assertEqual(win.opna_volume.value(), 100)
             self.assertEqual(win.opna_volume_label.text(), "100%")
 
-            win.opna_volume.setValue(250)
-            self.assertEqual(win.opna_volume_label.text(), "250%")
+            gains = []
+            win.opna_output_gain.connect(gains.append)
+            win.opna_volume.setValue(150)
+            self.assertEqual(win.opna_volume_label.text(), "150%")
+            self.assertEqual(gains[-1], 6.0)
 
             out = back_console.OpnaAudioOutput(win)
             out.set_gain(2.5)
@@ -150,11 +153,11 @@ class GuiOpnaTest(unittest.TestCase):
             self.assertEqual(struct.unpack("<4h", scaled), (2500, 32767, -32768, -250))
 
             self.assertEqual(win.opna_fm_volume.minimum(), 0)
-            self.assertEqual(win.opna_fm_volume.maximum(), 400)
+            self.assertEqual(win.opna_fm_volume.maximum(), 150)
             self.assertEqual(win.opna_fm_volume.value(), 100)
             self.assertEqual(win.opna_fm_volume_label.text(), "100%")
             self.assertEqual(win.opna_ssg_volume.minimum(), 0)
-            self.assertEqual(win.opna_ssg_volume.maximum(), 400)
+            self.assertEqual(win.opna_ssg_volume.maximum(), 150)
             self.assertEqual(win.opna_ssg_volume.value(), 100)
             self.assertEqual(win.opna_ssg_volume_label.text(), "100%")
 
@@ -162,11 +165,11 @@ class GuiOpnaTest(unittest.TestCase):
             orig_mix = win.lib.pc98_set_opna_mix
             win.lib.pc98_set_opna_mix = lambda m, fm, ssg: calls.append((fm, ssg))
             try:
-                win.opna_fm_volume.setValue(220)
+                win.opna_fm_volume.setValue(150)
                 win.opna_ssg_volume.setValue(60)
-                self.assertEqual(win.opna_fm_volume_label.text(), "220%")
+                self.assertEqual(win.opna_fm_volume_label.text(), "150%")
                 self.assertEqual(win.opna_ssg_volume_label.text(), "60%")
-                self.assertEqual(calls, [(220, 100), (220, 60)])
+                self.assertEqual(calls, [(150, 100), (150, 60)])
             finally:
                 win.lib.pc98_set_opna_mix = orig_mix
         finally:
