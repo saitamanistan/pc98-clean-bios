@@ -37,6 +37,8 @@ typedef struct {
     uint8_t text_gdc_csrform_set;
     uint8_t text_gdc_cur_on;
     uint8_t text_gdc_display_on;
+    uint8_t text_gdc_csrw_set;
+    uint32_t text_gdc_cur_addr;
     const uint8_t *gaiji;
     uint32_t gaiji_len;
     uint8_t gdc_cmd;
@@ -485,6 +487,14 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
                 g->text_gdc_csrform_set = 1u;
             }
             g->text_gdc_param_cnt++;
+        } else if (g->text_gdc_cmd == 0x49u) {
+            if (g->text_gdc_param_cnt == 0u) {
+                g->text_gdc_cur_addr = (g->text_gdc_cur_addr & ~0xFFu) | b;
+            } else if (g->text_gdc_param_cnt == 1u) {
+                g->text_gdc_cur_addr = (g->text_gdc_cur_addr & 0xFFu) | ((uint32_t)(b & 0x3Fu) << 8);
+                g->text_gdc_csrw_set = 1u;
+            }
+            g->text_gdc_param_cnt++;
         } else if ((g->text_gdc_cmd & 0xf0u) == 0x70u) {
             g->text_gdc_pram[((g->text_gdc_cmd & 0x0fu) + g->text_gdc_param_cnt) & 0x0fu] = b;
             g->text_gdc_param_cnt++;
@@ -743,7 +753,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                               : (bda_053e[0x00u] != 0);
         int cur_on = cur_base_on && !(hide_cursor && blink_en);
         uint16_t cur_byte = (uint16_t)(bda_053e[0x0Cu] | ((uint16_t)bda_053e[0x0Du] << 8));
-        uint32_t cur_cell = cur_byte >> 1;
+        uint32_t cur_cell = (g && g->text_gdc_csrw_set) ? g->text_gdc_cur_addr : (cur_byte >> 1);
         for (row = 0; row < 25u; row++) {
             int prev_full_left = 0;
             uint8_t prev_lo7 = 0, prev_hi7 = 0;

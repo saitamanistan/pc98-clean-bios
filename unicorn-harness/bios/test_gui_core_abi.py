@@ -1224,6 +1224,23 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
         self.assertGreater(max(buf[:640 * 16 * 3]), 0)
 
+    def test_text_gdc_csrw_moves_cursor_offscreen(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        self.lib.pc98_mem_write(self.m, 0x053E, bytes([0x01, 0x00]), 2)
+        self.lib.pc98_mem_write(self.m, 0x054A, bytes([0x00, 0x00]), 2)
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertGreater(max(buf[:8 * 3]), 0)
+        # CSRW (49h) to 0FFFh moves the hardware cursor offscreen.
+        self.lib.pc98_port_out(self.m, 0x62, 0x49, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0xFF, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0x0F, 1)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertEqual(max(buf[:8 * 3]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
