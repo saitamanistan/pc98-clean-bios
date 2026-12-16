@@ -16,6 +16,7 @@ void *gfx_create(void);
 void gfx_destroy(void *vg);
 void gfx_reset(void *vg);
 void gfx_attach(void *vg, void *uc_engine_handle, int attach_io);
+void gfx_set_gaiji(void *vg, const uint8_t *gaiji, uint32_t gaiji_len);
 int gfx_port_in(void *vg, uint32_t port, uint32_t *value);
 int gfx_port_out(void *vg, uint32_t port, uint32_t value);
 uint32_t gfx_plane_read(void *vg, int plane, int bank, uint8_t *out, uint32_t cap);
