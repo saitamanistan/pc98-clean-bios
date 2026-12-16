@@ -321,16 +321,15 @@ class _FrameWorker(threading.Thread):
         next_frame = time.monotonic()
         next_snapshot = next_frame
         next_background_frame = next_frame
-        cpu_budget = 0.0
         frame_insns = 0
         while not self.stop_event.is_set():
             window = self.window
             machine = window.machine
             if machine:
                 ips_limit = window.cpu_ips_limit
-                if window.running and cpu_budget < 0.008 and (
+                if window.running and time.monotonic() < next_frame and (
                         ips_limit <= 0 or frame_insns < int(ips_limit * interval)):
-                    while window.running and cpu_budget < 0.008:
+                    while window.running and time.monotonic() < next_frame:
                         slice_insns = 10000
                         if ips_limit > 0:
                             rem_insns = int(ips_limit * interval) - frame_insns
@@ -338,7 +337,6 @@ class _FrameWorker(threading.Thread):
                                 break
                             slice_insns = min(slice_insns, rem_insns)
                         stop = Pc98StopInfo()
-                        slice_start = time.monotonic()
                         with window.lib.lock:
                             machine = window.machine
                             if not machine:
@@ -348,9 +346,7 @@ class _FrameWorker(threading.Thread):
                         frame_insns += slice_insns
                         if stop.reason in (2, 3, 4, 6):
                             self.stop_pending = True
-                            cpu_budget = 0.008
                             break
-                        cpu_budget += max(0.0001, time.monotonic() - slice_start)
                         # Give the GUI thread a chance to take the core lock
                         # between execution slices, even under an infinite loop.
                         time.sleep(0)
@@ -391,7 +387,6 @@ class _FrameWorker(threading.Thread):
                     now = time.monotonic()
                     elapsed_intervals = int((now - next_frame) / interval)
                     next_frame += (elapsed_intervals + 1) * interval
-                    cpu_budget = 0.0
                     frame_insns = 0
             delay = min(0.005, max(0.0, next_frame - time.monotonic()))
             self.stop_event.wait(delay)
