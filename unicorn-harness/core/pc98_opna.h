@@ -15,6 +15,7 @@ void opna_write(pc98_opna_t *opna, unsigned offset, uint8_t value);
 void opna_advance(pc98_opna_t *opna);
 int opna_irq(const pc98_opna_t *opna);
 size_t opna_read_pcm(pc98_opna_t *opna, int16_t *pcm, size_t frames);
+void opna_set_mix(pc98_opna_t *opna, int fm_percent, int ssg_percent);
 void opna_ssg_debug(const pc98_opna_t *opna, uint8_t out[14]);
 void opna_debug(const pc98_opna_t *opna, uint8_t out[24]);
 

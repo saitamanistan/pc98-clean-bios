@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -86,6 +87,8 @@ struct pc98_opna {
     size_t head = 0;
     size_t size = 0;
     bool stopping = false;
+    std::atomic<int> fm_gain_pct{100};
+    std::atomic<int> ssg_gain_pct{100};
     std::thread worker;
 
     pc98_opna() : worker(&pc98_opna::run, this) {}
@@ -146,8 +149,11 @@ struct pc98_opna {
                     audio.advance(48);
                     audio.synth.generate(&sample);
                 }
-                output[2 * i] = clip(sample.data[0] + sample.data[2] / 2);
-                output[2 * i + 1] = clip(sample.data[1] + sample.data[2] / 2);
+                const int32_t fm_pct = fm_gain_pct.load(std::memory_order_relaxed);
+                const int32_t ssg_pct = ssg_gain_pct.load(std::memory_order_relaxed);
+                const int32_t ssg = (sample.data[2] * ssg_pct) / 200;
+                output[2 * i] = clip((sample.data[0] * fm_pct) / 100 + ssg);
+                output[2 * i + 1] = clip((sample.data[1] * fm_pct) / 100 + ssg);
             }
             {
                 std::lock_guard<std::mutex> guard(lock);
@@ -239,6 +245,12 @@ size_t opna_read_pcm(pc98_opna_t *opna, int16_t *pcm, size_t frames) {
     }
     opna->size -= frames;
     return frames;
+}
+void opna_set_mix(pc98_opna_t *opna, int fm_percent, int ssg_percent) {
+    if (!opna)
+        return;
+    opna->fm_gain_pct.store(std::clamp(fm_percent, 0, 1000), std::memory_order_relaxed);
+    opna->ssg_gain_pct.store(std::clamp(ssg_percent, 0, 1000), std::memory_order_relaxed);
 }
 void opna_debug(const pc98_opna_t *opna, uint8_t out[24]) {
     std::memset(out, 0, 24);

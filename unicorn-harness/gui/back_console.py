@@ -10,6 +10,7 @@ Provides:
 """
 
 import argparse
+import array
 import collections
 import csv
 import ctypes
@@ -316,30 +317,40 @@ class _FrameWorker(threading.Thread):
         }
 
     def run(self):
-        interval = 1.0 / 60.0
-        next_frame = time.monotonic()
-        next_snapshot = next_frame
-        next_background_frame = next_frame
-        cpu_budget = 0.0
+        interval = 100.0 / 5642.0  # Match PC-98 24.83 kHz GDC VSYNC (56.42 Hz).
+        now0 = time.monotonic()
+        # Sample halfway between VSYNC edges so the guest finishes drawing first.
+        next_frame = ((now0 // interval) + 0.5) * interval
+        if next_frame <= now0:
+            next_frame += interval
+        next_snapshot = now0
+        next_background_frame = now0
+        frame_insns = 0
         while not self.stop_event.is_set():
             window = self.window
             machine = window.machine
             if machine:
-                if window.running and cpu_budget < 0.008:
-                    while window.running and cpu_budget < 0.008:
+                ips_limit = window.cpu_ips_limit
+                if window.running and time.monotonic() < next_frame and (
+                        ips_limit <= 0 or frame_insns < int(ips_limit * interval)):
+                    while window.running and time.monotonic() < next_frame:
+                        slice_insns = 10000
+                        if ips_limit > 0:
+                            rem_insns = int(ips_limit * interval) - frame_insns
+                            if rem_insns <= 0:
+                                break
+                            slice_insns = min(slice_insns, rem_insns)
                         stop = Pc98StopInfo()
-                        slice_start = time.monotonic()
                         with window.lib.lock:
                             machine = window.machine
                             if not machine:
                                 break
-                            window.lib.pc98_run_continue(machine, 10000)
+                            window.lib.pc98_run_continue(machine, slice_insns)
                             window.lib.pc98_last_stop_reason(machine, ctypes.byref(stop))
+                        frame_insns += slice_insns
                         if stop.reason in (2, 3, 4, 6):
                             self.stop_pending = True
-                            cpu_budget = 0.008
                             break
-                        cpu_budget += max(0.0001, time.monotonic() - slice_start)
                         # Give the GUI thread a chance to take the core lock
                         # between execution slices, even under an infinite loop.
                         time.sleep(0)
@@ -361,6 +372,8 @@ class _FrameWorker(threading.Thread):
                                 mode = window.layer_mode
                                 if window.running and (int(now * 2.0) & 1) == 1:
                                     mode |= 0x100
+                                if window.scanlines_200:
+                                    mode |= 0x200
                                 buf = (ctypes.c_uint8 * (640 * 400 * 3))()
                                 n = window.lib.pc98_render_frame_rgb24(
                                     machine, buf, ctypes.sizeof(buf), mode)
@@ -378,7 +391,7 @@ class _FrameWorker(threading.Thread):
                     now = time.monotonic()
                     elapsed_intervals = int((now - next_frame) / interval)
                     next_frame += (elapsed_intervals + 1) * interval
-                    cpu_budget = 0.0
+                    frame_insns = 0
             delay = min(0.005, max(0.0, next_frame - time.monotonic()))
             self.stop_event.wait(delay)
 
@@ -485,6 +498,8 @@ def load_core():
     lib.pc98_read_opna_pcm.argtypes = [
         ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]
     lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+    lib.pc98_set_opna_mix.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    lib.pc98_set_opna_mix.restype = None
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_opna_ssg_debug.restype = None
     lib.pc98_get_opna_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -721,6 +736,7 @@ class OpnaAudioOutput(QtCore.QObject):
         self.sink = None
         self.io = None
         self.pending = b""
+        self.gain = 4.0
         self.pcm = (ctypes.c_int16 * 1920)()
         self.timer = QtCore.QTimer(self)
         self.timer.setTimerType(QtCore.Qt.PreciseTimer)
@@ -744,6 +760,20 @@ class OpnaAudioOutput(QtCore.QObject):
     def set_muted(self, muted):
         if self.sink is not None:
             self.sink.setVolume(0.0 if muted else 1.0)
+
+    @QtCore.Slot(float)
+    def set_gain(self, gain):
+        self.gain = max(0.0, float(gain))
+
+    def _pcm_bytes(self, frames):
+        if self.gain == 1.0:
+            return ctypes.string_at(self.pcm, frames * 4)
+        g = self.gain
+        scaled = array.array(
+            "h",
+            (max(-32768, min(32767, int(self.pcm[i] * g))) for i in range(frames * 2)),
+        )
+        return scaled.tobytes()
 
     @QtCore.Slot()
     def stop(self):
@@ -781,7 +811,7 @@ class OpnaAudioOutput(QtCore.QObject):
         finally:
             window.lib.lock.release()
         if frames:
-            data = ctypes.string_at(self.pcm, frames * 4)
+            data = self._pcm_bytes(frames)
             written = self.io.write(data)
             self.pending = data[max(0, written):]
 
@@ -791,7 +821,7 @@ class FmKeyboard(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         self.note = None
-        self.setMinimumHeight(37)
+        self.setMinimumHeight(24)
 
     def set_note(self, note):
         if note != self.note:
@@ -819,16 +849,13 @@ class FmKeyboard(QtWidgets.QWidget):
                 x = (column_group * 7 + boundary - 0.31) * width
                 painter.setBrush(active if self.note == base + semitone else QtGui.QColor("#202633"))
                 painter.drawRect(QtCore.QRectF(x, 0, width * 0.62, 14))
-            painter.setPen(self.palette().color(QtGui.QPalette.WindowText))
-            painter.drawText(QtCore.QRectF(column_group * 7 * width, 23, 7 * width, 14),
-                             QtCore.Qt.AlignCenter, f"C{octave}")
-            painter.setPen(outline)
 
 
 class BackConsoleWindow(QtWidgets.QMainWindow):
     frame_available = QtCore.Signal()
     opna_output_configured = QtCore.Signal(object, object, bool)
     opna_output_muted = QtCore.Signal(bool)
+    opna_output_gain = QtCore.Signal(float)
     opna_output_stopped = QtCore.Signal()
 
     def __init__(self, args):
@@ -840,7 +867,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.ext_mib = 15
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
-        self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "1"))
+        self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "2"))
         self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
         self.cfg.fd_drives_mask = 0x3
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
@@ -850,7 +877,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._load_initial_roms_and_media()
 
         self.running = False
+        self.cpu_ips_limit = 0
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
+        self.scanlines_200 = False
         self.pixel_1to1 = True
         self._last_media_dir = ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
@@ -929,9 +958,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._paste_timer.setInterval(10)
         self._paste_timer.timeout.connect(self._paste_pump)
         self.screen_active = True
+        self._settings = getattr(args, "settings", None) or QtCore.QSettings(
+            "pc98-clean-bios", "BackConsole")
         self.frame_worker = _FrameWorker(self)
         self.frame_worker.start()
         self._setup_opna_audio()
+        self._restore_ui_settings()
 
         self.mcp_srv = None
         if not args.no_mcp:
@@ -972,6 +1004,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _build_toolbar(self):
         tb = QtWidgets.QToolBar("Controls")
         tb.setMovable(False)
+        tb.setObjectName("ControlsToolBar")
         self.addToolBar(tb)
 
         btn_boot = QtWidgets.QPushButton("BOOT")
@@ -1541,8 +1574,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not path.lower().endswith(".png"):
             path += ".png"
         buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        mode = self.layer_mode | (0x200 if self.scanlines_200 else 0)
         n = self.lib.pc98_render_frame_rgb24(
-            self.machine, buf, ctypes.sizeof(buf), self.layer_mode)
+            self.machine, buf, ctypes.sizeof(buf), mode)
         if n != 640 * 400 * 3:
             self.statusBar().showMessage(
                 "Screenshot failed: renderer returned no frame", 5000)
@@ -1642,6 +1676,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_disk_explorer()
 
     def on_reload_app(self):
+        self._save_ui_settings()
         self._cancel_paste()
         self.running = False
         self.timer.stop()
@@ -2038,6 +2073,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_emu.addAction("Step Into", self.on_step_into)
         m_emu.addAction("Step Over", self.on_step_over)
 
+        m_hw = mb.addMenu("&Hardware")
+        m_cpu = m_hw.addMenu("CPU Speed")
+        cpu_grp = QtGui.QActionGroup(self)
+        for label, ips in (
+            ("Unlimited", 0),
+            ("V30 8MHz (~1 MIPS)", 1_000_000),
+            ("386SX 16MHz (~2.5 MIPS)", 2_500_000),
+            ("386DX 33MHz (~6 MIPS)", 6_000_000),
+            ("486DX2 66MHz (~20 MIPS)", 20_000_000),
+        ):
+            act_cpu = m_cpu.addAction(label)
+            act_cpu.setCheckable(True)
+            act_cpu.setChecked(ips == self.cpu_ips_limit)
+            act_cpu.triggered.connect(lambda checked=False, v=ips: self._set_cpu_ips_limit(v))
+            cpu_grp.addAction(act_cpu)
+
         m_view = mb.addMenu("&View")
         m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
         m_view.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
@@ -2048,12 +2099,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_1to1.setChecked(self.pixel_1to1)
         act_1to1.toggled.connect(self.btn_1to1.setChecked)
         self.btn_1to1.toggled.connect(act_1to1.setChecked)
+        self._act_scanlines = m_view.addAction("200-Line Scanlines")
+        self._act_scanlines.setCheckable(True)
+        self._act_scanlines.setChecked(self.scanlines_200)
+        self._act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())
         m_view.addAction(self.serial_dock.toggleViewAction())
         m_view.addAction(self.disk_dock.toggleViewAction())
         m_view.addAction(self.heatmap_dock.toggleViewAction())
+        m_view.addAction(self.gdc_dock.toggleViewAction())
+        m_view.addAction(self.opna_dock.toggleViewAction())
         m_view.addSeparator()
         m_view.addAction("Reset Dock Tabs", self._reset_dock_tabs)
 
@@ -2255,6 +2312,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_dock.setObjectName("opna_dock")
         opna_panel = QtWidgets.QWidget()
         opna_layout = QtWidgets.QVBoxLayout(opna_panel)
+        opna_layout.setContentsMargins(6, 6, 6, 6)
+        opna_layout.setSpacing(2)
         output_row = QtWidgets.QHBoxLayout()
         output_row.addWidget(QtWidgets.QLabel("Output"))
         self.opna_output = QtWidgets.QComboBox()
@@ -2265,6 +2324,25 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_mute.setCheckable(True)
         output_row.addWidget(self.opna_mute)
         opna_layout.addLayout(output_row)
+        def add_slider_row(title):
+            row = QtWidgets.QHBoxLayout()
+            lbl_title = QtWidgets.QLabel(title)
+            lbl_title.setMinimumWidth(46)
+            row.addWidget(lbl_title)
+            slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+            slider.setRange(0, 150)
+            slider.setValue(100)
+            slider.setTickInterval(50)
+            lbl_val = QtWidgets.QLabel("100%")
+            lbl_val.setMinimumWidth(40)
+            row.addWidget(slider, 1)
+            row.addWidget(lbl_val)
+            opna_layout.addLayout(row)
+            return slider, lbl_val
+
+        self.opna_volume, self.opna_volume_label = add_slider_row("Volume")
+        self.opna_fm_volume, self.opna_fm_volume_label = add_slider_row("FM")
+        self.opna_ssg_volume, self.opna_ssg_volume_label = add_slider_row("SSG")
         self.opna_view = QtWidgets.QLabel()
         self.opna_view.setWordWrap(True)
         opna_layout.addWidget(self.opna_view)
@@ -2275,12 +2353,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             opna_layout.addWidget(label)
             opna_layout.addWidget(keyboard)
             self.opna_channels.append((label, keyboard))
-        opna_layout.addWidget(QtWidgets.QLabel("SSG"))
         self.opna_ssg = []
         for channel in ("A", "B", "C"):
-            label = QtWidgets.QLabel(f"{channel} · —")
+            label = QtWidgets.QLabel(f"SSG {channel} · —")
+            keyboard = FmKeyboard()
             opna_layout.addWidget(label)
-            self.opna_ssg.append(label)
+            opna_layout.addWidget(keyboard)
+            self.opna_ssg.append((label, keyboard))
         opna_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -2293,10 +2372,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_disk_explorer()
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
-        QtCore.QTimer.singleShot(0, lambda: self.heatmap_dock.raise_())
 
-    def _reset_dock_tabs(self):
-        docks = (
+    def _set_cpu_ips_limit(self, ips):
+        self.cpu_ips_limit = max(0, int(ips))
+
+    def _all_docks(self):
+        return (
             self.heatmap_dock,
             self.hex_dock,
             self.debugger_dock,
@@ -2306,6 +2387,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.gdc_dock,
             self.opna_dock,
         )
+
+    def _reset_dock_tabs(self):
+        docks = self._all_docks()
         for d in docks:
             d.setFloating(False)
             d.show()
@@ -2369,6 +2453,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_output.addItem("Default", None)
         self.opna_output.setEnabled(False)
         self.opna_mute.setEnabled(False)
+        self.opna_volume.valueChanged.connect(self._set_opna_volume)
+        self.opna_fm_volume.valueChanged.connect(self._set_opna_mix)
+        self.opna_ssg_volume.valueChanged.connect(self._set_opna_mix)
         if not getattr(self.args, "opna", True):
             self.opna_audio_label = "Disabled"
             return
@@ -2391,6 +2478,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_audio_thread.finished.connect(self.opna_audio_worker.deleteLater)
         self.opna_output_configured.connect(self.opna_audio_worker.configure, QtCore.Qt.QueuedConnection)
         self.opna_output_muted.connect(self.opna_audio_worker.set_muted, QtCore.Qt.QueuedConnection)
+        self.opna_output_gain.connect(self.opna_audio_worker.set_gain, QtCore.Qt.QueuedConnection)
         self.opna_output_stopped.connect(self.opna_audio_worker.stop, QtCore.Qt.QueuedConnection)
         self.opna_audio_thread.start()
         self._update_opna_outputs()
@@ -2427,6 +2515,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_output_muted.emit(muted)
         self.opna_mute.setText("Unmute" if muted else "Mute")
         self._refresh_opna_view()
+
+    def _set_opna_volume(self, percent):
+        self.opna_volume_label.setText(f"{percent}%")
+        self.opna_output_gain.emit((percent / 100.0) * 4.0)
+
+    def _set_opna_mix(self, _value=0):
+        fm = self.opna_fm_volume.value()
+        ssg = self.opna_ssg_volume.value()
+        self.opna_fm_volume_label.setText(f"{fm}%")
+        self.opna_ssg_volume_label.setText(f"{ssg}%")
+        if self.machine:
+            self.lib.pc98_set_opna_mix(self.machine, fm, ssg)
 
     def _stop_opna_audio(self):
         self.opna_output_stopped.emit()
@@ -2470,20 +2570,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
             label.setText(f"FM {index + 1}   {note}   ·   Key-on {key:X}")
             keyboard.set_note(midi)
-        for index, label in enumerate(self.opna_ssg):
+        for index, (label, keyboard) in enumerate(self.opna_ssg):
             tone = not bool(ssg[7] & (1 << index))
             noise = not bool(ssg[7] & (8 << index))
             period = ssg[2 * index] | ((ssg[2 * index + 1] & 15) << 8)
             level = ssg[8 + index]
             volume = "Env" if level & 0x10 else str(level & 15)
+            midi = None
             note = "—"
             if tone and (level & 0x1F):
                 hz = 7987200 / (64 * max(1, period))
                 midi = round(69 + 12 * math.log2(hz / 440))
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
-            label.setText(f"{'ABC'[index]}   {note}   ·   "
+            label.setText(f"SSG {'ABC'[index]}   {note}   ·   "
                           f"Tone {'on' if tone else 'off'}   ·   "
                           f"Noise {'on' if noise else 'off'}   ·   Vol {volume}")
+            keyboard.set_note(midi)
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
         self.opna_view.setText(
             f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"
@@ -3239,10 +3341,47 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 f"KBD: Rep={rep:02X} LED={leds:02X}"
             )
 
+    def _save_ui_settings(self):
+        s = self._settings
+        s.setValue("dock_state", self.saveState())
+        for dock in self._all_docks():
+            s.setValue(f"dock/visible/{dock.objectName()}", not dock.isHidden())
+        s.setValue("view/scanlines_200", self.scanlines_200)
+        s.setValue("view/pixel_1to1", self.pixel_1to1)
+        s.setValue("view/layer_mode", self.layer_mode)
+        s.setValue("opna/volume", self.opna_volume.value())
+        s.setValue("opna/fm_volume", self.opna_fm_volume.value())
+        s.setValue("opna/ssg_volume", self.opna_ssg_volume.value())
+        s.setValue("opna/mute", self.opna_mute.isChecked())
+        s.sync()
+
+    def _restore_ui_settings(self):
+        s = self._settings
+        dock_state = s.value("dock_state")
+        if isinstance(dock_state, QtCore.QByteArray) and not dock_state.isEmpty():
+            self.restoreState(dock_state)
+        else:
+            QtCore.QTimer.singleShot(0, lambda: self.heatmap_dock.raise_())
+        for dock in self._all_docks():
+            vis = s.value(f"dock/visible/{dock.objectName()}", None)
+            if vis is not None:
+                shown = vis.lower() in ("true", "1", "yes") if isinstance(vis, str) else bool(vis)
+                dock.setVisible(shown)
+        self._act_scanlines.setChecked(bool(s.value("view/scanlines_200", False, type=bool)))
+        self.btn_1to1.setChecked(bool(s.value("view/pixel_1to1", True, type=bool)))
+        layer = int(s.value("view/layer_mode", 0, type=int))
+        if 0 <= layer < self.layer_tabs.count():
+            self.layer_tabs.setCurrentIndex(layer)
+        self.opna_volume.setValue(max(0, min(150, int(s.value("opna/volume", 100, type=int)))))
+        self.opna_fm_volume.setValue(max(0, min(150, int(s.value("opna/fm_volume", 100, type=int)))))
+        self.opna_ssg_volume.setValue(max(0, min(150, int(s.value("opna/ssg_volume", 100, type=int)))))
+        self.opna_mute.setChecked(bool(s.value("opna/mute", False, type=bool)))
+
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
             event.ignore()
             return
+        self._save_ui_settings()
         self._cancel_paste()
         self.timer.stop()
         self._shutdown_opna_audio()

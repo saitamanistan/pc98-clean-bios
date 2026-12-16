@@ -26,7 +26,7 @@ typedef struct {
     int a20_enabled;           /* 1 = model A20 gate/wrap at 100000h-10FFFFh */
     int gdc_vsync;             /* 1 = toggle GDC status bit 5 every N reads */
     int gdc_vsync_period;      /* reads per VSYNC half-period (default 200) */
-    int timer_irq;             /* 1 = instruction-counted PIT/PIC IRQ0 */
+    int timer_irq;             /* 1 = instruction-counted PIT/PIC IRQ0, 2 = realtime */
     uint32_t timer_cpu_hz;     /* virtual CPU clock for PIT (default 8000000) */
     int ide_present;           /* 1 = primary-master ATA PIO stub present */
     int pp1284_present;        /* 1 = IEEE 1284 parallel block present */
@@ -366,6 +366,7 @@ void pc98_get_access_counters(const pc98_machine_t *m,
 int pc98_enable_opna(pc98_machine_t *m);
 /* Interleaved signed 16-bit stereo frames at 48 kHz. */
 size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames);
+void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent);
 void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14]);
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24]);
 void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72]);
