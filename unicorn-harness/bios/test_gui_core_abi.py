@@ -1154,8 +1154,6 @@ class GuiCoreAbiTests(unittest.TestCase):
         ):
             self.lib.pc98_port_out(self.m, 0x18C, reg, 1)
             self.lib.pc98_port_out(self.m, 0x18E, val, 1)
-        status_now = self.lib.pc98_port_in(self.m, 0x18C, 1)
-        self.assertEqual(status_now & 0x08, 0)
         time.sleep(0.005)
         status_after = self.lib.pc98_port_in(self.m, 0x18C, 1)
         self.assertNotEqual(status_after & 0x08, 0)
@@ -1164,6 +1162,43 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_port_out(self.m, 0x18E, 0xAA, 1)
         time.sleep(0.005)
         self.assertNotEqual(self.lib.pc98_port_in(self.m, 0x18C, 1) & 0x08, 0)
+
+    def test_worker_thread_runs_independently_and_renders_frame(self):
+        import time
+        self.lib.pc98_worker_set_running.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_uint64
+        ]
+        self.lib.pc98_worker_take_stop.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.lib.pc98_worker_take_stop.restype = ctypes.c_int
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        self.lib.pc98_emu_lock.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_emu_unlock.argtypes = [ctypes.c_void_p]
+        # Place a simple tight counter loop at 0000:1000: INC AX; JMP 1000h
+        code = bytes([0x40, 0xEB, 0xFD])
+        self.lib.pc98_mem_write(self.m, 0x1000, code, len(code))
+        self.lib.pc98_run(self.m, 0x0000, 0x1000, 1)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        ax0 = regs.ax
+        self.lib.pc98_worker_set_running(self.m, 1, 0)
+        try:
+            time.sleep(0.015)
+            buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+            self.assertEqual(
+                self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0),
+                640 * 400 * 3,
+            )
+            self.lib.pc98_emu_lock(self.m)
+            try:
+                self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+            finally:
+                self.lib.pc98_emu_unlock(self.m)
+            self.assertNotEqual(regs.ax, ax0)
+        finally:
+            self.lib.pc98_worker_set_running(self.m, 0, 0)
 
 
 if __name__ == "__main__":

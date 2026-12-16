@@ -646,9 +646,32 @@ void gfx_set_gaiji(void *vg, const uint8_t *gaiji, uint32_t gaiji_len)
     g->gaiji_len = gaiji_len;
 }
 
-uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
-                          uint32_t font_len, uint8_t *out_rgb24, uint32_t cap,
-                          int layer_mode)
+uint32_t gfx_snapshot_size(void)
+{
+    return (uint32_t)sizeof(gfx_dev);
+}
+
+void gfx_snapshot_prepare(void *dst, const void *src)
+{
+    gfx_dev *d = dst;
+    const gfx_dev *s = src;
+    int p;
+    if (!d || !s)
+        return;
+    memcpy(d, s, sizeof(gfx_dev));
+    if (s->uc && s->n_mem_hooks == 0 && (s->disp_bank & 1) == (s->draw_bank & 1)) {
+        for (p = 0; p < N_PLANES; p++)
+            uc_mem_read(s->uc, k_plane_base[p],
+                        d->gvram[s->disp_bank & 1][p], PLANE_SIZE);
+    }
+    d->uc = NULL;
+}
+
+uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
+                                const uint8_t *tvram_a0000,
+                                const uint8_t *font, uint32_t font_len,
+                                uint8_t *out_rgb24, uint32_t cap,
+                                int layer_mode)
 {
     const uint32_t needed = 640u * 400u * 3u;
     gfx_dev *g = vg;
@@ -704,14 +727,14 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
     }
 
     /* Layer 2: TVRAM (lm 0 = Composite, 1 = TVRAM only) */
-    if (low_mem && (lm == 0 || lm == 1)) {
+    if (bda_053e && tvram_a0000 && (lm == 0 || lm == 1)) {
         uint32_t row, col, py, px;
-        int blink_en = low_mem[0x053Fu] != 0;
+        int blink_en = bda_053e[0x01u] != 0;
         int cur_base_on = (g && g->text_gdc_csrform_set)
                               ? (g->text_gdc_cur_on != 0)
-                              : (low_mem[0x053Eu] != 0);
+                              : (bda_053e[0x00u] != 0);
         int cur_on = cur_base_on && !(hide_cursor && blink_en);
-        uint16_t cur_byte = (uint16_t)(low_mem[0x054Au] | ((uint16_t)low_mem[0x054Bu] << 8));
+        uint16_t cur_byte = (uint16_t)(bda_053e[0x0Cu] | ((uint16_t)bda_053e[0x0Du] << 8));
         uint32_t cur_cell = cur_byte >> 1;
         for (row = 0; row < 25u; row++) {
             int prev_full_left = 0;
@@ -738,9 +761,9 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                     }
                 }
                 int is_cursor = cur_on && (cell == cur_cell);
-                uint8_t ch_lo = low_mem[0xA0000u + cell * 2u];
-                uint8_t ch_hi = low_mem[0xA0000u + cell * 2u + 1u];
-                uint8_t attr = low_mem[0xA2000u + cell * 2u];
+                uint8_t ch_lo = tvram_a0000[cell * 2u];
+                uint8_t ch_hi = tvram_a0000[cell * 2u + 1u];
+                uint8_t attr = tvram_a0000[0x2000u + cell * 2u];
                 int visible = (attr & 0x01u) != 0;
                 int reverse = (attr & 0x04u) != 0;
                 uint8_t grb = (uint8_t)((attr >> 5) & 0x07u);
@@ -828,4 +851,15 @@ uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
         }
     }
     return needed;
+}
+
+uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
+                          uint32_t font_len, uint8_t *out_rgb24, uint32_t cap,
+                          int layer_mode)
+{
+    return gfx_render_rgb24_tvram(
+        vg,
+        low_mem ? low_mem + 0x053Eu : NULL,
+        low_mem ? low_mem + 0xA0000u : NULL,
+        font, font_len, out_rgb24, cap, layer_mode);
 }

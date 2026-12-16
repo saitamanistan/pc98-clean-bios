@@ -31,6 +31,13 @@ int gfx_is_200(void *vg);
 void gfx_debug_state(const void *vg, uint8_t out[72]);
 void gfx_palette(void *vg, uint8_t *out);
 int gfx_vram_dirty(void *vg, int plane);
+uint32_t gfx_snapshot_size(void);
+void gfx_snapshot_prepare(void *dst, const void *src);
+uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
+                                const uint8_t *tvram_a0000,
+                                const uint8_t *font, uint32_t font_len,
+                                uint8_t *out_rgb24, uint32_t cap,
+                                int layer_mode);
 uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                           uint32_t font_len, uint8_t *out_rgb24, uint32_t cap,
                           int layer_mode);
