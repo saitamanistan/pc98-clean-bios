@@ -3681,7 +3681,11 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
     mouseif_advance(m, count);
-    if (m->cfg.timer_irq && !m->timer_suspend) {
+    if (!m->was_stopped)
+        vsync_advance(m);
+    if (!m->was_stopped)
+        opna_advance_machine(m);
+    if (!m->was_stopped && m->cfg.timer_irq && !m->timer_suspend) {
         if (m->cfg.timer_irq == 2) {
             uint64_t now = vsync_clock_ns();
             uint64_t dt = now - m->pit_last_ns;
@@ -3702,10 +3706,6 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
         }
         try_irq0(m);
     }
-    if (!m->was_stopped)
-        vsync_advance(m);
-    if (!m->was_stopped)
-        opna_advance_machine(m);
 }
 
 static void apply_soft_reset(pc98_machine_t *m)
