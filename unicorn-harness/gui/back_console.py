@@ -959,9 +959,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._paste_timer.setInterval(10)
         self._paste_timer.timeout.connect(self._paste_pump)
         self.screen_active = True
+        self._settings = getattr(args, "settings", None) or QtCore.QSettings(
+            "pc98-clean-bios", "BackConsole")
         self.frame_worker = _FrameWorker(self)
         self.frame_worker.start()
         self._setup_opna_audio()
+        self._restore_ui_settings()
 
         self.mcp_srv = None
         if not args.no_mcp:
@@ -2095,10 +2098,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_1to1.setChecked(self.pixel_1to1)
         act_1to1.toggled.connect(self.btn_1to1.setChecked)
         self.btn_1to1.toggled.connect(act_1to1.setChecked)
-        act_scanlines = m_view.addAction("200-Line Scanlines")
-        act_scanlines.setCheckable(True)
-        act_scanlines.setChecked(self.scanlines_200)
-        act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
+        self._act_scanlines = m_view.addAction("200-Line Scanlines")
+        self._act_scanlines.setCheckable(True)
+        self._act_scanlines.setChecked(self.scanlines_200)
+        self._act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())
@@ -2368,7 +2371,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_disk_explorer()
         self._refresh_heatmap()
         self._refresh_heatmap_hex()
-        QtCore.QTimer.singleShot(0, lambda: self.heatmap_dock.raise_())
 
     def _set_cpu_ips_limit(self, ips):
         self.cpu_ips_limit = max(0, int(ips))
@@ -3335,10 +3337,40 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 f"KBD: Rep={rep:02X} LED={leds:02X}"
             )
 
+    def _save_ui_settings(self):
+        s = self._settings
+        s.setValue("dock_state", self.saveState())
+        s.setValue("view/scanlines_200", self.scanlines_200)
+        s.setValue("view/pixel_1to1", self.pixel_1to1)
+        s.setValue("view/layer_mode", self.layer_mode)
+        s.setValue("opna/volume", self.opna_volume.value())
+        s.setValue("opna/fm_volume", self.opna_fm_volume.value())
+        s.setValue("opna/ssg_volume", self.opna_ssg_volume.value())
+        s.setValue("opna/mute", self.opna_mute.isChecked())
+        s.sync()
+
+    def _restore_ui_settings(self):
+        s = self._settings
+        dock_state = s.value("dock_state")
+        if isinstance(dock_state, QtCore.QByteArray) and not dock_state.isEmpty():
+            self.restoreState(dock_state)
+        else:
+            QtCore.QTimer.singleShot(0, lambda: self.heatmap_dock.raise_())
+        self._act_scanlines.setChecked(bool(s.value("view/scanlines_200", False, type=bool)))
+        self.btn_1to1.setChecked(bool(s.value("view/pixel_1to1", True, type=bool)))
+        layer = int(s.value("view/layer_mode", 0, type=int))
+        if 0 <= layer < self.layer_tabs.count():
+            self.layer_tabs.setCurrentIndex(layer)
+        self.opna_volume.setValue(max(0, min(150, int(s.value("opna/volume", 100, type=int)))))
+        self.opna_fm_volume.setValue(max(0, min(150, int(s.value("opna/fm_volume", 100, type=int)))))
+        self.opna_ssg_volume.setValue(max(0, min(150, int(s.value("opna/ssg_volume", 100, type=int)))))
+        self.opna_mute.setChecked(bool(s.value("opna/mute", False, type=bool)))
+
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
             event.ignore()
             return
+        self._save_ui_settings()
         self._cancel_paste()
         self.timer.stop()
         self._shutdown_opna_audio()

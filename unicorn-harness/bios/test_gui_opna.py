@@ -4,7 +4,7 @@ import sys
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gui"))
 import back_console
@@ -174,6 +174,48 @@ class GuiOpnaTest(unittest.TestCase):
                 win.lib.pc98_set_opna_mix = orig_mix
         finally:
             win.close()
+
+    def test_persists_view_docks_and_opna_volumes(self):
+        import tempfile
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "back_console.ini")
+            settings1 = QtCore.QSettings(ini_path, QtCore.QSettings.IniFormat)
+            args1 = argparse.Namespace(
+                bank7=None, font=None, fdd1=None, fdd2=None,
+                mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+                settings=settings1,
+            )
+            win1 = back_console.BackConsoleWindow(args1)
+            win1.timer.stop()
+            win1.gdc_dock.hide()
+            win1.opna_dock.hide()
+            win1._act_scanlines.setChecked(True)
+            win1.opna_volume.setValue(125)
+            win1.opna_fm_volume.setValue(140)
+            win1.opna_ssg_volume.setValue(75)
+            win1.opna_mute.setChecked(True)
+            win1.close()
+
+            settings2 = QtCore.QSettings(ini_path, QtCore.QSettings.IniFormat)
+            args2 = argparse.Namespace(
+                bank7=None, font=None, fdd1=None, fdd2=None,
+                mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+                settings=settings2,
+            )
+            win2 = back_console.BackConsoleWindow(args2)
+            win2.timer.stop()
+            try:
+                self.assertTrue(win2.gdc_dock.isHidden())
+                self.assertTrue(win2.opna_dock.isHidden())
+                self.assertTrue(win2.scanlines_200)
+                self.assertTrue(win2._act_scanlines.isChecked())
+                self.assertEqual(win2.opna_volume.value(), 125)
+                self.assertEqual(win2.opna_fm_volume.value(), 140)
+                self.assertEqual(win2.opna_ssg_volume.value(), 75)
+                self.assertTrue(win2.opna_mute.isChecked())
+            finally:
+                win2.close()
 
 
 if __name__ == "__main__":
