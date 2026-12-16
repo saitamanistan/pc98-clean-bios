@@ -18,7 +18,13 @@ itf_entry_ proc near
     mov ax, ds:[0406h]
     mov ss, ax
     mov sp, ds:[0404h]
-    retf
+    mov byte ptr ds:[04F8h], 0EEh
+    mov byte ptr ds:[04F9h], 0CBh
+    mov al, 12h
+    mov dx, 043Dh
+    db 0EAh
+    dw 04F8h
+    dw 0000h
 cold_start:
     xor ax, ax
     mov es, ax

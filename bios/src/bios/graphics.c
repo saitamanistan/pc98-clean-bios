@@ -643,6 +643,20 @@ int graphics_dispatch(struct saved_regs __far *r, uint16_t seg)
     uint8_t ch = (uint8_t)(r->cx >> 8);
 
     switch (ah) {
+    case 0x30:  /* PC-9821 extended display / PEGC sense/set */
+        if ((uint8_t)r->ax == 0x00)
+            r->bx = (uint16_t)((r->bx & 0x00FFu) | 0x0100u);
+        r->ax = 0x0000u;
+        return 1;
+    case 0x31:  /* PC-9821 extended display mode get */
+        r->ax = 0x0000u;
+        r->bx = (uint16_t)((r->bx & 0x00FFu) | 0x0100u);
+        return 1;
+    case 0x4D:  /* PC-9821 256-color PEGC mode set (CH=1 on, CH=0 off) */
+        outb(P_MODE2, 0x07);
+        outb(P_MODE2, (ch & 1u) ? 0x21 : 0x20);
+        r->ax = (uint16_t)(r->ax & 0x00FFu);
+        return 1;
     case 0x40:  /* display start */
         outb(P_G_CMD, 0x6B);
         wa_wr8(WA_PRXCRT, (uint8_t)(wa_rd8(WA_PRXCRT) | 0x80));
