@@ -1799,6 +1799,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_hex_dump()
         self._refresh_disk_explorer()
 
+    def on_soft_reset(self):
+        self._cancel_paste()
+        with self.lib.lock:
+            if self.machine:
+                self.lib.pc98_reset_cpu(self.machine)
+        self._refresh_screen()
+        self._update_status()
+        self._refresh_debugger()
+        self._refresh_hex_dump()
+
     def on_reload_app(self):
         self._save_ui_settings()
         self._cancel_paste()
@@ -2214,6 +2224,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_emu.addAction("Boot / Resume", self.on_boot)
         m_emu.addAction("Stop / Pause", self.on_stop)
         m_emu.addAction("Reset (Cold)", self.on_reset)
+        m_emu.addAction("Reset (Soft)", self.on_soft_reset)
         m_emu.addSeparator()
         m_emu.addAction("Step Into", self.on_step_into)
         m_emu.addAction("Step Over", self.on_step_over)
