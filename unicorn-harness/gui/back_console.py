@@ -1768,8 +1768,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_debugger()
 
     def on_reset(self):
+        was_running = self.running
+        self.running = False
         self._stop_opna_audio()
         self._cancel_paste()
+        self.frame_worker.stop()
+        self.frame_worker.join(timeout=2.0)
         for btn in self._kbd_led_btns.values():
             with QtCore.QSignalBlocker(btn):
                 btn.setChecked(False)
@@ -1786,6 +1790,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._heat_counts = [0] * 256
             self._exec_bps.clear()
             self._load_initial_roms_and_media()
+        self.running = was_running
+        self.frame_worker = _FrameWorker(self)
+        self.frame_worker.start()
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()

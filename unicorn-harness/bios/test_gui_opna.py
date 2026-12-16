@@ -497,6 +497,24 @@ class GuiOpnaTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_on_reset_while_running_does_not_crash(self):
+        import time
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            win.on_boot()
+            time.sleep(0.03)
+            win.on_reset()
+            self.assertTrue(win.machine)
+            self.assertTrue(win.frame_worker.is_alive())
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
