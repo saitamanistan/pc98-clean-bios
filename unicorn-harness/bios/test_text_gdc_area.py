@@ -34,6 +34,32 @@ class TextGdcAreaTest(unittest.TestCase):
         finally:
             lib.gfx_destroy(g)
 
+    def test_40_column_text_doubles_pixels_and_skips_odd_cells(self):
+        lib = _load_lib()
+        lib.gfx_create.restype = ctypes.c_void_p
+        lib.gfx_destroy.argtypes = [ctypes.c_void_p]
+        lib.gfx_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+        lib.gfx_render_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        gfx = lib.gfx_create()
+        self.addCleanup(lib.gfx_destroy, gfx)
+        mem = (ctypes.c_uint8 * 0x100000)()
+        font = (ctypes.c_uint8 * 0x1800)()
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        for cell in (0, 1, 2, 80):
+            mem[0xA0000 + cell * 2] = 65
+            mem[0xA2000 + cell * 2] = 0xE1
+        font[0x800 + 65 * 16] = 0x80
+
+        lib.gfx_port_out(gfx, 0x68, 0x05)
+        lib.gfx_render_rgb24(gfx, mem, font, len(font), rgb, len(rgb), 1)
+        self.assertEqual(bytes(rgb[:9]), b"\xff" * 6 + b"\0" * 3)
+        self.assertEqual(bytes(rgb[24:27]), b"\0" * 3)
+        self.assertEqual(bytes(rgb[48:54]), b"\xff" * 6)
+        self.assertEqual(bytes(rgb[16 * 640 * 3:16 * 640 * 3 + 6]), b"\xff" * 6)
+
     def test_csrform_dc_controls_cursor_visibility(self):
         lib = _load_lib()
         lib.gfx_create.restype = ctypes.c_void_p

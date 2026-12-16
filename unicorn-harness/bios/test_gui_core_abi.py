@@ -981,6 +981,200 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def _egc_registers(self, values):
+        self.lib.pc98_port_out(self.m, 0x6A, 0x07, 1)
+        self.lib.pc98_port_out(self.m, 0x6A, 0x05, 1)
+        self.lib.pc98_port_out(self.m, 0x7C, 0x80, 1)
+        for port, value in zip(range(0x4A0, 0x4B0, 2), values, strict=True):
+            self.lib.pc98_port_out(self.m, port, value, 2)
+
+    def _egc_guest(self, body, segment=0x1000):
+        # DS=A800h; execute real guest VRAM accesses so Unicorn invokes its hooks.
+        self._write_code(segment << 4, b"\xb8\x00\xa8\x8e\xd8" + body + b"\xf4")
+        self.lib.pc98_run(self.m, segment, 0, 100)
+
+    def _read_video_word(self, address):
+        word = (ctypes.c_uint8 * 2)()
+        self.lib.pc98_mem_read(self.m, address, word, 2)
+        return int.from_bytes(word, "little")
+
+    def test_egc_foreground_mask_and_length(self):
+        self._egc_registers((0xFFF2, 0x4000, 0x1000, 0x0F, 0xFFFF, 0, 0, 2))
+        self._egc_guest(bytes.fromhex("c7 06 00 00 00 00"))
+        self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+        for address, expected in ((0xA8000, 0xE0), (0xB0000, 0),
+                                  (0xB8000, 0xE0), (0xE0000, 0xE0)):
+            self.assertEqual(self._read_video_word(address), expected)
+
+    def test_egc_vram_source_carries_across_words(self):
+        for address, word in ((0xA8000, 0x0180), (0xB0000, 0x0001),
+                              (0xB8000, 0x8000), (0xE0000, 0xaaaa)):
+            self._write_code(address, word.to_bytes(2, "little"))
+        self._egc_registers((0xFFF0, 0, 0x08F0, 0, 0xFFFF, 0, 0x10, 15))
+        # Two read/write pairs. A one-dot destination offset spills into word 2.
+        self._egc_guest(bytes.fromhex("a1 00 00 a3 10 00 a1 02 00 a3 12 00"))
+        self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+        for address, head, tail in ((0xA8000, 0x0040, 0x80), (0xB0000, 0x8000, 0),
+                                    (0xB8000, 0x4000, 0), (0xE0000, 0x5555, 0)):
+            with self.subTest(plane=address):
+                self.assertEqual(self._read_video_word(address + 0x10), head)
+                self.assertEqual(self._read_video_word(address + 0x12), tail)
+
+    def test_egc_vram_source_survives_cpu_bank_switch_between_read_and_write(self):
+        planes = (0xA8000, 0xB0000, 0xB8000, 0xE0000)
+        source_words = (0x0180, 0x0001, 0x8000, 0xAAAA)
+        self.lib.pc98_port_out(self.m, 0xA6, 1, 1)
+        for address, word in zip(planes, source_words, strict=True):
+            self._write_code(address + 0x7D00, word.to_bytes(2, "little"))
+        self.lib.pc98_port_out(self.m, 0xA6, 0, 1)
+        self._egc_registers((0xFFF0, 0x00FF, 0x29F0, 0, 0xFFFF, 0, 0, 15))
+        # Bank 1, read offscreen word into DX, bank 0, write DX to a visible word.
+        self._egc_guest(bytes.fromhex("b0 01 e6 a6 8b 16 00 7d b0 00 e6 a6 89 16 10 00"))
+        self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+        for address, word in zip(planes, source_words, strict=True):
+            self.assertEqual(self._read_video_word(address + 0x10), word)
+            self.assertEqual(self._read_video_word(address + 0x7D00), 0)
+        self.lib.pc98_port_out(self.m, 0xA6, 1, 1)
+        for address, word in zip(planes, source_words, strict=True):
+            self.assertEqual(self._read_video_word(address + 0x7D00), word)
+
+    def test_egc_background_and_cpu_rop_in_reverse(self):
+        self._egc_registers((0xFFF0, 0x2000, 0x1000, 0, 0x0F00, 5, 0x1000, 3))
+        # Guest writes the background register with OUT DX, AX. The odd
+        # VRAM byte contains the four rightmost dots of the reversed word.
+        self._egc_guest(bytes.fromhex("ba aa 04 b8 0a 00 ef c6 06 01 00 00"))
+        self.lib.pc98_port_out(self.m, 0x6A, 0x04, 1)
+        for address, expected in ((0xA8000, 0), (0xB0000, 0x0F00),
+                                  (0xB8000, 0), (0xE0000, 0x0F00)):
+            self.assertEqual(self._read_video_word(address), expected)
+
+        self._egc_registers((0xFFF0, 0, 0x0C5A, 0, 0xFFFF, 0, 0x1010, 15))
+        # ROP 5Ah XORs shifted CPU data with destination. CPU bit 0 in
+        # the high byte moves one dot to its left in reverse mode.
+        self._egc_guest(bytes.fromhex("c7 06 00 00 00 01 c7 06 00 00 00 00"), segment=0x1010)
+        self.lib.pc98_port_out(self.m, 0x6A, 0x06, 1)
+        self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+        self.assertEqual(self._read_video_word(0xA8000), 0x0200)
+        self.assertEqual(self._read_video_word(0xB0000), 0x0D00)
+
+    def test_egc_compare_read_and_pattern_latches(self):
+        self._write_code(0xB0000, bytes.fromhex("a0 01"))
+        self._egc_registers((0xFFF0, 0x4200, 0x2000, 2, 0xFFFF, 0, 0, 15))
+        # Compare is returned in AX. The raw debugger memory API bypasses
+        # the EGC, so save the guest result to ordinary RAM via CS.
+        self._egc_guest(bytes.fromhex("a1 00 00 2e a3 00 02"))
+        self.assertEqual(self._read_video_word(0x10200), 0x01A0)
+
+        self._egc_registers((0xFFF0, 0x0100, 0x1100, 0, 0xFFFF, 0, 0, 15))
+        self._egc_guest(bytes.fromhex("a1 00 00 2e a3 00 02 c7 06 10 00 00 00"), segment=0x1010)
+        self.assertEqual(self._read_video_word(0x10300), 0x01A0)
+        self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+        self.assertEqual(self._read_video_word(0xB0010), 0x01A0)
+        self.assertEqual(self._read_video_word(0xA8010), 0)
+
+    def test_egc_all_rop_truth_tables(self):
+        # For dot n, the three input bit values form truth-table index n.
+        # Registers and transfers use the normal machine I/O path.
+        for table in range(256):
+            with self.subTest(table=table):
+                self._write_code(0xA8000, b"\xcc\x00")  # Pattern.
+                self._write_code(0xA8010, b"\xaa\x00")  # Destination.
+                self._egc_registers((0xFFFE, 0, 0x0D00 | table, 0, 0xFFFF, 0, 0, 15))
+                # Latch the pattern from VRAM, then write CPU source F0h.
+                self._egc_guest(bytes.fromhex("a1 00 00 c7 06 10 00 f0 00"))
+                self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+                self.assertEqual(self._read_video_word(0xA8010) & 0xFF, table)
+
+    def test_egc_source_offset_primes_shift_before_writing(self):
+        self._write_code(0xA8000, bytes.fromhex("80 03 80 00"))
+        self._write_code(0xA8010, bytes.fromhex("aa aa 00 00"))
+        self._egc_registers((0xFFFE, 0, 0x08F0, 0, 0xFFFF, 0, 2, 15))
+        self._egc_guest(bytes.fromhex("a1 00 00 a3 10 00 a1 02 00 a3 12 00"))
+        self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+        self.assertEqual(self._read_video_word(0xA8010), 0xAAAA)
+        self.assertEqual(self._read_video_word(0xA8012), 0x0E00)
+
+    def test_egc_mode_lock_preserves_pattern_copy(self):
+        self._write_code(0xB0000, b"\xa5\x5a")
+        for port, value in ((0x7C, 0), (0x6A, 7), (0x6A, 5),
+                            (0x7C, 0x80), (0x6A, 6), (0x6A, 4)):
+            self.lib.pc98_port_out(self.m, port, value, 1)
+        # 06h locks the mode flip-flop (so 04h is ignored). The game
+        # programs and uses the EGC data registers with the lock engaged.
+        for port, value in ((0x4A0, 0xFFF0), (0x4A2, 0x00FF),
+                            (0x4A4, 0x3100), (0x4A8, 0xFFFF),
+                            (0x4AC, 0), (0x4AE, 15)):
+            self.lib.pc98_port_out(self.m, port, value, 2)
+        self._egc_guest(bytes.fromhex("a1 00 00 a3 10 00"))
+        self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+        self.assertEqual(self._read_video_word(0xB0010), 0x5AA5)
+        self.assertEqual(self._read_video_word(0xA8010), 0)
+
+    def test_egc_register_width_alignment_and_cpu_bank(self):
+        self.lib.pc98_port_out(self.m, 0xA6, 1, 1)
+        self._egc_registers((0xFFF0, 0x4000, 0x1000, 1, 0xFFFF, 0, 0, 15))
+        self.lib.pc98_port_out(self.m, 0x4A6, 0xFF, 1)
+        self.lib.pc98_port_out(self.m, 0x4A7, 0x0F, 2)
+        self._egc_guest(bytes.fromhex("c7 06 00 00 00 00"))
+        self.lib.pc98_port_out(self.m, 0x7C, 0, 1)
+        self.assertEqual(self._read_video_word(0xA8000), 0xFFFF)
+        self.assertEqual(self._read_video_word(0xB0000), 0)
+        self.lib.pc98_port_out(self.m, 0xA6, 0, 1)
+        self.assertEqual(self._read_video_word(0xA8000), 0)
+
+    def test_graphic_gdc_partitions_pitch_and_display_enable(self):
+        def command(cmd, *params):
+            self.lib.pc98_port_out(self.m, 0xA2, cmd, 1)
+            for param in params:
+                self.lib.pc98_port_out(self.m, 0xA0, param, 1)
+
+        self.lib.pc98_port_out(self.m, 0xAA, 0x10, 1)  # Blue plane, palette index 1.
+        command(0x47, 48)
+        command(0x70, 0, 0, 0x20, 0)  # Two rows from word address zero.
+        command(0x74, 0, 1, 0x10, 0)  # One row from word address 0x100.
+        self._write_code(0xA8000 + 96, b"\x80")
+        self._write_code(0xA8000 + 512, b"\x40")
+        command(0x78, 0, 2, 0x10, 0)
+        command(0x7C, 0, 3, 0x10, 0)
+        self._write_code(0xA8000 + 1024, b"\x20")
+        self._write_code(0xA8000 + 1536, b"\x10")
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+
+        def pixel(x, y):
+            offset = (y * 640 + x) * 3
+            return tuple(rgb[offset:offset + 3])
+
+        command(0x6B)
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 255))
+        self.assertEqual(pixel(1, 2), (0, 0, 255))
+        self.assertEqual(pixel(0, 2), (0, 0, 0))
+        self.assertEqual(pixel(2, 3), (0, 0, 255))
+        self.assertEqual(pixel(3, 4), (0, 0, 255))
+        self.lib.pc98_port_out(self.m, 0x6A, 0x83, 1)
+        self.lib.pc98_port_out(self.m, 0x6A, 0x85, 1)
+        command(0x47, 96)  # Equivalent byte stride at 5 MHz.
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 255))
+        command(0x0C)
+        command(0x0D)  # VSYNC_MASTER must not resume display.
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 0))
+        command(0x6B)
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 255))
+
+    def test_graphic_gdc_two_200_line_partitions_are_not_doubled(self):
+        self.lib.pc98_port_out(self.m, 0xAA, 0x10, 1)
+        for cmd, start in ((0x70, 0), (0x74, 0x800)):
+            self.lib.pc98_port_out(self.m, 0xA2, cmd, 1)
+            for param in (0, start >> 8, 0x80, 0x0C):
+                self.lib.pc98_port_out(self.m, 0xA0, param, 1)
+        self._write_code(0xA8000 + 0x1000, b"\x80")
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 2)
+        self.assertEqual(tuple(rgb[200 * 640 * 3:200 * 640 * 3 + 3]), (0, 0, 255))
+
     def test_gvram_page_flip_preserves_bank_contents(self):
         self.lib.pc98_render_frame_rgb24.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
