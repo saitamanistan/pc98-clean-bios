@@ -97,7 +97,14 @@ reflects whether any slave IRQ is in service; slave EOI (`08h`
 | A4h, A6h | W | Graphics GVRAM bank selectors: `A4h` bit 0 selects the display bank (`0/1`) and `A6h` bit 0 selects the CPU/drawing bank (`0/1`); switching `A6h` preserves both banks' contents independently (including direct VRAM writes made while GRCG is disabled) |
 | A8h–AEh (even) | W | Palette registers |
 | A1h–AFh (odd) | R/W | CG window: character-generator ROM/RAM access (code and line select, pattern data). The memory-switch persistent store lives behind this window (§4) |
-| 4A0h–4AFh | R/W | EGC register block (VX generation onward, NP21W model) |
+| 4A0h | W16 | EGC active-low plane mask (bits 3:0) |
+| 4A2h | W16 | EGC pattern source (bits 14:13) and CPU read plane (bits 9:8) |
+| 4A4h | W16 | EGC operation, compare mode, pattern latch timing, source and ROP truth table |
+| 4A6h | W16 | EGC foreground color (bits 3:0) |
+| 4A8h | W16 | EGC per-dot write mask |
+| 4AAh | W16 | EGC background color (bits 3:0) |
+| 4ACh | W16 | EGC direction (bit 12) and destination/source offsets (bits 7:4/3:0) |
+| 4AEh | W16 | EGC transfer length minus one (bits 11:0) |
 
 GDC chip notes. Both GDCs are µPD7220-family parts behind a
 two-address host interface: the lower address (60h text, A0h
@@ -232,3 +239,7 @@ board118 model) and is not fixed in this map.
 - NEC PC-9800 Technical Data Book HARDWARE 1993: peripheral
   configuration background (no port tables were taken from it
   for this map).
+
+For the harness GDC renderer, port `6Ah` commands `82h`–`85h` select the graphics clock and PITCH units. Port `68h` commands `04h` and `05h` select 80- and 40-column text respectively. GDC START is `6Bh`, STOP is `0Ch`, and `0Dh` selects VSYNC master.
+
+Port `6Ah` command `07h` unlocks the mode flip-flop, allowing `05h` to select EGC or `04h` to select GRCG. `06h` locks the selection in place. Once EGC is selected, its registers remain writable with the flip-flop locked. VRAM accesses use EGC when it is selected and GRCG CG mode (`7Ch` bit 7) is enabled. EGC accesses use the CPU VRAM bank. ROP takes shifted source, pattern and destination bits in that order as a three-bit truth-table index.
