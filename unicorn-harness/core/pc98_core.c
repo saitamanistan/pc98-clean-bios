@@ -2144,8 +2144,11 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
             opna_sync_irq(m);
             return val;
         }
-        if (port == 0xA460u)
-            return 0x40u;
+        if (port >= 0xA460u && port <= 0xA46Cu && !(port & 1u)) {
+            uint8_t val = opna_pcm86_read(m->opna, port);
+            opna_sync_irq(m);
+            return val;
+        }
     }
     if (port == 0x7FD9)
         return mouseif_read_porta(m);
@@ -2253,6 +2256,11 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
 
     if (m->opna && port >= 0x188u && port <= 0x18Eu && !(port & 1u)) {
         opna_write(m->opna, (port - 0x188u) / 2u, b);
+        opna_sync_irq(m);
+        return;
+    }
+    if (m->opna && port >= 0xA460u && port <= 0xA46Cu && !(port & 1u)) {
+        opna_pcm86_write(m->opna, port, b);
         opna_sync_irq(m);
         return;
     }

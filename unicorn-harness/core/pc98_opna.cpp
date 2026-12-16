@@ -74,6 +74,120 @@ struct Chip : ymfm::ymfm_interface {
 int16_t clip(int32_t sample) {
     return static_cast<int16_t>(std::clamp(sample, -32768, 32767));
 }
+
+struct Pcm86 {
+    static constexpr size_t FIFO_SIZE = 0x8000;
+    static constexpr std::array<uint32_t, 8> RATES = {
+        44100, 33075, 22050, 16537, 11025, 8268, 5512, 4134
+    };
+    // 1.5 dB attenuation per step (0 = 256/256, 15 = mute).
+    static constexpr std::array<int32_t, 16> VOL_SCALE = {
+        256, 215, 181, 152, 128, 108, 91, 76, 64, 54, 45, 38, 32, 27, 23, 0
+    };
+
+    std::array<uint8_t, FIFO_SIZE> fifo{};
+    size_t head = 0;
+    size_t count = 0;
+    uint8_t mask = 0;
+    uint8_t vol = 0;
+    uint8_t fifoctrl = 0;
+    uint8_t dactrl = 0x30;
+    uint32_t irq_size = 0x4000;
+    bool irq_req = false;
+    std::atomic<bool> irq{false};
+    uint64_t phase = 0;
+    int16_t cur_l = 0;
+    int16_t cur_r = 0;
+    uint8_t clk_bit = 0;
+
+    void reset_fifo() {
+        head = 0;
+        count = 0;
+        cur_l = 0;
+        cur_r = 0;
+    }
+
+    void reset() {
+        reset_fifo();
+        mask = 0;
+        vol = 0;
+        fifoctrl = 0;
+        dactrl = 0x30;
+        irq_size = 0x4000;
+        irq_req = false;
+        irq.store(false, std::memory_order_relaxed);
+        phase = 0;
+        clk_bit = 0;
+    }
+
+    uint8_t pop_byte() {
+        if (!count)
+            return 0;
+        uint8_t b = fifo[head];
+        head = (head + 1) % FIFO_SIZE;
+        --count;
+        return b;
+    }
+
+    void push_byte(uint8_t b) {
+        if (count >= FIFO_SIZE)
+            return;
+        fifo[(head + count++) % FIFO_SIZE] = b;
+    }
+
+    void set_irq(bool asserted) {
+        irq_req = asserted;
+        irq.store(asserted, std::memory_order_relaxed);
+    }
+
+    void step_sample() {
+        const bool is_8bit = (dactrl & 0x40u) != 0;
+        const uint8_t pan = (dactrl >> 4) & 3u;
+        const size_t ch = (pan == 3u) ? 2u : (pan ? 1u : 0u);
+        const size_t bytes_needed = ch * (is_8bit ? 1u : 2u);
+        if (bytes_needed > 0 && count >= bytes_needed) {
+            auto read_sample = [&]() -> int16_t {
+                if (is_8bit)
+                    return static_cast<int16_t>(static_cast<int8_t>(pop_byte()) << 8);
+                uint8_t hi = pop_byte();
+                uint8_t lo = pop_byte();
+                return static_cast<int16_t>((hi << 8) | lo);
+            };
+            int16_t s0 = read_sample();
+            int16_t s1 = (pan == 3u) ? read_sample() : 0;
+            if (pan == 3u) {
+                cur_l = s0;
+                cur_r = s1;
+            } else if (pan == 2u) {
+                cur_l = s0;
+                cur_r = 0;
+            } else {
+                cur_l = 0;
+                cur_r = s0;
+            }
+        } else if (count == 0) {
+            cur_l = 0;
+            cur_r = 0;
+        }
+        if ((fifoctrl & 0x20u) && count <= irq_size)
+            set_irq(true);
+    }
+
+    void advance_frame(int32_t &out_l, int32_t &out_r, uint32_t pcm_hz) {
+        if ((fifoctrl & 0xC0u) != 0x80u)
+            return;
+        const uint32_t rate = RATES[fifoctrl & 7u];
+        phase += rate;
+        while (phase >= pcm_hz) {
+            phase -= pcm_hz;
+            clk_bit ^= 1u;
+            step_sample();
+        }
+        const int32_t scale = VOL_SCALE[vol & 0x0Fu];
+        out_l += (static_cast<int32_t>(cur_l) * scale) >> 8;
+        out_r += (static_cast<int32_t>(cur_r) * scale) >> 8;
+    }
+};
 }
 
 struct pc98_opna {
@@ -97,6 +211,7 @@ struct pc98_opna {
     std::array<uint8_t, 8192> rhythm_rom{};
     std::atomic<int> fm_gain_pct{100};
     std::atomic<int> ssg_gain_pct{100};
+    Pcm86 pcm86{};
 
     pc98_opna() { rhythm_rom.fill(0x08u); }
 };
@@ -115,8 +230,11 @@ void advance_frames_locked(pc98_opna_t *opna, uint64_t pcm_frames) {
             opna->control.synth.generate(&opna->last_sample);
         }
         const int32_t ssg = (opna->last_sample.data[2] * ssg_pct) / 200;
-        const int16_t l = clip((opna->last_sample.data[0] * fm_pct) / 100 + ssg);
-        const int16_t r = clip((opna->last_sample.data[1] * fm_pct) / 100 + ssg);
+        int32_t mix_l = (opna->last_sample.data[0] * fm_pct) / 100 + ssg;
+        int32_t mix_r = (opna->last_sample.data[1] * fm_pct) / 100 + ssg;
+        opna->pcm86.advance_frame(mix_l, mix_r, PCM_HZ);
+        const int16_t l = clip(mix_l);
+        const int16_t r = clip(mix_r);
         if (opna->size == PCM_CAPACITY) {
             opna->head = (opna->head + 1) % PCM_CAPACITY;
             --opna->size;
@@ -165,6 +283,7 @@ void opna_reset(pc98_opna_t *opna) {
     opna->rhythm_tl.store(0, std::memory_order_relaxed);
     opna->rhythm_ch = {};
     opna->head = opna->size = 0;
+    opna->pcm86.reset();
 }
 uint8_t opna_read(pc98_opna_t *opna, unsigned offset) {
     if (!opna)
@@ -225,7 +344,73 @@ void opna_advance(pc98_opna_t *opna) {
 }
 
 int opna_irq(const pc98_opna_t *opna) {
-    return opna && opna->control.irq.load(std::memory_order_relaxed);
+    return opna && (opna->control.irq.load(std::memory_order_relaxed) ||
+                    opna->pcm86.irq.load(std::memory_order_relaxed));
+}
+
+uint8_t opna_pcm86_read(pc98_opna_t *opna, uint32_t port) {
+    if (!opna)
+        return 0xff;
+    std::lock_guard<std::mutex> guard(opna->lock);
+    advance_locked(opna);
+    switch (port & 0x0Eu) {
+    case 0x00:
+        return static_cast<uint8_t>(0x40u | (opna->pcm86.mask & 0x03u));
+    case 0x06:
+        return static_cast<uint8_t>(
+            (opna->pcm86.count >= Pcm86::FIFO_SIZE ? 0x80u : 0x00u) |
+            (opna->pcm86.count == 0 ? 0x40u : 0x00u) |
+            (opna->pcm86.clk_bit & 0x01u));
+    case 0x08:
+        return static_cast<uint8_t>(opna->pcm86.fifoctrl | (opna->pcm86.irq_req ? 0x10u : 0x00u));
+    case 0x0A:
+        return opna->pcm86.dactrl;
+    case 0x0C:
+        return opna->pcm86.pop_byte();
+    default:
+        return 0xff;
+    }
+}
+
+void opna_pcm86_write(pc98_opna_t *opna, uint32_t port, uint8_t value) {
+    if (!opna)
+        return;
+    std::lock_guard<std::mutex> guard(opna->lock);
+    advance_locked(opna);
+    switch (port & 0x0Eu) {
+    case 0x00:
+        opna->pcm86.mask = value & 0x03u;
+        break;
+    case 0x06:
+        if ((value >> 5) == 5u)
+            opna->pcm86.vol = value & 0x0Fu;
+        break;
+    case 0x08:
+        if (value & 0x08u)
+            opna->pcm86.reset_fifo();
+        if (!(value & 0x10u))
+            opna->pcm86.set_irq(false);
+        opna->pcm86.fifoctrl = value & ~0x18u;
+        if ((opna->pcm86.fifoctrl & 0xA0u) == 0xA0u &&
+            opna->pcm86.count <= opna->pcm86.irq_size)
+            opna->pcm86.set_irq(true);
+        break;
+    case 0x0A:
+        if (opna->pcm86.fifoctrl & 0x20u) {
+            opna->pcm86.irq_size = (static_cast<uint32_t>(value) + 1u) << 7;
+            if ((opna->pcm86.fifoctrl & 0x80u) &&
+                opna->pcm86.count <= opna->pcm86.irq_size)
+                opna->pcm86.set_irq(true);
+        } else {
+            opna->pcm86.dactrl = value;
+        }
+        break;
+    case 0x0C:
+        opna->pcm86.push_byte(value);
+        break;
+    default:
+        break;
+    }
 }
 size_t opna_read_pcm(pc98_opna_t *opna, int16_t *pcm, size_t frames) {
     if (!opna)

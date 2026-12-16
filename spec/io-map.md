@@ -191,7 +191,12 @@ model, with its option ROM window at D0000h (see memory-map.md).
 | 88h | R/W | Sound board (26K class, OPN/YM2203): address / status |
 | 8Ah | R/W | Sound board (26K class): data |
 | 188h–18Eh | R/W | Sound board (86 class, OPNA/YM2608): even ports cover the status/address and data pairs of both register banks. Back Console enables the board by default. Timer IRQ uses slave PIC IR4 (IRQ12, vector 14h); reads and writes on `188h`–`18Eh` synchronize the IRQ12 line state so `1 → 0 → 1` transitions across timer resets (register `27h`) within an `INT 14h` handler or execution chunk are not lost. Rhythm ROM (`ACCESS_ADPCM_A`, 8 KiB) loads `ym2608_adpcm_rom.bin` if present (`pc98_load_opna_rhythm_rom`) and otherwise returns `0x08` (`+2`/`-2` alternating nibbles, silent without DC sawtooth wrap); `ACCESS_ADPCM_B` is backed by 256 KiB ADPCM RAM. SSG register 0Eh reads FFh for that IRQ strap and a neutral joystick. Back Console initializes memory switch 4 (A3FEEh) to 08h when installing the board. |
-| A460h | R | Sound board identification (40h when OPNA is enabled). |
+| A460h | R/W | Sound board identification (`40h` in bits 7:4 when OPNA/86 is enabled; bits 1:0 store OPNA mask/control bits). |
+| A462h, A464h | W | PC-9801-86 reserved / auxiliary control (writes accepted). |
+| A466h | R/W | PC-9801-86 PCM status / volume. Read: bit 7 = FIFO full (32 KiB), bit 6 = FIFO empty, bit 0 = sample-clock phase bit. Write: when bits 7:5 = `5` (`A0h`–`AFh`), bits 3:0 set PCM attenuation (`0` = max, `15` = mute). |
+| A468h | R/W | PC-9801-86 PCM FIFO control: bit 7 = play/run enable, bit 6 = record mode, bit 5 = FIFO IRQ enable, bit 4 = IRQ flag (read: `1` when pending; write `0` to clear), bit 3 = FIFO reset, bits 2:0 = sample rate (`44100`, `33075`, `22050`, `16537`, `11025`, `8268`, `5512`, `4134` Hz). Shares IRQ12 (`INT 14h`) with OPNA (`188h`–`18Eh`). |
+| A46Ah | R/W | PC-9801-86 PCM DAC / threshold control: when `A468h` bit 5 is `0`, bit 6 selects `0` = 16-bit signed big-endian / `1` = 8-bit signed PCM and bits 5:4 select pan (`30h` = stereo, `20h` = left, `10h` = right, `00h` = mute); when `A468h` bit 5 is `1`, sets FIFO interrupt threshold to `(val + 1) * 128` bytes (asserts IRQ12 when remaining FIFO bytes `<= threshold`). |
+| A46Ch | R/W | PC-9801-86 PCM 32 KiB FIFO data port (byte writes enqueue PCM samples; mixed into the 48 kHz output stream). |
 | D8h–DEh | R/W | Optional sound-board timer (AMD-98 class, NP21W cbus model) |
 | 7FD9h | W | Bus mouse: mode/command |
 | 7FDBh, 7FDDh, 7FDFh | R/W | Bus mouse: counters and buttons |
