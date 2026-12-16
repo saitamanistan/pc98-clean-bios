@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * pc98_gfx.c: Shared PC-98 graphics device model (GRCG at 7Ch/7Eh, graphic
+ * pc98_gfx.c: Shared PC-98 graphics device model (GRCG, EGC, graphic
  * GDC at A0h/A2h, A4h/A6h bank selectors, 68h/6Ah mode registers, and
  * A8h..AEh digital palette).
  */
@@ -17,7 +17,15 @@
 #define N_PLANES 4
 
 typedef struct {
+    uint16_t planes, select, mode, foreground, mask, background, shift, length;
+    uint8_t pattern[N_PLANES][2];
+    uint32_t source[N_PLANES];
+    unsigned remaining, queued, source_skip, dest_skip;
+} egc_dev;
+
+typedef struct {
     uc_engine *uc;
+    egc_dev egc;
     uint8_t gvram[2][N_PLANES][PLANE_SIZE];
     uint8_t vram_dirty[N_PLANES];
     uint8_t disp_bank;
@@ -52,6 +60,8 @@ typedef struct {
     uint8_t gdc_mod;
     uint16_t gdc_mask;
     uint8_t gdc_pitch;
+    uint8_t gdc_clock;
+    uint8_t gdc_display_on;
     uint8_t gdc_display_zoom;
     uint8_t gdc_lr;
     uint8_t gdc_pram[16];
@@ -119,6 +129,191 @@ static void grcg_write_byte(gfx_dev *g, uint32_t off, uint8_t cpu_val)
     }
 }
 
+static int egc_active(const gfx_dev *g)
+{
+    return (g->grcg_mode & 0x80u) && (g->mode_6a & 0x04u);
+}
+
+static void egc_begin(egc_dev *e)
+{
+    e->remaining = (e->length & 0x0FFFu) + 1u;
+    e->source_skip = e->shift & 15u;
+    e->dest_skip = (e->shift >> 4) & 15u;
+    e->queued = 0;
+    memset(e->source, 0, sizeof(e->source));
+}
+
+static uint16_t egc_load(const uint8_t *plane, unsigned off, unsigned bytes)
+{
+    uint16_t value = plane[off];
+    if (bytes == 2u)
+        value |= (uint16_t)plane[off + 1u] << 8;
+    return value;
+}
+
+static void egc_store(uint8_t *data, unsigned bytes, uint16_t value)
+{
+    data[0] = (uint8_t)value;
+    if (bytes == 2u)
+        data[1] = (uint8_t)(value >> 8);
+}
+
+/* Convert a bus value to an LSB-first stream in the programmed dot order.
+ * The conversion is its own inverse. */
+static uint16_t egc_dot_order(const egc_dev *e, uint16_t value, unsigned bytes)
+{
+    if (e->shift & 0x1000u)
+        return bytes == 2u ? (uint16_t)((value << 8) | (value >> 8)) : value;
+    value = (uint16_t)(((value & 0x5555u) << 1) | ((value >> 1) & 0x5555u));
+    value = (uint16_t)(((value & 0x3333u) << 2) | ((value >> 2) & 0x3333u));
+    return (uint16_t)(((value & 0x0F0Fu) << 4) | ((value >> 4) & 0x0F0Fu));
+}
+
+static unsigned egc_min(unsigned a, unsigned b)
+{
+    return a < b ? a : b;
+}
+
+static unsigned egc_low_bits(unsigned count)
+{
+    return (1u << count) - 1u;
+}
+
+static void egc_queue(egc_dev *e, const uint16_t data[N_PLANES], unsigned bytes)
+{
+    unsigned width = bytes * 8u;
+    unsigned skip = egc_min(e->source_skip, width);
+    unsigned count = width - skip;
+    e->source_skip -= skip;
+    /* Keep enough of the most recent reads for a word and the shift carry. */
+    if (e->queued + count > 32u) {
+        unsigned discard = e->queued + count - 32u;
+        for (unsigned p = 0; p < N_PLANES; p++)
+            e->source[p] >>= discard;
+        e->queued -= discard;
+    }
+    if (count) {
+        for (unsigned p = 0; p < N_PLANES; p++) {
+            uint32_t dots = egc_dot_order(e, data[p], bytes) >> skip;
+            e->source[p] |= dots << e->queued;
+        }
+        e->queued += count;
+    }
+}
+
+static uint16_t egc_pattern(const egc_dev *e, unsigned plane, unsigned off,
+                            unsigned bytes)
+{
+    switch ((e->select >> 13) & 3u) {
+    case 1: return (e->background & (1u << plane)) ? 0xFFFFu : 0u;
+    case 2: return (e->foreground & (1u << plane)) ? 0xFFFFu : 0u;
+    default: return egc_load(e->pattern[plane], off & 1u, bytes);
+    }
+}
+
+static uint16_t egc_rop(unsigned table, uint16_t src, uint16_t pat, uint16_t dst)
+{
+    uint16_t result = 0;
+    for (unsigned term = 0; term < 8; term++) {
+        if (table & (1u << term))
+            result |= (term & 4u ? src : ~src) &
+                      (term & 2u ? pat : ~pat) &
+                      (term & 1u ? dst : ~dst);
+    }
+    return result;
+}
+
+static uint16_t egc_read(gfx_dev *g, unsigned off, unsigned bytes)
+{
+    egc_dev *e = &g->egc;
+    uint16_t data[N_PLANES];
+    uint16_t match = 0xFFFFu;
+    for (unsigned p = 0; p < N_PLANES; p++) {
+        data[p] = egc_load(g->gvram[g->draw_bank][p], off, bytes);
+        if ((e->mode & 0x0300u) == 0x0100u)
+            egc_store(e->pattern[p] + (off & 1u), bytes, data[p]);
+        match &= (uint16_t)~(data[p] ^ egc_pattern(e, p, off, bytes));
+    }
+    if (!(e->mode & 0x0400u))
+        egc_queue(e, data, bytes);
+    if (e->mode & 0x2000u)
+        return match;
+    unsigned plane = (e->select >> 8) & 3u;
+    if (e->mode & 0x0400u)
+        return data[plane];
+    unsigned count = egc_min(e->queued, bytes * 8u);
+    uint32_t dots = (e->source[plane] & egc_low_bits(count)) << e->dest_skip;
+    return egc_dot_order(e, (uint16_t)dots, bytes);
+}
+
+static void egc_write(gfx_dev *g, unsigned off, unsigned bytes, uint16_t cpu)
+{
+    egc_dev *e = &g->egc;
+    unsigned operation = (e->mode >> 11) & 3u;
+    unsigned width = bytes * 8u;
+    unsigned skip = egc_min(e->dest_skip, width);
+    unsigned count = egc_min(e->remaining, width - skip);
+    unsigned table = e->mode & 0xFFu;
+    int uses_source = operation == 1u && ((table ^ (table >> 4)) & 0x0Fu);
+    if (uses_source && (e->mode & 0x0400u)) {
+        const uint16_t data[N_PLANES] = {cpu, cpu, cpu, cpu};
+        egc_queue(e, data, bytes);
+    }
+    if (uses_source && e->queued < count)
+        return;
+
+    uint16_t mask = egc_dot_order(e, (uint16_t)(egc_low_bits(count) << skip), bytes);
+    mask &= (uint16_t)(e->mask >> ((off & 1u) * 8u));
+    for (unsigned p = 0; p < N_PLANES; p++) {
+        uint8_t *plane = g->gvram[g->draw_bank][p];
+        uint16_t old = egc_load(plane, off, bytes);
+        uint16_t result = cpu;
+        if ((e->mode & 0x0300u) == 0x0200u)
+            egc_store(e->pattern[p] + (off & 1u), bytes, old);
+        if ((e->planes & (1u << p)) || operation == 3u)
+            continue;
+        if (operation == 1u) {
+            uint16_t shifted = egc_dot_order(
+                e, (uint16_t)((e->source[p] & egc_low_bits(count)) << skip), bytes);
+            result = egc_rop(table, shifted, egc_pattern(e, p, off, bytes), old);
+        } else if (operation == 2u) {
+            result = egc_pattern(e, p, off, bytes);
+        }
+        egc_store(plane + off, bytes, (uint16_t)((old & ~mask) | (result & mask)));
+        uc_mem_write(g->uc, k_plane_base[p] + off, plane + off, bytes);
+    }
+    e->dest_skip -= skip;
+    e->remaining -= count;
+    if (uses_source) {
+        for (unsigned p = 0; p < N_PLANES; p++)
+            e->source[p] >>= count;
+        e->queued -= count;
+    }
+    if (!e->remaining)
+        egc_begin(e);
+}
+
+/* The EGC bus uses byte lanes or aligned words. Split wider and unaligned
+ * Unicorn accesses so each lane participates in the same transfer. */
+static unsigned egc_access_size(unsigned off, unsigned remaining)
+{
+    return !(off & 1u) && remaining >= 2u ? 2u : 1u;
+}
+
+static void egc_register_write(egc_dev *e, unsigned port, uint16_t value)
+{
+    switch (port) {
+    case 0x4A0: e->planes = value; break;
+    case 0x4A2: e->select = value; break;
+    case 0x4A4: e->mode = value; egc_begin(e); break;
+    case 0x4A6: e->foreground = value; break;
+    case 0x4A8: e->mask = value; break;
+    case 0x4AA: e->background = value; break;
+    case 0x4AC: e->shift = value; egc_begin(e); break;
+    case 0x4AE: e->length = value; egc_begin(e); break;
+    }
+}
+
 static void cb_vram_write(uc_engine *uc, uc_mem_type type, uint64_t address,
                           int size, int64_t value, void *user_data)
 {
@@ -130,8 +325,20 @@ static void cb_vram_write(uc_engine *uc, uc_mem_type type, uint64_t address,
     (void)type;
     if (!vram_addr_to_plane((uint32_t)address, &plane, &off))
         return;
+    if (egc_active(g)) {
+        unsigned total = egc_min((unsigned)size, PLANE_SIZE - off);
+        for (unsigned i = 0; i < total;) {
+            unsigned bytes = egc_access_size(off + i, total - i);
+            uint16_t cpu = i < sizeof(value) ? (uint16_t)((uint64_t)value >> (i * 8u)) : 0;
+            egc_write(g, off + i, bytes, cpu);
+            i += bytes;
+        }
+        /* Unicorn performs the CPU store after this hook. */
+        g->vram_dirty[plane] = 1;
+        return;
+    }
     for (i = 0; i < size; i++) {
-        uint8_t b = (uint8_t)((uint64_t)value >> (i * 8));
+        uint8_t b = (unsigned)i < sizeof(value) ? (uint8_t)((uint64_t)value >> (i * 8)) : 0;
         if (off + (uint32_t)i >= PLANE_SIZE)
             break;
         if (g->grcg_mode & 0x80) {
@@ -156,6 +363,18 @@ static void cb_vram_read(uc_engine *uc, uc_mem_type type, uint64_t address,
     (void)value;
     if (!vram_addr_to_plane((uint32_t)address, &plane, &off))
         return;
+    if (egc_active(g)) {
+        unsigned total = egc_min((unsigned)size, PLANE_SIZE - off);
+        for (unsigned i = 0; i < total;) {
+            unsigned bytes = egc_access_size(off + i, total - i);
+            uint8_t data[2];
+            egc_store(data, bytes, egc_read(g, off + i, bytes));
+            uc_mem_write(g->uc, address + i, data, bytes);
+            i += bytes;
+        }
+        g->vram_dirty[plane] = 1;
+        return;
+    }
     if (!g->vram_dirty[plane] || !g->uc)
         return;
     bank = g->draw_bank & 1u;
@@ -202,6 +421,12 @@ static int16_t se14(uint16_t v)
     return (v & 0x2000u) ? (int16_t)(v | 0xC000u) : (int16_t)v;
 }
 
+static unsigned gdc_row_stride(const gfx_dev *g)
+{
+    unsigned pitch = g->gdc_pitch;
+    return g->gdc_clock == 3u ? pitch & ~1u : pitch * 2u;
+}
+
 static void gdc_plot_xy(gfx_dev *g, int x, int y, int pat_bit)
 {
     uint32_t off;
@@ -209,7 +434,7 @@ static void gdc_plot_xy(gfx_dev *g, int x, int y, int pat_bit)
     uint8_t bank;
     if (!pat_bit || x < 0 || x >= 640 || y < 0 || y >= 400)
         return;
-    off = (uint32_t)y * 80u + (uint32_t)(x >> 3);
+    off = ((uint32_t)y * gdc_row_stride(g) + (uint32_t)(x >> 3)) & 0x7FFFu;
     mask = (uint8_t)(0x80u >> (x & 7));
     if (g->grcg_mode & 0x80) {
         grcg_write_byte(g, off, mask);
@@ -245,11 +470,9 @@ static void gdc_exec_figd(gfx_dev *g)
     uint32_t dm = (uint32_t)(g->gdc_params[9] | (g->gdc_params[10] << 8));
     uint16_t pat = (uint16_t)(g->gdc_pram[8] | (g->gdc_pram[9] << 8));
     uint32_t word_off = g->gdc_ead & 0x3FFFu;
-    int pitch = g->gdc_pitch ? (int)g->gdc_pitch : 40;
-    /* SCREEN 3 programs PITCH 80 in the 400-line clock mode (INT 18h
-       AH=42h). CURS addresses still index 16-bit words in 80-byte rows. */
-    if (pitch == 80)
-        pitch = 40;
+    int pitch = (int)(gdc_row_stride(g) / 2u);
+    if (pitch == 0)
+        return;
     int x = (int)((word_off % (uint32_t)pitch) * 16u +
                   (uint32_t)(g->gdc_dad & 0x0Fu));
     int y = (int)(word_off / (uint32_t)pitch);
@@ -299,6 +522,10 @@ static void gdc_write_cmd(gfx_dev *g, uint8_t cmd)
 {
     g->gdc_cmd = cmd;
     g->gdc_param_cnt = 0;
+    if (cmd <= 1u || cmd == 0x0Cu || cmd == 0x0Eu)
+        g->gdc_display_on = 0;
+    else if (cmd == 0x6Bu || cmd == 0x0Fu)
+        g->gdc_display_on = 1;
     if ((cmd & 0xFCu) == 0x20u) {
         g->gdc_mod = cmd & 3u;
     } else if (cmd == 0x6Cu) {
@@ -314,7 +541,7 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
     g->gdc_param_cnt++;
     if (g->gdc_cmd == 0x46u && idx == 0) {
         g->gdc_display_zoom = (uint8_t)(val >> 4);
-    } else if (g->gdc_cmd == 0x47u && idx == 1) {
+    } else if (g->gdc_cmd == 0x47u && idx == 0) {
         g->gdc_pitch = val;
     } else if (g->gdc_cmd == 0x49u) {
         if (idx == 0)
@@ -356,7 +583,7 @@ static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
     gfx_dev *g = user_data;
     uint32_t masked = value & (size == 1 ? 0xFFu : 0xFFFFu);
     (void)uc;
-    gfx_port_out(g, port, masked);
+    gfx_port_out_sized(g, port, masked, size);
 }
 
 void *gfx_create(void)
@@ -367,6 +594,9 @@ void *gfx_create(void)
     g->gdc_ead = 0x4000;
     g->gdc_mask = 0xFFFFu;
     g->gdc_pitch = 40;
+    g->gdc_display_on = 1;
+    g->egc.mask = 0xFFFFu;
+    egc_begin(&g->egc);
     g->gdc_display_zoom = 0;
     g->text_gdc_display_on = 1;
     g->gdc_pram[8] = 0xFFu;
@@ -410,6 +640,9 @@ void gfx_reset(void *vg)
     g->gdc_ead = 0x4000;
     g->gdc_mask = 0xFFFFu;
     g->gdc_pitch = 40;
+    g->gdc_display_on = 1;
+    g->egc.mask = 0xFFFFu;
+    egc_begin(&g->egc);
     g->gdc_display_zoom = 0;
     g->text_gdc_display_on = 1;
     g->gdc_pram[8] = 0xFFu;
@@ -470,6 +703,16 @@ static void mode_ff_write(uint8_t *reg, uint8_t b)
     }
 }
 
+int gfx_port_out_sized(void *vg, uint32_t port, uint32_t value, int size)
+{
+    if (port < 0x4A0u || port > 0x4AFu)
+        return gfx_port_out(vg, port, value);
+    gfx_dev *g = vg;
+    if (size == 2 && !(port & 1u) && (g->mode_6a & 0x04u))
+        egc_register_write(&g->egc, port, (uint16_t)value);
+    return 1;
+}
+
 int gfx_port_out(void *vg, uint32_t port, uint32_t value)
 {
     uint8_t b = (uint8_t)value;
@@ -478,9 +721,9 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
     case 0x62:
         g->text_gdc_cmd = b;
         g->text_gdc_param_cnt = 0;
-        if (b == 0x0Cu || b == 0x6Cu || b == 0x6Du || b == 0x00u || b == 0x01u)
+        if (b == 0x0Cu || b == 0x0Eu || b == 0x6Cu || b == 0x6Du || b == 0x00u || b == 0x01u)
             g->text_gdc_display_on = 0u;
-        else if (b == 0x6Bu)
+        else if (b == 0x6Bu || b == 0x0Fu)
             g->text_gdc_display_on = 1u;
         return 1;
     case 0x60:
@@ -511,7 +754,18 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
         }
         return 1;
     case 0x68: mode_ff_write(&g->mode_68, b); return 1;
-    case 0x6A: mode_ff_write(&g->mode_6a, b); return 1;
+    case 0x6A: {
+        int was_active = egc_active(g);
+        if (b >= 0x82u && b <= 0x85u)
+            mode_ff_write(&g->gdc_clock, (uint8_t)(b - 0x82u));
+        else if ((b & 0xFEu) != 0x04u || (g->mode_6a & 0x08u))
+            mode_ff_write(&g->mode_6a, b);
+        if (was_active && !egc_active(g)) {
+            sync_all_planes(g);
+            egc_begin(&g->egc);
+        }
+        return 1;
+    }
     case 0x7C:
         g->grcg_mode = b;
         g->grcg_tile_idx = 0;
@@ -607,16 +861,43 @@ int gfx_draw_bank(void *vg) { return ((gfx_dev *)vg)->draw_bank; }
 int gfx_grcg_mode(void *vg) { return ((gfx_dev *)vg)->grcg_mode; }
 int gfx_mode_68(void *vg) { return ((gfx_dev *)vg)->mode_68; }
 int gfx_mode_6a(void *vg) { return ((gfx_dev *)vg)->mode_6a; }
+static unsigned pram_start(const uint8_t *area)
+{
+    return area[0] | ((unsigned)(area[1] & 0x3Fu) << 8);
+}
+
+static unsigned pram_lines(const uint8_t *area)
+{
+    return ((unsigned)(area[3] & 0x3Fu) << 4) | (area[2] >> 4);
+}
+
+static int graphics_row_offset(const gfx_dev *g, unsigned row)
+{
+    unsigned stride = gdc_row_stride(g);
+    unsigned remaining = row;
+    for (unsigned slot = 0; slot < 4u; slot++) {
+        const uint8_t *area = g->gdc_pram + slot * 4u;
+        unsigned lines = pram_lines(area);
+        if (remaining < lines)
+            return (int)((pram_start(area) * 2u + remaining * stride) & 0x7FFFu);
+        remaining -= lines;
+    }
+    if (row == remaining)
+        return (int)((pram_start(g->gdc_pram) * 2u + row * stride) & 0x7FFFu);
+    return -1;
+}
+
 static unsigned gfx_vertical_repeat(const gfx_dev *g)
 {
     unsigned zoom = (unsigned)g->gdc_display_zoom + 1u;
-    unsigned sl1 = ((unsigned)(g->gdc_pram[3] & 0x3Fu) << 4) |
-                   (g->gdc_pram[2] >> 4);
+    unsigned lines = 0;
+    for (unsigned slot = 0; slot < 4u; slot++)
+        lines += pram_lines(g->gdc_pram + slot * 4u);
     /* Port 68h commands 08h/09h clear/set the 200LINE flip-flop;
      * Graphic GDC CSRFORM (4Bh) LR=1 sets 2 scanlines per row. */
     if (zoom == 1u && g->gdc_lr > 0u)
         return (unsigned)g->gdc_lr + 1u;
-    if (zoom == 1u && ((g->mode_68 & 0x10u) || sl1 == 200u))
+    if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u))
         return 2u;
     return zoom;
 }
@@ -713,9 +994,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
     memset(out_rgb24, 0, needed);
 
     /* Layer 1: GVRAM (lm 0 = Composite, 2 = GVRAM only) */
-    if (g && (lm == 0 || lm == 2)) {
+    if (g && (lm == 2 || (lm == 0 && g->gdc_display_on))) {
         int analog16 = (g->mode_6a & 0x01u) != 0;
-        uint32_t sad1_bytes = ((uint32_t)g->gdc_pram[0] | ((uint32_t)(g->gdc_pram[1] & 0x3Fu) << 8)) * 2u;
         unsigned repeat = gfx_vertical_repeat(g);
         for (p = 0; p < N_PLANES; p++)
             gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
@@ -723,10 +1003,12 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
         for (y = 0; y < 400u; y++) {
             if (scanlines && repeat > 1u && (y & 1u))
                 continue;
-            uint32_t row_off = (sad1_bytes + (y / repeat) * 80u) & 0x7FFFu;
+            int row_off = graphics_row_offset(g, y / repeat);
+            if (row_off < 0)
+                continue;
             uint8_t *dst = out_rgb24 + y * 640u * 3u;
             for (x = 0; x < 640u; x++) {
-                uint32_t boff = row_off + (x >> 3);
+                uint32_t boff = ((uint32_t)row_off + (x >> 3)) & 0x7FFFu;
                 uint8_t mask = (uint8_t)(0x80u >> (x & 7u));
                 uint8_t idx = 0;
                 uint8_t cr, cg, cb;
@@ -756,6 +1038,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
     if (bda_053e && tvram_a0000 && (lm == 0 || lm == 1) &&
             (lm == 1 || !g || g->text_gdc_display_on)) {
         uint32_t row, col, py, px;
+        unsigned text_scale = g && (g->mode_68 & 4u) ? 2u : 1u;
         int blink_en = bda_053e[0x01u] != 0;
         int cur_base_on = (g && g->text_gdc_csrform_set)
                               ? (g->text_gdc_cur_on != 0)
@@ -766,17 +1049,17 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
         for (row = 0; row < 25u; row++) {
             int prev_full_left = 0;
             uint8_t prev_lo7 = 0, prev_hi7 = 0;
-            for (col = 0; col < 80u; col++) {
-                uint32_t cell = row * 80u + col;
+            for (col = 0; col < 80u / text_scale; col++) {
+                uint32_t cell = row * 80u + col * text_scale;
                 if (g && g->text_gdc_pram_set) {
                     uint32_t top = 0, slot;
                     int found = 0;
                     for (slot = 0; slot < 4; slot++) {
                         const uint8_t *pram = &g->text_gdc_pram[slot * 4u];
-                        uint32_t len = ((uint32_t)(pram[3] & 0x3fu) << 4) | (pram[2] >> 4);
-                        uint32_t start = pram[0] | ((uint32_t)(pram[1] & 0x3fu) << 8);
+                        uint32_t len = pram_lines(pram);
+                        uint32_t start = pram_start(pram);
                         if (row * 16u >= top && row * 16u < top + len) {
-                            cell = (start + ((row * 16u - top) / 16u) * 80u + col) & 0xfffu;
+                            cell = (start + ((row * 16u - top) / 16u) * 80u + col * text_scale) & 0xfffu;
                             found = 1;
                             break;
                         }
@@ -832,7 +1115,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                 }
                 for (py = 0; py < 16u; py++) {
                     uint8_t bits = 0;
-                    uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u) * 3u;
+                    uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u * text_scale) * 3u;
                     int cur_line = is_cursor && (
                         !g || !g->text_gdc_csrform_lines_set ||
                         (py >= g->text_gdc_cur_sc && py <= g->text_gdc_cur_ec));
@@ -863,8 +1146,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                                 bits = font[foff];
                         }
                     }
-                    for (px = 0; px < 8u; px++) {
-                        int on = visible ? ((bits & (0x80u >> px)) != 0) : 0;
+                    for (px = 0; px < 8u * text_scale; px++) {
+                        int on = visible ? ((bits & (0x80u >> (px / text_scale))) != 0) : 0;
                         if (visible && (on ^ reverse)) {
                             dst[px * 3u + 0u] = fg_r;
                             dst[px * 3u + 1u] = fg_g;
