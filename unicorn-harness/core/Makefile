@@ -15,11 +15,27 @@ CLI := unicorn-pc98
 
 all: $(LIB) $(CLI)
 
-$(LIB): pc98_core.c pc98_gfx.c pc98_core.h pc98_gfx.h
-	$(CC) $(CFLAGS) -I$(UC_INC) -shared -o $@ pc98_core.c pc98_gfx.c -lm
+YMFM := third_party/ymfm
+YMFM_OBJS := $(addprefix $(YMFM)/,ymfm_opn.o ymfm_adpcm.o ymfm_ssg.o)
+CORE_OBJS := pc98_core.o pc98_gfx.o pc98_opna.o $(YMFM_OBJS)
+CXXFLAGS ?= -O2 -Wall -Wextra
+
+# Keep ELF load segments aligned to the Windows allocation granularity on WSL.
+$(LIB): $(CORE_OBJS) Makefile
+	$(CXX) -shared -pthread -Wl,-z,max-page-size=0x10000 -o $@.tmp $(CORE_OBJS) -lm
+	mv -f $@.tmp $@
+
+pc98_core.o pc98_gfx.o: %.o: %.c pc98_core.h pc98_gfx.h pc98_opna.h
+	$(CC) $(CFLAGS) -I$(UC_INC) -c -o $@ $<
+
+pc98_opna.o: pc98_opna.cpp pc98_opna.h $(wildcard $(YMFM)/*.h)
+	$(CXX) $(CXXFLAGS) -std=c++17 -fPIC -pthread -isystem $(YMFM) -c -o $@ $<
+
+$(YMFM_OBJS): %.o: %.cpp $(wildcard $(YMFM)/*.h) $(YMFM)/ymfm_fm.ipp
+	$(CXX) $(CXXFLAGS) -Wno-unused-parameter -std=c++17 -fPIC -c -o $@ $<
 
 $(CLI): pc98_cli.c $(LIB)
 	$(CC) $(CFLAGS) -I$(UC_INC) -o $@ pc98_cli.c $(LIB) $(UC_LIB_FILE) -lm -Wl,-rpath,'$$ORIGIN' -Wl,-rpath,$(UC_LIB_DIR)
 
 clean:
-	rm -f $(LIB) $(CLI)
+	rm -f $(LIB) $(CLI) $(CORE_OBJS)
