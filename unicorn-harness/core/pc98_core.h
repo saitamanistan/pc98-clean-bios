@@ -370,6 +370,7 @@ void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent);
 int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14]);
 void pc98_get_opna_adpcm_debug(const pc98_machine_t *m, uint8_t out[8]);
+void pc98_get_opna_rhythm_debug(pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24]);
 void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72]);
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out);

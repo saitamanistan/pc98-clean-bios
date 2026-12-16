@@ -5208,6 +5208,12 @@ void pc98_get_opna_adpcm_debug(const pc98_machine_t *m, uint8_t out[8])
         opna_adpcm_debug(m ? m->opna : NULL, out);
 }
 
+void pc98_get_opna_rhythm_debug(pc98_machine_t *m, uint8_t out[8])
+{
+    if (out)
+        opna_rhythm_debug(m ? m->opna : NULL, out);
+}
+
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24])
 {
     if (out)

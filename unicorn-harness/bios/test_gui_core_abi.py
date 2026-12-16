@@ -1119,6 +1119,22 @@ class GuiCoreAbiTests(unittest.TestCase):
         peak_rom = max(abs(pcm[i]) for i in range(frames2 * 2))
         self.assertGreater(peak_rom, 100)
 
+    def test_opna_rhythm_debug_latches_struck_drums(self):
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_get_opna_rhythm_debug.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.lib.pc98_get_opna_rhythm_debug.restype = None
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+        for reg, val in ((0x11, 0x3F), (0x10, 0x09)):
+            self.lib.pc98_port_out(self.m, 0x188, reg, 1)
+            self.lib.pc98_port_out(self.m, 0x18A, val, 1)
+        out = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_get_opna_rhythm_debug(self.m, out)
+        self.assertEqual(out[0] & 0x3F, 0x09)  # BD + HH
+        self.assertEqual(out[1] & 0x3F, 0x3F)  # Total Level 63
+        self.lib.pc98_get_opna_rhythm_debug(self.m, out)
+        self.assertEqual(out[0] & 0x3F, 0x00)  # cleared after read
+
 
 if __name__ == "__main__":
     unittest.main()

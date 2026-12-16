@@ -430,6 +430,46 @@ class GuiOpnaTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_opna_rhythm_label_shows_active_drums(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            win.show()
+            win.opna_dock.show()
+            win.opna_dock.raise_()
+
+            class StubWorker:
+                def __init__(self, snap):
+                    self._snap = snap
+
+                def take_snapshot(self):
+                    return self._snap
+
+            orig_worker = win.frame_worker
+            win.frame_worker = StubWorker({
+                "opna": (1,) + (0,) * 23,
+                "ssg": (0,) * 14,
+                "adpcm": (0,) * 8,
+                "rhythm": (0x09, 0x3F, 0, 0, 0, 0, 0, 0),
+                "counters": (0,) * len(back_console.Pc98AccessCounters._fields_),
+            })
+            try:
+                win._refresh_opna_view()
+                txt = win.opna_rhythm_label.text()
+                self.assertIn("BD", txt)
+                self.assertIn("HH", txt)
+                self.assertNotIn("SD", txt)
+                self.assertIn("63", txt)
+            finally:
+                win.frame_worker = orig_worker
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

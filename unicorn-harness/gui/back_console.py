@@ -292,9 +292,11 @@ class _FrameWorker(threading.Thread):
         opna = (ctypes.c_uint8 * 24)()
         ssg = (ctypes.c_uint8 * 14)()
         adpcm = (ctypes.c_uint8 * 8)()
+        rhythm = (ctypes.c_uint8 * 8)()
         window.lib.pc98_get_opna_debug(machine, opna)
         window.lib.pc98_get_opna_ssg_debug(machine, ssg)
         window.lib.pc98_get_opna_adpcm_debug(machine, adpcm)
+        window.lib.pc98_get_opna_rhythm_debug(machine, rhythm)
         window.lib.pc98_kbd_get_state(machine, ctypes.byref(rep), ctypes.byref(leds))
         window.lib.pc98_mem_read(machine, 0x053A, key_flags, 1)
         window.lib.pc98_mem_read(machine, 0x0B05, ins_state, 1)
@@ -309,6 +311,7 @@ class _FrameWorker(threading.Thread):
             "opna": bytes(opna),
             "ssg": bytes(ssg),
             "adpcm": tuple(adpcm),
+            "rhythm": tuple(rhythm),
             "stop": (stop.reason, stop.phys_addr, stop.port, stop.value, stop.is_out),
             "rep": rep.value,
             "leds": leds.value,
@@ -527,6 +530,8 @@ def load_core():
     lib.pc98_get_opna_ssg_debug.restype = None
     lib.pc98_get_opna_adpcm_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_opna_adpcm_debug.restype = None
+    lib.pc98_get_opna_rhythm_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+    lib.pc98_get_opna_rhythm_debug.restype = None
     lib.pc98_get_opna_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_opna_debug.restype = None
     lib.pc98_get_gdc_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -2503,6 +2508,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.opna_ssg.append((label, keyboard))
         self.opna_adpcm_label = QtWidgets.QLabel("ADPCM · STOP")
         opna_layout.addWidget(self.opna_adpcm_label)
+        self.opna_rhythm_label = QtWidgets.QLabel("Rhythm · —")
+        opna_layout.addWidget(self.opna_rhythm_label)
         opna_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -2750,6 +2757,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_adpcm_label.setText(
             f"ADPCM · {state} · {pan} · {rate_hz} Hz · Lvl {adpcm_lvl}"
         )
+        rhythm = snapshot.get("rhythm") or (0,) * 8
+        r_mask, r_tl = rhythm[0] & 0x3F, rhythm[1] & 0x3F
+        drums = " ".join(
+            name for bit, name in enumerate(("BD", "SD", "TOP", "HH", "TOM", "RIM"))
+            if r_mask & (1 << bit)
+        )
+        self.opna_rhythm_label.setText(f"Rhythm · {drums or '—'} · Lvl {r_tl}")
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
         self.opna_view.setText(
             f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"

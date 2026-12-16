@@ -96,6 +96,9 @@ struct pc98_opna {
     std::array<uint16_t, 6> pitch{};
     std::array<uint8_t, 14> ssg{};
     std::array<uint8_t, 16> adpcm{};
+    std::atomic<uint8_t> rhythm_latch{0};
+    std::atomic<uint8_t> rhythm_tl{0};
+    std::array<uint8_t, 6> rhythm_ch{};
     std::mutex lock;
     std::condition_variable wake;
     std::deque<Write> writes;
@@ -209,6 +212,9 @@ void opna_reset(pc98_opna_t *opna) {
     opna->pitch = {};
     opna->ssg = {};
     opna->adpcm = {};
+    opna->rhythm_latch.store(0, std::memory_order_relaxed);
+    opna->rhythm_tl.store(0, std::memory_order_relaxed);
+    opna->rhythm_ch = {};
     opna->queue(RESET, 0);
 }
 uint8_t opna_read(pc98_opna_t *opna, unsigned offset) {
@@ -228,6 +234,14 @@ void opna_write(pc98_opna_t *opna, unsigned offset, uint8_t value) {
         uint8_t reg = opna->address[bank];
         if (!bank && reg < opna->ssg.size())
             opna->ssg[reg] = value;
+        if (!bank && reg == 0x10 && !(value & 0x80u)) {
+            uint8_t prev = opna->rhythm_latch.load(std::memory_order_relaxed);
+            opna->rhythm_latch.store((uint8_t)(prev | (value & 0x3Fu)), std::memory_order_relaxed);
+        }
+        if (!bank && reg == 0x11)
+            opna->rhythm_tl.store(value & 0x3Fu, std::memory_order_relaxed);
+        if (!bank && reg >= 0x18 && reg <= 0x1D)
+            opna->rhythm_ch[reg - 0x18] = value;
         if (bank == 1 && reg < opna->adpcm.size())
             opna->adpcm[reg] = value;
         if (!bank && reg == 0x28 && (value & 3) != 3) {
@@ -325,4 +339,15 @@ void opna_adpcm_debug(const pc98_opna_t *opna, uint8_t out[8]) {
     out[5] = opna->adpcm[0x02];
     out[6] = opna->adpcm[0x03];
     out[7] = opna->adpcm[0x04];
+}
+
+void opna_rhythm_debug(pc98_opna_t *opna, uint8_t out[8]) {
+    if (!opna) {
+        std::memset(out, 0, 8);
+        return;
+    }
+    out[0] = opna->rhythm_latch.exchange(0, std::memory_order_relaxed);
+    out[1] = opna->rhythm_tl.load(std::memory_order_relaxed);
+    for (unsigned i = 0; i < 6; ++i)
+        out[2 + i] = opna->rhythm_ch[i];
 }
