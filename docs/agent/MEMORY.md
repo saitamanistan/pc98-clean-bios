@@ -371,3 +371,6 @@ EMM386 V86 モード下で高頻度 PIT Ch0（1ms 級タイマ）使用時、チ
 
 追記 2026-12-16 20:30:00 +09:00
 EMM386 V86 モードから `vsync_advance()`（`INT 0Ah`）や `opna_advance_machine()`（`INT 14h`）で Ring 0 PM へ遷移する際、`cb_intr()` が `m->pm_ss_fixup = 1` を立てた直後に `apply_pm_ss_fixup()` を呼ばずに `try_irq0()` の `wait_for_if()` が `uc_emu_start()` を実行していたため、PM の `SS` キャッシュが V86 のまま命令が走りスタック/低位メモリを破壊していた。`deliver_hw_irq()` で全 HW IRQ 経路に `apply_pm_ss_fixup()` を統一。
+
+追記 2026-12-16 20:33:30 +09:00
+今回の実アプリ検証で判明した根本修正まとめ：(1) GDC HSYNC bit6（`0x40`）と Graphic GDC `A2h`/`0Dh`（`BCTRL`）、(2) EGC 8bit ROP の `dst`/`pat` 順と `opna_sync_irq()` レベル再アサート、(3) `timer_advance()` の VSYNC/OPNA 優先順＋`wait_for_if()`＋`deliver_hw_irq()` による全 HW IRQ 後の `pm_ss_fixup` 適用。
