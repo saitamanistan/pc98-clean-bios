@@ -515,6 +515,27 @@ class GuiOpnaTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_emulation_menu_has_soft_and_cold_reset(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            emu_menu = next(
+                (a.menu() for a in win.menuBar().actions() if a.menu() and "Emulation" in a.text()),
+                None,
+            )
+            self.assertIsNotNone(emu_menu)
+            labels = [a.text() for a in emu_menu.actions()]
+            self.assertIn("Reset (Cold)", labels)
+            self.assertIn("Reset (Soft)", labels)
+            win.on_soft_reset()
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
