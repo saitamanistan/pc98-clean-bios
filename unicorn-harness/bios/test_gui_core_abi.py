@@ -1048,8 +1048,8 @@ class GuiCoreAbiTests(unittest.TestCase):
                                   (0xB8000, 0), (0xE0000, 0x0F00)):
             self.assertEqual(self._read_video_word(address), expected)
 
-        self._egc_registers((0xFFF0, 0, 0x0C5A, 0, 0xFFFF, 0, 0x1010, 15))
-        # ROP 5Ah XORs shifted CPU data with destination. CPU bit 0 in
+        self._egc_registers((0xFFF0, 0, 0x0C3C, 0, 0xFFFF, 0, 0x1010, 15))
+        # ROP 3Ch XORs shifted CPU data with destination. CPU bit 0 in
         # the high byte moves one dot to its left in reverse mode.
         self._egc_guest(bytes.fromhex("c7 06 00 00 00 01 c7 06 00 00 00 00"), segment=0x1010)
         self.lib.pc98_port_out(self.m, 0x6A, 0x06, 1)
@@ -1077,8 +1077,8 @@ class GuiCoreAbiTests(unittest.TestCase):
         # Registers and transfers use the normal machine I/O path.
         for table in range(256):
             with self.subTest(table=table):
-                self._write_code(0xA8000, b"\xcc\x00")  # Pattern.
-                self._write_code(0xA8010, b"\xaa\x00")  # Destination.
+                self._write_code(0xA8000, b"\xaa\x00")  # Pattern.
+                self._write_code(0xA8010, b"\xcc\x00")  # Destination.
                 self._egc_registers((0xFFFE, 0, 0x0D00 | table, 0, 0xFFFF, 0, 0, 15))
                 # Latch the pattern from VRAM, then write CPU source F0h.
                 self._egc_guest(bytes.fromhex("a1 00 00 c7 06 10 00 f0 00"))
@@ -1157,7 +1157,12 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
         self.assertEqual(pixel(0, 1), (0, 0, 255))
         command(0x0C)
-        command(0x0D)  # VSYNC_MASTER must not resume display.
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 0))
+        command(0x0D)  # BCTRL display enable resumes graphics display.
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
+        self.assertEqual(pixel(0, 1), (0, 0, 255))
+        command(0x0C)
         self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
         self.assertEqual(pixel(0, 1), (0, 0, 0))
         command(0x6B)
@@ -1528,6 +1533,46 @@ class GuiCoreAbiTests(unittest.TestCase):
         max_r = max(abs(pcm[i * 2 + 1]) for i in range(frames))
         self.assertGreater(max_l, 1000)
         self.assertEqual(max_r, 0)
+
+    def test_gdc_status_hsync_bit6_toggles_when_gdc_vsync_enabled(self):
+        import time
+
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+            ]
+
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.gdc_vsync = 1
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            seen_zero = False
+            seen_one = False
+            deadline = time.monotonic() + 0.01
+            while time.monotonic() < deadline and not (seen_zero and seen_one):
+                st = self.lib.pc98_port_in(m, 0x60, 1)
+                if st & 0x40:
+                    seen_one = True
+                else:
+                    seen_zero = True
+            self.assertTrue(seen_zero, "GDC 60h bit 6 (HSYNC) never went low")
+            self.assertTrue(seen_one, "GDC 60h bit 6 (HSYNC) never went high")
+        finally:
+            self.lib.pc98_destroy(m)
 
 
 if __name__ == "__main__":
