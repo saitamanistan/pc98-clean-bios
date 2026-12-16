@@ -81,7 +81,7 @@ reflects whether any slave IRQ is in service; slave EOI (`08h`
 | 43h | R/W | Keyboard status / command |
 | 40h, 42h, 44h, 46h | R/W | Printer interface (data, status, control) |
 | 140h–14Eh | R/W | Printer interface, later-generation block (9821) |
-| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: the µPD7220 status register — bit 7 = light-pen detect, bit 6 = horizontal blank, bit 5 = VSYNC, bit 4 = DMA execute, bit 3 = drawing, bit 2 = FIFO empty, bit 1 = FIFO full, bit 0 = data ready; see the GDC notes below). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h. Command `4Bh` (`CSRFORM`) parameter byte 0 bit 7 (`DC`) controls text cursor visibility in the renderer (falling back to `[053Eh]` before `CSRFORM` is issued) |
+| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: the µPD7220 status register — bit 7 = light-pen detect, bit 6 = horizontal blank, bit 5 = VSYNC, bit 4 = DMA execute, bit 3 = drawing, bit 2 = FIFO empty, bit 1 = FIFO full, bit 0 = data ready; see the GDC notes below). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h. When `gdc_vsync` timing is enabled, bit 6 pulses at the 24.83 kHz horizontal scan rate (40.27 µs period, 8 µs blanking). Command `4Bh` (`CSRFORM`) parameter byte 0 bit 7 (`DC`) controls text cursor visibility in the renderer (falling back to `[053Eh]` before `CSRFORM` is issued) |
 | 62h | R/W | Text GDC command (write) / FIFO data (read) |
 | 64h, 66h | R/W | Text GDC auxiliary registers |
 | 68h | W | GDC mode register 1. One of its flip-flops is the memory-switch write gate (§4) |

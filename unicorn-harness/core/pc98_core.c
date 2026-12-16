@@ -2036,9 +2036,13 @@ static uint64_t vsync_clock_ns(void)
 
 static uint8_t gdc_status(const pc98_machine_t *m)
 {
+    uint64_t now_ns;
     if (!m->cfg.gdc_vsync)
         return 0x04u;
-    return 0x04u | (vsync_clock_ns() < m->vsync_pulse_end_ns ? 0x20u : 0u);
+    now_ns = vsync_clock_ns();
+    return 0x04u |
+           (now_ns < m->vsync_pulse_end_ns ? 0x20u : 0u) |
+           ((now_ns % 40274ULL) < 8000ULL ? 0x40u : 0u);
 }
 
 /* ---- PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh ----------------

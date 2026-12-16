@@ -1529,6 +1529,46 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertGreater(max_l, 1000)
         self.assertEqual(max_r, 0)
 
+    def test_gdc_status_hsync_bit6_toggles_when_gdc_vsync_enabled(self):
+        import time
+
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+            ]
+
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.gdc_vsync = 1
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            seen_zero = False
+            seen_one = False
+            deadline = time.monotonic() + 0.01
+            while time.monotonic() < deadline and not (seen_zero and seen_one):
+                st = self.lib.pc98_port_in(m, 0x60, 1)
+                if st & 0x40:
+                    seen_one = True
+                else:
+                    seen_zero = True
+            self.assertTrue(seen_zero, "GDC 60h bit 6 (HSYNC) never went low")
+            self.assertTrue(seen_one, "GDC 60h bit 6 (HSYNC) never went high")
+        finally:
+            self.lib.pc98_destroy(m)
+
 
 if __name__ == "__main__":
     unittest.main()
