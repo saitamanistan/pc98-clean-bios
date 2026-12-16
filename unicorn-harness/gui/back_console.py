@@ -24,6 +24,9 @@ import tempfile
 import threading
 import time
 
+os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia.*=false")
+os.environ.setdefault("PIPEWIRE_DEBUG", "0")
+
 from PySide6 import QtCore, QtGui, QtWidgets
 
 try:

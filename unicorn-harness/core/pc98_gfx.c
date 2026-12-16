@@ -38,6 +38,9 @@ typedef struct {
     uint8_t text_gdc_cur_on;
     uint8_t text_gdc_display_on;
     uint8_t text_gdc_csrw_set;
+    uint8_t text_gdc_csrform_lines_set;
+    uint8_t text_gdc_cur_sc;
+    uint8_t text_gdc_cur_ec;
     uint32_t text_gdc_cur_addr;
     const uint8_t *gaiji;
     uint32_t gaiji_len;
@@ -485,6 +488,12 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
             if (g->text_gdc_param_cnt == 0u) {
                 g->text_gdc_cur_on = (b >> 7) & 1u;
                 g->text_gdc_csrform_set = 1u;
+                g->text_gdc_csrform_lines_set = 0u;
+            } else if (g->text_gdc_param_cnt == 1u) {
+                g->text_gdc_cur_sc = b & 0x1Fu;
+            } else if (g->text_gdc_param_cnt == 2u) {
+                g->text_gdc_cur_ec = (b >> 3) & 0x1Fu;
+                g->text_gdc_csrform_lines_set = 1u;
             }
             g->text_gdc_param_cnt++;
         } else if (g->text_gdc_cmd == 0x49u) {
@@ -824,6 +833,9 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                 for (py = 0; py < 16u; py++) {
                     uint8_t bits = 0;
                     uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u) * 3u;
+                    int cur_line = is_cursor && (
+                        !g || !g->text_gdc_csrform_lines_set ||
+                        (py >= g->text_gdc_cur_sc && py <= g->text_gdc_cur_ec));
                     if (visible && (font || (g && g->gaiji))) {
                         if (cell_lo7 != 0 || cell_hi7 != 0) {
                             uint8_t krow = (uint8_t)(cell_lo7 + 0x20u);
@@ -858,7 +870,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                             dst[px * 3u + 1u] = fg_g;
                             dst[px * 3u + 2u] = fg_b;
                         }
-                        if (is_cursor) {
+                        if (cur_line) {
                             dst[px * 3u + 0u] ^= 0xFFu;
                             dst[px * 3u + 1u] ^= 0xFFu;
                             dst[px * 3u + 2u] ^= 0xFFu;
