@@ -474,6 +474,68 @@ class GuiOpnaTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_execution_buttons_live_in_disasm_dock_not_toolbar(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            tb = win.findChild(QtWidgets.QToolBar, "ControlsToolBar")
+            dock = win.findChild(QtWidgets.QDockWidget, "DebuggerDock")
+            self.assertIsNotNone(tb)
+            self.assertIsNotNone(dock)
+            tb_texts = {b.text() for b in tb.findChildren(QtWidgets.QPushButton)}
+            dock_texts = {b.text() for b in dock.findChildren(QtWidgets.QPushButton)}
+            for label in ("BOOT", "RESET", "STEP IN", "OVER"):
+                self.assertNotIn(label, tb_texts)
+                self.assertIn(label, dock_texts)
+            self.assertNotIn(win.btn_stop, tb.findChildren(QtWidgets.QPushButton))
+            self.assertIn(win.btn_stop, dock.findChildren(QtWidgets.QPushButton))
+        finally:
+            win.close()
+
+    def test_on_reset_while_running_does_not_crash(self):
+        import time
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            win.on_boot()
+            time.sleep(0.03)
+            win.on_reset()
+            self.assertTrue(win.machine)
+            self.assertTrue(win.frame_worker.is_alive())
+        finally:
+            win.close()
+
+    def test_emulation_menu_has_soft_and_cold_reset(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            emu_menu = next(
+                (a.menu() for a in win.menuBar().actions() if a.menu() and "Emulation" in a.text()),
+                None,
+            )
+            self.assertIsNotNone(emu_menu)
+            labels = [a.text() for a in emu_menu.actions()]
+            self.assertIn("Reset (Cold)", labels)
+            self.assertIn("Reset (Soft)", labels)
+            win.on_soft_reset()
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

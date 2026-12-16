@@ -483,8 +483,8 @@ void adpcm_b_channel::clock()
 		m_prev_output = m_output;
 		m_output = m_accumulator;
 
-		// if we've drained all the nibbles, that means we're at a repeat point or end of sample
-		if (m_nibbles == 0)
+		// if we've drained all the nibbles in external memory mode, that means we're at a repeat point or end of sample
+		if (m_nibbles == 0 && m_regs.external())
 		{
 			// reset the ADPCM state (but leave output alone)
 			m_accumulator = 0;
