@@ -1219,8 +1219,12 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(max(buf[:640 * 16 * 3]), 0)
         self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 1), 640 * 400 * 3)
         self.assertGreater(max(buf[:640 * 16 * 3]), 0)
-        # Text GDC START (0Dh) restores TVRAM in Composite (0).
+        # VSYNC_MASTER (0Dh) must NOT re-enable TVRAM display when stopped.
         self.lib.pc98_port_out(self.m, 0x62, 0x0D, 1)
+        self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
+        self.assertEqual(max(buf[:640 * 16 * 3]), 0)
+        # Text GDC START (6Bh) restores TVRAM in Composite (0).
+        self.lib.pc98_port_out(self.m, 0x62, 0x6B, 1)
         self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
         self.assertGreater(max(buf[:640 * 16 * 3]), 0)
 
