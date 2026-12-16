@@ -863,6 +863,66 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertNotEqual(bytes(buf[0:3]), b"\x00\x00\x00")
         self.assertEqual(bytes(buf[640 * 3:640 * 3 + 3]), b"\x00\x00\x00")
 
+    def test_int1a_iosys_plus_0x19_patch_keeps_stack_balanced(self):
+        repo_root = os.path.dirname(os.path.dirname(HERE))
+        banks_dir = os.path.join(repo_root, "dist", "banks")
+        if not os.path.exists(os.path.join(banks_dir, "pc98bank7.bin")):
+            self.skipTest("dist/banks ROMs not built")
+
+        self.lib.pc98_load_bank.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+        ]
+        self.lib.pc98_load_bank.restype = ctypes.c_int
+        for idx in range(8):
+            bpath = os.path.join(banks_dir, f"pc98bank{idx}.bin")
+            if os.path.exists(bpath):
+                with open(bpath, "rb") as f:
+                    data = f.read()
+                self.assertEqual(self.lib.pc98_load_bank(self.m, idx, data, len(data)), 0)
+
+        self.lib.pc98_reset_cpu(self.m)
+        # Run POST until IVT[1Ah] is populated in segment F800h
+        self.lib.pc98_run_continue(self.m, 500000)
+
+        ivt1a = (ctypes.c_uint8 * 4)()
+        self.lib.pc98_mem_read(self.m, 0x1A * 4, ivt1a, 4)
+        off, seg = struct.unpack("<HH", bytes(ivt1a))
+        self.assertEqual(seg, 0xF800)
+
+        # Simulate MS-DOS IO.SYS INT 1Ah wrapper:
+        # 2000:0000: mov ah, 0x10; pushf; call far 2000:0020; hlt
+        # 2000:0020: sti; push ds; push dx; jmp far seg:(off + 0x19)
+        caller = (
+            b"\xB4\x00"                    # mov ah, 0x00
+            b"\x9C"                        # pushf
+            b"\x9A\x20\x00\x00\x20"        # call far 2000:0020
+            b"\xF4"                        # hlt
+        )
+        wrapper = b"\xFB\x1E\x52\xEA" + struct.pack("<HH", (off + 0x19) & 0xFFFF, seg)
+        self.lib.pc98_mem_write(self.m, 0x20000, caller, len(caller))
+        self.lib.pc98_mem_write(self.m, 0x20020, wrapper, len(wrapper))
+
+        from unicorn import x86_const as ux
+        self.lib.pc98_reg_write.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
+        self.lib.pc98_reg_write.restype = ctypes.c_int
+        for reg_id, val in (
+            (ux.UC_X86_REG_CS, 0x2000),
+            (ux.UC_X86_REG_IP, 0x0000),
+            (ux.UC_X86_REG_SS, 0x3000),
+            (ux.UC_X86_REG_SP, 0x0100),
+            (ux.UC_X86_REG_DS, 0x1234),
+            (ux.UC_X86_REG_DX, 0x5678),
+        ):
+            self.assertEqual(self.lib.pc98_reg_write(self.m, reg_id, val), 0)
+        self.lib.pc98_run_continue(self.m, 20000)
+
+        after = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(after))
+        self.assertEqual(after.cs, 0x2000)
+        self.assertEqual(after.ip, 0x0009)
+        self.assertEqual(after.ss, 0x3000)
+        self.assertEqual(after.sp, 0x0100)
+
 
 if __name__ == "__main__":
     unittest.main()

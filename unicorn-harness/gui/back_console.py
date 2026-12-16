@@ -316,6 +316,13 @@ class _FrameWorker(threading.Thread):
             "io_values": bytes(io_values),
         }
 
+    @staticmethod
+    def _frame_budget(ips_limit, interval, elapsed):
+        if ips_limit <= 0:
+            return 0
+        clamped = min(interval, max(0.0, elapsed))
+        return min(int(ips_limit * interval), int(ips_limit * clamped))
+
     def run(self):
         interval = 100.0 / 5642.0  # Match PC-98 24.83 kHz GDC VSYNC (56.42 Hz).
         now0 = time.monotonic()
@@ -331,12 +338,18 @@ class _FrameWorker(threading.Thread):
             machine = window.machine
             if machine:
                 ips_limit = window.cpu_ips_limit
-                if window.running and time.monotonic() < next_frame and (
-                        ips_limit <= 0 or frame_insns < int(ips_limit * interval)):
+                now_run = time.monotonic()
+                frame_budget = self._frame_budget(
+                    ips_limit, interval, now_run - (next_frame - interval))
+                if window.running and now_run < next_frame and (
+                        ips_limit <= 0 or frame_insns < frame_budget):
                     while window.running and time.monotonic() < next_frame:
                         slice_insns = 10000
                         if ips_limit > 0:
-                            rem_insns = int(ips_limit * interval) - frame_insns
+                            cur_budget = self._frame_budget(
+                                ips_limit, interval,
+                                time.monotonic() - (next_frame - interval))
+                            rem_insns = cur_budget - frame_insns
                             if rem_insns <= 0:
                                 break
                             slice_insns = min(slice_insns, rem_insns)
@@ -392,7 +405,10 @@ class _FrameWorker(threading.Thread):
                     elapsed_intervals = int((now - next_frame) / interval)
                     next_frame += (elapsed_intervals + 1) * interval
                     frame_insns = 0
-            delay = min(0.005, max(0.0, next_frame - time.monotonic()))
+            max_wait = 0.001 if (
+                window.machine and window.running and window.cpu_ips_limit > 0
+            ) else 0.005
+            delay = min(max_wait, max(0.0, next_frame - time.monotonic()))
             self.stop_event.wait(delay)
 
     def stop(self):
@@ -742,8 +758,12 @@ class OpnaAudioOutput(QtCore.QObject):
         self.timer.setTimerType(QtCore.Qt.PreciseTimer)
         self.timer.timeout.connect(self.pump)
 
-    @QtCore.Slot(object, object, bool)
-    def configure(self, device, audio_format, muted):
+    @staticmethod
+    def buffer_bytes(buffer_ms):
+        return max(20, min(500, int(buffer_ms))) * 192  # 48 kHz, stereo int16.
+
+    @QtCore.Slot(object, object, bool, int)
+    def configure(self, device, audio_format, muted, buffer_ms=80):
         self.timer.stop()
         self.stop()
         if self.sink is not None:
@@ -752,7 +772,7 @@ class OpnaAudioOutput(QtCore.QObject):
         if device is None:
             return
         self.sink = QtMultimedia.QAudioSink(device, audio_format, self)
-        self.sink.setBufferSize(15360)  # 80 ms at 48 kHz, stereo int16.
+        self.sink.setBufferSize(self.buffer_bytes(buffer_ms))
         self.set_muted(muted)
         self.timer.start(5)
 
@@ -853,7 +873,7 @@ class FmKeyboard(QtWidgets.QWidget):
 
 class BackConsoleWindow(QtWidgets.QMainWindow):
     frame_available = QtCore.Signal()
-    opna_output_configured = QtCore.Signal(object, object, bool)
+    opna_output_configured = QtCore.Signal(object, object, bool, int)
     opna_output_muted = QtCore.Signal(bool)
     opna_output_gain = QtCore.Signal(float)
     opna_output_stopped = QtCore.Signal()
@@ -878,6 +898,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.running = False
         self.cpu_ips_limit = 0
+        self.opna_buffer_ms = 80
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.scanlines_200 = False
         self.pixel_1to1 = True
@@ -2089,6 +2110,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             act_cpu.triggered.connect(lambda checked=False, v=ips: self._set_cpu_ips_limit(v))
             cpu_grp.addAction(act_cpu)
 
+        m_buf = m_hw.addMenu("Sound Buffer")
+        buf_grp = QtGui.QActionGroup(self)
+        self._opna_buffer_actions = {}
+        for label, ms in (
+            ("20 ms", 20),
+            ("40 ms", 40),
+            ("80 ms (Default)", 80),
+            ("120 ms", 120),
+            ("200 ms", 200),
+        ):
+            act_buf = m_buf.addAction(label)
+            act_buf.setCheckable(True)
+            act_buf.setChecked(ms == self.opna_buffer_ms)
+            act_buf.triggered.connect(lambda checked=False, v=ms: self._set_opna_buffer_ms(v))
+            buf_grp.addAction(act_buf)
+            self._opna_buffer_actions[ms] = act_buf
+
         m_view = mb.addMenu("&View")
         m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
         m_view.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
@@ -2376,6 +2414,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _set_cpu_ips_limit(self, ips):
         self.cpu_ips_limit = max(0, int(ips))
 
+    def _set_opna_buffer_ms(self, ms):
+        self.opna_buffer_ms = max(20, min(500, int(ms)))
+        act = self._opna_buffer_actions.get(self.opna_buffer_ms)
+        if act is not None:
+            act.setChecked(True)
+        if hasattr(self, "opna_media_devices"):
+            self._select_opna_output()
+
     def _all_docks(self):
         return (
             self.heatmap_dock,
@@ -2508,7 +2554,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             device = None
         else:
             self.opna_audio_label = f"{device.description()} · 48 kHz stereo"
-        self.opna_output_configured.emit(device, self.opna_audio_format, self.opna_mute.isChecked())
+        self.opna_output_configured.emit(
+            device, self.opna_audio_format, self.opna_mute.isChecked(), self.opna_buffer_ms)
         self._refresh_opna_view()
 
     def _mute_opna_output(self, muted):
@@ -3353,6 +3400,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("opna/fm_volume", self.opna_fm_volume.value())
         s.setValue("opna/ssg_volume", self.opna_ssg_volume.value())
         s.setValue("opna/mute", self.opna_mute.isChecked())
+        s.setValue("opna/buffer_ms", self.opna_buffer_ms)
         s.sync()
 
     def _restore_ui_settings(self):
@@ -3376,6 +3424,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_fm_volume.setValue(max(0, min(150, int(s.value("opna/fm_volume", 100, type=int)))))
         self.opna_ssg_volume.setValue(max(0, min(150, int(s.value("opna/ssg_volume", 100, type=int)))))
         self.opna_mute.setChecked(bool(s.value("opna/mute", False, type=bool)))
+        self._set_opna_buffer_ms(int(s.value("opna/buffer_ms", 80, type=int)))
 
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
