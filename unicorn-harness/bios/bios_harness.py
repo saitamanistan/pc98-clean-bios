@@ -2361,8 +2361,10 @@ def case_post_wa(banks):
         problems.append("IVT[1bh] segment %04x want f800" % seg1b)
     if (seg1e, off1e) != (0xF800, 0x000A):
         problems.append("IVT[1eh] = %04x:%04x want f800:000a" % (seg1e, off1e))
-    if m.byte(0x0500) != 0:
-        problems.append("[0500] = %02x want 00" % m.byte(0x0500))
+    if m.byte(0x0500) != 0x01:
+        problems.append("[0500] = %02x want 01" % m.byte(0x0500))
+    if not (m.byte(0x054C) & 0x04):
+        problems.append("[054C] bit 2 is clear; expected the default analog graphics option")
     head, tail = m.word(0x0524), m.word(0x0526)
     if head != tail or not (0x0502 <= head <= 0x0521):
         problems.append("key buffer head/tail %04x/%04x not an empty "
@@ -2399,7 +2401,7 @@ def case_post_ivt_fill(banks):
         return "fail", err
     m = Machine(banks, media=None)
     run_post(m)
-    served = {0x08, 0x09, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F}
+    served = {0x08, 0x09, 0x0A, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F}
     stub = ivt(m, 0x1D)
     problems = []
     for vec in range(0x20):
