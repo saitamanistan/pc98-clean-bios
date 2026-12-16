@@ -33,7 +33,7 @@ The SHIFT, GRPH, KANA, CAPS and CTRL buttons latch on click and release on the n
 - **Bus Mouse Input (`Pc98Screen`):** Moving or clicking the host pointer over the main screen (`Pc98Screen`) forwards relative `(dx, dy)` pixel deltas and button state (`bit 0 = left`, `bit 1 = right`, `bit 2 = middle`) to `pc98_mouseif_move(m, dx, dy, buttons)`. Leaving the screen resets the previous pointer position so re-entry does not inject a jump.
 - **4:3 CRT Aspect Ratio (`View -> 4:3 CRT Aspect Ratio`):** Toggles display scaling between square-pixel `640×400` (16:10, default) and `640×480` (4:3 CRT proportions, scaled to fit the screen widget if smaller).
 
-Text rendering follows the text GDC PRAM display areas (ports 62h/60h, commands 70h–7Fh). Each area selects a text-VRAM start address and raster-line length; areas are displayed in slot order. The current renderer supports 80 columns and 16 raster lines per text row, and resolves user-defined gaiji rows `76h`–`77h` (`lo == 56h`/`57h`) from the CG gaiji RAM written via ports `A1h`/`A3h`/`A5h`/`A9h`. When no area is configured, it uses the existing linear 80x25 fallback. Other text modes and non-row-aligned area lengths remain unverified.
+Text rendering follows the text GDC PRAM display areas (ports 62h/60h, commands 70h–7Fh). Each area selects a text-VRAM start address and raster-line length; areas are displayed in slot order. The current renderer supports 80 and 40 columns with 16 raster lines per text row, and resolves user-defined gaiji rows `76h`–`77h` (`lo == 56h`/`57h`) from the CG gaiji RAM written via ports `A1h`/`A3h`/`A5h`/`A9h`. When no area is configured, it uses the existing linear 80x25 fallback. In 40-column mode (`68h` command `05h`), the renderer uses every other text VRAM cell and doubles each glyph pixel horizontally. Other text modes and non-row-aligned area lengths remain unverified.
 
 ## 2. Access Lamps (Activity Counters)
 
@@ -91,3 +91,5 @@ The C core maintains monotonic activity counters polled by the GUI each frame (w
   - `pc98_serial_inject_rx(m, bytes, len)`
   - `pc98_swap_media(m, drive_id, path_or_null)`
   - `pc98_inject_key(m, scancode, is_break)`
+
+Graphic GDC PRAM defines four sequential display partitions. Each nonempty partition starts at its own word address. PITCH controls the stride (words at 2.5 MHz and bytes at 5 MHz). START (`6Bh`) and STOP (`0Ch`) affect the composite layer, while the GVRAM inspection layer remains readable. `0Dh` selects the GDC VSYNC role.
