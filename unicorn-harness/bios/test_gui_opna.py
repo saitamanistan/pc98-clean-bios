@@ -88,6 +88,18 @@ class GuiOpnaTest(unittest.TestCase):
             scan_act = next(a for a in view_menu.actions() if a.text() == "200-Line Scanlines")
             self.assertFalse(win.scanlines_200)
             self.assertFalse(scan_act.isChecked())
+            self.assertIn("4:3 CRT Aspect Ratio", action_texts)
+            aspect_act = next(a for a in view_menu.actions() if a.text() == "4:3 CRT Aspect Ratio")
+            self.assertFalse(win.aspect_4_3)
+            self.assertFalse(aspect_act.isChecked())
+            win.screen_lbl.resize(800, 600)
+            self.assertEqual(win.screen_lbl.target_rect().size(), QtCore.QSize(640, 400))
+            aspect_act.trigger()
+            self.assertTrue(win.aspect_4_3)
+            self.assertTrue(win.screen_lbl.aspect_4_3)
+            self.assertEqual(win.screen_lbl.target_rect().size(), QtCore.QSize(640, 480))
+            win.screen_lbl.resize(640, 400)
+            self.assertEqual(win.screen_lbl.target_rect().size(), QtCore.QSize(533, 400))
             scan_act.trigger()
             self.assertTrue(win.scanlines_200)
         finally:
@@ -125,56 +137,62 @@ class GuiOpnaTest(unittest.TestCase):
 
     def test_opna_volume_slider_and_pcm_gain(self):
         QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        args = argparse.Namespace(
-            bank7=None, font=None, fdd1=None, fdd2=None,
-            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
-        )
-        win = back_console.BackConsoleWindow(args)
-        win.timer.stop()
-        try:
-            self.assertEqual(win.opna_volume.minimum(), 0)
-            self.assertEqual(win.opna_volume.maximum(), 150)
-            self.assertEqual(win.opna_volume.value(), 100)
-            self.assertEqual(win.opna_volume_label.text(), "100%")
-
-            gains = []
-            win.opna_output_gain.connect(gains.append)
-            win.opna_volume.setValue(150)
-            self.assertEqual(win.opna_volume_label.text(), "150%")
-            self.assertEqual(gains[-1], 6.0)
-
-            out = back_console.OpnaAudioOutput(win)
-            out.set_gain(2.5)
-            out.pcm[0] = 1000
-            out.pcm[1] = 20000
-            out.pcm[2] = -20000
-            out.pcm[3] = -100
-            scaled = out._pcm_bytes(2)
-            import struct
-            self.assertEqual(struct.unpack("<4h", scaled), (2500, 32767, -32768, -250))
-
-            self.assertEqual(win.opna_fm_volume.minimum(), 0)
-            self.assertEqual(win.opna_fm_volume.maximum(), 150)
-            self.assertEqual(win.opna_fm_volume.value(), 100)
-            self.assertEqual(win.opna_fm_volume_label.text(), "100%")
-            self.assertEqual(win.opna_ssg_volume.minimum(), 0)
-            self.assertEqual(win.opna_ssg_volume.maximum(), 150)
-            self.assertEqual(win.opna_ssg_volume.value(), 100)
-            self.assertEqual(win.opna_ssg_volume_label.text(), "100%")
-
-            calls = []
-            orig_mix = win.lib.pc98_set_opna_mix
-            win.lib.pc98_set_opna_mix = lambda m, fm, ssg: calls.append((fm, ssg))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = QtCore.QSettings(os.path.join(tmpdir, "test.ini"), QtCore.QSettings.IniFormat)
+            args = argparse.Namespace(
+                bank7=None, font=None, fdd1=None, fdd2=None,
+                mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+                settings=settings,
+            )
+            win = back_console.BackConsoleWindow(args)
+            win.timer.stop()
             try:
-                win.opna_fm_volume.setValue(150)
-                win.opna_ssg_volume.setValue(60)
-                self.assertEqual(win.opna_fm_volume_label.text(), "150%")
-                self.assertEqual(win.opna_ssg_volume_label.text(), "60%")
-                self.assertEqual(calls, [(150, 100), (150, 60)])
+                self.assertEqual(win.opna_volume.minimum(), 0)
+                self.assertEqual(win.opna_volume.maximum(), 600)
+                self.assertEqual(win.opna_volume.value(), 400)
+                self.assertEqual(win.opna_volume_label.text(), "400%")
+
+                gains = []
+                win.opna_output_gain.connect(gains.append)
+                win.opna_volume.setValue(100)
+                self.assertEqual(win.opna_volume_label.text(), "100%")
+                self.assertEqual(gains[-1], 1.0)
+                win.opna_volume.setValue(400)
+                self.assertEqual(win.opna_volume_label.text(), "400%")
+                self.assertEqual(gains[-1], 4.0)
+
+                out = back_console.OpnaAudioOutput(win)
+                out.set_gain(2.5)
+                out.pcm[0] = 1000
+                out.pcm[1] = 20000
+                out.pcm[2] = -20000
+                out.pcm[3] = -100
+                scaled = out._pcm_bytes(2)
+                import struct
+                self.assertEqual(struct.unpack("<4h", scaled), (2500, 32767, -32768, -250))
+
+                self.assertEqual(win.opna_fm_volume.minimum(), 0)
+                self.assertEqual(win.opna_fm_volume.maximum(), 150)
+                self.assertEqual(win.opna_fm_volume.value(), 100)
+                self.assertEqual(win.opna_fm_volume_label.text(), "100%")
+                self.assertEqual(win.opna_ssg_volume.minimum(), 0)
+                self.assertEqual(win.opna_ssg_volume.maximum(), 150)
+                self.assertEqual(win.opna_ssg_volume.value(), 100)
+                self.assertEqual(win.opna_ssg_volume_label.text(), "100%")
+
+                calls = []
+                orig_mix = win.lib.pc98_set_opna_mix
+                win.lib.pc98_set_opna_mix = lambda m, fm, ssg: calls.append((fm, ssg))
+                try:
+                    win.opna_fm_volume.setValue(150)
+                    win.opna_ssg_volume.setValue(60)
+                    self.assertEqual(win.opna_fm_volume_label.text(), "150%")
+                    self.assertEqual(win.opna_ssg_volume_label.text(), "60%")
+                    self.assertEqual(calls, [(150, 100), (150, 60)])
+                finally:
+                    win.lib.pc98_set_opna_mix = orig_mix
             finally:
-                win.lib.pc98_set_opna_mix = orig_mix
-        finally:
-            win.close()
+                win.close()
 
     def test_persists_view_docks_and_opna_volumes(self):
         import tempfile
@@ -288,6 +306,129 @@ class GuiOpnaTest(unittest.TestCase):
         self.assertEqual(mid, int(1_000_000 * interval * 0.5))
         self.assertEqual(full, int(1_000_000 * interval))
         self.assertEqual(over, full)
+
+    def test_audio_pump_does_not_skip_when_cpu_lock_held(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+        class StubLock:
+            def acquire(self, blocking=True):
+                return False
+
+            def release(self):
+                raise AssertionError("release should not be called")
+
+        class StubLib:
+            lock = StubLock()
+            calls = 0
+
+            def pc98_read_opna_pcm(self, machine, pcm, frames):
+                self.calls += 1
+                pcm[0] = 100
+                pcm[1] = -100
+                return min(4, frames)
+
+        class StubWindow:
+            running = True
+            machine = 1
+            lib = StubLib()
+
+        class StubIO:
+            def __init__(self):
+                self.written = []
+
+            def write(self, data):
+                self.written.append(data)
+                return len(data)
+
+        class StubSink:
+            def bytesFree(self):
+                return 1024
+
+        audio = back_console.OpnaAudioOutput(StubWindow())
+        audio.sink = StubSink()
+        audio.io = StubIO()
+        audio.set_gain(1.0)
+        audio.pump()
+        self.assertEqual(audio.window.lib.calls, 1)
+        self.assertEqual(len(audio.io.written), 1)
+        self.assertEqual(len(audio.io.written[0]), 16)
+
+    def test_audio_pump_prefills_half_buffer_on_start(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+        class StubLib:
+            def pc98_read_opna_pcm(self, machine, pcm, frames):
+                return 0
+
+        class StubWindow:
+            running = True
+            machine = 1
+            lib = StubLib()
+
+        class StubIO:
+            def __init__(self):
+                self.written = []
+
+            def write(self, data):
+                self.written.append(data)
+                return len(data)
+
+        class StubSink:
+            def __init__(self):
+                self.io = StubIO()
+
+            def start(self):
+                return self.io
+
+            def bufferSize(self):
+                return 1600  # half = 800 bytes (200 frames)
+
+            def bytesFree(self):
+                return 800
+
+        audio = back_console.OpnaAudioOutput(StubWindow())
+        audio.sink = StubSink()
+        audio.pump()
+        self.assertEqual(len(audio.sink.io.written), 1)
+        self.assertEqual(audio.sink.io.written[0], b"\x00" * 800)
+
+    def test_opna_adpcm_debug_label_updates(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+        )
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            win.show()
+            win.opna_dock.show()
+            win.opna_dock.raise_()
+            class StubWorker:
+                def __init__(self, snap):
+                    self._snap = snap
+
+                def take_snapshot(self):
+                    return self._snap
+
+            orig_worker = win.frame_worker
+            win.frame_worker = StubWorker({
+                "opna": (1,) + (0,) * 23,
+                "ssg": (0,) * 14,
+                "adpcm": (0x90, 0xC0, 0xBA, 0x49, 0xFF, 0, 0, 0),
+                "counters": (0,) * len(back_console.Pc98AccessCounters._fields_),
+            })
+            try:
+                win._refresh_opna_view()
+                txt = win.opna_adpcm_label.text()
+                self.assertIn("PLAY", txt)
+                self.assertIn("RPT", txt)
+                self.assertIn("LR", txt)
+                self.assertIn("255", txt)
+            finally:
+                win.frame_worker = orig_worker
+        finally:
+            win.close()
 
 
 if __name__ == "__main__":

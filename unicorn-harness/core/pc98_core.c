@@ -1200,6 +1200,7 @@ struct pc98_machine {
 
     /* PIC & PIT */
     pc98_pic_state_t pic[2]; /* 0 = master (02h), 1 = slave (0Ah) */
+    uint8_t pic_read_isr[2]; /* OCW3 read select: 0 = IRR, 1 = ISR */
     uint64_t timer_ticks;
     uint32_t pit_divisor;
     uint8_t pit_access;
@@ -1221,6 +1222,7 @@ struct pc98_machine {
     int mouse_limit;
     uint64_t mouse_irq_acc;
     int mouse_irq_pending;
+    int mouse_slave_isr, mouse_master_isr;
 
     /* Calendar */
     uint8_t cal_mode;
@@ -2103,6 +2105,14 @@ static void mouseif_out_ctrl(pc98_machine_t *m, uint8_t value)
     mouseif_setportc(m, portc);
 }
 
+static void opna_sync_irq(pc98_machine_t *m)
+{
+    int level = opna_irq(m->opna);
+    if (level && !m->opna_irq_level)
+        m->opna_irq_pending = 1;
+    m->opna_irq_level = level;
+}
+
 uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
 {
     uint32_t ext_val = 0;
@@ -2111,8 +2121,11 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         return ext_val;
 
     if (m->opna) {
-        if (port >= 0x188u && port <= 0x18Eu && !(port & 1u))
-            return opna_read(m->opna, (port - 0x188u) / 2u);
+        if (port >= 0x188u && port <= 0x18Eu && !(port & 1u)) {
+            uint8_t val = opna_read(m->opna, (port - 0x188u) / 2u);
+            opna_sync_irq(m);
+            return val;
+        }
         if (port == 0xA460u)
             return 0x40u;
     }
@@ -2171,6 +2184,30 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (port == 0xA9) return cg_read(m);
     if (port >= 0x140 && port <= 0x14E)
         return pp1284_read(&m->pp1284, port);
+    if (port == 0x00 || port == 0x08) {
+        uint8_t slave_irr = (uint8_t)((m->opna_irq_pending ? 0x10u : 0u) |
+                                      (m->mouse_irq_pending ? 0x20u : 0u));
+        uint8_t slave_isr = (uint8_t)((m->opna_slave_isr ? 0x10u : 0u) |
+                                      (m->mouse_slave_isr ? 0x20u : 0u));
+        if (port == 0x08) {
+            return m->pic_read_isr[1] ? slave_isr : slave_irr;
+        } else {
+            if (m->pic_read_isr[0]) {
+                uint8_t cas_isr = (m->opna_master_isr || m->mouse_master_isr ||
+                                   slave_isr != 0) ? 0x80u : 0u;
+                return (uint8_t)((m->irq0_in_service ? 0x01u : 0u) |
+                                 (m->irq2_in_service ? 0x04u : 0u) |
+                                 cas_isr);
+            } else {
+                uint8_t slave_mask = m->pic[1].has_mask ? m->pic[1].mask : 0xFFu;
+                uint8_t cas_irr = ((slave_irr & (uint8_t)~slave_mask) != 0) ? 0x80u : 0u;
+                return (uint8_t)((m->irq0_pending ? 0x01u : 0u) |
+                                 (m->kbd_len > 0 ? 0x02u : 0u) |
+                                 (m->vsync_pending ? 0x04u : 0u) |
+                                 cas_irr);
+            }
+        }
+    }
     if (port == 0x02 || port == 0x0A) {
         const pc98_pic_state_t *p = &m->pic[port == 0x0A ? 1 : 0];
         return p->has_mask ? p->mask : 0xFFu;
@@ -2198,6 +2235,7 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
 
     if (m->opna && port >= 0x188u && port <= 0x18Eu && !(port & 1u)) {
         opna_write(m->opna, (port - 0x188u) / 2u, b);
+        opna_sync_irq(m);
         return;
     }
     if (port == 0x64) {
@@ -2256,18 +2294,27 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     }
 
     if (port == 0x00 || port == 0x08) {
+        int idx = (port == 0x08) ? 1 : 0;
         if (b & 0x10u) {
-            m->pic[port == 0x08 ? 1 : 0].stage = 1;
+            m->pic[idx].stage = 1;
+            m->pic_read_isr[idx] = 0;
         } else if (port == 0x00 && (b & 0x20u)) {
             if ((b & 0x40u) ? (b & 7u) == 0 : m->irq0_in_service)
                 m->irq0_in_service = 0;
             else if ((b & 0x40u) ? (b & 7u) == 2 : m->irq2_in_service)
                 m->irq2_in_service = 0;
-            else if (!(b & 0x40u) || (b & 7u) == 7)
+            else if (!(b & 0x40u) || (b & 7u) == 7) {
                 m->opna_master_isr = 0;
-        } else if (port == 0x08 && (b & 0x20u) &&
-                   (!(b & 0x40u) || (b & 7u) == 4)) {
-            m->opna_slave_isr = 0;
+                m->mouse_master_isr = 0;
+            }
+        } else if (port == 0x08 && (b & 0x20u)) {
+            if ((b & 0x40u) ? (b & 7u) == 4 : m->opna_slave_isr)
+                m->opna_slave_isr = 0;
+            else if ((b & 0x40u) ? (b & 7u) == 5 : m->mouse_slave_isr)
+                m->mouse_slave_isr = 0;
+        } else if ((b & 0x18u) == 0x08u) {
+            if (b & 0x02u)
+                m->pic_read_isr[idx] = (b & 0x01u) ? 1u : 0u;
         }
     } else if (port == 0x02 || port == 0x0A) {
         pc98_pic_state_t *p = &m->pic[port == 0x0A ? 1 : 0];
@@ -2568,8 +2615,10 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
 
     if (m->cfg.gfx_enabled) {
         m->gfx = gfx_create();
-        if (m->gfx)
+        if (m->gfx) {
             gfx_attach(m->gfx, uc, 0);
+            gfx_set_gaiji(m->gfx, m->gaiji, GAIJI_SIZE);
+        }
     }
 
     uc_hook_add(uc, &m->h_mem_invalid, UC_HOOK_MEM_INVALID,
@@ -3501,6 +3550,7 @@ static void mouseif_try_irq(pc98_machine_t *m)
     if (m->pm_ss_fixup)
         apply_pm_ss_fixup(m);
     m->mouse_irq_pending = 0;
+    m->mouse_slave_isr = m->mouse_master_isr = 1;
 }
 
 static void mouseif_advance(pc98_machine_t *m, uint64_t count)
@@ -3555,14 +3605,10 @@ static void vsync_advance(pc98_machine_t *m)
 static void opna_advance_machine(pc98_machine_t *m)
 {
     uint32_t flags = 0;
-    int level;
     if (!m->opna)
         return;
     opna_advance(m->opna);
-    level = opna_irq(m->opna);
-    if (level && !m->opna_irq_level)
-        m->opna_irq_pending = 1;
-    m->opna_irq_level = level;
+    opna_sync_irq(m);
     if (!m->opna_irq_pending || m->opna_slave_isr || m->opna_master_isr ||
         m->irq0_in_service || m->irq2_in_service || !m->pic[0].has_mask ||
         !m->pic[1].has_mask || (m->pic[0].mask & 0x80u) ||
@@ -4706,6 +4752,8 @@ void pc98_reset_cpu(pc98_machine_t *m)
     opna_reset(m->opna);
     m->opna_irq_level = m->opna_irq_pending = 0;
     m->opna_master_isr = m->opna_slave_isr = 0;
+    m->mouse_slave_isr = m->mouse_master_isr = 0;
+    m->pic_read_isr[0] = m->pic_read_isr[1] = 0;
     if (m->gfx)
         gfx_reset(m->gfx);
 }
@@ -5143,10 +5191,21 @@ void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent)
     opna_set_mix(m ? m->opna : NULL, fm_percent, ssg_percent);
 }
 
+int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)
+{
+    return opna_load_rhythm_rom(m ? m->opna : NULL, data, len);
+}
+
 void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14])
 {
     if (out)
         opna_ssg_debug(m ? m->opna : NULL, out);
+}
+
+void pc98_get_opna_adpcm_debug(const pc98_machine_t *m, uint8_t out[8])
+{
+    if (out)
+        opna_adpcm_debug(m ? m->opna : NULL, out);
 }
 
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24])

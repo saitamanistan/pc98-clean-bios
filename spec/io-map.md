@@ -63,6 +63,16 @@ what the sources used here establish.
 The beeper's tone source is PIT channel 2 (75h), gated through
 system-port bit 3 above.
 
+PIC command ports (`00h` master, `08h` slave) follow the 8259A OCW3
+read-register contract: writing `0Ah` (`RR=1, RIS=0`) selects the
+Interrupt Request Register (IRR, default after reset or ICW1) and
+writing `0Bh` (`RR=1, RIS=1`) selects the In-Service Register (ISR)
+for subsequent reads of `00h` / `08h`. Master IRR bit 7 reflects
+whether any unmasked slave IRQ is pending, and master ISR bit 7
+reflects whether any slave IRQ is in service; slave EOI (`08h`
+`20h`) clears slave in-service bits so chained slave ISRs polling
+`00h`/`08h` see `00h` and issue the master EOI (`00h` `20h`).
+
 ## 3. Keyboard, printer, display
 
 | Port | R/W | Function |
@@ -71,7 +81,7 @@ system-port bit 3 above.
 | 43h | R/W | Keyboard status / command |
 | 40h, 42h, 44h, 46h | R/W | Printer interface (data, status, control) |
 | 140h–14Eh | R/W | Printer interface, later-generation block (9821) |
-| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: the µPD7220 status register — bit 7 = light-pen detect, bit 6 = horizontal blank, bit 5 = VSYNC, bit 4 = DMA execute, bit 3 = drawing, bit 2 = FIFO empty, bit 1 = FIFO full, bit 0 = data ready; see the GDC notes below). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h |
+| 60h | R/W | Text GDC (µPD7220) parameter (write) / status (read: the µPD7220 status register — bit 7 = light-pen detect, bit 6 = horizontal blank, bit 5 = VSYNC, bit 4 = DMA execute, bit 3 = drawing, bit 2 = FIFO empty, bit 1 = FIFO full, bit 0 = data ready; see the GDC notes below). Status-read port corrected 2026-12-04: NP21W's gdc_i60/gdc_i62 and the fork's GDC port table agree that the status is read here, not at 62h. Command `4Bh` (`CSRFORM`) parameter byte 0 bit 7 (`DC`) controls text cursor visibility in the renderer (falling back to `[053Eh]` before `CSRFORM` is issued) |
 | 62h | R/W | Text GDC command (write) / FIFO data (read) |
 | 64h, 66h | R/W | Text GDC auxiliary registers |
 | 68h | W | GDC mode register 1. One of its flip-flops is the memory-switch write gate (§4) |
@@ -82,9 +92,9 @@ system-port bit 3 above.
 | 73h | R/W | PIT channel 1 data |
 | 75h | R/W | PIT channel 2 data (beeper / interval source) |
 | 77h | W | PIT control |
-| A0h | R/W | Graphics GDC parameter (write) / status (read, same bit layout as 60h) |
+| A0h | R/W | Graphics GDC parameter (write) / status (read, same bit layout as 60h). `CSRFORM` (`4Bh`) parameter byte 0 bits `4:0` (`LR`, scanlines per row − 1) sets vertical repeat (`LR + 1`) when `ZOOM` (`46h`) is 1× |
 | A2h | R/W | Graphics GDC command (write) / FIFO data (read) |
-| A4h, A6h | R/W | Graphics GDC auxiliary registers |
+| A4h, A6h | W | Graphics GVRAM bank selectors: `A4h` bit 0 selects the display bank (`0/1`) and `A6h` bit 0 selects the CPU/drawing bank (`0/1`); switching `A6h` preserves both banks' contents independently (including direct VRAM writes made while GRCG is disabled) |
 | A8h–AEh (even) | W | Palette registers |
 | A1h–AFh (odd) | R/W | CG window: character-generator ROM/RAM access (code and line select, pattern data). The memory-switch persistent store lives behind this window (§4) |
 | 4A0h–4AFh | R/W | EGC register block (VX generation onward, NP21W model) |
@@ -173,7 +183,7 @@ model, with its option ROM window at D0000h (see memory-map.md).
 | 138h, 13Ah | R/W | RS-232C FIFO block: control |
 | 88h | R/W | Sound board (26K class, OPN/YM2203): address / status |
 | 8Ah | R/W | Sound board (26K class): data |
-| 188h–18Eh | R/W | Sound board (86 class, OPNA/YM2608): even ports cover the status/address and data pairs of both register banks. Back Console enables the board by default. Timer IRQ uses slave PIC IR4 (IRQ12, vector 14h). SSG register 0Eh reads FFh for that IRQ strap and a neutral joystick. Back Console initializes memory switch 4 (A3FEEh) to 08h when installing the board. |
+| 188h–18Eh | R/W | Sound board (86 class, OPNA/YM2608): even ports cover the status/address and data pairs of both register banks. Back Console enables the board by default. Timer IRQ uses slave PIC IR4 (IRQ12, vector 14h); reads and writes on `188h`–`18Eh` synchronize the IRQ12 line state so `1 → 0 → 1` transitions across timer resets (register `27h`) within an `INT 14h` handler or execution chunk are not lost. Rhythm ROM (`ACCESS_ADPCM_A`, 8 KiB) loads `ym2608_adpcm_rom.bin` if present (`pc98_load_opna_rhythm_rom`) and otherwise returns `0x08` (`+2`/`-2` alternating nibbles, silent without DC sawtooth wrap); `ACCESS_ADPCM_B` is backed by 256 KiB ADPCM RAM. SSG register 0Eh reads FFh for that IRQ strap and a neutral joystick. Back Console initializes memory switch 4 (A3FEEh) to 08h when installing the board. |
 | A460h | R | Sound board identification (40h when OPNA is enabled). |
 | D8h–DEh | R/W | Optional sound-board timer (AMD-98 class, NP21W cbus model) |
 | 7FD9h | W | Bus mouse: mode/command |

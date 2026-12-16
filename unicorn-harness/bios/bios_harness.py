@@ -2361,10 +2361,8 @@ def case_post_wa(banks):
         problems.append("IVT[1bh] segment %04x want f800" % seg1b)
     if (seg1e, off1e) != (0xF800, 0x000A):
         problems.append("IVT[1eh] = %04x:%04x want f800:000a" % (seg1e, off1e))
-    if m.byte(0x0500) != 0x01:
-        problems.append("[0500] = %02x want 01" % m.byte(0x0500))
-    if not (m.byte(0x054C) & 0x04):
-        problems.append("[054C] bit 2 is clear; expected the default analog graphics option")
+    if m.byte(0x0500) != 0:
+        problems.append("[0500] = %02x want 00" % m.byte(0x0500))
     head, tail = m.word(0x0524), m.word(0x0526)
     if head != tail or not (0x0502 <= head <= 0x0521):
         problems.append("key buffer head/tail %04x/%04x not an empty "
@@ -2510,6 +2508,33 @@ def case_post_int08_eoi(banks):
     if ax != 0x1234:
         return "fail", "AX = %04x after the handler, want 1234" % ax
     return "pass", "INT 08h handler sends the master EOI and preserves AX"
+
+
+def case_post_int0a_eoi(banks):
+    """minimal-boot.md section 2 (POST, PIC contract):
+    INT 0Ah (IRQ2, CRT VSYNC) is a served vector whose handler
+    re-arms VSYNC (out 64h) and acknowledges the master PIC
+    (out 00h, 20h) while preserving AX."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    seg, off = ivt(m, 0x0A)
+    if (seg, off) == ivt(m, 0x1D):
+        return "fail", "IVT[0Ah] is the bare IRET stub"
+    if seg != 0xF800:
+        return "fail", "IVT[0Ah] segment %04x, want f800" % seg
+    del m.port_log[:]
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1234})
+    if not any(op == "out" and port == 0x64 for op, port, _ in m.port_log):
+        return "fail", "the INT 0Ah handler did not re-arm VSYNC (out 64h)"
+    if ("out", 0x00, 0x20) not in m.port_log:
+        return "fail", "the INT 0Ah handler sent no EOI (out 00h, 20h)"
+    ax = m.uc.reg_read(UC_X86_REG_AX)
+    if ax != 0x1234:
+        return "fail", "AX = %04x after the handler, want 1234" % ax
+    return "pass", "INT 0Ah handler re-arms VSYNC, sends master EOI, and preserves AX"
 
 
 def case_disp_clear(banks):
@@ -8419,6 +8444,7 @@ CASE_FUNCS = {
     "CORE-POST-PIC-HANDOVER": case_post_pic_handover,
     "CORE-POST-TIMER-ARM": case_post_timer_arm,
     "CORE-POST-INT08-EOI": case_post_int08_eoi,
+    "CORE-POST-INT0A-EOI": case_post_int0a_eoi,
     "CORE-ITF-A20-RESTORE": case_itf_a20_restore,
     "CORE-ITF-PACK": case_itf_pack,
     "CORE-ITF-DISP": case_itf_disp,

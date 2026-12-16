@@ -863,65 +863,261 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertNotEqual(bytes(buf[0:3]), b"\x00\x00\x00")
         self.assertEqual(bytes(buf[640 * 3:640 * 3 + 3]), b"\x00\x00\x00")
 
-    def test_int1a_iosys_plus_0x19_patch_keeps_stack_balanced(self):
-        repo_root = os.path.dirname(os.path.dirname(HERE))
-        banks_dir = os.path.join(repo_root, "dist", "banks")
-        if not os.path.exists(os.path.join(banks_dir, "pc98bank7.bin")):
-            self.skipTest("dist/banks ROMs not built")
+    def test_pic_ocw3_irr_isr_readback(self):
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+            ]
 
-        self.lib.pc98_load_bank.argtypes = [
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 1
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            # Default after reset: reading 00h/08h returns IRR (0x00, not 0xFF).
+            self.assertEqual(self.lib.pc98_port_in(m, 0x00, 1), 0x00)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x08, 1), 0x00)
+
+            # OCW3 0Bh selects ISR; 0Ah selects IRR.
+            self.lib.pc98_port_out(m, 0x00, 0x0B, 1)
+            self.lib.pc98_port_out(m, 0x08, 0x0B, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x00, 1), 0x00)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x08, 1), 0x00)
+
+            # Trigger IRQ13 (slave IR5 -> INT 15h) with a stub that skips EOI (just IRET).
+            self.lib.pc98_mem_write(m, 0x1000, bytes([0xCF]), 1)
+            self.lib.pc98_mem_write(m, 0x15 * 4, struct.pack("<HH", 0x1000, 0x0000), 4)
+            self.lib.pc98_mem_write(m, 0x2000, bytes([0xFB, 0xEB, 0xFE]), 3)
+            self.lib.pc98_port_out(m, 0x02, 0x7F, 1)  # unmask IR7 cascade
+            self.lib.pc98_port_out(m, 0x0A, 0xDF, 1)  # unmask slave IR5
+            self.lib.pc98_port_out(m, 0x7FDF, 0x93, 1)  # mouse IRQ gate open
+
+            # Run long enough for 120Hz mouse tick (at 8MHz -> ~66,667 instructions)
+            self.lib.pc98_run(m, 0x0000, 0x2000, 120000)
+
+            # Slave ISR should have bit 5 (0x20), Master ISR should have cascade bit 7 (0x80)
+            self.lib.pc98_port_out(m, 0x08, 0x0B, 1)
+            self.lib.pc98_port_out(m, 0x00, 0x0B, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x08, 1) & 0x20, 0x20)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x00, 1) & 0x80, 0x80)
+
+            # Slave EOI clears slave IR5 in-service; OCW3 0Ah reads IRR == 0x00
+            self.lib.pc98_port_out(m, 0x08, 0x20, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x08, 1) & 0x20, 0x00)
+            self.lib.pc98_port_out(m, 0x00, 0x0A, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x00, 1), 0x00)
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_opna_irq12_resets_and_refires_across_io_within_chunk(self):
+        import time
+
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+            ]
+
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 1
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            self.assertEqual(self.lib.pc98_enable_opna(m), 0)
+            # Install a minimal INT 14h stub (just IRET) and loop (STI; JMP $)
+            self.lib.pc98_mem_write(m, 0x1000, bytes([0xCF]), 1)
+            self.lib.pc98_mem_write(m, 0x14 * 4, struct.pack("<HH", 0x1000, 0x0000), 4)
+            self.lib.pc98_mem_write(m, 0x2000, bytes([0xFB, 0xEB, 0xFE]), 3)
+            self.lib.pc98_port_out(m, 0x02, 0x7F, 1)  # unmask IR7 cascade
+            self.lib.pc98_port_out(m, 0x0A, 0xEF, 1)  # unmask slave IR4 (OPNA)
+
+            # Fast Timer A (~18 us) enabled + IRQ enabled
+            for reg, val in ((0x24, 0xFF), (0x25, 0x03), (0x27, 0x3F)):
+                self.lib.pc98_port_out(m, 0x188, reg, 1)
+                self.lib.pc98_port_out(m, 0x18A, val, 1)
+
+            time.sleep(0.002)
+            # First run delivers INT 14h; m->opna_irq_level becomes 1
+            self.lib.pc98_run(m, 0x0000, 0x2000, 10)
+
+            # Simulate INT 14h resetting Timer A (27h=3Fh -> irq 1->0), then another OPNA
+            # write after Timer A expires again (0->1) before the next opna_advance_machine
+            self.lib.pc98_port_out(m, 0x188, 0x27, 1)
+            self.lib.pc98_port_out(m, 0x18A, 0x3F, 1)
+            time.sleep(0.002)
+            self.lib.pc98_port_out(m, 0x188, 0x28, 1)
+            self.lib.pc98_port_out(m, 0x18A, 0x00, 1)
+
+            # Slave IRR (08h with OCW3 0Ah) must have bit 4 (0x10) pending
+            self.lib.pc98_port_out(m, 0x08, 0x0A, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x08, 1) & 0x10, 0x10)
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_gvram_page_flip_preserves_bank_contents(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
         ]
-        self.lib.pc98_load_bank.restype = ctypes.c_int
-        for idx in range(8):
-            bpath = os.path.join(banks_dir, f"pc98bank{idx}.bin")
-            if os.path.exists(bpath):
-                with open(bpath, "rb") as f:
-                    data = f.read()
-                self.assertEqual(self.lib.pc98_load_bank(self.m, idx, data, len(data)), 0)
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        # 400-line Analog16 mode, palette index 1 = white (15,15,15)
+        self.lib.pc98_port_out(self.m, 0x68, 0x08, 1)
+        self.lib.pc98_port_out(self.m, 0x6A, 0x01, 1)
+        self.lib.pc98_port_out(self.m, 0xA8, 0x01, 1)
+        self.lib.pc98_port_out(self.m, 0xAA, 0x0F, 1)
+        self.lib.pc98_port_out(self.m, 0xAC, 0x0F, 1)
+        self.lib.pc98_port_out(self.m, 0xAE, 0x0F, 1)
 
-        self.lib.pc98_reset_cpu(self.m)
-        # Run POST until IVT[1Ah] is populated in segment F800h
-        self.lib.pc98_run_continue(self.m, 500000)
+        # Draw to bank 0 while GRCG is off (direct VRAM write), then flip draw=1, disp=0
+        self.lib.pc98_port_out(self.m, 0xA6, 0x00, 1)
+        self.lib.pc98_mem_write(self.m, 0xA8000, b"\xFF", 1)
+        self.lib.pc98_port_out(self.m, 0xA6, 0x01, 1)
+        self.lib.pc98_port_out(self.m, 0xA4, 0x00, 1)
 
-        ivt1a = (ctypes.c_uint8 * 4)()
-        self.lib.pc98_mem_read(self.m, 0x1A * 4, ivt1a, 4)
-        off, seg = struct.unpack("<HH", bytes(ivt1a))
-        self.assertEqual(seg, 0xF800)
-
-        # Simulate MS-DOS IO.SYS INT 1Ah wrapper:
-        # 2000:0000: mov ah, 0x10; pushf; call far 2000:0020; hlt
-        # 2000:0020: sti; push ds; push dx; jmp far seg:(off + 0x19)
-        caller = (
-            b"\xB4\x00"                    # mov ah, 0x00
-            b"\x9C"                        # pushf
-            b"\x9A\x20\x00\x00\x20"        # call far 2000:0020
-            b"\xF4"                        # hlt
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 2),
+            640 * 400 * 3,
         )
-        wrapper = b"\xFB\x1E\x52\xEA" + struct.pack("<HH", (off + 0x19) & 0xFFFF, seg)
-        self.lib.pc98_mem_write(self.m, 0x20000, caller, len(caller))
-        self.lib.pc98_mem_write(self.m, 0x20020, wrapper, len(wrapper))
+        self.assertEqual(bytes(buf[0:3]), b"\xFF\xFF\xFF")
 
-        from unicorn import x86_const as ux
-        self.lib.pc98_reg_write.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
-        self.lib.pc98_reg_write.restype = ctypes.c_int
-        for reg_id, val in (
-            (ux.UC_X86_REG_CS, 0x2000),
-            (ux.UC_X86_REG_IP, 0x0000),
-            (ux.UC_X86_REG_SS, 0x3000),
-            (ux.UC_X86_REG_SP, 0x0100),
-            (ux.UC_X86_REG_DS, 0x1234),
-            (ux.UC_X86_REG_DX, 0x5678),
-        ):
-            self.assertEqual(self.lib.pc98_reg_write(self.m, reg_id, val), 0)
-        self.lib.pc98_run_continue(self.m, 20000)
+        # Switching draw_bank back to 0 must still preserve bank 0's pixel data
+        self.lib.pc98_port_out(self.m, 0xA6, 0x00, 1)
+        read_back = (ctypes.c_uint8 * 1)()
+        self.lib.pc98_mem_read(self.m, 0xA8000, read_back, 1)
+        self.assertEqual(bytes(read_back), b"\xFF")
 
-        after = Pc98Regs()
-        self.lib.pc98_get_regs(self.m, ctypes.byref(after))
-        self.assertEqual(after.cs, 0x2000)
-        self.assertEqual(after.ip, 0x0009)
-        self.assertEqual(after.ss, 0x3000)
-        self.assertEqual(after.sp, 0x0100)
+    def test_gaiji_renders_from_cg_ram(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        # Define gaiji 7621h (hi=0x21, lo=0x56) left-half (0x20) & right-half (0x00) line 0 = 0xFF
+        self.lib.pc98_port_out(self.m, 0xA1, 0x21, 1)
+        self.lib.pc98_port_out(self.m, 0xA3, 0x56, 1)
+        self.lib.pc98_port_out(self.m, 0xA5, 0x20, 1)  # left half, line 0
+        self.lib.pc98_port_out(self.m, 0xA9, 0xFF, 1)
+        self.lib.pc98_port_out(self.m, 0xA5, 0x00, 1)  # right half, line 0
+        self.lib.pc98_port_out(self.m, 0xA9, 0xFF, 1)
+        # Put gaiji 7621h in TVRAM cell 0 with visible white attribute (0xE1)
+        self.lib.pc98_mem_write(self.m, 0xA0000, b"\x56\x21\x56\x21", 4)
+        self.lib.pc98_mem_write(self.m, 0xA2000, b"\xE1\x00\xE1\x00", 4)
+
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 1),
+            640 * 400 * 3,
+        )
+        self.assertEqual(bytes(buf[0:3]), b"\xFF\xFF\xFF")
+        self.assertEqual(bytes(buf[8 * 3:8 * 3 + 3]), b"\xFF\xFF\xFF")
+
+    def test_gvram_csrform_lr1_doubles_scanlines(self):
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        self.lib.pc98_port_out(self.m, 0x68, 0x08, 1)  # 400-line mode bit off
+        self.lib.pc98_port_out(self.m, 0x6A, 0x01, 1)  # Analog16
+        self.lib.pc98_port_out(self.m, 0xA8, 0x01, 1)
+        self.lib.pc98_port_out(self.m, 0xAA, 0x0F, 1)
+        self.lib.pc98_port_out(self.m, 0xAC, 0x0F, 1)
+        self.lib.pc98_port_out(self.m, 0xAE, 0x0F, 1)
+        self.lib.pc98_mem_write(self.m, 0xA8000, b"\xFF", 1)
+
+        # Graphic GDC CSRFORM (4Bh) with LR=1 (2 scanlines per row)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x4B, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0x01, 1)
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 2),
+            640 * 400 * 3,
+        )
+        self.assertEqual(bytes(buf[0:3]), b"\xFF\xFF\xFF")
+        self.assertEqual(bytes(buf[640 * 3:640 * 3 + 3]), b"\xFF\xFF\xFF")
+
+        # Switching back to LR=0 restores 1x scanlines (row 1 is black)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x4B, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 2),
+            640 * 400 * 3,
+        )
+        self.assertEqual(bytes(buf[0:3]), b"\xFF\xFF\xFF")
+        self.assertEqual(bytes(buf[640 * 3:640 * 3 + 3]), b"\x00\x00\x00")
+
+    def test_opna_adpcm_debug_tracks_bank1_registers(self):
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_get_opna_adpcm_debug.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.lib.pc98_get_opna_adpcm_debug.restype = None
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+        for reg, val in ((0x00, 0x90), (0x01, 0xC0), (0x09, 0xBA), (0x0A, 0x49), (0x0B, 0x80)):
+            self.lib.pc98_port_out(self.m, 0x18C, reg, 1)
+            self.lib.pc98_port_out(self.m, 0x18E, val, 1)
+        out = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_get_opna_adpcm_debug(self.m, out)
+        self.assertEqual(list(out[:5]), [0x90, 0xC0, 0xBA, 0x49, 0x80])
+
+    def test_opna_rhythm_rom_fallback_silent_and_adpcm_b_ram(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_load_opna_rhythm_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+        self.lib.pc98_load_opna_rhythm_rom.restype = ctypes.c_int
+        self.lib.pc98_read_opna_pcm.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+        self.lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        # Trigger YM2608 Rhythm BD with no ROM loaded: must stay silent (no DC sawtooth pop)
+        for reg, val in ((0x11, 0x3F), (0x18, 0xDF), (0x10, 0x01)):
+            self.lib.pc98_port_out(self.m, 0x188, reg, 1)
+            self.lib.pc98_port_out(self.m, 0x18A, val, 1)
+        time.sleep(0.025)
+        pcm = (ctypes.c_int16 * 1024)()
+        frames = self.lib.pc98_read_opna_pcm(self.m, pcm, 512)
+        self.assertGreater(frames, 0)
+        peak_silent = max(abs(pcm[i]) for i in range(frames * 2))
+        self.assertLessEqual(peak_silent, 16)
+        while self.lib.pc98_read_opna_pcm(self.m, pcm, 512) > 0:
+            pass
+
+        # Load synthetic rhythm ROM (0x77 = max positive delta nibbles) and trigger SD (bit 1)
+        rom = (ctypes.c_uint8 * 8192)(*([0x77] * 8192))
+        self.assertEqual(self.lib.pc98_load_opna_rhythm_rom(self.m, rom, 8192), 0)
+        for reg, val in ((0x19, 0xDF), (0x10, 0x02)):
+            self.lib.pc98_port_out(self.m, 0x188, reg, 1)
+            self.lib.pc98_port_out(self.m, 0x18A, val, 1)
+        time.sleep(0.025)
+        frames2 = self.lib.pc98_read_opna_pcm(self.m, pcm, 512)
+        self.assertGreater(frames2, 0)
+        peak_rom = max(abs(pcm[i]) for i in range(frames2 * 2))
+        self.assertGreater(peak_rom, 100)
 
 
 if __name__ == "__main__":

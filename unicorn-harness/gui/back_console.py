@@ -291,8 +291,10 @@ class _FrameWorker(threading.Thread):
         window.lib.pc98_get_gdc_debug(machine, gdc)
         opna = (ctypes.c_uint8 * 24)()
         ssg = (ctypes.c_uint8 * 14)()
+        adpcm = (ctypes.c_uint8 * 8)()
         window.lib.pc98_get_opna_debug(machine, opna)
         window.lib.pc98_get_opna_ssg_debug(machine, ssg)
+        window.lib.pc98_get_opna_adpcm_debug(machine, adpcm)
         window.lib.pc98_kbd_get_state(machine, ctypes.byref(rep), ctypes.byref(leds))
         window.lib.pc98_mem_read(machine, 0x053A, key_flags, 1)
         window.lib.pc98_mem_read(machine, 0x0B05, ins_state, 1)
@@ -306,6 +308,7 @@ class _FrameWorker(threading.Thread):
             "gdc": bytes(gdc),
             "opna": bytes(opna),
             "ssg": bytes(ssg),
+            "adpcm": tuple(adpcm),
             "stop": (stop.reason, stop.phys_addr, stop.port, stop.value, stop.is_out),
             "rep": rep.value,
             "leds": leds.value,
@@ -469,6 +472,8 @@ def load_core():
     lib.pc98_fdc_save_file_drive.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_fdc_save_file_drive.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
+    lib.pc98_mouseif_move.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    lib.pc98_mouseif_move.restype = None
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_mem_read.restype = ctypes.c_int
     lib.pc98_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
@@ -516,8 +521,12 @@ def load_core():
     lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
     lib.pc98_set_opna_mix.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     lib.pc98_set_opna_mix.restype = None
+    lib.pc98_load_opna_rhythm_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    lib.pc98_load_opna_rhythm_rom.restype = ctypes.c_int
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_opna_ssg_debug.restype = None
+    lib.pc98_get_opna_adpcm_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+    lib.pc98_get_opna_adpcm_debug.restype = None
     lib.pc98_get_opna_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_opna_debug.restype = None
     lib.pc98_get_gdc_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -720,9 +729,50 @@ class Pc98Screen(QtWidgets.QWidget):
         super().__init__()
         self.setMinimumSize(640, 400)
         self.setAttribute(QtCore.Qt.WA_OpaquePaintEvent)
+        self.setMouseTracking(True)
         self.pixel_1to1 = True
+        self.aspect_4_3 = False
         self._frame = None
         self._image = QtGui.QImage()
+        self._last_mouse_pos = None
+        self.mouse_event_cb = None
+
+    @staticmethod
+    def _qt_buttons_mask(buttons):
+        mask = 0
+        if buttons & QtCore.Qt.LeftButton:
+            mask |= 1
+        if buttons & QtCore.Qt.RightButton:
+            mask |= 2
+        if buttons & QtCore.Qt.MiddleButton:
+            mask |= 4
+        return mask
+
+    def mouseMoveEvent(self, event):
+        pos = event.position().toPoint()
+        if self._last_mouse_pos is not None and self.mouse_event_cb is not None:
+            dx = pos.x() - self._last_mouse_pos.x()
+            dy = pos.y() - self._last_mouse_pos.y()
+            if dx != 0 or dy != 0:
+                self.mouse_event_cb(dx, dy, self._qt_buttons_mask(event.buttons()))
+        self._last_mouse_pos = pos
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        self._last_mouse_pos = event.position().toPoint()
+        if self.mouse_event_cb is not None:
+            self.mouse_event_cb(0, 0, self._qt_buttons_mask(event.buttons()))
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._last_mouse_pos = event.position().toPoint()
+        if self.mouse_event_cb is not None:
+            self.mouse_event_cb(0, 0, self._qt_buttons_mask(event.buttons()))
+        super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event):
+        self._last_mouse_pos = None
+        super().leaveEvent(event)
 
     def set_frame(self, frame):
         # Keep the backing bytes alive for the QImage.
@@ -731,16 +781,20 @@ class Pc98Screen(QtWidgets.QWidget):
             frame, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
         self.update()
 
+    def target_rect(self):
+        base = QtCore.QSize(640, 480 if self.aspect_4_3 else 400)
+        if not self.pixel_1to1 or base.width() > self.width() or base.height() > self.height():
+            base.scale(self.size(), QtCore.Qt.KeepAspectRatio)
+        target = QtCore.QRect(QtCore.QPoint(), base)
+        target.moveCenter(self.rect().center())
+        return target
+
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtCore.Qt.black)
         if not self._image.isNull():
-            size = self._image.size()
-            if not self.pixel_1to1:
-                size.scale(self.size(), QtCore.Qt.KeepAspectRatio)
-            target = QtCore.QRect(QtCore.QPoint(), size)
-            target.moveCenter(self.rect().center())
-            painter.drawImage(target, self._image)
+            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, self.aspect_4_3)
+            painter.drawImage(self.target_rect(), self._image)
 
 
 class OpnaAudioOutput(QtCore.QObject):
@@ -815,6 +869,10 @@ class OpnaAudioOutput(QtCore.QObject):
             return
         if self.io is None:
             self.io = self.sink.start()
+            if self.io is not None:
+                half = (self.sink.bufferSize() // 8) * 4
+                if half > 0:
+                    self.io.write(b"\x00" * half)
         if self.io is None:
             return
         if self.pending:
@@ -823,13 +881,9 @@ class OpnaAudioOutput(QtCore.QObject):
             if self.pending:
                 return
         available = min(960, self.sink.bytesFree() // 4)
-        if available <= 0 or not window.lib.lock.acquire(blocking=False):
+        if available <= 0 or not window.machine:
             return
-        try:
-            frames = (window.lib.pc98_read_opna_pcm(window.machine, self.pcm, available)
-                      if window.machine else 0)
-        finally:
-            window.lib.lock.release()
+        frames = window.lib.pc98_read_opna_pcm(window.machine, self.pcm, available)
         if frames:
             data = self._pcm_bytes(frames)
             written = self.io.write(data)
@@ -901,6 +955,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_buffer_ms = 80
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.scanlines_200 = False
+        self.aspect_4_3 = False
         self.pixel_1to1 = True
         self._last_media_dir = ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
@@ -994,10 +1049,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 print(f"warning: MCP server disabled ({exc})", file=sys.stderr)
 
     def _load_initial_roms_and_media(self):
+        roms_dir = os.path.join(ROOT, "dist", "roms")
         if getattr(self.args, "opna", True):
             self.lib.pc98_enable_opna(self.machine)
+            rhythm_rom = os.path.join(roms_dir, "ym2608_adpcm_rom.bin")
+            if os.path.isfile(rhythm_rom):
+                with open(rhythm_rom, "rb") as rf:
+                    rdata = rf.read(8192)
+                if rdata:
+                    rbuf = (ctypes.c_uint8 * len(rdata)).from_buffer_copy(rdata)
+                    self.lib.pc98_load_opna_rhythm_rom(self.machine, rbuf, len(rdata))
         # Load banks and font from dist/roms/ (or build/ fallback)
-        roms_dir = os.path.join(ROOT, "dist", "roms")
         for idx in range(8):
             p = self.args.bank7 if (idx == 7 and self.args.bank7) else os.path.join(roms_dir, f"pc98bank{idx}.bin")
             if p and os.path.isfile(p):
@@ -1119,6 +1181,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         layout.addLayout(top_row)
 
         self.screen_lbl = Pc98Screen()
+        self.screen_lbl.mouse_event_cb = self._on_screen_mouse
         layout.addWidget(self.screen_lbl, 1)
 
         self.crt_mode_lbl = QtWidgets.QLabel()
@@ -1177,6 +1240,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _send_key(self, scancode, is_break):
         self.lib.pc98_inject_key(self.machine, scancode, is_break)
         self.lamps["kbd"].pulse()
+
+    def _on_screen_mouse(self, dx, dy, buttons):
+        if getattr(self, "machine", None):
+            self.lib.pc98_mouseif_move(self.machine, int(dx), int(dy), int(buttons))
 
     @QtCore.Slot()
     def _pulse_mcp_lamp(self):
@@ -1648,6 +1715,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.screen_lbl.update()
         if checked:
             self.adjustSize()
+
+    def _on_toggle_aspect_4_3(self, checked):
+        self.aspect_4_3 = bool(checked)
+        self.screen_lbl.aspect_4_3 = bool(checked)
+        self.screen_lbl.update()
 
     def _resume_past_bp(self):
         regs = Pc98Regs()
@@ -2168,6 +2240,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._act_scanlines.setCheckable(True)
         self._act_scanlines.setChecked(self.scanlines_200)
         self._act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
+        self._act_aspect_4_3 = m_view.addAction("4:3 CRT Aspect Ratio")
+        self._act_aspect_4_3.setCheckable(True)
+        self._act_aspect_4_3.setChecked(self.aspect_4_3)
+        self._act_aspect_4_3.toggled.connect(self._on_toggle_aspect_4_3)
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())
@@ -2389,23 +2465,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_mute.setCheckable(True)
         output_row.addWidget(self.opna_mute)
         opna_layout.addLayout(output_row)
-        def add_slider_row(title):
+        def add_slider_row(title, maximum=150, default=100, tick=50):
             row = QtWidgets.QHBoxLayout()
             lbl_title = QtWidgets.QLabel(title)
             lbl_title.setMinimumWidth(46)
             row.addWidget(lbl_title)
             slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-            slider.setRange(0, 150)
-            slider.setValue(100)
-            slider.setTickInterval(50)
-            lbl_val = QtWidgets.QLabel("100%")
+            slider.setRange(0, maximum)
+            slider.setValue(default)
+            slider.setTickInterval(tick)
+            lbl_val = QtWidgets.QLabel(f"{default}%")
             lbl_val.setMinimumWidth(40)
             row.addWidget(slider, 1)
             row.addWidget(lbl_val)
             opna_layout.addLayout(row)
             return slider, lbl_val
 
-        self.opna_volume, self.opna_volume_label = add_slider_row("Volume")
+        self.opna_volume, self.opna_volume_label = add_slider_row("Volume", 600, 400, 100)
         self.opna_fm_volume, self.opna_fm_volume_label = add_slider_row("FM")
         self.opna_ssg_volume, self.opna_ssg_volume_label = add_slider_row("SSG")
         self.opna_view = QtWidgets.QLabel()
@@ -2425,6 +2501,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             opna_layout.addWidget(label)
             opna_layout.addWidget(keyboard)
             self.opna_ssg.append((label, keyboard))
+        self.opna_adpcm_label = QtWidgets.QLabel("ADPCM · STOP")
+        opna_layout.addWidget(self.opna_adpcm_label)
         opna_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
@@ -2592,7 +2670,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _set_opna_volume(self, percent):
         self.opna_volume_label.setText(f"{percent}%")
-        self.opna_output_gain.emit((percent / 100.0) * 4.0)
+        self.opna_output_gain.emit(percent / 100.0)
 
     def _set_opna_mix(self, _value=0):
         fm = self.opna_fm_volume.value()
@@ -2660,6 +2738,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                           f"Tone {'on' if tone else 'off'}   ·   "
                           f"Noise {'on' if noise else 'off'}   ·   Vol {volume}")
             keyboard.set_note(midi)
+        adpcm = snapshot.get("adpcm") or (0,) * 8
+        ctrl1, ctrl2 = adpcm[0], adpcm[1]
+        delta_n = adpcm[2] | (adpcm[3] << 8)
+        adpcm_lvl = adpcm[4]
+        state = "PLAY" if (ctrl1 & 0x80) else ("REC" if (ctrl1 & 0x40) else "STOP")
+        if ctrl1 & 0x10:
+            state += " RPT"
+        pan = ("L" if (ctrl2 & 0x80) else "") + ("R" if (ctrl2 & 0x40) else "") or "--"
+        rate_hz = round(delta_n * 55467 / 65536) if delta_n else 0
+        self.opna_adpcm_label.setText(
+            f"ADPCM · {state} · {pan} · {rate_hz} Hz · Lvl {adpcm_lvl}"
+        )
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
         self.opna_view.setText(
             f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"
@@ -3447,7 +3537,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         layer = int(s.value("view/layer_mode", 0, type=int))
         if 0 <= layer < self.layer_tabs.count():
             self.layer_tabs.setCurrentIndex(layer)
-        self.opna_volume.setValue(max(0, min(150, int(s.value("opna/volume", 100, type=int)))))
+        self.opna_volume.setValue(max(0, min(600, int(s.value("opna/volume", 400, type=int)))))
         self.opna_fm_volume.setValue(max(0, min(150, int(s.value("opna/fm_volume", 100, type=int)))))
         self.opna_ssg_volume.setValue(max(0, min(150, int(s.value("opna/ssg_volume", 100, type=int)))))
         self.opna_mute.setChecked(bool(s.value("opna/mute", False, type=bool)))
