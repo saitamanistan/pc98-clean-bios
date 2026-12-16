@@ -276,6 +276,19 @@ class GuiOpnaTest(unittest.TestCase):
             finally:
                 win2.close()
 
+    def test_frame_budget_paces_ips_limit_across_frame(self):
+        interval = 100.0 / 5642.0
+        self.assertEqual(back_console._FrameWorker._frame_budget(0, interval, 0.005), 0)
+        self.assertEqual(back_console._FrameWorker._frame_budget(1_000_000, interval, 0.0), 0)
+        mid = back_console._FrameWorker._frame_budget(1_000_000, interval, interval * 0.5)
+        full = back_console._FrameWorker._frame_budget(1_000_000, interval, interval)
+        over = back_console._FrameWorker._frame_budget(1_000_000, interval, interval * 2.0)
+        self.assertGreater(mid, 0)
+        self.assertLess(mid, full)
+        self.assertEqual(mid, int(1_000_000 * interval * 0.5))
+        self.assertEqual(full, int(1_000_000 * interval))
+        self.assertEqual(over, full)
+
 
 if __name__ == "__main__":
     unittest.main()
