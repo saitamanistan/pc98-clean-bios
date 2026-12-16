@@ -1135,6 +1135,31 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_get_opna_rhythm_debug(self.m, out)
         self.assertEqual(out[0] & 0x3F, 0x00)  # cleared after read
 
+    def test_opna_adpcm_b_cpu_playback_sets_brdy(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+        for reg, val in (
+            (0x00, 0x01),
+            (0x00, 0x00),
+            (0x10, 0x80),
+            (0x10, 0x00),
+            (0x01, 0xC0),
+            (0x09, 0xFF),
+            (0x0A, 0xFF),
+            (0x0B, 0xFF),
+            (0x00, 0x80),
+            (0x08, 0x55),
+        ):
+            self.lib.pc98_port_out(self.m, 0x18C, reg, 1)
+            self.lib.pc98_port_out(self.m, 0x18E, val, 1)
+        status_now = self.lib.pc98_port_in(self.m, 0x18C, 1)
+        self.assertEqual(status_now & 0x08, 0)
+        time.sleep(0.005)
+        status_after = self.lib.pc98_port_in(self.m, 0x18C, 1)
+        self.assertNotEqual(status_after & 0x08, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
