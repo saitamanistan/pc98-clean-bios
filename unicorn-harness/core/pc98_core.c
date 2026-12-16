@@ -9,6 +9,8 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1340,6 +1342,22 @@ struct pc98_machine {
     uint32_t trace_head, trace_len;
     pc98_int_log_entry_t *int_ring;
     uint32_t int_head, int_len;
+
+    /* Native C CPU worker thread & lock-free render snapshot (#142) */
+    pthread_mutex_t emu_lock;
+    pthread_mutex_t render_lock;
+    pthread_cond_t worker_cond;
+    pthread_t worker_thread;
+    int worker_started;
+    int worker_running;
+    int worker_exit;
+    int worker_stop_pending;
+    pc98_stop_info_t worker_stop_info;
+    uint64_t worker_ips_limit;
+    atomic_int emu_waiters;
+    void *gfx_snap;
+    uint8_t *tvram_snap;
+    uint8_t bda_snap[16];
 };
 
 static void record_port(pc98_machine_t *m, int is_out, uint16_t port,
@@ -2630,6 +2648,13 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
                 1, 0, UC_X86_INS_OUT);
     uc_context_alloc(uc, &m->excp_ctx);
 
+    pthread_mutex_init(&m->emu_lock, NULL);
+    pthread_mutex_init(&m->render_lock, NULL);
+    pthread_cond_init(&m->worker_cond, NULL);
+    atomic_init(&m->emu_waiters, 0);
+    m->gfx_snap = malloc(gfx_snapshot_size());
+    m->tvram_snap = (uint8_t *)malloc(0x4000u);
+
     return m;
 }
 
@@ -2656,6 +2681,20 @@ void pc98_destroy(pc98_machine_t *m)
 {
     if (!m)
         return;
+    if (m->worker_started) {
+        pthread_mutex_lock(&m->emu_lock);
+        m->worker_exit = 1;
+        m->worker_running = 0;
+        pthread_cond_broadcast(&m->worker_cond);
+        pthread_mutex_unlock(&m->emu_lock);
+        pthread_join(m->worker_thread, NULL);
+        m->worker_started = 0;
+    }
+    pthread_cond_destroy(&m->worker_cond);
+    pthread_mutex_destroy(&m->render_lock);
+    pthread_mutex_destroy(&m->emu_lock);
+    free(m->gfx_snap);
+    free(m->tvram_snap);
     opna_destroy(m->opna);
     if (m->excp_ctx) {
         uc_context_free(m->excp_ctx);
@@ -5346,13 +5385,135 @@ uint32_t pc98_io_map_drain(pc98_machine_t *m, uint8_t *out_rw_256,
     return active;
 }
 
+static uint64_t mono_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+void pc98_emu_lock(pc98_machine_t *m)
+{
+    if (!m)
+        return;
+    atomic_fetch_add(&m->emu_waiters, 1);
+    pthread_mutex_lock(&m->emu_lock);
+}
+
+void pc98_emu_unlock(pc98_machine_t *m)
+{
+    if (!m)
+        return;
+    atomic_fetch_sub(&m->emu_waiters, 1);
+    pthread_cond_broadcast(&m->worker_cond);
+    pthread_mutex_unlock(&m->emu_lock);
+}
+
+static void *worker_thread_fn(void *arg)
+{
+    pc98_machine_t *m = (pc98_machine_t *)arg;
+    uint64_t win_start = mono_ns();
+    uint64_t win_insns = 0;
+    for (;;) {
+        uint64_t ips_limit;
+        uint64_t slice = 20000u;
+        pthread_mutex_lock(&m->emu_lock);
+        while (!m->worker_exit &&
+               (!m->worker_running || atomic_load(&m->emu_waiters) > 0)) {
+            pthread_cond_wait(&m->worker_cond, &m->emu_lock);
+            win_start = mono_ns();
+            win_insns = 0;
+        }
+        if (m->worker_exit) {
+            pthread_mutex_unlock(&m->emu_lock);
+            break;
+        }
+        ips_limit = m->worker_ips_limit;
+        if (ips_limit > 0) {
+            uint64_t now = mono_ns();
+            uint64_t elapsed_ns = now > win_start ? now - win_start : 0;
+            if (elapsed_ns >= 20000000ull) {
+                win_start = now;
+                win_insns = 0;
+                elapsed_ns = 0;
+            }
+            uint64_t budget = (ips_limit * (elapsed_ns + 1000000ull)) / 1000000000ull;
+            if (win_insns >= budget) {
+                pthread_mutex_unlock(&m->emu_lock);
+                struct timespec req = {0, 500000};
+                nanosleep(&req, NULL);
+                continue;
+            }
+            uint64_t rem = budget - win_insns;
+            if (rem < slice)
+                slice = rem ? rem : 1;
+        }
+        pc98_run_continue(m, slice);
+        win_insns += slice;
+        if (m->last_stop.reason == 2 || m->last_stop.reason == 3 ||
+            m->last_stop.reason == 4 || m->last_stop.reason == 6) {
+            m->worker_running = 0;
+            m->worker_stop_pending = 1;
+            m->worker_stop_info = m->last_stop;
+        }
+        pthread_mutex_unlock(&m->emu_lock);
+    }
+    return NULL;
+}
+
+void pc98_worker_set_running(pc98_machine_t *m, int running, uint64_t ips_limit)
+{
+    if (!m)
+        return;
+    pc98_emu_lock(m);
+    if (!m->worker_started) {
+        if (pthread_create(&m->worker_thread, NULL, worker_thread_fn, m) == 0)
+            m->worker_started = 1;
+    }
+    m->worker_running = running ? 1 : 0;
+    m->worker_ips_limit = ips_limit;
+    pc98_emu_unlock(m);
+}
+
+int pc98_worker_take_stop(pc98_machine_t *m, pc98_stop_info_t *out)
+{
+    int pending = 0;
+    if (!m)
+        return 0;
+    pc98_emu_lock(m);
+    if (m->worker_stop_pending) {
+        if (out)
+            *out = m->worker_stop_info;
+        m->worker_stop_pending = 0;
+        pending = 1;
+    }
+    pc98_emu_unlock(m);
+    return pending;
+}
+
 uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
                                  uint32_t cap, int layer_mode)
 {
+    uint32_t ret;
     if (!m)
         return 0;
-    return gfx_render_rgb24(m->gfx, m->low_buf, m->font, m->font_len,
-                            out_rgb24, cap, layer_mode);
+    if (!m->worker_started || !m->gfx_snap || !m->tvram_snap) {
+        return gfx_render_rgb24(m->gfx, m->low_buf, m->font, m->font_len,
+                                out_rgb24, cap, layer_mode);
+    }
+    pthread_mutex_lock(&m->render_lock);
+    pc98_emu_lock(m);
+    if (m->gfx)
+        gfx_snapshot_prepare(m->gfx_snap, m->gfx);
+    memcpy(m->bda_snap, m->low_buf + 0x053Eu, sizeof(m->bda_snap));
+    memcpy(m->tvram_snap, m->low_buf + 0xA0000u, 0x4000u);
+    pc98_emu_unlock(m);
+    ret = gfx_render_rgb24_tvram(m->gfx ? m->gfx_snap : NULL,
+                                 m->bda_snap, m->tvram_snap,
+                                 m->font, m->font_len,
+                                 out_rgb24, cap, layer_mode);
+    pthread_mutex_unlock(&m->render_lock);
+    return ret;
 }
 
 int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null)

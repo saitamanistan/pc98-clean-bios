@@ -395,6 +395,10 @@ uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
                                  uint32_t cap, int layer_mode);
 int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null);
 void pc98_inject_key(pc98_machine_t *m, uint8_t scancode, int is_break);
+void pc98_emu_lock(pc98_machine_t *m);
+void pc98_emu_unlock(pc98_machine_t *m);
+void pc98_worker_set_running(pc98_machine_t *m, int running, uint64_t ips_limit);
+int pc98_worker_take_stop(pc98_machine_t *m, pc98_stop_info_t *out);
 
 #ifdef __cplusplus
 }
