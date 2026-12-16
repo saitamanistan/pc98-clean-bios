@@ -374,3 +374,6 @@ EMM386 V86 モードから `vsync_advance()`（`INT 0Ah`）や `opna_advance_mac
 
 追記 2026-12-16 20:33:30 +09:00
 今回の実アプリ検証で判明した根本修正まとめ：(1) GDC HSYNC bit6（`0x40`）と Graphic GDC `A2h`/`0Dh`（`BCTRL`）、(2) EGC 8bit ROP の `dst`/`pat` 順と `opna_sync_irq()` レベル再アサート、(3) `timer_advance()` の VSYNC/OPNA 優先順＋`wait_for_if()`＋`deliver_hw_irq()` による全 HW IRQ 後の `pm_ss_fixup` 適用。
+
+追記 2026-12-16 20:41:30 +09:00
+N88-DISK-BASIC 直接起動ソフトでは、ROM 側 BASIC (`bios/basic`) が `INT C6h` / `INT B4h` で常駐拡張を呼び、常駐側（`1200:006E`）は逆に `INT C4h`（`DI = 0, 1, 2, ...`）で ROM 側 BASIC のファイル名解析・式評価・`RUN` 等をコールバックする。
