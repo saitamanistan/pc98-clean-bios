@@ -491,3 +491,23 @@ void opna_rhythm_debug(pc98_opna_t *opna, uint8_t out[8]) {
     for (unsigned i = 0; i < 6; ++i)
         out[2 + i] = opna->rhythm_ch[i];
 }
+
+void opna_pcm86_debug(pc98_opna_t *opna, uint8_t out[8]) {
+    if (!opna) {
+        std::memset(out, 0, 8);
+        return;
+    }
+    std::lock_guard<std::mutex> guard(opna->lock);
+    const Pcm86 &p = opna->pcm86;
+    int32_t peak = std::max(std::abs(static_cast<int32_t>(p.cur_l)),
+                            std::abs(static_cast<int32_t>(p.cur_r)));
+    uint8_t lvl = static_cast<uint8_t>(std::min<int32_t>(255, peak >> 7));
+    out[0] = p.fifoctrl;
+    out[1] = p.dactrl;
+    out[2] = p.vol;
+    out[3] = p.mask;
+    out[4] = static_cast<uint8_t>(p.count & 0xFFu);
+    out[5] = static_cast<uint8_t>((p.count >> 8) & 0xFFu);
+    out[6] = lvl;
+    out[7] = p.irq.load(std::memory_order_relaxed) ? 1u : 0u;
+}

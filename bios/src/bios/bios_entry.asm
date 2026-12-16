@@ -106,26 +106,17 @@ ide_far_core_ endp
 
 public ide_install_call_
 ide_install_call_ proc near
-    mov ax, 000Ch
-    mov bx, 04D8h
-    xor dl, dl
-    jmp ide_far_core_
+    jmp ide_sasi_install_
 ide_install_call_ endp
 
 public ide_initialise_call_
 ide_initialise_call_ proc near
-    mov ax, 000Fh
-    xor bx, bx
-    xor dl, dl
-    jmp ide_far_core_
+    jmp ide_sasi_initialise_
 ide_initialise_call_ endp
 
 public ide_boot_call_
 ide_boot_call_ proc near
-    mov ax, 0015h
-    xor bx, bx
-    xor dl, dl
-    jmp ide_far_core_
+    jmp ide_sasi_boot_
 ide_boot_call_ endp
 
 ; Shared interrupt frame wrapper:
@@ -447,6 +438,82 @@ int1a_after_patch:
     mov ax, offset int1a_dispatch_
     jmp irq_common
 int1a_entry_ endp
+
+sasi_far_core_ proc near
+    push ds
+    push bx
+    push si
+    push di
+    xor cx, cx
+    mov ds, cx
+    push cs
+    mov cx, offset sasi_ret_pt
+    push cx
+    mov cx, 0D000h
+    push cx
+    push ax
+    mov al, dl
+    retf
+sasi_ret_pt:
+    pop di
+    pop si
+    pop bx
+    pop ds
+    ret
+sasi_far_core_ endp
+
+sasi_check_sig proc near
+    push es
+    mov cx, 0D000h
+    mov es, cx
+    cmp word ptr es:[9], 0AA55h
+    pop es
+    ret
+sasi_check_sig endp
+
+ide_sasi_install_ proc near
+    call sasi_check_sig
+    jne short isi_ide
+    mov ax, 000Ch
+    mov bx, 04D8h
+    xor dl, dl
+    call sasi_far_core_
+isi_ide:
+    mov ax, 000Ch
+    mov bx, 04D8h
+    xor dl, dl
+    jmp ide_far_core_
+ide_sasi_install_ endp
+
+ide_sasi_initialise_ proc near
+    mov ax, 000Fh
+    xor bx, bx
+    xor dl, dl
+    call ide_far_core_
+    call sasi_check_sig
+    jne short isini_done
+    mov ax, 000Fh
+    xor bx, bx
+    xor dl, dl
+    jmp sasi_far_core_
+isini_done:
+    ret
+ide_sasi_initialise_ endp
+
+ide_sasi_boot_ proc near
+    mov ax, 0015h
+    xor bx, bx
+    xor dl, dl
+    call ide_far_core_
+    call sasi_check_sig
+    jne short isb_done
+    mov ax, 0015h
+    xor bx, bx
+    xor dl, dl
+    jmp sasi_far_core_
+isb_done:
+    ret
+ide_sasi_boot_ endp
 
 _TEXT ends
 end

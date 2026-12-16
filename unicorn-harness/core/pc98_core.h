@@ -75,6 +75,7 @@ int pc98_load_bank(pc98_machine_t *m, int bank_idx, const uint8_t *data,
 void pc98_set_window(pc98_machine_t *m, int bank_idx);
 int pc98_get_window(const pc98_machine_t *m);
 int pc98_load_ide_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len);
+int pc98_load_sasi_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 int pc98_load_font(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 
 /* FD media: raw image via BPB, or individual sectors */
@@ -90,6 +91,7 @@ int pc98_fdc_load_file(pc98_machine_t *m, const char *path);
 int pc98_fdc_load_file_drive(pc98_machine_t *m, int drive_id,
                              const char *path);
 int pc98_ide_load_file(pc98_machine_t *m, const char *path);
+int pc98_sasi_load_file(pc98_machine_t *m, const char *path);
 int pc98_fdc_set_sector(pc98_machine_t *m, uint8_t c, uint8_t h, uint8_t r,
                         const uint8_t *data, uint32_t len);
 int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
@@ -371,6 +373,7 @@ int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t l
 void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14]);
 void pc98_get_opna_adpcm_debug(const pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_rhythm_debug(pc98_machine_t *m, uint8_t out[8]);
+void pc98_get_opna_pcm86_debug(pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24]);
 void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72]);
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out);

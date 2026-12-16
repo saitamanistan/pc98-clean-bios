@@ -22,6 +22,7 @@ int opna_load_rhythm_rom(pc98_opna_t *opna, const uint8_t *data, size_t len);
 void opna_ssg_debug(const pc98_opna_t *opna, uint8_t out[14]);
 void opna_adpcm_debug(const pc98_opna_t *opna, uint8_t out[8]);
 void opna_rhythm_debug(pc98_opna_t *opna, uint8_t out[8]);
+void opna_pcm86_debug(pc98_opna_t *opna, uint8_t out[8]);
 void opna_debug(const pc98_opna_t *opna, uint8_t out[24]);
 
 #ifdef __cplusplus
