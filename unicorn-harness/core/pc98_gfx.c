@@ -15,6 +15,7 @@
 
 #define PLANE_SIZE 0x8000u
 #define N_PLANES 4
+#define PEGC_VRAM_SIZE (512u * 1024u)
 
 typedef struct {
     uint16_t planes, select, mode, foreground, mask, background, shift, length;
@@ -38,6 +39,15 @@ typedef struct {
     uint8_t palette[4];
     uint8_t analog_idx;
     uint8_t analog_pal[16][3];
+    uint8_t *pegc_vram;
+    uint8_t pegc_256;
+    uint8_t pegc_lfb;
+    uint8_t pegc_lfb_mapped;
+    uint8_t reg_9a0;
+    uint8_t reg_9a8;
+    uint16_t pegc_bank[2];
+    uint8_t pegc_regs[0x200];
+    uint8_t pegc_pal[256][3];
     uint8_t text_gdc_cmd;
     uint8_t text_gdc_param_cnt;
     uint8_t text_gdc_pram[16];
@@ -323,6 +333,33 @@ static void cb_vram_write(uc_engine *uc, uc_mem_type type, uint64_t address,
     int i;
     (void)uc;
     (void)type;
+    if (g->pegc_256 && g->pegc_vram) {
+        uint32_t a = (uint32_t)address;
+        if (a >= 0xA8000u && a < 0xB8000u) {
+            uint16_t bk = (a >= 0xB0000u) ? (g->pegc_bank[1] & 0x0Fu)
+                                         : (g->pegc_bank[0] & 0x0Fu);
+            uint32_t boff = (a >= 0xB0000u) ? (a - 0xB0000u) : (a - 0xA8000u);
+            uint32_t voff = (uint32_t)bk * 0x8000u + boff;
+            for (i = 0; i < size; i++) {
+                if (voff + (uint32_t)i < PEGC_VRAM_SIZE)
+                    g->pegc_vram[voff + (uint32_t)i] =
+                        (uint8_t)((uint64_t)value >> (i * 8));
+            }
+            return;
+        }
+        if (a >= 0xE0000u && a < 0xE0200u) {
+            uint32_t roff = a - 0xE0000u;
+            for (i = 0; i < size; i++) {
+                if (roff + (uint32_t)i < sizeof(g->pegc_regs))
+                    g->pegc_regs[roff + (uint32_t)i] =
+                        (uint8_t)((uint64_t)value >> (i * 8));
+            }
+            g->pegc_bank[0] = (uint16_t)(g->pegc_regs[4] | (g->pegc_regs[5] << 8));
+            g->pegc_bank[1] = (uint16_t)(g->pegc_regs[6] | (g->pegc_regs[7] << 8));
+            return;
+        }
+        return;
+    }
     if (!vram_addr_to_plane((uint32_t)address, &plane, &off))
         return;
     if (egc_active(g)) {
@@ -361,6 +398,25 @@ static void cb_vram_read(uc_engine *uc, uc_mem_type type, uint64_t address,
     (void)uc;
     (void)type;
     (void)value;
+    if (g->pegc_256 && g->pegc_vram && g->uc) {
+        uint32_t a = (uint32_t)address;
+        if (a >= 0xA8000u && a < 0xB8000u) {
+            uint16_t bk = (a >= 0xB0000u) ? (g->pegc_bank[1] & 0x0Fu)
+                                         : (g->pegc_bank[0] & 0x0Fu);
+            uint32_t boff = (a >= 0xB0000u) ? (a - 0xB0000u) : (a - 0xA8000u);
+            uint32_t voff = (uint32_t)bk * 0x8000u + boff;
+            if (voff + (uint32_t)size <= PEGC_VRAM_SIZE)
+                uc_mem_write(g->uc, address, &g->pegc_vram[voff], (size_t)size);
+            return;
+        }
+        if (a >= 0xE0000u && a < 0xE0200u) {
+            uint32_t roff = a - 0xE0000u;
+            if (roff + (uint32_t)size <= sizeof(g->pegc_regs))
+                uc_mem_write(g->uc, address, &g->pegc_regs[roff], (size_t)size);
+            return;
+        }
+        return;
+    }
     if (!vram_addr_to_plane((uint32_t)address, &plane, &off))
         return;
     if (egc_active(g)) {
@@ -601,12 +657,34 @@ void *gfx_create(void)
     g->text_gdc_display_on = 1;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
+    g->pegc_bank[0] = 0;
+    g->pegc_bank[1] = 1;
+    if (posix_memalign((void **)&g->pegc_vram, 4096, PEGC_VRAM_SIZE) == 0)
+        memset(g->pegc_vram, 0, PEGC_VRAM_SIZE);
     return g;
 }
 
 void gfx_destroy(void *vg)
 {
+    gfx_dev *g = vg;
+    if (g)
+        free(g->pegc_vram);
     free(vg);
+}
+
+static void pegc_sync_lfb(gfx_dev *g)
+{
+    if (!g->uc || !g->pegc_vram)
+        return;
+    if (g->pegc_lfb && !g->pegc_lfb_mapped) {
+        uc_mem_unmap(g->uc, 0xF00000u, PEGC_VRAM_SIZE);
+        if (uc_mem_map_ptr(g->uc, 0xF00000u, PEGC_VRAM_SIZE, UC_PROT_ALL,
+                           g->pegc_vram) == UC_ERR_OK)
+            g->pegc_lfb_mapped = 1;
+    } else if (!g->pegc_lfb && g->pegc_lfb_mapped) {
+        uc_mem_unmap(g->uc, 0xF00000u, PEGC_VRAM_SIZE);
+        g->pegc_lfb_mapped = 0;
+    }
 }
 
 void gfx_reset(void *vg)
@@ -617,8 +695,13 @@ void gfx_reset(void *vg)
     int io_armed, p;
     const uint8_t *gaiji;
     uint32_t gaiji_len;
+    uint8_t *pegc_vram;
     if (!g)
         return;
+    if (g->uc && g->pegc_lfb_mapped) {
+        uc_mem_unmap(g->uc, 0xF00000u, PEGC_VRAM_SIZE);
+        g->pegc_lfb_mapped = 0;
+    }
     if (g->uc && g->n_mem_hooks) {
         for (p = 0; p < g->n_mem_hooks; p++)
             uc_hook_del(g->uc, g->mem_hooks[p]);
@@ -630,6 +713,7 @@ void gfx_reset(void *vg)
     io_hooks[1] = g->io_hooks[1];
     gaiji = g->gaiji;
     gaiji_len = g->gaiji_len;
+    pegc_vram = g->pegc_vram;
     memset(g, 0, sizeof(*g));
     g->uc = uc;
     g->io_armed = io_armed;
@@ -637,6 +721,11 @@ void gfx_reset(void *vg)
     g->io_hooks[1] = io_hooks[1];
     g->gaiji = gaiji;
     g->gaiji_len = gaiji_len;
+    g->pegc_vram = pegc_vram;
+    if (g->pegc_vram)
+        memset(g->pegc_vram, 0, PEGC_VRAM_SIZE);
+    g->pegc_bank[0] = 0;
+    g->pegc_bank[1] = 1;
     g->gdc_ead = 0x4000;
     g->gdc_mask = 0xFFFFu;
     g->gdc_pitch = 40;
@@ -680,13 +769,53 @@ void gfx_attach(void *vg, void *uc_engine_handle, int attach_io)
 
 int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
 {
-    (void)vg;
+    gfx_dev *g = vg;
     if (port == 0x60 || port == 0xA0) {
         *value = 0x04;
         return 1;
     }
     if (port == 0x62 || port == 0xA2) {
         *value = 0x00;
+        return 1;
+    }
+    if (port == 0x9A0) {
+        uint8_t bit = 0;
+        if (g->reg_9a0 == 0x00u)
+            bit = g->mode_6a & 1u;
+        else if (g->reg_9a0 == 0x02u)
+            bit = (g->mode_6a >> 2) & 1u;
+        else if (g->reg_9a0 == 0x04u)
+            bit = g->pegc_256 ? 1u : 0u;
+        else if (g->reg_9a0 == 0x09u || g->reg_9a0 == 0x0Au)
+            bit = 1u;
+        *value = (uint32_t)(bit | 0x02u);
+        return 1;
+    }
+    if (port == 0x9A2 || port == 0x9A4) {
+        *value = 0x00u;
+        return 1;
+    }
+    if (port == 0x9A8) {
+        *value = g->reg_9a8;
+        return 1;
+    }
+    if (port == 0xA8) {
+        *value = g->pegc_256 ? g->analog_idx : g->palette[0];
+        return 1;
+    }
+    if (port == 0xAA) {
+        *value = g->pegc_256 ? g->pegc_pal[g->analog_idx][1]
+                             : ((g->mode_6a & 1u) ? g->analog_pal[g->analog_idx & 0x0Fu][1] : g->palette[1]);
+        return 1;
+    }
+    if (port == 0xAC) {
+        *value = g->pegc_256 ? g->pegc_pal[g->analog_idx][0]
+                             : ((g->mode_6a & 1u) ? g->analog_pal[g->analog_idx & 0x0Fu][0] : g->palette[2]);
+        return 1;
+    }
+    if (port == 0xAE) {
+        *value = g->pegc_256 ? g->pegc_pal[g->analog_idx][2]
+                             : ((g->mode_6a & 1u) ? g->analog_pal[g->analog_idx & 0x0Fu][2] : g->palette[3]);
         return 1;
     }
     return 0;
@@ -756,20 +885,33 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
     case 0x68: mode_ff_write(&g->mode_68, b); return 1;
     case 0x6A: {
         int was_active = egc_active(g);
-        if (b >= 0x82u && b <= 0x85u)
+        if (b >= 0x82u && b <= 0x85u) {
             mode_ff_write(&g->gdc_clock, (uint8_t)(b - 0x82u));
-        else if ((b & 0xFEu) != 0x04u || (g->mode_6a & 0x08u))
+        } else if ((b & 0xFEu) == 0x20u) {
+            if (g->mode_6a & 0x08u) {
+                g->pegc_256 = (uint8_t)(b & 1u);
+                arm_vram_hooks(g, (g->grcg_mode & 0x80u) != 0 || g->pegc_256 != 0);
+            }
+        } else if ((b & 0xFEu) == 0x68u) {
+            if (g->mode_6a & 0x08u) {
+                g->pegc_lfb = (uint8_t)(b & 1u);
+                pegc_sync_lfb(g);
+            }
+        } else if ((b & 0xFEu) != 0x04u || (g->mode_6a & 0x08u)) {
             mode_ff_write(&g->mode_6a, b);
+        }
         if (was_active && !egc_active(g)) {
             sync_all_planes(g);
             egc_begin(&g->egc);
         }
         return 1;
     }
+    case 0x9A0: g->reg_9a0 = b; return 1;
+    case 0x9A8: g->reg_9a8 = b; return 1;
     case 0x7C:
         g->grcg_mode = b;
         g->grcg_tile_idx = 0;
-        arm_vram_hooks(g, (b & 0x80) != 0);
+        arm_vram_hooks(g, (b & 0x80) != 0 || g->pegc_256 != 0);
         return 1;
     case 0x7E:
         g->grcg_tile[g->grcg_tile_idx & 3u] = b;
@@ -794,26 +936,34 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
         return 1;
     }
     case 0xA8:
-        if (g->mode_6a & 0x01u)
+        if (g->pegc_256)
+            g->analog_idx = b;
+        else if (g->mode_6a & 0x01u)
             g->analog_idx = (uint8_t)(b & 0x0Fu);
         else
             g->palette[0] = b;
         return 1;
     case 0xAA:
-        if (g->mode_6a & 0x01u)
-            g->analog_pal[g->analog_idx][1] = (uint8_t)(b & 0x0Fu);
+        if (g->pegc_256)
+            g->pegc_pal[g->analog_idx][1] = b;
+        else if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx & 0x0Fu][1] = (uint8_t)(b & 0x0Fu);
         else
             g->palette[1] = b;
         return 1;
     case 0xAC:
-        if (g->mode_6a & 0x01u)
-            g->analog_pal[g->analog_idx][0] = (uint8_t)(b & 0x0Fu);
+        if (g->pegc_256)
+            g->pegc_pal[g->analog_idx][0] = b;
+        else if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx & 0x0Fu][0] = (uint8_t)(b & 0x0Fu);
         else
             g->palette[2] = b;
         return 1;
     case 0xAE:
-        if (g->mode_6a & 0x01u)
-            g->analog_pal[g->analog_idx][2] = (uint8_t)(b & 0x0Fu);
+        if (g->pegc_256)
+            g->pegc_pal[g->analog_idx][2] = b;
+        else if (g->mode_6a & 0x01u)
+            g->analog_pal[g->analog_idx & 0x0Fu][2] = (uint8_t)(b & 0x0Fu);
         else
             g->palette[3] = b;
         return 1;
@@ -995,6 +1145,19 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
 
     /* Layer 1: GVRAM (lm 0 = Composite, 2 = GVRAM only) */
     if (g && (lm == 2 || (lm == 0 && g->gdc_display_on))) {
+        if (g->pegc_256 && g->pegc_vram) {
+            uint32_t page_off = (uint32_t)(g->disp_bank & 1u) * 0x40000u;
+            for (y = 0; y < 400u; y++) {
+                uint8_t *dst = out_rgb24 + y * 640u * 3u;
+                const uint8_t *src = g->pegc_vram + page_off + y * 640u;
+                for (x = 0; x < 640u; x++) {
+                    uint8_t idx = src[x];
+                    dst[x * 3u + 0u] = g->pegc_pal[idx][0];
+                    dst[x * 3u + 1u] = g->pegc_pal[idx][1];
+                    dst[x * 3u + 2u] = g->pegc_pal[idx][2];
+                }
+            }
+        } else {
         int analog16 = (g->mode_6a & 0x01u) != 0;
         unsigned repeat = gfx_vertical_repeat(g);
         for (p = 0; p < N_PLANES; p++)
@@ -1031,6 +1194,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                 dst[x * 3u + 1u] = cg;
                 dst[x * 3u + 2u] = cb;
             }
+        }
         }
     }
 

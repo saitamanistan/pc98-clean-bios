@@ -1,0 +1,13 @@
+FORMAT RAW BIN
+OPTION NODEFAULTLIBS
+OPTION QUIET
+OPTION MAP=sasi/sasi.map
+NAME sasi/sasi.bin
+FILE sasi/sasi_entry.obj
+FILE sasi/sasi.obj
+FILE sasi/rt32.obj
+ORDER
+  CLNAME CODE
+  CLNAME FAR_DATA
+  CLNAME DATA
+  CLNAME BSS
