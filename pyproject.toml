@@ -1,6 +1,6 @@
 [project]
 name = "pc98-clean-bios-tools"
-version = "0.1.12"
+version = "0.1.13"
 description = "Python runtime dependencies for the PC-98 BIOS development harnesses"
 requires-python = ">=3.11"
 dependencies = [
