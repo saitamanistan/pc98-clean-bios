@@ -102,16 +102,7 @@ struct pc98_opna {
 };
 
 namespace {
-void advance_locked(pc98_opna_t *opna) {
-    const auto now = Clock::now();
-    const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        now - opna->control_time).count();
-    opna->control_time = now;
-    // After a host pause, keep one short interval instead of replaying a backlog.
-    const uint64_t ns = std::min<int64_t>(std::max<int64_t>(elapsed, 0), 50000000);
-    const uint64_t scaled_pcm = ns * PCM_HZ + opna->pcm_remainder;
-    opna->pcm_remainder = scaled_pcm % 1000000000u;
-    const uint64_t pcm_frames = scaled_pcm / 1000000000u;
+void advance_frames_locked(pc98_opna_t *opna, uint64_t pcm_frames) {
     const uint32_t rate = opna->control.synth.sample_rate(CHIP_HZ);
     const uint32_t clocks_per_sample = rate ? CHIP_HZ / rate : 144;
     const int32_t fm_pct = opna->fm_gain_pct.load(std::memory_order_relaxed);
@@ -134,6 +125,20 @@ void advance_locked(pc98_opna_t *opna) {
         opna->pcm[2 * pos] = l;
         opna->pcm[2 * pos + 1] = r;
     }
+}
+
+void advance_locked(pc98_opna_t *opna) {
+    const auto now = Clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        now - opna->control_time).count();
+    if (elapsed <= 0)
+        return;
+    opna->control_time = now;
+    // After a host pause, keep one short interval instead of replaying a backlog.
+    const uint64_t ns = std::min<int64_t>(elapsed, 50000000);
+    const uint64_t scaled_pcm = ns * PCM_HZ + opna->pcm_remainder;
+    opna->pcm_remainder = scaled_pcm % 1000000000u;
+    advance_frames_locked(opna, scaled_pcm / 1000000000u);
 }
 }
 
@@ -166,6 +171,12 @@ uint8_t opna_read(pc98_opna_t *opna, unsigned offset) {
         return 0xff;
     std::lock_guard<std::mutex> guard(opna->lock);
     advance_locked(opna);
+    // Keep a ~20ms PCM cushion while the CPU polls 18Ch for ADPCM-B BRDY so frame-render pauses do not starve the stream.
+    if (offset == 2 && (opna->adpcm[0] & 0xA0u) == 0x80u && opna->size < 960 &&
+            opna->control_time < Clock::now() + std::chrono::milliseconds(25)) {
+        advance_frames_locked(opna, 1);
+        opna->control_time += std::chrono::nanoseconds(1000000000u / PCM_HZ);
+    }
     // SSG port A includes the board's IRQ strap in bits 7:6.
     // 11 selects IRQ12 and the low six inputs are high with no joystick.
     if (offset == 1 && opna->address[0] == 0x0e)
