@@ -1439,6 +1439,96 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
         self.assertEqual(max(buf[:8 * 3]), 0)
 
+    def test_pcm86_fifo_playback_renders_nonzero_48khz_audio(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_read_opna_pcm.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t
+        ]
+        self.lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA460, 1) & 0xF0, 0x40)
+        self.lib.pc98_port_out(self.m, 0xA460, 0x01, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA460, 1), 0x41)
+        self.lib.pc98_port_out(self.m, 0xA460, 0x00, 1)
+
+        # Reset FIFO and verify empty status (bit 6).
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xA466, 1) & 0x40, 0)
+
+        # 16-bit signed big-endian stereo, push constant +16384 (0x4000).
+        self.lib.pc98_port_out(self.m, 0xA46A, 0x30, 1)
+        for _ in range(256):
+            for byte in (0x40, 0x00, 0x40, 0x00):
+                self.lib.pc98_port_out(self.m, 0xA46C, byte, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA466, 1) & 0x40, 0)
+
+        # Start playback at 44.1 kHz.
+        self.lib.pc98_port_out(self.m, 0xA468, 0x80, 1)
+        time.sleep(0.01)
+        pcm = (ctypes.c_int16 * 1024)()
+        frames = self.lib.pc98_read_opna_pcm(self.m, pcm, 512)
+        self.assertGreater(frames, 0)
+        self.assertGreater(max(abs(pcm[i]) for i in range(frames * 2)), 1000)
+
+        # FIFO reset clears remaining bytes.
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xA466, 1) & 0x40, 0)
+
+    def test_pcm86_fifo_irq12_triggers_and_clears_via_a468(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        self.lib.pc98_port_out(self.m, 0xA46A, 0x30, 1)
+        for _ in range(128):  # 512 bytes total
+            for byte in (0x20, 0x00, 0x20, 0x00):
+                self.lib.pc98_port_out(self.m, 0xA46C, byte, 1)
+
+        # Enable play + FIFO IRQ (bit 7 | bit 5) and set threshold to 256 bytes (val=1 -> 2*128).
+        self.lib.pc98_port_out(self.m, 0xA468, 0xA0, 1)
+        self.lib.pc98_port_out(self.m, 0xA46A, 0x01, 1)
+        time.sleep(0.01)
+
+        # A468h bit 4 should report pending FIFO IRQ and slave PIC IRR bit 4 (IRQ12) should be set.
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xA468, 1) & 0x10, 0)
+        self.lib.pc98_port_out(self.m, 0x08, 0x0A, 1)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0x08, 1) & 0x10, 0)
+
+        # Writing bit 4 = 0 clears the FIFO IRQ flag.
+        self.lib.pc98_port_out(self.m, 0xA468, 0x80, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA468, 1) & 0x10, 0)
+
+    def test_pcm86_8bit_mono_left_pan_isolates_left_channel(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_read_opna_pcm.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t
+        ]
+        self.lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        # 8-bit signed (bit 6 = 1), left-only pan (bits 5:4 = 2) -> 0x60.
+        self.lib.pc98_port_out(self.m, 0xA46A, 0x60, 1)
+        for _ in range(512):
+            self.lib.pc98_port_out(self.m, 0xA46C, 0x40, 1)
+        self.lib.pc98_port_out(self.m, 0xA468, 0x80, 1)
+        time.sleep(0.01)
+
+        pcm = (ctypes.c_int16 * 1024)()
+        frames = self.lib.pc98_read_opna_pcm(self.m, pcm, 512)
+        self.assertGreater(frames, 0)
+        max_l = max(abs(pcm[i * 2]) for i in range(frames))
+        max_r = max(abs(pcm[i * 2 + 1]) for i in range(frames))
+        self.assertGreater(max_l, 1000)
+        self.assertEqual(max_r, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
