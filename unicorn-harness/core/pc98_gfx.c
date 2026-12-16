@@ -217,8 +217,8 @@ static uint16_t egc_rop(unsigned table, uint16_t src, uint16_t pat, uint16_t dst
     for (unsigned term = 0; term < 8; term++) {
         if (table & (1u << term))
             result |= (term & 4u ? src : ~src) &
-                      (term & 2u ? pat : ~pat) &
-                      (term & 1u ? dst : ~dst);
+                      (term & 2u ? dst : ~dst) &
+                      (term & 1u ? pat : ~pat);
     }
     return result;
 }
@@ -524,7 +524,7 @@ static void gdc_write_cmd(gfx_dev *g, uint8_t cmd)
     g->gdc_param_cnt = 0;
     if (cmd <= 1u || cmd == 0x0Cu || cmd == 0x0Eu)
         g->gdc_display_on = 0;
-    else if (cmd == 0x6Bu || cmd == 0x0Fu)
+    else if (cmd == 0x0Du || cmd == 0x6Bu || cmd == 0x0Fu)
         g->gdc_display_on = 1;
     if ((cmd & 0xFCu) == 0x20u) {
         g->gdc_mod = cmd & 3u;

@@ -198,3 +198,332 @@ FreeDOS(98) HDD ブート（`create_cli.py` `_build_hdi_image` / `build/freedos9
 2. LBA 1 パーティションテーブルの `sid` が `0xA1` だったのを PC-98 DOS 標準の `0x81` に修正。
 3. LBA 0（IPL1）の `0x0FE..0x0FF` に `0x55 0xAA` がなく `0x1FE` のみだったため、FreeDOS(98) `InitDisk` が IBM-PC MBR ディスクと誤認して `HD0` パーティションを認識できていなかった。`0x0FE` にも `0x55 0xAA` を設定。
 修正後、`pc98-back-console` 上で `build/freedos98-hd.hdi` から `A: SASI1:512 [FreeDOS98]` として `A:\>` プロンプトまでの起動を確認。`test_boothd_pc98_signatures_and_relocated_pbr` を `test_create_cli.py` に追加。
+
+追記 2026-12-15 22:54:00 +09:00
+Issue #100 の実装を開始。`back_console.py` にネイティブコア呼び出しを直列化するロックとフレーム/CPUワーカースレッドを追加。GUIタイマーは最新のRGBフレームの表示と低頻度パネル更新を担当する。QOpenGLWidget は採用せず既存合成を維持。構文・差分チェック済み、GUI実行確認は未実施。
+
+追記 2026-12-15 23:04:51 +09:00
+YS II の Program disk を FDD1、Disk A を FDD2 に挿入した状態を MCP で調査。リセット後も画面は BIOS 起動表示のまま。状態は `running=true`、`FDD1` 操作数132、`FDD2` 操作数0、FDD装備値 `0003h`。破壊的操作なし。単ディスク時との差分とブート失敗原因は未確定。
+
+追記 2026-12-15 23:18:00 +09:00
+FDD媒体をドライブ別に保持する修正を実装。FDCコントローラーとコマンド状態は共通、媒体・WP・dirty・イメージパス・セクター配列はドライブ別。FDD1/FDD2の交換・イジェクト・書き戻しを個別化。C/Python構文コンパイルと共有ライブラリのリンク成功。workspace内の既存 `.so` は読み取り専用で通常ビルドに失敗したため、同じライブラリを `/tmp` でビルド後、ローカルコアへ配置。GUIでのYS II起動確認は未実施。旧GUIプロセスはこの実行環境から確認・終了できず、Windows PowerShell連携もWSL接続エラー。
+
+追記 2026-12-15 23:28:20 +09:00
+GUI停止の依頼を受け、Ubuntu WSLのプロセス一覧からYS II媒体で起動したBack Console PID 474237を特定して終了、再照会で消失を確認。別のBack Console PID 231182 (`--hdd1 build/necai-test.hdi --mcp-port 9801`) はPS state `S` (sleeping) で、Z zombieではなく、別媒体を開いているため維持。
+GUIフリーズ対策として `_FrameWorker` のCPU実行を10,000命令単位でロック解除し、各フレーム区間の実行時間を最大8msに制限。描画とUI周期表示用のレジスタ/カウンター/CRT/キー/heatmap/I/Oをワーカーで取得し、GUI側はスナップショットだけで更新。Serial drainを一tick最大16バッチに制限。Python構文コンパイルと `git diff --check` 成功、GUI実測は未実施。
+
+追記 2026-12-15 23:37:09 +09:00
+YS IIタイトル表示後のMCP読取調査。FDD1/FDD2アクセスは1677/31で、FDD2媒体も実際に読まれてタイトルまで到達。画面はYS-2タイトル。CPUは `0160:269C/269E` を反復し、`CS:[266C]` の値1が0になるのを待つメモリポーリング。3秒後も値1、IF=1、`irq0=0`、FM OPNAアクセス数0。PIC master maskポート02hの最終値79hでIRQ0 bit0はマスク状態。FM未実装による停止の証拠はなく、タイマー/イベント未到達が有力だが、当該フラグをクリアする経路は未確定。リセット・キー送信なし。
+
+追記 2026-12-16 00:15:32 +09:00
+YS IIが待つIRQ2 (INT 0Ah) 用にGDC VSYNCの周期、64hでの再許可、PIC経由の配信を実装。共有ライブラリのビルド成功。ゲーム実行は未確認。
+
+追記 2026-12-16 00:22:32 +09:00
+YS IIデモでデジタルパレットの書き込み更新をMCPで観測。GVRAM単独表示にもGDCの200ライン設定を適用し、全ゼロのデジタルパレットを黒として描画するよう修正。ビルド成功。デモの色の実機比較は未実施。
+
+追記 2026-12-16 00:26:48 +09:00
+GDC VSYNCとIRQ2を命令数基準から単調時計の56.42 Hzへ変更。共有ライブラリのビルド成功。GUIを再起動してデモ速度を確認する。
+
+追記 2026-12-16 00:28:27 +09:00
+YS IIがGDC PRAMの表示開始ワードアドレス0000h/2000hを切り替えることをMCP逆アセンブルで確認。描画時にSAD1を400ラインでも適用。再ビルド成功。色の実機比較は未実施。
+
+追記 2026-12-16 00:30:01 +09:00
+GDC ZOOM 46hの表示倍率を反映し、GUIの200L判定をGDCのSL1または2倍表示に統一。BIOS作業領域のCRTタイミングフラグは判定から除外。ビルド成功。再起動後のYS II実表示は未確認。
+
+追記 2026-12-16 00:31:20 +09:00
+右側にGDC / Paletteタブを追加。SAD1・SL1・PRAM・ピッチ・表示倍率・パレットレジスタと色をワーカーのスナップショットから表示。コアのビルドとPython構文確認済み。GUI実表示は未確認。
+
+追記 2026-12-16 00:33:53 +09:00
+GDC / Paletteタブにデジタル8色とアナログ16色の両方を常時表示し、有効な方をactiveと表示。Python構文確認済み。
+
+追記 2026-12-16 00:35:20 +09:00
+NEC PC-9800 Technical Data Book Hardware 1993 p.189との照合でデジタルパレットAAh (1/5) とACh (2/6) の参照が逆と判明。コアの描画とGUIタブを修正。ビルド・Python構文確認済み。YS II実表示は未確認。
+
+追記 2026-12-16 00:37:59 +09:00
+68hの200LINEフリップフロップを描画倍率に反映し、GUIの200L判定とGDCタブに同じ実効倍率を表示。共有ライブラリを再ビルド。YS II実表示は未確認。
+
+追記 2026-12-16 00:44:06 +09:00
+MCPでYS IIの0160:1CC9、1DAA、1DD4がBIOS_FLAG0 (0000:0500) bit 0を参照することを確認。0ならOUT 6Ah,00hでデジタル、1ならOUT 6Ah,01hでアナログと16エントリのパレット設定に分岐。稼働中の0500hは20hでbit 0=0。パレットINは全ポート0回。実機相当のBIOS_FLAG0初期化を照合する。
+
+追記 2026-12-16 00:52:47 +09:00
+POSTでBIOS_FLAG0 bit 0を既定でセットし、アナログ16色対応を公開するよう変更。メモリマップを更新しGUI用ROMを再生成。再起動後のYS IIフェードは未確認。
+
+追記 2026-12-16 05:46:35 +09:00
+YS IIローダー0060:0584が054Ch bit 2未設定時に0500h bit 0を消すことを特定。POSTで両フラグを初期化しGUI用ROMを再生成。MCPリセット後、0500h=21h、054Ch=84h、6Ah=01h、Analog16 / 200Lを確認。
+
+追記 2026-12-16 06:26:01 +09:00
+PC-98画面を専用QWidgetに変更。16msの画面タイマーからQImageを直接描画し、診断側は50msタイマーに分離。Python構文とdiff確認済み。GUI実行時の速度は未計測。
+
+追記 2026-12-16 06:26:34 +09:00
+GDC / Paletteタブの色一覧を現在有効なパレットのみに変更。デジタル8色とアナログ16色をモードに合わせて切替。
+
+追記 2026-12-16 06:29:22 +09:00
+YS IIのAnalog16/200L状態を別コアで起動して描画を各100回計測。中央値は合成RGB生成0.823ms、GVRAMのみ0.557ms、Qtオフスクリーンの等倍0.149ms、960x600への拡大0.522ms。稼働GUIの実FPSとロック待ちは未計測。描画完了基準の次回時刻と16ms GUIポーリングを次の候補とする。
+
+追記 2026-12-16 06:31:50 +09:00
+別Wayland GUIでYS IIのディスクコピーを起動し約9秒計測。生成56.72fps、描画56.74fps、描画間隔中央値16.057ms/P95 31.774ms、生成からGUIポーリング中央値7.820ms/P95 15.210ms。RGB生成0.669ms、Qt描画0.371ms、ロック待ち0.003ms（各中央値）。完了起点の生成タイマーと独立したGUIポーリングが主なボトルネック。
+
+追記 2026-12-16 06:33:30 +09:00
+GUIを固定60Hz枠とフレーム完成通知で描画。非アクティブまたは最小化時は4枠ごと約15Hzで描画し、CPU実行枠は60Hzのまま。Python構文と差分確認済み。
+
+追記 2026-12-16 06:50:07 +09:00
+ymfm 7c148285のYM2608を追加。コアでI/OとIRQ12、別スレッドでPCM合成、Qtの48kHz stereoへ出力。FM / OPNAタブに6chの音程・キーオンと鍵盤を追加。SW4=08h、SSG入力のIRQストラップ11でYS IIがINT14hを登録。別コアのYS IIで非ゼロPCM（peak 5414）、試験音でキーオンとタイマーA IRQのセット・解除、WSL RDP Sinkへの書き込み、ヘッドレス起動を確認。リズムROMと86 PCM回路は対象外。
+
+追記 2026-12-16 06:50:49 +09:00
+ディスクコピーのYS IIを別Wayland GUIで起動し、FM / OPNAタブの表示、Qt音声出力ActiveState、非ゼロPCM peak 5360を確認。
+
+追記 2026-12-16 07:42:34 +09:00
+OPNAタイマーを命令数から単調時計へ変更。Timer Bは設定F0hで中央値4.618ms（理論4.615ms）。FM / OPNAに6ch個別鍵盤、Default/デバイス選択、Muteを追加。別Wayland GUIのYS IIでRDP SinkがActive、PCM peak 5939、Mute/Unmuteの音量設定と鍵盤6台を確認。旧GUIのPulseストリームは4秒間無音。
+
+追記 2026-12-16 07:48:20 +09:00
+音声バッファを80msに増やし、QAudioSinkと補充を専用Qtスレッドへ分離。YS IIの実Wayland GUIでリサイズと0.5秒のUI停止を模擬し、停止中の音声補充100回すべてActive、最大間隔5.74ms。SSG A/B/Cの音程、トーン、ノイズ、音量の表示も確認。ユーザーから音切れ解消の報告あり。
+
+追記 2026-12-16 07:51:08 +09:00
+Issue #112とdevelop向けPR #113を作成。ブランチfeat/back-console-av、コミットe807b5c。ゲーム名、ディスク、ローカル記録と生成メタデータを公開差分から除外。別作業ツリーでコア/CLIビルド、Qt起動、CORE-POST-WA確認済み。作業中の元ブランチは維持。
+
+追記 2026-12-16 08:02:00 +09:00
+FM / OPNA タブの SSG (PSG) A/B/C 各チャンネルに `FmKeyboard` 鍵盤を追加し、`_refresh_opna_view()` でトーン有効・音量非ゼロ時の音程 (`midi`) を鍵盤へ反映するよう修正。`unicorn-harness/bios/test_gui_opna.py` (1/1) と `py_compile` / `git diff --check` を通過。稼働中の GUI を再起動して実表示を確認する。
+
+追記 2026-12-16 08:03:30 +09:00
+`FmKeyboard` のオクターブラベル（`C0`, `C1`, ...）描画を省略し、`setMinimumHeight` を 37 から 24 へ縮小して縦方向の占有面積を削減。`test_gui_opna.py` (1/1) と `py_compile` / `git diff --check` 通過。
+
+追記 2026-12-16 08:04:30 +09:00
+`View` メニューのパネル表示切替一覧に、`GDC / Palette` (`self.gdc_dock.toggleViewAction()`) と `FM / OPNA` (`self.opna_dock.toggleViewAction()`) を追加。`test_gui_opna.py` (2/2) と `py_compile` / `git diff --check` を通過。
+
+追記 2026-12-16 08:08:00 +09:00
+アルカノイドのウェイト機構を MCP で解析。IVT INT 08h (IRQ0) が `0800:C1CD` にフックされており、ハンドラ内でウェイトフラグ `byte ptr [0xe0ba]` を 0 クリアし、`0800:F000`（サウンド更新）を呼んだ後、PIT ch.0（ポート `77h`=30h モード0、`71h`=`2000h`/`2800h`、約240Hz / 4.17ms 周期）を再設定していた。実機高速化の原因は `pc98_core.c` の PIT ch.0 (`timer_advance`/`timer_interval`) が VSYNC/OPNA と異なり実時間ではなく命令数基準（8MHz想定・約33,333命令ごと）で IRQ0 を発火しているため（観測中に `irq0` が数秒で 23,187 → 93,292 へ +70,105 増加）。
+
+追記 2026-12-16 08:13:00 +09:00
+PIT ch.0（IRQ0）を実時間（単調時計）化する `timer_irq = 2` を `pc98_core.c` / `pc98_core.h` に実装し、`back_console.py` の既定値（`PC98_TIMER_IRQ`）を `"2"` に変更。`make -C unicorn-harness/core` ビルド成功、`test_gui_core_abi.py` (16/16、`test_realtime_pit_irq0_paces_240hz_by_wall_clock` 含む)、`test_gui_opna.py` (2/2)、`TimerIrqTests` (4/4)、`git diff --check` が全通過。稼働中の GUI を再起動するとアルカノイド等に反映される。
+
+追記 2026-12-16 08:15:00 +09:00
+アルカノイドの高速動作を再調査。`timer_irq = 2` により `irq0` は実時間 240Hz（5,545 → 6,086）になったが、本体ゲームループは IRQ0（`0800:C1CD` はサウンド用）ではなく、`0800:0489` の CPU 命令ビジーループ（`mov bh, al; mov bl, 1; dec bx; jne 0x495`）でウェイトを取っていた。`_FrameWorker` が 60Hz 1フレームあたり最大 8ms（`pc98_run_continue(10000)` × 最大 80 スライス = 約 48 MIPS）無制限に回すため、8MHz 実機（約 1 MIPS）の数十倍で動作する。
+
+追記 2026-12-16 08:17:00 +09:00
+`back_console.py` に `Hardware -> CPU Speed` メニューを追加（`Unlimited` / `V30 8MHz (~1 MIPS)` / `386SX 16MHz (~2.5 MIPS)` / `386DX 33MHz (~6 MIPS)` / `486DX2 66MHz (~20 MIPS)`）し、`_FrameWorker` で 60Hz フレームあたりの命令数上限によるスロットリングを実装。`test_gui_opna.py` (3/3) および `test_gui_core_abi.py` (16/16)、`py_compile`、`git diff --check` が全通過。
+
+追記 2026-12-16 08:16:00 +09:00
+ユーザーより実 GUI 再起動後に良好に動作している旨の報告を受領（SSG 鍵盤、オクターブラベル省略、View メニュー、実時間 IRQ0、Hardware -> CPU Speed スロットリング）。
+
+追記 2026-12-16 08:19:00 +09:00
+Issue #114（https://github.com/saitamanistan/pc98-clean-bios/issues/114）と PR #115（https://github.com/saitamanistan/pc98-clean-bios/pull/115、branch `feat/opna-ssg-and-realtime-pit` → base `feat/back-console-av`、commit `cf4a519`）を作成。専用作業ツリー `/tmp/pc98-pit-ssg-pr` でビルドおよび `test_gui_opna.py` (3/3)・`test_gui_core_abi.py` (16/16) 通過を確認済み。
+
+追記 2026-12-16 08:23:00 +09:00
+FM / OPNA タブに `Volume` スライダー（`0%`〜`400%`、既定 `100%`）を追加し、`OpnaAudioOutput` で 16bit PCM サンプルのゲインスケーリング＋クリップを行うように実装。`test_gui_opna.py` (4/4)・`py_compile`・`git diff --check` を通過し、PR #115 (`eff09c1`) にも push 済み。
+
+追記 2026-12-16 08:27:00 +09:00
+FM と SSG のバランスを個別に調整できるよう、`pc98_opna.cpp` / `pc98_core.c` に `pc98_set_opna_mix(m, fm_percent, ssg_percent)`（`std::atomic<int>` でロックフリー参照）を追加し、`back_console.py` の `FM / OPNA` タブに `FM`（`0%`〜`400%`）・`SSG`（`0%`〜`400%`）スライダーを追加。ローカルおよび PR 作業ツリーでコアビルドと `test_gui_core_abi.py` (17/17)・`test_gui_opna.py` (4/4) を通過し、PR #115 (`5cd1953`) へ push 済み。
+
+追記 2026-12-16 08:30:00 +09:00
+`FM / OPNA` パネルの縦間隔を `setSpacing(2)` / `setContentsMargins(6, 6, 6, 6)` に詰め、単独の `SSG` 見出し行を削除して `SSG A` / `SSG B` / `SSG C` の表記に変更。`test_gui_opna.py` (4/4)・`py_compile`・`git diff --check` を通過し、PR #115 (`a39bb8c`) へ push 済み。
+
+追記 2026-12-16 08:32:00 +09:00
+Issue #114 の本文とコメント（https://github.com/saitamanistan/pc98-clean-bios/issues/114#issuecomment-7753277314）を、OPNA `Volume` / `FM` / `SSG` スライダーと鍵盤レイアウト調整（PR #115 `a39bb8c`）を含めた最新内容へ更新済み。
+
+追記 2026-12-16 08:46:00 +09:00
+YS II のウェイト機構を MCP で解析。タイトル/汎用ウェイト `0160:2680` / `0160:2699` は `INT 0Ah` (IRQ2 / GDC VSYNC, 56.42Hz) で `[0x266c]` をデクリメントする方式だが、画面切替・ダブルバッファ描画ループ側のウェイト `0160:07EE`（`0160:0805`）は `in al, 0xA0` で VSYNC=1 (`0x24`) のみをポーリング（VSYNC=0 待ちなし）してから `SAD1` (`0x70`) を切り替えていた。`gdc_status()` の VSYNC=1 期間は 0.886ms（`VSYNC_FRAME_NS / 20`）あるため、`Unlimited` CPU 速度では 1 回の VSYNC パルス（0.886ms）内に複数フレーム分の描画と `0160:0805` 通過が完了して高速進行する。
+
+追記 2026-12-16 08:53:00 +09:00
+`pc98_core.c` の `gdc_status()` VSYNC=1 パルス幅を `VSYNC_FRAME_NS / 20`（約 886µs）から `VSYNC_PULSE_NS`（`20µs`）へ短縮し、レベルポーリングのみの VSYNC 待ちループが 1 パルス内で複数フレーム素通りしないよう調整。`make -C unicorn-harness/core` ビルドと `test_gui_core_abi.py` (17/17)・`test_gui_opna.py` (4/4) を通過し、PR #115 (`9b6496c`) へ push 済み。
+
+追記 2026-12-16 09:08:00 +09:00
+`View` メニューに `200-Line Scanlines` トグルを追加し、`pc98_gfx.c` で `layer_mode & 0x200` 指定時かつ 200 ラインモード（`repeat > 1`）の奇数行（`y & 1`）を黒のままスキップするように実装。`make -C unicorn-harness/core` ビルドおよび `test_gui_core_abi.py` (18/18)・`test_gui_opna.py` (4/4) を通過し、PR #115 (`8b0e835`) へ push 済み。
+
+追記 2026-12-16 09:13:00 +09:00
+`View` メニューに `OpenGL Renderer` トグルを追加。`Pc98Screen`（通常 `QWidget`）と `Pc98OpenGLScreen`（`QtOpenGLWidgets.QOpenGLWidget`、切替時に遅延生成）を `QStackedWidget` で切り替えられるように実装し、`test_gui_opna.py` (4/4)・`py_compile`・`git diff --check` を通過、PR #115 (`18f61d4`) へ push 済み。
+
+追記 2026-12-16 09:17:00 +09:00
+ユーザー確認により WSLg では `QOpenGLWidget` がモッサリするため、`View -> OpenGL Renderer`（`Pc98OpenGLScreen` / `QStackedWidget`）を撤去し、軽量な通常 `QWidget`（`Pc98Screen`）のみに戻した。`test_gui_opna.py` (4/4)・`py_compile`・`git diff --check` を通過し、PR #115 (`3bc5a34`) へ push 済み。
+
+追記 2026-12-16 09:20:00 +09:00
+OPNA の `Volume` / `FM` / `SSG` スライダーの表示範囲を `0%`〜`150%`（既定 `100%`）に変更し、`Volume` は UI `100%` を従来の `400%`（`4.0x` ゲイン、`150%` で `6.0x`）にマッピング。`test_gui_opna.py` (4/4)・`py_compile`・`git diff --check` を通過し、PR #115 (`55d1bcd`) へ push 済み。
+
+追記 2026-12-16 09:24:00 +09:00
+`QSettings("pc98-clean-bios", "BackConsole")` により、ドックタブの ON/OFF・配置（`saveState`/`restoreState`）、`200-Line Scanlines`・`1:1 Pixel Scale`・レイヤー選択、および OPNA の `Volume` / `FM` / `SSG` / `Mute` を終了時に保存し、次回起動時に復元するよう実装。`test_gui_opna.py` (5/5)・`py_compile`・`git diff --check` を通過し、PR #115 (`3a67af9`) へ push 済み。
+
+追記 2026-12-16 09:28:00 +09:00
+`_FrameWorker.run()` の `8ms` CPU 打ち切りを廃止し、`Unlimited` 時は `next_frame`（16.67ms 境界）まで 10,000 命令スライス（スライス間のロック解放＋`time.sleep(0)` 付き）で連続実行するように変更。8.67ms の CPU 休止による 20µs VSYNC パルス取りこぼしを解消。`test_gui_opna.py` (5/5)・`py_compile`・`git diff --check` を通過し、PR #115 (`96e0cb8`) へ push 済み。
+
+追記 2026-12-16 09:32:00 +09:00
+`_FrameWorker.run()` のフレーム周期を `1.0 / 60.0` (60Hz) から PC-98 GDC VSYNC と同じ `100.0 / 5642.0` (56.42Hz) へ変更し、56.42Hz と 60Hz のビート（毎秒約3.6回の二重サンプリングによる横スクロールのカクつき）を解消。`test_gui_opna.py` (5/5)・`py_compile`・`git diff --check` を通過し、PR #115 (`c052f96`) へ push 済み。
+
+追記 2026-12-16 09:34:00 +09:00
+ユーザーより実 GUI 再起動後に横スクロールの引っかかりが激減した旨の報告を受領。
+
+追記 2026-12-16 09:36:00 +09:00
+`_FrameWorker.run()` の初期 `next_frame` を `CLOCK_MONOTONIC` 上の VSYNC 周期の中間点（`(k + 0.5) * interval`、約 8.86ms オフセット）に位相固定し、ゲストの描画・`SAD1` 切替完了後に安定してフレームを取得するよう修正。`test_gui_opna.py` (5/5)・`py_compile`・`git diff --check` を通過し、PR #115 (`16d965e`) へ push 済み。
+
+追記 2026-12-16 09:40:00 +09:00
+`File -> Reload App` (`on_reload_app`) 時にも `_save_ui_settings()` を呼ぶようにし、さらに全8ドックの可視状態（`dock/visible/{objectName}`）を `QSettings` に明示保存・復元、ツールバーに `objectName="ControlsToolBar"` を設定して `saveState`/`restoreState` が確実に動くよう修正。`test_gui_opna.py` (5/5)・`py_compile`・`git diff --check` を通過し、PR #115 (`17670e6`) へ push 済み。
+
+追記 2026-12-16 09:44:00 +09:00
+MCP で `0160:26D2`（`0160:26CE` の `in al, 0xa0` VSYNC=1 ポーリング）での停止を確認。20µs の固定パルスでは OS スケジューリングや描画ロック中にパルスが終了してポーリングが VSYNC を全く拾えなくなるため、`vsync_advance()` がフレーム進捗を観測した時点から 250µs の `vsync_pulse_end_ns` を立てる方式に修正し、コアを再ビルド。`test_gui_core_abi.py` (18/18)・`test_gui_opna.py` (5/5) を通過し、PR #115 (`a24a8b0`) へ push 済み。
+
+追記 2026-12-16 09:46:00 +09:00
+ユーザーより実 GUI 再起動後に合格（画面表示・VSYNC 進行・横スクロール・View タブ保存・OPNA 音量/バランス・SSG 鍵盤すべて良好）の報告を受領。
+
+追記 2026-12-16 09:42:30 +09:00
+PR #115（`feat/back-console-av` へ）、PR #111（`develop` へ）、PR #113（CI 通過後 `develop` へ）、および `v0.1.8` バージョンバンプ PR #116（`chore/bump-0.1.8` → `develop`、CI 通過後）をすべてマージ完了。`docs/RELEASE.md` に従い `release/v0.1.8` → `master` のリリース PR #117（https://github.com/saitamanistan/pc98-clean-bios/pull/117）を作成し、`Build, Test, and Release` (2m26s) の成功を確認済み。
+
+追記 2026-12-16 09:44:30 +09:00
+PR #117（`release: v0.1.8`）を `--merge` で `master` にマージし、一時作業ツリー（`/tmp/pc98-pit-ssg-pr`, `/tmp/pc98-release-v017`）と一時ブランチ（`feat/opna-ssg-and-realtime-pit`, `release/v0.1.8`）を削除済み。`master` 上で自動リリースワークフロー（`Build, Test, and Release`）が起動したことを確認。
+
+追記 2026-12-16 09:47:00 +09:00
+`v0.1.8`（PR #117）に含まれて完了した Issue #114 と #100 にコメントを付けてクローズ。未完了の #42（動画キャプチャ）、#41（OPNA の WAV/MP3 エクスポート）、#21（SASI/SCSI）はオープン維持。
+
+追記 2026-12-16 11:36:00 +09:00
+ユーザー確認のうえ、Issue #41（https://github.com/saitamanistan/pc98-clean-bios/issues/41）に `v0.1.8`（PR #113・#115・#117）で YM2608 OPNA 合成・IRQ12 タイマー・ライブ再生/バランス調整を実装済みである旨（CLI のオフライン WAV/MP3 出力が必要になれば別 Issue で扱う旨）をコメントしてクローズ。
+
+追記 2026-12-16 11:37:00 +09:00
+ユーザー方針により、Issue #42（https://github.com/saitamanistan/pc98-clean-bios/issues/42）を外部キャプチャソフト利用のため実装不要（`not planned`）としてコメント付きでクローズ。
+
+追記 2026-12-16 11:51:00 +09:00
+Ys II オープニング（「制作 日本ファルコム (株)」）で遷移待ちに見える件を MCP で調査。`0160:064E` が音楽終了フラグ `[0160:3280] == 0`（`INT 14h` 内の `0160:28A2` でクリア）を待っており、曲終了後に正常遷移することを確認。あわせて、`Hardware -> Sound Buffer`（`20 ms` / `40 ms` / `80 ms (Default)` / `120 ms` / `200 ms`、QSettings `opna/buffer_ms` 保存）を `unicorn-harness/gui/back_console.py` に追加し、`test_gui_opna.py` (6/6) の通過を確認。
+
+追記 2026-12-16 11:57:00 +09:00
+Issue #118 / PR #119（Sound Buffer メニュー）および別 Issue #120 / PR #121（`CPU Speed` 制限時の `_FrameWorker._frame_budget()` による 1 ms サブフレーム分割実行で `V30 8MHz` 時の OPNA テンポ不安定を解消）を `develop` 向けに作成。`test_gui_opna.py` (7/7) 通過済み。
+
+追記 2026-12-16 11:58:00 +09:00
+ユーザーより、`V30 8MHz` 設定でも音がなめらかになったことの実機（GUI）確認を受領。
+
+追記 2026-12-16 12:03:00 +09:00
+PR #119（Issue #118）および PR #121（Issue #120、`origin/develop` へリベースして競合解消後 CI 通過）をともに `develop` へ squash merge し、作業ブランチを削除済み。
+
+追記 2026-12-16 12:48:00 +09:00
+MS-DOS（6.20 / 3.30D）が起動しなくなった原因を特定・修正。`post.c` で `BIOS_FLAG0` (`0500h`) bit 0 を `1` に変更したことで、MS-DOS `IO.SYS` が `BIOS_FLAG1` (`0501h`) bit 3 = 0 かつ `0500h` bit 0 = 1 のときに行う `INT 1Ah` パッチ（`sti; push ds; push dx; jmp far [orig_int1a + 0x19]`）が有効化され、`int1a_entry_` が 6 バイトしかないため `+0x19` が隣の `int1b_entry_ + 1` に着地し、スタックが 2 バイトずれて `IRET` で `3FFA:0000` 等のゼロ領域へ暴走していた。`bios/src/bios/bios_entry.asm` と `bios/src/bios/int1a.c` の `int1a_entry` 先頭に `sti; push ds; push dx; jmp short +20; 20x nop`（計 `0x19` バイト）と `+0x19` 位置の `pop dx; pop ds` を配置し、`make -C bios/src banks` と `dist/roms/` 反映後に MS-DOS 6.20 (`A:\>`)・MS-DOS 3.30D (`A>`) の起動および `test_gui_core_abi.py` (18/18) 通過を確認。
+
+追記 2026-12-16 13:12:00 +09:00
+Issue #122・PR #123（`fix/int1a-dos-boot-compat`、`test_int1a_iosys_plus_0x19_patch_keeps_stack_balanced` 追加）および `v0.1.9` バンプ PR #124（`chore/bump-0.1.9`）の CI 通過後に `develop` へ squash merge 完了（Issue #122 クローズ済み）。続いて `release/v0.1.9` → `master` の PR #125 を CI 通過後に `--merge` でマージし、`master` 上で自動リリースワークフローが起動済み。一時作業ツリー `/tmp/pc98-fix-int1a-dos` と一時ブランチは削除済み。
+
+追記 2026-12-16 13:16:00 +09:00
+稼働中のアルカノイドの入力処理を MCP で解析し、`0800:B988` が `INT 18h AH=04h` でテンキー `4`（`46h`）・`6`（`48h`）・`8`（`43h`）・`5`（`47h`）・`2`（`4Bh`）と `SPACE`（`34h`）をセンスしていることを確認。`unicorn-harness/gui/back_console.py` に `_QT_KEYPAD_TO_PC98`（`Qt.KeypadModifier` 判定、`40h`–`50h`）を追加し、`unicorn-harness/bios/test_gui_keyboard.py` の `test_keypad_modifier_sends_pc98_numpad_scancodes` (1/1) および `py_compile` の通過を確認。稼働中の GUI は要再起動。
+
+追記 2026-12-16 13:18:00 +09:00
+`Qt.KeypadModifier` → PC-98 テンキースキャンコード対応を Issue #126・PR #127（`fix/gui-keypad-scancodes` → `develop`、`767b146`）として作成。一時作業ツリー `/tmp/pc98-fix-keypad` は削除済み。
+
+追記 2026-12-16 13:35:00 +09:00
+MCP で確認した VSYNC フェード停止（`0C48:2E49`）の原因2件について、仕様（`spec/io-map.md`, `spec/bios/minimal-boot.md`）を追記し、テスト追加（`test_pic_ocw3_irr_isr_readback`, `CORE-POST-INT0A-EOI`）→実装→検証を完了。`bios/src/bios/int08.asm`・`bios.h`・`post.c` に `int0a_entry`（`out 64h, al` + `out 00h, 20h` + `iret`）を追加し、`unicorn-harness/core/pc98_core.c` に PIC `00h`/`08h` の OCW3（`0Ah`/`0Bh`）IRR/ISR 読み出しおよびバスマウス IRQ13 の `mouse_slave_isr`/`mouse_master_isr` 追跡を追加。`test_gui_core_abi.py` (19/19) と `CORE-POST-INT0A-EOI` / `CORE-POST-INT08-EOI` / `CORE-MOUSE-IRQ` の通過を確認。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 13:42:00 +09:00
+`spec/bios/harness-gui-back-console.md` に `Pc98Screen` バスマウス入力仕様を追記し、`unicorn-harness/gui/back_console.py` の `Pc98Screen`（`setMouseTracking(True)`, `mouseMoveEvent`/`mousePressEvent`/`mouseReleaseEvent`/`leaveEvent`）から `pc98_mouseif_move` へ相対 `(dx, dy)` とボタン状態（左/右/中）を転送するよう実装。`test_screen_mouse_forwards_to_bus_mouse` の通過を確認（なお `test_gui_keyboard.py` 内の既存の2件 `test_fdd_write_protect_ui_and_close_save_prompt` / `test_modifier_combinations_and_indicators` は既存のまま失敗）。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 13:52:00 +09:00
+OPNA `INT 14h`（IRQ12）の `1 → 0 → 1` エッジ取りこぼし（`0EC2:7F88` サウンドフェードアウト待ち停止の原因）を修正。`spec/io-map.md` に `188h`–`18Eh` 読み書き時の IRQ12 ライン同期仕様を追記し、`unicorn-harness/core/pc98_core.c` に `opna_sync_irq` を追加して `opna_read`・`opna_write`・`opna_advance_machine` で呼び出すよう変更。`test_gui_core_abi.py` に `test_opna_irq12_resets_and_refires_across_io_within_chunk` を追加し、20/20 全通過を確認。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 13:56:00 +09:00
+カーソル消去（`INT 18h AH=12h` や直接の Text GDC `CSRFORM 4Bh`）が画面描画に反映されない問題を修正。`pc98_gfx.c` が `053Eh` のみを参照しており `INT 18h AH=0Fh` の `053Eh=CX` 書込や直接の `CSRFORM` で上書き/無視されていたため、`spec/io-map.md` に `60h/62h` `CSRFORM (4Bh)` `DC` ビット仕様を追記し、`pc98_gfx.c` で `text_gdc_csrform_set` / `text_gdc_cur_on` を追跡・優先するよう実装。`test_text_gdc_area.py` に `test_csrform_dc_controls_cursor_visibility` を追加し、`test_text_gdc_area.py`・`test_pc98_gfx_hw.py`・`test_gui_core_abi.py` 計 29/29 通過を確認。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 14:00:00 +09:00
+オープニングデモ等のダブルバッファ描画（`A4h`/`A6h` ページ切替）が真っ黒になる問題と、外字（`76xx`–`77xx`）が描画されない問題を修正。
+1) `pc98_gfx.c` の `case 0xA6:` で `n_mem_hooks == 0`（GRCG OFF 時の直接 VRAM 書込）のまま `draw_bank` を切り替える際、旧バンクの `uc_mem` 内容を `g->gvram[draw_bank]` へ退避せず `sync_all_planes` で上書きしていた不具合を修正（`spec/io-map.md` `A4h/A6h` 追記、`test_gvram_page_flip_preserves_bank_contents` 追加）。
+2) `pc98_gfx.h`/`pc98_gfx.c` に `gfx_set_gaiji` を追加し、`pc98_core.c` の `m->gaiji`（`A1h`/`A3h`/`A5h`/`A9h` 書込）を `gfx_render_rgb24` で描画するよう修正（`spec/bios/harness-gui-back-console.md` 追記、`test_gaiji_renders_from_cg_ram` 追加）。
+`make -C unicorn-harness/core` 後、`test_text_gdc_area.py`・`test_pc98_gfx_hw.py`・`test_gui_core_abi.py` 計 31/31 全通過を確認。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 14:04:00 +09:00
+アニメ中の縦つぶれ対策として、Graphic GDC（`A0h`/`A2h`）の `CSRFORM`（`4Bh`）パラメータ byte 0 bits `4:0`（`LR`: 行あたりスキャンライン数 − 1）を `pc98_gfx.c` の `gfx_vertical_repeat` に反映（`ZOOM` 1× 時に `LR > 0` なら `LR + 1` 倍縦拡大）。`spec/io-map.md` `A0h` に仕様を追記し、`test_gui_core_abi.py` に `test_gvram_csrform_lr1_doubles_scanlines` を追加、`test_text_gdc_area.py`・`test_pc98_gfx_hw.py`・`test_gui_core_abi.py` 計 32/32 全通過を確認。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 14:07:00 +09:00
+`View -> 4:3 CRT Aspect Ratio` を `unicorn-harness/gui/back_console.py` に追加。`spec/bios/harness-gui-back-console.md` に仕様を追記し、`Pc98Screen.target_rect()` で `640×400`（16:10 既定）と `640×480`（4:3、画面サイズに合わせて `KeepAspectRatio` 縮小）を切り替えられるよう実装。`test_gui_opna.py` の `test_view_menu_includes_gdc_and_opna_docks` の通過を確認（`test_opna_volume_slider_and_pcm_gain` はローカル QSettings `50 != 100` により失敗）。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 14:12:00 +09:00
+OPNA 演奏中のぶちぶちノイズの原因を修正。`unicorn-harness/gui/back_console.py` の `OpnaAudioOutput.pump()` が `pc98_read_opna_pcm` 呼び出し前に `window.lib.lock.acquire(blocking=False)` を要求しており、`_FrameWorker` が `pc98_run` 中にロックを保持していると 5ms オーディオポンプが読み出しをスキップしてバッファアンダーランしていた。`pc98_read_opna_pcm` は `opna->lock` でスレッドセーフなため CPU ロック取得を削除（`spec/bios/harness-gui-back-console.md` 追記、`test_audio_pump_does_not_skip_when_cpu_lock_held` 追加）。`test_audio_pump_does_not_skip_when_cpu_lock_held`・`test_frame_budget_paces_ips_limit_across_frame` の通過を確認。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 14:18:00 +09:00
+`OpnaAudioOutput.pump()` のストリーム開始時プリフィル（`bufferSize() // 2` の無音先行書込）と、`FM / OPNA` タブへの ADPCM 再生状態表示（Bank 1 `00h`–`0Bh` の `PLAY/REC/RPT/STOP`・パン・レート・レベル）を追加。`pc98_opna.h`/`pc98_opna.cpp`/`pc98_core.h`/`pc98_core.c` に `opna_adpcm_debug`・`pc98_get_opna_adpcm_debug` を実装し、`back_console.py` に統合。`make -C unicorn-harness/core` 後、`test_gui_core_abi.py` (24/24)、`test_audio_pump_does_not_skip_when_cpu_lock_held` (1/1)、`test_opna_adpcm_debug_label_updates` (1/1) の通過を確認。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 14:21:00 +09:00
+`FM / OPNA` の `Volume` スライダ表示を実ゲインに一致する `0%–600%`（既定 `400%` = 4.0 倍、`percent / 100.0`）へ修正（`spec/bios/harness-gui-back-console.md` 追記、`back_console.py` 修正、`test_opna_volume_slider_and_pcm_gain` 更新・通過）。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 14:35:00 +09:00
+YM2608 リズム音源 ROM 読込（`pc98_load_opna_rhythm_rom`、`dist/roms/ym2608_adpcm_rom.bin`、ROM 無し時は `0x08` 無音フォールバック）および `ACCESS_ADPCM_B` 256 KiB RAM を `pc98_opna.cpp`/`pc98_core.c`/`back_console.py` に実装し、`test_gui_core_abi.py` (25/25) と実 ROM での 6 音色発音を確認。未実装の周辺機能として GitHub Issue #128（EGC `4A0h-4AFh`）、#129（Graphic GDC `PRAM` 分割/`PITCH`/`START`・`STOP`・40桁テキスト）、#130（PC-9801-86 PCM `A462h-A46Ch`）を作成。
+
+追記 2026-12-16 14:43:00 +09:00
+PR #131（`feat/pic-gfx-opna-mouse` → `develop`）を作成し、さらに `FM / OPNA` タブへ YM2608 リズム音源（`BD`/`SD`/`TOP`/`HH`/`TOM`/`RIM` 発音ラッチ＋Total Level）の表示（`opna_rhythm_debug`・`pc98_get_opna_rhythm_debug`・`opna_rhythm_label`）を追加して同ブランチへプッシュ完了。`test_gui_core_abi.py` (26/26)、`test_opna_rhythm_label_shows_active_drums` (1/1) 通過を確認。稼働中の GUI は再起動が必要。
+
+追記 2026-12-16 14:46:00 +09:00
+`FM / OPNA` のリズム表示を `BD` / `SD` / `TOP` / `HH` / `TOM` / `RIM` の 6 個のボックス（発音時レベルに応じた緑→黄色のカラー変化＋減衰フェード）に変更し、PR #131 へ追加プッシュ完了。`test_opna_rhythm_label_shows_active_drums` (1/1) 通過を確認。稼働中の GUI は再起動が必要。
+
+
+追記 2026-12-16 15:15:00 +09:00
+PR #131 の CI 失敗（`CORE-POST-WA` / `CORE-POST-IVT-FILL`）を `unicorn-harness/bios/bios_harness.py` で修正して CI パス後に `develop` へ squash merge。続けて `chore/bump-0.1.10`（PR #133）および `release/v0.1.10`（PR #136 → `master`）を実施し、`v0.1.10` リリースが公開されたことを確認。また Issue #132（OPNA ADPCM-B `BRDY` 停止）、#134（Disasm タブへのデバッグボタン移動）、#135（HDD2 スロット追加）を起票し、Issue #132 については `unicorn-harness/core/pc98_opna.cpp` の `opna_advance()` で `control.synth.generate()` を進める修正と `test_opna_adpcm_b_cpu_playback_sets_brdy` を実装（`test_gui_core_abi.py` 27/27 パス）、PR #137 として `develop` へ squash merge 完了。
+
+追記 2026-12-16 15:32:00 +09:00
+Issue #132 のフォローアップとして、CPU 直接転送時の ADPCM-B アンダーランで `STATUS_INTERNAL_PLAYING` やデコーダ状態（`m_accumulator`/`m_adpcm_step`/`STATUS_EOS`）がリセットされないよう `unicorn-harness/core/third_party/ymfm/ymfm_adpcm.cpp` を修正し、PR #138・PR #139 をそれぞれ CI パス後に `develop` へ squash merge 完了（`test_gui_core_abi.py` 27/27 パス）。起動時のアプリ停止が解消して音声出力を確認済み。
+
+追記 2026-12-16 15:56:00 +09:00
+PR #140（OPNA 単一チップ化）、PR #141（CPU 直接転送 ADPCM-B 20ms クッション）、PR #143（Issue #142: `pc98_core.c` 専用ネイティブ `pthread` CPU ワーカー＋ロックフリー画面描画）をそれぞれ CI パス後に `develop` へ squash merge 完了。続けて Issue #134（`BOOT`/`RESET`/`PAUSE`/`STEP IN`/`OVER` ボタンの `Disasm` タブ内移動）を `back_console.py` に実装し、`test_execution_buttons_live_in_disasm_dock_not_toolbar` のパスを確認、PR #144（`feat/disasm-tab-exec-buttons` → `develop`）をオープンして CI 待ち。
+
+追記 2026-12-16 16:07:00 +09:00
+PR #144（Issue #134）および PR #145（Text GDC `STOP`/`START` 追跡）を CI パス後に `develop` へ squash merge 完了。さらに Text GDC `CSRW`（`49h` on `62h`）によるハードウェアカーソル位置を `pc98_gfx.c` で追跡するよう修正し（画面外へカーソル移動して隠すゲームで古い BDA `[054Ah]` 位置に点滅カーソルが残る問題を解消）、`test_text_gdc_csrw_moves_cursor_offscreen` を追加（`test_gui_core_abi` 30/30 パス）、PR #146 としてオープンして CI 待ち。
+
+追記 2026-12-16 16:08:00 +09:00
+`pc98_gfx.c` に Text GDC `CSRFORM (4Bh)` のカーソル開始／終了ライン（`SC`/`EC`）追跡を追加（`SC > EC` でカーソルを隠すソフトに対応）し、`back_console.py` に `QT_LOGGING_RULES=qt.multimedia.*=false`・`PIPEWIRE_DEBUG=0` を追加して起動時の FFmpeg/`pw.conf` ログを抑止。`test_gui_core_abi` 30/30 パスを確認し、PR #147 としてオープン・CI 待ち。
+
+追記 2026-12-16 16:10:00 +09:00
+PR #147（`CSRFORM` `SC`/`EC` 対応＋起動時 QtMultimedia/PipeWire ログ抑止）を CI パス後に `develop` へ squash merge 完了。
+
+追記 2026-12-16 16:15:00 +09:00
+PR #148（`pc98_gfx.c` で Text GDC `6Ch`/`6Dh` `GDC_STOP` および `6Bh` `GDC_START` を認識）を CI パス後に `develop` へ squash merge 完了。`INT 18h AH=0Dh` によるテキスト画面およびカーソル非表示が実機・NP21W 通りに機能することを確認済み。
+
+追記 2026-12-16 16:43:00 +09:00
+PR #151（`on_reset` クラッシュ修正）、PR #152（`Emulation -> Reset (Soft)` 追加）、PR #153（`pc98_gfx.c` で `0Dh` `VSYNC_MASTER` を `GDC_START` と誤認しないよう修正）をすべて `develop` へ squash merge。続けて `chore/bump-0.1.11`（PR #149）および `release/v0.1.11`（PR #150 → `master`）を実施し、ワークフロー `49745894712` 成功および GitHub リリース `v0.1.11`（`pc98-clean-bios-v0.1.11.zip`）の公開を確認済み。
+
+追記 2026-12-16 17:43:50 +09:00
+#128 の対応可否を調査。既存の pc98_gfx の VRAM フックが実装の入口になる。
+
+追記 2026-12-16 17:44:06 +09:00
+#129 の対応可否も調査。#128 と pc98_gfx.c を共有する。
+
+追記 2026-12-16 18:00:20 +09:00
+#128/#129 をローカルに実装。Unicorn の関連テスト 49 件と、2HD FDD デモの起動・Space による 4 画面の循環を確認。デモのソースは examples/gdc-egc、生成物は Git 除外の build/gdc-egc-demo。
+
+追記 2026-12-16 18:45:35 +09:00
+FDD デモに GDC FIGD の菱形と EGC の画面外タイルの VSYNC アニメーションを追加。build/gdc-egc-demo/pc98-gdc-egc-vsync.img を生成し、Unicorn で起動とアニメーションを確認。
+
+追記 2026-12-16 18:48:59 +09:00
+現行 GUI の MCP で背景転送直前の 6Ah 07h→05h→06h、4A4h=3100h を確認。EGC のモードロックを修正してコアを再ビルド。
+
+追記 2026-12-16 18:54:38 +09:00
+#128/#129 の変更とデモのソースを develop 向け PR #154 として提出。隔離したチェックアウトでも Unicorn 関連 51 件合格。
+
+追記 2026-12-16 18:58:28 +09:00
+PR #154 と #155 が CI を通過して develop へマージ済み。master 向けリリース PR #156 を作成。
+
+追記 2026-12-16 19:03:00 +09:00
+PR #156 を master へマージし、v0.1.12 の公開を確認。GitHub Actions 49770081610 成功。
+
+
+追記 2026-12-16 19:34:00 +09:00
+作業ツリーを `origin/develop`（`c05ec64`、`v0.1.12`）へ同期・整理し、ブランチ `feat/86-pcm-130` で Issue #130（PC-9801-86 PCM `A460h`–`A46Ch`）の仕様追記（`spec/io-map.md`）、テスト追加（`unicorn-harness/bios/test_gui_core_abi.py` 3件）、実装（`pc98_opna.h`/`pc98_opna.cpp`/`pc98_core.c`）を完了。コア再ビルドおよび `test_gui_core_abi.py` + `test_gui_opna.py` 計 58/58 通過を確認済み。
+
+
+追記 2026-12-16 19:40:00 +09:00
+稼働中の Back Console を MCP で調査し、フェードアウト後（パレット `(1, 1, 1)` 状態）に `1C17:9D43` が Text GDC (`60h`) の bit 6（`0x40`, HSYNC）の `1`→`0` 遷移待ちで停止していることを特定。`spec/io-map.md` に 24.83 kHz（`40,274 ns` 周期・`8,000 ns` ブランキング）の仕様を追記し、`pc98_core.c` の `gdc_status()` へ HSYNC ビットを実装、`test_gui_core_abi.py` に `test_gdc_status_hsync_bit6_toggles_when_gdc_vsync_enabled` を追加（42/42 通過）。ローカル `libunicorn_pc98.so` 再ビルド済み（稼働中 GUI は再起動で反映）。
+
+
+追記 2026-12-16 19:47:00 +09:00
+`zunsoft` 実行時の画面真っ暗を MCP で調査。`layer=2`（GVRAM のみ）には正常に描画されている一方、`layer=0`（Composite）が真っ暗であり、`g->gdc_display_on == 0` が原因と特定。`pc98_gfx.c` の `gdc_write_cmd()` で Graphic GDC（`A2h`）の `0Dh`（`BCTRL` 表示許可）が `gdc_display_on = 1` に含まれていなかったため修正し、`spec/io-map.md` と `test_graphic_gdc_partitions_pitch_and_display_enable` を更新。再ビルド後、`test_gui_core_abi.py` + `test_pc98_gfx_hw.py` 計 49/49 通過、PR #158 へ追加プッシュ済み。
+
+
+追記 2026-12-16 20:06:00 +09:00
+対戦型シューティングゲーム画面で全スプライトに黒い矩形と縦縞が出る不具合を MCP で解析。`1689:04B5`（`4A4h = 0x0CC0` マスク抜き）および `1689:04DA`（`4A4h = 0x28FC` スプライト OR 合成）を確認し、`pc98_gfx.c` の `egc_rop()` が 3 入力 ROP テーブルの `term & 2` (`dst`) と `term & 1` (`pat`) を逆にしていたため `0xC0` が `src & pat`、`0xFC` が `src | pat` になっていたことを特定・修正。`test_gui_core_abi.py` の `test_egc_background_and_cpu_rop_in_reverse`（`0x3C`）・`test_egc_all_rop_truth_tables` を実機仕様に合わせて更新し、`test_gui_core_abi.py` + `test_pc98_gfx_hw.py` 49/49 通過および `libunicorn_pc98.so` 再ビルドを完了。
+
+
+追記 2026-12-16 20:10:00 +09:00
+東方夢時空でも `0x64`（VSYNC）進行中に `0x08`（Slave PIC / `INT 14h`）が `2426` で停止し無音になる症状を確認。`pc98_core.c` の `opna_sync_irq()` が `0 → 1` エッジのみを検出していたため、ISR/マスク解除後に OPNA IRQ ラインが `1` のまま残ると再発火しない点を修正（`!m->opna_slave_isr && !m->opna_master_isr && m->pic[1].has_mask && !(m->pic[1].mask & 0x10u)` 時にレベル再アサート）。`test_gui_core_abi.py` 42/42 通過、`libunicorn_pc98.so` 再ビルド、PR #158 へプッシュ済み。
+
+
+追記 2026-12-16 20:18:00 +09:00
+EMM386 環境下の ZUNSOFT 4/5 作目で `1ED6:0386`（`INT 60h AH=05h` PMD 小節同期待ち）で停止する原因を特定・修正。ゲームが PIT ch.0（`0x71` = `0x09`）を高頻度化し、EMM386 V86 リフレクション経由の `INT 08h` 処理が実時間間隔を上回るため、`timer_advance()` の先頭にある `try_irq0()` が毎チャンク `IF=1` を奪って `IF=0` にし、後続の `vsync_advance()`（`INT 0Ah`）と `opna_advance_machine()`（`INT 14h`）が完全に飢餓状態になっていた。`timer_advance()` で `vsync_advance()` と `opna_advance_machine()` を `try_irq0()` より先に評価するよう修正し、`test_gui_core_abi.py` 42/42 通過・`libunicorn_pc98.so` 再ビルド・PR #158 プッシュ完了。
+
+追記 2026-12-16 20:19:00 +09:00
+`unicorn-harness/core/pc98_core.c` に `wait_for_if()` を抽出し、`try_irq0()`・`try_irq1()`・`vsync_advance()`・`opna_advance_machine()` で共通利用するよう修正（`IF=0` のチャンク境界で VSYNC IRQ2 と OPNA IRQ12 が餓死して PIT IRQ0 に奪われ続ける問題を解消）。`make -C unicorn-harness/core` で警告なしビルド、`test_gui_core_abi.py` 42件通過。
+
+追記 2026-12-16 20:30:00 +09:00
+`unicorn-harness/core/pc98_core.c` に `deliver_hw_irq()` を抽出し、`vsync_advance()` と `opna_advance_machine()` でも `cb_intr()` 直後に `if (m->pm_ss_fixup) apply_pm_ss_fixup(m);` を実行するよう修正（`wait_for_if()` 先頭にも保護を追加）。`make -C unicorn-harness/core` で警告なしビルド、`test_gui_core_abi.py` 42件通過。
+
+追記 2026-12-16 20:33:30 +09:00
+ユーザー実機検証にて、対象タイトル群がすべて正常動作することを確認。PR #158（`fix/gdc-hsync-status`, `fdc1601`）の CI 完了待ち。
+
+追記 2026-12-16 20:41:30 +09:00
+FD から N88-DISK-BASIC 経由で `RUN"..."` するタイプの起動失敗を調査し、`bios/basic` に常駐 DISK-BASIC からの `INT C4h` コールバック（`00310`）が未実装である原因を特定。Issue #160 として英語で起票。
