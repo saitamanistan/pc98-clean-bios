@@ -317,7 +317,7 @@ class _FrameWorker(threading.Thread):
         }
 
     def run(self):
-        interval = 1.0 / 60.0
+        interval = 100.0 / 5642.0  # Match PC-98 24.83 kHz GDC VSYNC (56.42 Hz).
         next_frame = time.monotonic()
         next_snapshot = next_frame
         next_background_frame = next_frame
