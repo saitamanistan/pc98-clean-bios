@@ -644,7 +644,7 @@ int graphics_dispatch(struct saved_regs __far *r, uint16_t seg)
 
     switch (ah) {
     case 0x40:  /* display start */
-        outb(P_G_CMD, 0x0D);
+        outb(P_G_CMD, 0x6B);
         wa_wr8(WA_PRXCRT, (uint8_t)(wa_rd8(WA_PRXCRT) | 0x80));
         return 1;
     case 0x41:  /* display stop */

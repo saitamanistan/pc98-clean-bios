@@ -2491,7 +2491,7 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     }
 
     if (m->gfx)
-        gfx_port_out(m->gfx, port, b);
+        gfx_port_out_sized(m->gfx, port, val, size);
 }
 
 static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)

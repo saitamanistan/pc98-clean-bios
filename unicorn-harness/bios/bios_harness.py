@@ -6360,15 +6360,15 @@ def _gfx_count(m, plane, x0, y0, x1, y1):
 
 
 def case_gfx_start(banks):
-    """AH=40h: START (0Dh) to the graphics GDC command port
+    """AH=40h: START (6Bh) to the graphics GDC command port
     A2h, PRXCRT [054Ch] bit 7 set, registers preserved
     (spec-18-40.md)."""
     m, err = _gfx_machine(banks)
     if err:
         return "fail", err
     before = _gfx_call(m, 0x40)
-    if ("out", 0xA2, 0x0D) not in m.port_log:
-        return "fail", "AH=40h did not issue GDC START (0Dh) to A2h"
+    if ("out", 0xA2, 0x6B) not in m.port_log:
+        return "fail", "AH=40h did not issue GDC START (6Bh) to A2h"
     if not (m.byte(0x054C) & 0x80):
         return "fail", "PRXCRT bit 7 clear after AH=40h"
     bad = _gfx_preserved(m, before)
