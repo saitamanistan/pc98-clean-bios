@@ -128,3 +128,243 @@ BASIC エディタ: mdl_qemu.c が INS(38h)->0x12、DEL(39h)->0x7F へ変換し�
 
 追記 2026-12-15 14:18:00 +09:00
 `unicorn-harness/gui/create_cli.py`: `create_freedos_bootdisk` には既に `filmtn`/`vz`/`fd`/`lha` 引数があったため、`build_parser()` と `main()` に `--filmtn`/`--vz`/`--fd`/`--lha` および `--show-packages`（`show_packages()`）を配線。
+
+追記 2026-12-15 22:54:00 +09:00
+Issue #100: CPU実行と `pc98_render_frame_rgb24` を同じ専用ワーカースレッドへ移し、ワーカー側で最大60Hzのフレーム生成、GUI側で最新フレームのみ表示する方針。`_LockedCore` の RLock でMCP/デバッガ等のネイティブ呼び出しとワーカー実行を直列化する。表示はRGBフレーム＋QImage/QPixmapのまま。実測・GUI手動確認は未実施。
+
+追記 2026-12-15 23:04:51 +09:00
+YS II の起動調査: 現在の挿入構成は Program disk=FDD1、Disk A=FDD2。MCPリセット後も BIOS 画面。FDD1 操作数132、FDD2 操作数0。ディスクイメージの変更・交換はしていない。
+
+追記 2026-12-15 23:18:00 +09:00
+FDDは物理FDCコントローラー1つを共有する。媒体セクター、保護フラグ、dirty、イメージパスはドライブ別管理が必要。`fdc_t` に `media[4]` を持たせ、FDDコマンドのunitから個別媒体を選ぶ。単一媒体の既存APIはFDD1向け互換を維持。GUIはドライブ別WP/保存APIを使う。
+
+追記 2026-12-15 23:28:20 +09:00
+重いゲストCPU実行がGUIを飢餓させないよう、フレームワーカーは1フレーム区間当たりCPU実行を最大8msに制限し、10k命令ごとにロックを開放して `sleep(0)` でスケジューラーへ譲る。定期UIはコアAPIを呼ばず、ワーカーの100msスナップショットを利用。描画は60Hz目標を維持する。
+
+追記 2026-12-15 23:37:09 +09:00
+YS IIタイトル後は `CS:[266C]` が0になるのを待つ `0160:2699` ループ。物理 `03C6C` は1のまま。直近3秒でもIRQ0配信0、PIC master mask `79h` はIRQ0をマスク。FM OPNA I/Oは0回。GDC statusの別ポーリングルーチンは現PCでは実行中でない。
+
+追記 2026-12-16 00:15:32 +09:00
+YS IIが待つIRQ2 (INT 0Ah) 用にGDC VSYNCの周期、64hでの再許可、PIC経由の配信を実装。共有ライブラリのビルド成功。ゲーム実行は未確認。
+
+追記 2026-12-16 00:22:32 +09:00
+YS IIデモでデジタルパレットの書き込み更新をMCPで観測。GVRAM単独表示にもGDCの200ライン設定を適用し、全ゼロのデジタルパレットを黒として描画するよう修正。ビルド成功。デモの色の実機比較は未実施。
+
+追記 2026-12-16 00:26:48 +09:00
+GDC VSYNCとIRQ2を命令数基準から単調時計の56.42 Hzへ変更。共有ライブラリのビルド成功。GUIを再起動してデモ速度を確認する。
+
+追記 2026-12-16 00:28:27 +09:00
+YS IIがGDC PRAMの表示開始ワードアドレス0000h/2000hを切り替えることをMCP逆アセンブルで確認。描画時にSAD1を400ラインでも適用。再ビルド成功。色の実機比較は未実施。
+
+追記 2026-12-16 00:30:01 +09:00
+GDC ZOOM 46hの表示倍率を反映し、GUIの200L判定をGDCのSL1または2倍表示に統一。BIOS作業領域のCRTタイミングフラグは判定から除外。ビルド成功。再起動後のYS II実表示は未確認。
+
+追記 2026-12-16 00:31:20 +09:00
+右側にGDC / Paletteタブを追加。SAD1・SL1・PRAM・ピッチ・表示倍率・パレットレジスタと色をワーカーのスナップショットから表示。コアのビルドとPython構文確認済み。GUI実表示は未確認。
+
+追記 2026-12-16 00:33:53 +09:00
+GDC / Paletteタブにデジタル8色とアナログ16色の両方を常時表示し、有効な方をactiveと表示。Python構文確認済み。
+
+追記 2026-12-16 00:35:20 +09:00
+NEC PC-9800 Technical Data Book Hardware 1993 p.189との照合でデジタルパレットAAh (1/5) とACh (2/6) の参照が逆と判明。コアの描画とGUIタブを修正。ビルド・Python構文確認済み。YS II実表示は未確認。
+
+追記 2026-12-16 00:37:59 +09:00
+68hの200LINEフリップフロップを描画倍率に反映し、GUIの200L判定とGDCタブに同じ実効倍率を表示。共有ライブラリを再ビルド。YS II実表示は未確認。
+
+追記 2026-12-16 00:44:06 +09:00
+MCPでYS IIの0160:1CC9、1DAA、1DD4がBIOS_FLAG0 (0000:0500) bit 0を参照することを確認。0ならOUT 6Ah,00hでデジタル、1ならOUT 6Ah,01hでアナログと16エントリのパレット設定に分岐。稼働中の0500hは20hでbit 0=0。パレットINは全ポート0回。実機相当のBIOS_FLAG0初期化を照合する。
+
+追記 2026-12-16 00:52:47 +09:00
+POSTでBIOS_FLAG0 bit 0を既定でセットし、アナログ16色対応を公開するよう変更。メモリマップを更新しGUI用ROMを再生成。再起動後のYS IIフェードは未確認。
+
+追記 2026-12-16 05:46:35 +09:00
+YS IIローダー0060:0584が054Ch bit 2未設定時に0500h bit 0を消すことを特定。POSTで両フラグを初期化しGUI用ROMを再生成。MCPリセット後、0500h=21h、054Ch=84h、6Ah=01h、Analog16 / 200Lを確認。
+
+追記 2026-12-16 06:26:01 +09:00
+PC-98画面を専用QWidgetに変更。16msの画面タイマーからQImageを直接描画し、診断側は50msタイマーに分離。Python構文とdiff確認済み。GUI実行時の速度は未計測。
+
+追記 2026-12-16 06:26:34 +09:00
+GDC / Paletteタブの色一覧を現在有効なパレットのみに変更。デジタル8色とアナログ16色をモードに合わせて切替。
+
+追記 2026-12-16 06:29:22 +09:00
+YS IIのAnalog16/200L状態を別コアで起動して描画を各100回計測。中央値は合成RGB生成0.823ms、GVRAMのみ0.557ms、Qtオフスクリーンの等倍0.149ms、960x600への拡大0.522ms。稼働GUIの実FPSとロック待ちは未計測。描画完了基準の次回時刻と16ms GUIポーリングを次の候補とする。
+
+追記 2026-12-16 06:31:50 +09:00
+別Wayland GUIでYS IIのディスクコピーを起動し約9秒計測。生成56.72fps、描画56.74fps、描画間隔中央値16.057ms/P95 31.774ms、生成からGUIポーリング中央値7.820ms/P95 15.210ms。RGB生成0.669ms、Qt描画0.371ms、ロック待ち0.003ms（各中央値）。完了起点の生成タイマーと独立したGUIポーリングが主なボトルネック。
+
+追記 2026-12-16 06:33:30 +09:00
+GUIを固定60Hz枠とフレーム完成通知で描画。非アクティブまたは最小化時は4枠ごと約15Hzで描画し、CPU実行枠は60Hzのまま。Python構文と差分確認済み。
+
+追記 2026-12-16 06:50:07 +09:00
+ymfm 7c148285のYM2608を追加。コアでI/OとIRQ12、別スレッドでPCM合成、Qtの48kHz stereoへ出力。FM / OPNAタブに6chの音程・キーオンと鍵盤を追加。SW4=08h、SSG入力のIRQストラップ11でYS IIがINT14hを登録。別コアのYS IIで非ゼロPCM（peak 5414）、試験音でキーオンとタイマーA IRQのセット・解除、WSL RDP Sinkへの書き込み、ヘッドレス起動を確認。リズムROMと86 PCM回路は対象外。
+
+追記 2026-12-16 06:50:49 +09:00
+ディスクコピーのYS IIを別Wayland GUIで起動し、FM / OPNAタブの表示、Qt音声出力ActiveState、非ゼロPCM peak 5360を確認。
+
+追記 2026-12-16 07:42:34 +09:00
+OPNAタイマーを命令数から単調時計へ変更。Timer Bは設定F0hで中央値4.618ms（理論4.615ms）。FM / OPNAに6ch個別鍵盤、Default/デバイス選択、Muteを追加。別Wayland GUIのYS IIでRDP SinkがActive、PCM peak 5939、Mute/Unmuteの音量設定と鍵盤6台を確認。旧GUIのPulseストリームは4秒間無音。
+
+追記 2026-12-16 07:48:20 +09:00
+音声バッファを80msに増やし、QAudioSinkと補充を専用Qtスレッドへ分離。YS IIの実Wayland GUIでリサイズと0.5秒のUI停止を模擬し、停止中の音声補充100回すべてActive、最大間隔5.74ms。SSG A/B/Cの音程、トーン、ノイズ、音量の表示も確認。ユーザーから音切れ解消の報告あり。
+
+追記 2026-12-16 07:51:08 +09:00
+Issue #112とdevelop向けPR #113を作成。ブランチfeat/back-console-av、コミットe807b5c。ゲーム名、ディスク、ローカル記録と生成メタデータを公開差分から除外。別作業ツリーでコア/CLIビルド、Qt起動、CORE-POST-WA確認済み。作業中の元ブランチは維持。
+
+追記 2026-12-16 08:02:00 +09:00
+`unicorn-harness/gui/back_console.py` の `self.opna_ssg` を `(label, FmKeyboard)` のタプルに変更し、`_refresh_opna_view()` で SSG A/B/C の `midi` 音程を `keyboard.set_note(midi)` へ渡すようにした。テストは `unicorn-harness/bios/test_gui_opna.py`。
+
+追記 2026-12-16 08:03:30 +09:00
+`FmKeyboard.paintEvent()` から `C{octave}` の `drawText` を削除し、`setMinimumHeight(24)`（白鍵高さ23px＋枠）に変更した。
+
+追記 2026-12-16 08:04:30 +09:00
+`back_console.py` の `m_view` に `self.gdc_dock.toggleViewAction()` と `self.opna_dock.toggleViewAction()` を追加し、全 8 ドック（Disasm, HEX Dump, File View, Serial, Disk Explorer, Memory, GDC / Palette, FM / OPNA）が View メニューから表示切替できるようにした。
+
+追記 2026-12-16 08:08:00 +09:00
+アルカノイドウェイト解析: INT 08h (`0800:C1CD`) で `byte ptr [0xe0ba]=0`、`0800:F000` 呼び出し、PIT ch.0 モード0（`0501h >= 80h` なら `2000h`、それ以外は `2800h` で約240Hz）を再設定。`pc98_core.c` の `timer_interval()` が命令数 (`timer_cpu_hz=8000000`) 基準のため、Unicorn JIT のウェイト待機ループで実時間より数十倍速く IRQ0 が発生する。
+
+追記 2026-12-16 08:13:00 +09:00
+`pc98_core.c`: `cfg.timer_irq == 2` を単調時計ベース PIT ch.0 とし、`0x0501h` bit7（1.9968MHz / 2.4576MHz）に応じて `timer_interval_ns()` を算出、分周器書き込み時に `pit_elapsed=0`/`pit_last_ns=vsync_clock_ns()` をリセットするようにした（`timer_irq == 1` は決定論的命令数テスト互換のため維持）。`back_console.py` は既定で `timer_irq = 2` を使用。
+
+追記 2026-12-16 08:15:00 +09:00
+アルカノイドのメインウェイトは `0800:0489`–`0800:0499` のソフトウェア遅延ループ（`mov bh, al; mov bl, 1; dec bx; jne 0x495`）。`0800:C1CD` (IRQ0) はサウンドドライバ (`0800:F000`) 用であり、ゲームのフレーム待機は CPU 実行速度に直結している。
+
+追記 2026-12-16 08:17:00 +09:00
+`BackConsoleWindow` に `self.cpu_ips_limit`（既定 0 = `Unlimited`）と `&Hardware -> CPU Speed` サブメニューを追加し、`_FrameWorker.run()` で `ips_limit > 0` のときに 60Hz 1フレームあたりの実行命令数を `int(ips_limit * interval)` 以内に制限するようにした。
+
+追記 2026-12-16 08:16:00 +09:00
+ユーザーにより実 GUI での動作確認完了（SSG 鍵盤表示、View メニュー追加、PIT ch.0 実時間化、Hardware -> CPU Speed スロットリング）。
+
+追記 2026-12-16 08:19:00 +09:00
+Issue #114 / PR #115 (`feat/opna-ssg-and-realtime-pit` -> `feat/back-console-av`, `cf4a519`) を作成。PR #113 に積む形で、SSG 鍵盤・オクターブラベル省略・View メニュー・実時間 PIT ch.0・Hardware -> CPU Speed スロットリングのみを公開差分として切り出した。
+
+追記 2026-12-16 08:23:00 +09:00
+`QAudioSink.setVolume()` は上限 1.0 のため、`back_console.py` の `OpnaAudioOutput` に `gain` (`0.0`〜`4.0`、スライダー `0%`〜`400%`) と `_pcm_bytes()` の int16 飽和スケーリングを追加した。`1.0` のときは `ctypes.string_at` のままゼロオーバーヘッド。
+
+追記 2026-12-16 08:27:00 +09:00
+`pc98_opna`: `fm_gain_pct` / `ssg_gain_pct`（既定 100、範囲 0..1000）を `opna_set_mix` / `pc98_set_opna_mix` で設定し、音声合成ループで `(sample.data[0..1] * fm_pct) / 100 + (sample.data[2] * ssg_pct) / 200` を `clip()` するようにした。GUI では `Volume`（全体）、`FM`、`SSG` の 3 本のスライダー（0%〜400%）を提供。
+
+追記 2026-12-16 08:30:00 +09:00
+`opna_layout` の `spacing=2` / `margins=6` 化、単独 `SSG` ラベル行削除、`SSG A`/`SSG B`/`SSG C` ラベル化を適用。
+
+追記 2026-12-16 08:32:00 +09:00
+Issue #114 の本文修正および最新状況コメントを投稿済み（`issuecomment-7753277314`）。
+
+追記 2026-12-16 08:46:00 +09:00
+YS II には 2 種類の VSYNC 待機がある：(1) `0160:2680`/`2699`（`INT 0Ah` で `[0x266c]` を減算、エッジ駆動で 56.42Hz）、(2) `0160:07EE`/`0805`（`in al, 0xA0` で `0x24` をレベルポーリング後 `SAD1` 切替）。後者は「VSYNC=0 を待ってから VSYNC=1 を待つ」処理がないため、CPU が速すぎると `gdc_status()` の 0.886ms VSYNC パルス内に複数フレームが素通りする。
+
+追記 2026-12-16 08:53:00 +09:00
+`gdc_status()` の VSYNC=1 判定を `vsync_clock_ns() % VSYNC_FRAME_NS < VSYNC_PULSE_NS` (`20000ULL` = 20µs) に短縮した。ポーリングループ（約0.5µs間隔）では十分捕捉できつつ、描画処理（数十µs〜）後に同一パルスへ再突入しにくくなる。
+
+追記 2026-12-16 09:08:00 +09:00
+`pc98_gfx.c`: `gfx_render_rgb24()` の `layer_mode` bit 9 (`0x200`) をスキャンラインフラグとし、`repeat > 1u && (y & 1u)` の GVRAM 行描画をスキップして黒行にする。`back_console.py` は `self.scanlines_200`（既定 `False`）を `View -> 200-Line Scanlines` から切り替え、`pc98_render_frame_rgb24` と PNG スクリーンショットに反映。
+
+追記 2026-12-16 09:13:00 +09:00
+`back_console.py`: `QtOpenGLWidgets` を任意インポートし、`Pc98Screen` と `Pc98OpenGLScreen` で共通の `_paint_pc98_screen()` を使用。`self.screen_stack` (`QStackedWidget`) と `_set_opengl_mode()` で `View -> OpenGL Renderer` から動的に切り替え可能にした。
+
+追記 2026-12-16 09:17:00 +09:00
+`OpenGL Renderer` は WSLg 上で FBO/ドライバ同期により通常 `QWidget` より重いため撤去し、`Pc98Screen` 単一構成に戻した。
+
+追記 2026-12-16 09:20:00 +09:00
+`back_console.py`: `OpnaAudioOutput.gain` 既定値を `4.0` とし、`_set_opna_volume()` で `(percent / 100.0) * 4.0` を設定（UI `0%..150%`、既定 `100%`）。`FM` / `SSG` ミックススライダーも `0%..150%`（既定 `100%`）へ統一。
+
+追記 2026-12-16 09:24:00 +09:00
+`back_console.py`: `_save_ui_settings()` / `_restore_ui_settings()` を追加し、`dock_state`、`view/*`、`opna/*` を `QSettings` に永続化。既存の起動時 `heatmap_dock.raise_()` は保存状態が無い場合のみ実行するよう変更。
+
+追記 2026-12-16 09:28:00 +09:00
+`back_console.py`: `_FrameWorker.run()` を `cpu_budget < 0.008` から `time.monotonic() < next_frame`（`ips_limit > 0` のときは `frame_insns < int(ips_limit * interval)`）に変更し、`Unlimited` 時のフレーム後半休止による VSYNC ポーリング取りこぼしを防いだ。
+
+追記 2026-12-16 09:32:00 +09:00
+`back_console.py`: `_FrameWorker.run()` の `interval` を `100.0 / 5642.0`（56.42 Hz）に統一し、GDC VSYNC と GUI フレーム生成の同期ズレ（3.58 Hz ジャダー）を解消。
+
+追記 2026-12-16 09:34:00 +09:00
+ユーザーにより実 GUI での横スクロール改善（56.42 Hz 同期＋`next_frame` 連続実行）を確認完了。
+
+追記 2026-12-16 09:36:00 +09:00
+`back_console.py`: `next_frame = ((now0 // interval) + 0.5) * interval` により、`vsync_clock_ns()` の VSYNC 境界と描画サンプリング時刻を半周期ずらして位相固定した。
+
+追記 2026-12-16 09:40:00 +09:00
+`back_console.py`: `_all_docks()` を追加し、`dock/visible/{objectName}` の明示保存・復元と `on_reload_app()` での `_save_ui_settings()` 呼び出し、`ControlsToolBar` の `objectName` 設定を適用した。
+
+追記 2026-12-16 09:44:00 +09:00
+`pc98_core.c`: `gdc_status()` の VSYNC=1 判定を `vsync_clock_ns() < m->vsync_pulse_end_ns` に変更し、`vsync_advance()` で `frame != m->vsync_frame` のときに `m->vsync_pulse_end_ns = now_ns + 250000ULL`（250µs）を設定するようにした。
+
+追記 2026-12-16 09:46:00 +09:00
+ユーザーによる実 GUI 最終動作確認完了（Issue #114 / PR #115）。
+
+追記 2026-12-16 09:42:30 +09:00
+`v0.1.7` は既に `master` (`43e2552`) へリリース済みだったため、`tools/bump_version.py 0.1.8` で `0.1.8` へ更新（PR #116）し、`release/v0.1.8` に `origin/master` を `-X ours` マージしたうえで `master` 向けリリース PR #117 を作成した。
+
+追記 2026-12-16 09:44:30 +09:00
+PR #117 (`release: v0.1.8`) マージ完了。`master` の自動リリースワークフローが実行中。
+
+追記 2026-12-16 09:47:00 +09:00
+`v0.1.8` リリースに伴い Issue #114 と #100 をクローズ済み（#100 は `QOpenGLWidget` 評価後に `QWidget` 採用となった経緯をコメントに明記）。
+
+追記 2026-12-16 11:36:00 +09:00
+Issue #41 は `v0.1.8` での YM2608 OPNA 実装・ライブ再生完了をもってクローズ（オフライン WAV/MP3 エクスポートは今後の別課題扱い）。
+
+追記 2026-12-16 11:37:00 +09:00
+Issue #42（オフライン動画キャプチャ）は外部画面キャプチャソフトで代替するため `not planned` でクローズ。
+
+追記 2026-12-16 12:48:00 +09:00
+MS-DOS `IO.SYS` は `0501h` bit 3 = 0 かつ `0500h` bit 0 = 1 の場合、元の `INT 1Ah` ベクタへ `0x19` を足し、`sti; push ds; push dx; jmp far [orig_int1a + 0x19]` でチェインする。`bios_entry.asm` / `int1a.c` の `int1a_entry` は先頭 `0x19` バイト（`sti; push ds; push dx; jmp +20; nop*20`）と `+0x19` 地点の `pop dx; pop ds` で通常呼び出し・`IO.SYS` パッチ双方のスタック整合を維持する。
+
+追記 2026-12-16 13:12:00 +09:00
+`v0.1.9` として `INT 1Ah` 互換修正（Issue #122 / PR #123）を `develop` 経由で `master`（PR #125）へデプロイ済み。
+
+追記 2026-12-16 13:16:00 +09:00
+`back_console.py` の `_handle_host_key()` は `event.modifiers() & Qt.KeypadModifier` を `txt` 判定より先に見て `_QT_KEYPAD_TO_PC98`（`0x40`–`0x50`）へ変換する。NumLock ON 時のテンキー `4`/`6` がメインキーの `04h`/`06h` ではなく PC-98 テンキーの `46h`/`48h` として送られる。
+
+追記 2026-12-16 13:18:00 +09:00
+テンキー修正は Issue #126 / PR #127（`fix/gui-keypad-scancodes` → `develop`）で提出済み。
+
+追記 2026-12-16 17:43:50 +09:00
+#128 の EGC 仕様の参照先は NEC PC-9800 Technical Databook Hardware (1993) の EGC 節。
+
+追記 2026-12-16 17:44:06 +09:00
+#129 のチケット本文には 0Dh が START とあるが、PR #153 で VSYNC_MASTER として訂正済み。Text GDC の停止・再開処理は作業ツリーに存在する。
+
+追記 2026-12-16 18:00:20 +09:00
+#128 は 6Ah の 07h/06h で拡張許可を制御し、05h/04h で EGC/GRCG を選択する。#129 の GDC START は 6Bh、0Dh は VSYNC_MASTER。40 桁では 68h に 05h を書き、偶数 TVRAM セルを倍幅で表示する。
+
+追記 2026-12-16 18:45:35 +09:00
+実行中のゲームの MCP 読み取りで 4A4h=29F0h とワードごとの A6h=1/0 切替を確認。実行中の GUI は置き換え前の共有ライブラリを使用。ゲームに操作は送っていない。
+
+追記 2026-12-16 18:48:59 +09:00
+6Ah 07h/06h は 05h/04h によるモード選択のロック制御。選択済み EGC の動作とデータレジスタへの書き込みは 06h の後も継続する。
+
+追記 2026-12-16 18:54:38 +09:00
+ユーザーから EGC モードロック修正版で「ばっちりかも」との報告。
+
+追記 2026-12-16 18:58:28 +09:00
+v0.1.12 のバージョン同期を PR #155 で適用。
+
+追記 2026-12-16 19:03:00 +09:00
+v0.1.12 は master の e735d2c。ROM ZIP の公開と関連 Issue のクローズを GitHub で確認した。
+
+
+追記 2026-12-16 19:34:00 +09:00
+`pc98_opna.cpp` に `Pcm86`（32 KiB FIFO、`A460h`–`A46Ch`、8/16bit 符号付きビッグエンディアン、ステレオ/L/R パン、8 段階サンプリングレート、`-1.5dB` 音量減衰、`opna_irq()` による IRQ12 共有）を追加し、`pc98_core.c` の `A460h`–`A46Ch` 偶数ポートから `opna_pcm86_read`/`opna_pcm86_write` + `opna_sync_irq` へ接続。
+
+
+追記 2026-12-16 19:40:00 +09:00
+`pc98_core.c` の `gdc_status()` が VSYNC（`0x20`）のみで HSYNC（`0x40`）を返していなかったため、Text/Gfx GDC (`60h`/`A0h`) の bit 6 で水平帰線タイミングを取るソフトが永久待ちになっていた。`gdc_vsync` 有効時は `vsync_clock_ns() % 40274ULL < 8000ULL` で `0x40` を返すよう修正。
+
+
+追記 2026-12-16 19:47:00 +09:00
+`pc98_gfx.c` の Graphic GDC（`A2h`）は `0Ch`/`0Eh`/`00h`/`01h` で非表示、`0Dh`（`BCTRL` display enable）・`0Fh`（`SYNC` DE=1）・`6Bh`（`START`）で表示有効とする（Text GDC `62h` の `0Dh` 無視は維持）。
+
+
+追記 2026-12-16 20:06:00 +09:00
+PC-98 EGC の `4A4h` 8bit ROP テーブルは `bit 2 = src (F0h)`, `bit 1 = dst (CCh)`, `bit 0 = pat (AAh)`。これにより `0xC0` = `src & dst`、`0xFC` = `src | dst`、`0xAC` = `(src & dst) | (~src & pat)`、`0x3C` = `src ^ dst` となる。
+
+
+追記 2026-12-16 20:10:00 +09:00
+`opna_sync_irq()` は `0 → 1` エッジだけでなく、`opna_slave_isr == 0 && opna_master_isr == 0 && !(pic[1].mask & 0x10)` の状態で `opna_irq` ラインが `1` なら `opna_irq_pending = 1` を再設定する。
+
+
+追記 2026-12-16 20:18:00 +09:00
+`timer_advance()` では `vsync_advance()`（IRQ2）および `opna_advance_machine()`（IRQ12）を `try_irq0()`（IRQ0）より先に実行し、高頻度 PIT ch.0 + EMM386 V86 リフレクション下で VSYNC / OPNA 割り込みが飢餓するのを防ぐ。
+
+追記 2026-12-16 20:19:00 +09:00
+EMM386 V86 モード下で高頻度 PIT Ch0（1ms 級タイマ）使用時、チャンク境界が `IF=0` になりやすい。`try_irq0()`/`try_irq1()` だけが最大 512 命令ステップして `IF=1` を待っていたため、`vsync_advance()` と `opna_advance_machine()` が `IF=0` でスキップされ続け、VSYNC 待ちやサウンドドライバの計測待ち（INT 60h）が進行しないことがあった。`wait_for_if()` により VSYNC/OPNA も同様に `IF=1` までステップ待機するよう統一。
