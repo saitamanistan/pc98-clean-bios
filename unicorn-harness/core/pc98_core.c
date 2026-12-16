@@ -1235,6 +1235,7 @@ struct pc98_machine {
 
     /* GDC VSYNC */
     uint64_t vsync_frame;
+    uint64_t vsync_pulse_end_ns;
     int vsync_armed, vsync_pending, irq2_in_service;
 
     /* Keyboard / COM1 / Printer */
@@ -2000,11 +2001,10 @@ static void cal_serial_write(pc98_machine_t *m, uint8_t value)
 }
 
 /* PC-9801 standard 24.83 kHz display timing: 56.42 Hz vertical.
- * Keep the polled VSYNC=1 window short (20 us) so level-polling loops that
- * do not wait for VSYNC=0 first cannot breeze through multiple frames in one
- * blanking interval on fast JIT execution. */
+ * Arm a 250 us VSYNC=1 window from when the CPU observes the frame edge so
+ * host-thread pauses never cause polled VSYNC loops to miss a frame. */
 #define VSYNC_FRAME_NS (100000000000ULL / 5642u)
-#define VSYNC_PULSE_NS 20000ULL
+#define VSYNC_PULSE_NS 250000ULL
 
 static uint64_t vsync_clock_ns(void)
 {
@@ -2016,9 +2016,9 @@ static uint64_t vsync_clock_ns(void)
 
 static uint8_t gdc_status(const pc98_machine_t *m)
 {
-    return 0x04u | ((m->cfg.gdc_vsync &&
-                     vsync_clock_ns() % VSYNC_FRAME_NS < VSYNC_PULSE_NS)
-                    ? 0x20u : 0u);
+    if (!m->cfg.gdc_vsync)
+        return 0x04u;
+    return 0x04u | (vsync_clock_ns() < m->vsync_pulse_end_ns ? 0x20u : 0u);
 }
 
 /* ---- PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh ----------------
@@ -3525,12 +3525,15 @@ static void mouseif_advance(pc98_machine_t *m, uint64_t count)
 static void vsync_advance(pc98_machine_t *m)
 {
     uint32_t flags = 0;
+    uint64_t now_ns;
     uint64_t frame;
     if (!m->cfg.gdc_vsync)
         return;
-    frame = vsync_clock_ns() / VSYNC_FRAME_NS;
+    now_ns = vsync_clock_ns();
+    frame = now_ns / VSYNC_FRAME_NS;
     if (frame != m->vsync_frame) {
         m->vsync_frame = frame;
+        m->vsync_pulse_end_ns = now_ns + VSYNC_PULSE_NS;
         if (m->vsync_armed) {
             m->vsync_armed = 0;
             m->vsync_pending = 1;
@@ -4506,6 +4509,7 @@ int pc98_snapshot_restore(pc98_machine_t *m, const pc98_snapshot_t *s)
     m->cal_cmd_shift = s->cal_cmd_shift;
     memcpy(m->cal_time, s->cal_time, 7);
     m->vsync_frame = vsync_clock_ns() / VSYNC_FRAME_NS;
+    m->vsync_pulse_end_ns = vsync_clock_ns() + VSYNC_PULSE_NS;
     m->vsync_armed = s->vsync_armed;
     m->vsync_pending = s->vsync_pending;
     m->irq2_in_service = s->irq2_in_service;
@@ -4695,6 +4699,7 @@ void pc98_reset_cpu(pc98_machine_t *m)
     memset(&m->last_stop, 0, sizeof(m->last_stop));
     memset(&m->counters, 0, sizeof(m->counters));
     m->vsync_frame = vsync_clock_ns() / VSYNC_FRAME_NS;
+    m->vsync_pulse_end_ns = vsync_clock_ns() + VSYNC_PULSE_NS;
     m->vsync_armed = m->vsync_pending = m->irq2_in_service = 0;
     m->pit_elapsed = 0;
     m->pit_last_ns = vsync_clock_ns();
