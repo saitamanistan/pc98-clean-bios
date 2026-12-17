@@ -38,8 +38,15 @@ import unicorn  # noqa: F401
 import tvram_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.so")
+if getattr(sys, "frozen", False):
+    # PyInstaller bundle: the spec collects dist/roms and the core
+    # library at the bundle root (sys._MEIPASS).
+    ROOT = sys._MEIPASS
+else:
+    ROOT = os.path.dirname(os.path.dirname(HERE))
+_CORE_LIB_NAME = ("libunicorn_pc98.dll" if sys.platform == "win32"
+                  else "libunicorn_pc98.so")
+CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", _CORE_LIB_NAME)
 
 PC98_IO_PORT_NAMES = {
     0x00: "PIC Master Cmd / ISR",
@@ -438,9 +445,20 @@ class _FrameWorker(threading.Thread):
 
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
-    for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
-        ctypes.CDLL(so, mode=ctypes.RTLD_GLOBAL)
-        break
+    # Preload the Unicorn engine library so the core library can bind
+    # its uc_* imports: RTLD_GLOBAL on POSIX; on Windows an already
+    # loaded module satisfies the core DLL's import by name.
+    if sys.platform == "win32":
+        uc_patterns = ("unicorn.dll", "libunicorn.dll")
+    else:
+        uc_patterns = ("libunicorn.so*", "libunicorn.dylib*")
+    uc_candidates = []
+    for pattern in uc_patterns:
+        uc_candidates.extend(
+            sorted(glob.glob(os.path.join(uc_lib_dir, pattern))))
+    if uc_candidates:
+        ctypes.CDLL(uc_candidates[0],
+                    mode=getattr(ctypes, "RTLD_GLOBAL", 0))
     # DrvFS can return stale executable mappings for rebuilt libraries.
     core_path = os.path.realpath(CORE_LIB)
     if sys.platform == "linux" and core_path.startswith("/mnt/"):
