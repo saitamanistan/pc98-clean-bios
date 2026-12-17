@@ -1,0 +1,45 @@
+name: windows-gui
+
+on:
+  pull_request:
+    paths:
+      - "unicorn-harness/**"
+      - ".github/workflows/windows-gui.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install PySide6 capstone "unicorn==2.1.4" pyinstaller
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: make mingw-w64-x86_64-gcc
+
+      - name: Build the core DLL
+        shell: msys2 {0}
+        run: make -C unicorn-harness/core -f Makefile.mingw PYTHON=python
+
+      - name: Build the executable
+        run: python -m PyInstaller unicorn-harness/gui/pc98-gui.spec --distpath dist-gui --workpath build-gui
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $p = Start-Process -FilePath "dist-gui/pc98-gui/pc98-gui.exe" -ArgumentList "--headless-smoke" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc98-gui-windows
+          path: dist-gui/pc98-gui
