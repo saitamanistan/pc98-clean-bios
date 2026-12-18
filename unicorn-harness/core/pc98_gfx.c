@@ -1254,17 +1254,22 @@ static unsigned pram_lines(const uint8_t *area)
 
 static int graphics_row_offset(const gfx_dev *g, unsigned row)
 {
-    unsigned stride = gdc_row_stride(g);
     unsigned remaining = row;
     for (unsigned slot = 0; slot < 4u; slot++) {
         const uint8_t *area = g->gdc_pram + slot * 4u;
         unsigned lines = pram_lines(area);
-        if (remaining < lines)
+        if (remaining < lines) {
+            unsigned stride = (area[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
+            stride &= ~1u;
             return (int)((pram_start(area) * 2u + remaining * stride) & 0x7FFFu);
+        }
         remaining -= lines;
     }
-    if (row == remaining)
+    if (row == remaining) {
+        unsigned stride = (g->gdc_pram[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
+        stride &= ~1u;
         return (int)((pram_start(g->gdc_pram) * 2u + row * stride) & 0x7FFFu);
+    }
     return -1;
 }
 
