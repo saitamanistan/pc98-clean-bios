@@ -5824,11 +5824,49 @@ def case_post_banner(banks):
 
 
 
+def case_fd_cl_seek_read(banks):
+    """spec-1b-fdd.md, Transfers: a transfer addresses CL as
+    the ID cylinder unconditionally; the 10h modifier only
+    pre-seeks.  The loader pattern this settles: SEEK to
+    cylinder 1, then a READ without the 10h bit naming CL=0
+    must deliver cylinder 0's sector, not the sector at the
+    recorded position.  (Directed 2026-12-18 to match the
+    NP-line behaviour; measurement queue item 4.)"""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    # Mounted after POST (the _fd_machine convention, as in
+    # CORE-FD-N1-WALK): a patterned first sector present
+    # during POST would be far-called by fd_try_ipl.
+    p0 = bytes([0xC0]) * 1024
+    p1 = bytes([0xC1]) * 1024
+    m.fdc.media = {"n": 3, "sectors": {(0, 0, 1): p0, (1, 0, 1): p1}}
+    m.fdc.reset()
+    got_ah, cf, _ = _fdx(m, 0x10, al=0x90, bx=0, cx=0x0001, dx=0x0000)
+    if got_ah != 0 or cf != 0:
+        return "fail", "SEEK CL=1 AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ CL=0 AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p0:
+        return "fail", "READ without 10h after SEEK to 1 did not " \
+            "deliver the CL=0 sector"
+    got_ah, cf, _ = _fdx(m, 0x16, al=0x90, bx=1024, cx=0x0301, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ with 10h CL=1 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p1:
+        return "fail", "READ with 10h did not deliver the CL=1 sector"
+    return "pass", "SEEK to 1, then READ without 10h delivers the " \
+        "CL=0 sector; the 10h form still pre-seeks to CL"
+
+
 def case_fd_pos_seek(banks):
-    """spec-1b-fdd.md, Transfers (Positional drive): SEEK (AH=10h)
-    records cylinder 2 for the unit; a subsequent READ without
-    the 10h bit (AH=06h, CL=0) issues at cylinder 2.  RECALIBRATE
-    resets the recorded cylinder to 0."""
+    """spec-1b-fdd.md, Transfers: SEEK (AH=10h) and
+    RECALIBRATE still update the recorded unit cylinder
+    (05F6h), but a transfer no longer runs at the recorded
+    position: it addresses CL as the ID cylinder, with or
+    without the 10h modifier (the NP-line behaviour,
+    directed 2026-12-18; measurement queue item 4)."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -5840,20 +5878,28 @@ def case_fd_pos_seek(banks):
     got_ah, cf, _ = _fdx(m, 0x10, al=0x90, bx=0, cx=0x0002, dx=0x0000)
     if got_ah != 0 or cf != 0:
         return "fail", "SEEK AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    if m.byte(0x05F6) != 2:
+        return "fail", "SEEK did not record cylinder 2 (05F6h=%02x)" % \
+            m.byte(0x05F6)
     got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
     if got_ah != 0 or cf != 0:
         return "fail", "READ after SEEK AH=%02x CF=%d" % (got_ah, cf)
-    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p2:
-        return "fail", "READ without 10h did not use recorded cylinder 2"
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p0:
+        return "fail", "READ without 10h used the recorded cylinder, " \
+            "not CL=0"
     got_ah, cf, _ = _fdx(m, 0x07, al=0x90, bx=0, cx=0x0000, dx=0x0000)
     if got_ah != 0 or cf != 0:
         return "fail", "RECALIBRATE AH=%02x CF=%d" % (got_ah, cf)
-    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if m.byte(0x05F6) != 0:
+        return "fail", "RECALIBRATE did not reset the recorded " \
+            "cylinder (05F6h=%02x)" % m.byte(0x05F6)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0302, dx=0x0001)
     if got_ah != 0 or cf != 0:
-        return "fail", "READ after RECAL AH=%02x CF=%d" % (got_ah, cf)
-    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p0:
-        return "fail", "READ after RECAL did not use cylinder 0"
-    return "pass", "SEEK/RECAL update recorded cylinder for non-seek transfers"
+        return "fail", "READ CL=2 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p2:
+        return "fail", "READ did not deliver the CL=2 sector"
+    return "pass", "SEEK/RECAL update the recorded cylinder; " \
+        "transfers address CL"
 
 
 def case_fd_head_xor(banks):
@@ -8572,6 +8618,7 @@ CASE_FUNCS = {
     "CORE-FD-FORMAT": case_fd_format,
     "CORE-FD-MIXED-N": case_fd_mixed_n,
     "CORE-FD-DUPVIEW-READ": case_fd_dupview_read,
+    "CORE-FD-CL-SEEK-READ": case_fd_cl_seek_read,
     "CORE-FD-POS-SEEK": case_fd_pos_seek,
     "CORE-FD-HEAD-XOR": case_fd_head_xor,
     "CORE-FD-MODE144": case_fd_mode144,

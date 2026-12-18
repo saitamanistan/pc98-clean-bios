@@ -193,11 +193,6 @@ static void fd_if_init(uint8_t al)
     outb(0x94, 0x98);   /* nRESET | DMAE | MTON */
 }
 
-static uint8_t fd_pos_get(uint8_t unit)
-{
-    return wa_rd8((uint16_t)(0x05F6u + (unit & 3u)));
-}
-
 static void fd_pos_set(uint8_t unit, uint8_t cyl)
 {
     wa_wr8((uint16_t)(0x05F6u + (unit & 3u)), cyl);
@@ -1036,7 +1031,17 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
                 !guard ? 0 :
 #endif
                 (uint16_t)((uint16_t)(uint32_t)r + 24u));
-        uint8_t tcyl = (ah & 0x10) ? cyl : fd_pos_get(unit);
+        /* The transfer addresses CL as the ID cylinder
+         * unconditionally; the 10h modifier only
+         * pre-seeks.  This is the NP-line behaviour
+         * (biosfd_setchrn applies CL to every transfer
+         * command), adopted by direction on 2026-12-18
+         * in place of the positional reading --
+         * measurement queue item 4 of spec-1b-fdd.md.
+         * The recorded position (fd_pos_set, below and
+         * in the seek family) is still maintained; it
+         * no longer selects the transfer cylinder. */
+        uint8_t tcyl = cyl;
         uint8_t thead = (uint8_t)(head ^ ((al & 0x04) >> 2));
         if ((ah & 0x10) && fdc_seek(unit, thead, tcyl)) {
             fd_fail(r, 0xD0);

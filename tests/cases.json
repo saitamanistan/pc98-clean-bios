@@ -957,6 +957,16 @@
    "title": "INT 1Bh READ resolves the full (C,H,R,N) ID across duplicate track entries (mixed-N views)"
   },
   {
+   "id": "CORE-FD-CL-SEEK-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh READ without the 10h modifier after a SEEK addresses CL, not the recorded position (loader pattern)"
+  },
+  {
    "id": "CORE-POST-BIOSFLAG1",
    "layers": {
     "core": {
@@ -1124,7 +1134,7 @@
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
-   "title": "INT 1Bh SEEK/RECALIBRATE update recorded unit cylinder for non-seek transfers"
+   "title": "INT 1Bh SEEK/RECALIBRATE update the recorded unit cylinder; transfers address CL, not the recorded position"
   },
   {
    "id": "CORE-FD-HEAD-XOR",
