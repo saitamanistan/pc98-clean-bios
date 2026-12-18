@@ -31,6 +31,8 @@ int gfx_mode_6a(void *vg);
 void gfx_set_clock_override(void *vg, int v);
 int gfx_clock_override(const void *vg);
 int gfx_clock_effective(const void *vg);
+void gfx_set_machine_model(void *vg, int model);
+int gfx_machine_model(const void *vg);
 int gfx_is_200(void *vg);
 void gfx_debug_state(const void *vg, uint8_t out[72]);
 int gfx_pegc_state(const void *vg, uint8_t pal_out[768]);

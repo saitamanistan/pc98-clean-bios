@@ -5,6 +5,12 @@
 # Build the core DLL first (unicorn-harness/core/Makefile.mingw), then:
 #
 #   python -m PyInstaller unicorn-harness/gui/pc98-gui.spec
+#   python unicorn-harness/gui/clear_cfg_flag.py dist-gui/pc98-gui/pc98-gui.exe
+#
+# The second step is required on Windows: PyInstaller's bootloader has
+# Control Flow Guard enabled, which makes Unicorn's longjmp die with
+# 0xC0000409 as soon as guest execution starts (e.g. BOOT).  See
+# clear_cfg_flag.py for details (unicorn#2281, pyinstaller#9352).
 #
 # The bundle mirrors the layout the GUI resolves when frozen:
 # dist/roms and unicorn-harness/core/libunicorn_pc98.dll sit at the

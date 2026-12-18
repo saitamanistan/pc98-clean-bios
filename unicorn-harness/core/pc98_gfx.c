@@ -77,6 +77,7 @@ typedef struct {
     uint8_t gdc_pitch;
     uint8_t gdc_clock;
     int gdc_clock_override; /* -1: follow guest 6Ah writes; 0..3: forced */
+    int machine_model;      /* 0=PC-9801 8-color, 1=16-color, 2=256-color PEGC */
     uint8_t gdc_display_on;
     uint8_t gdc_display_zoom;
     uint8_t gdc_lr;
@@ -821,7 +822,10 @@ static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
 void *gfx_create(void)
 {
     gfx_dev *g = calloc(1, sizeof(*g));
-    if (g) g->gdc_clock_override = -1;
+    if (g) {
+        g->gdc_clock_override = -1;
+        g->machine_model = 2;
+    }
     if (!g)
         return NULL;
     g->gdc_ead = 0x4000;
@@ -885,6 +889,7 @@ void gfx_reset(void *vg)
     uint32_t gaiji_len;
     uint8_t *pegc_vram;
     int clock_override;
+    int machine_model;
     if (!g)
         return;
     if (g->uc && g->pegc_lfb_mapped) {
@@ -904,10 +909,12 @@ void gfx_reset(void *vg)
     gaiji_len = g->gaiji_len;
     pegc_vram = g->pegc_vram;
     clock_override = g->gdc_clock_override;
+    machine_model = g->machine_model;
     memset(g, 0, sizeof(*g));
     g->uc = uc;
     g->io_armed = io_armed;
     g->gdc_clock_override = clock_override;
+    g->machine_model = machine_model;
     g->io_hooks[0] = io_hooks[0];
     g->io_hooks[1] = io_hooks[1];
     g->gaiji = gaiji;
@@ -982,8 +989,10 @@ int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
             bit = (g->mode_6a >> 2) & 1u;
         else if (g->reg_9a0 == 0x04u)
             bit = g->pegc_256 ? 1u : 0u;
-        else if (g->reg_9a0 == 0x09u || g->reg_9a0 == 0x0Au)
+        else if (g->reg_9a0 == 0x09u)
             bit = 1u;
+        else if (g->reg_9a0 == 0x0Au)
+            bit = (g->machine_model == 2) ? 1u : 0u; /* PEGC presence */
         *value = (uint32_t)(bit | 0x02u);
         return 1;
     }
@@ -1106,12 +1115,12 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
         if (b >= 0x82u && b <= 0x85u) {
             mode_ff_write(&g->gdc_clock, (uint8_t)(b - 0x82u));
         } else if ((b & 0xFEu) == 0x20u) {
-            if (g->mode_6a & 0x08u) {
+            if ((g->mode_6a & 0x08u) && g->machine_model == 2) {
                 g->pegc_256 = (uint8_t)(b & 1u);
                 arm_vram_hooks(g, (g->grcg_mode & 0x80u) != 0 || g->pegc_256 != 0);
             }
         } else if ((b & 0xFEu) == 0x68u) {
-            if (g->mode_6a & 0x08u) {
+            if ((g->mode_6a & 0x08u) && g->machine_model == 2) {
                 g->pegc_lfb = (uint8_t)(b & 1u);
                 pegc_sync_lfb(g);
             }
@@ -1233,6 +1242,26 @@ void gfx_set_clock_override(void *vg, int v)
     gfx_dev *g = vg;
     if (g) g->gdc_clock_override = v < 0 ? -1 : (v & 3);
 }
+void gfx_set_machine_model(void *vg, int model)
+{
+    gfx_dev *g = vg;
+    if (!g)
+        return;
+    if (model < 0 || model > 2)
+        model = 2;
+    g->machine_model = model;
+    if (model != 2 && g->pegc_256) {
+        g->pegc_256 = 0;
+        g->pegc_lfb = 0;
+        pegc_sync_lfb(g);
+        arm_vram_hooks(g, (g->grcg_mode & 0x80u) != 0);
+    }
+    pegc_sync_lfb(g);
+}
+int gfx_machine_model(const void *vg)
+{
+    return vg ? ((const gfx_dev *)vg)->machine_model : 2;
+}
 int gfx_clock_override(const void *vg)
 {
     return vg ? ((const gfx_dev *)vg)->gdc_clock_override : -1;
@@ -1259,6 +1288,13 @@ static int graphics_row_offset(const gfx_dev *g, unsigned row)
         const uint8_t *area = g->gdc_pram + slot * 4u;
         unsigned lines = pram_lines(area);
         if (remaining < lines) {
+            /* PRAM area byte 3 bit 6 (IM) selects the 5 MHz byte-pitch
+             * unit (bit 6 set) versus the 2.5 MHz word-pitch unit
+             * (bit 6 clear, PITCH advances two bytes per unit).  This
+             * is the display-side rule NP21W's makegrph.c uses
+             * (`remain & (1 << 14)`) and matches the BIOS AH=42h
+             * programming, which writes 80 + IM=1 for 400-line areas
+             * and 40 + IM=0 for 200-line areas. */
             unsigned stride = (area[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
             stride &= ~1u;
             return (int)((pram_start(area) * 2u + remaining * stride) & 0x7FFFu);
@@ -1266,7 +1302,8 @@ static int graphics_row_offset(const gfx_dev *g, unsigned row)
         remaining -= lines;
     }
     if (row == remaining) {
-        unsigned stride = (g->gdc_pram[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
+        unsigned stride = (g->gdc_pram[3] & 0x40u) ? g->gdc_pitch
+                                                   : g->gdc_pitch * 2u;
         stride &= ~1u;
         return (int)((pram_start(g->gdc_pram) * 2u + row * stride) & 0x7FFFu);
     }

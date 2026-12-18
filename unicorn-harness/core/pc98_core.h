@@ -9,6 +9,52 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <stdlib.h>
+
+/* Windows fopen() interprets its byte path in the ANSI code page, while
+ * Python callers (back_console.py, back_console MCP) pass UTF-8.  Convert
+ * UTF-8 to UTF-16 and use _wfopen() so Japanese/spaced paths work on any
+ * Windows locale.  Invalid UTF-8 falls back to the legacy ANSI path. */
+static inline FILE *pc98_fopen_utf8(const char *path, const char *mode)
+{
+    int wn, mn;
+    wchar_t *wpath;
+    wchar_t wmode[16];
+    FILE *fp;
+    if (!path || !mode)
+        return NULL;
+    wn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    mn = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, mode, -1, wmode,
+                             (int)(sizeof(wmode) / sizeof(wmode[0])));
+    if (wn <= 0 || mn <= 0)
+        return fopen(path, mode);
+    wpath = malloc((size_t)wn * sizeof(wchar_t));
+    if (!wpath)
+        return NULL;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wn) <= 0) {
+        free(wpath);
+        return NULL;
+    }
+    fp = _wfopen(wpath, wmode);
+    free(wpath);
+    return fp;
+}
+#else
+static inline FILE *pc98_fopen_utf8(const char *path, const char *mode)
+{
+    return fopen(path, mode);
+}
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,6 +80,7 @@ typedef struct {
     int gfx_enabled;           /* 1 = attach GRCG/GDC/palette hooks */
     int log_ports;             /* 1 = record IN/OUT into port_log */
     uint32_t fd_drives_mask;   /* bitmask of attached FD units (default 0x1) */
+    int machine_model;         /* 0=PC-9801 (8-color/200-line), 1=PC-9821 (16-color), 2=PC-9821 (256-color PEGC); default 2 */
 } pc98_config_t;
 
 typedef struct {
@@ -375,6 +422,8 @@ void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent);
    effective clock (the override when set, else the guest value). */
 void pc98_set_gdc_clock_override(pc98_machine_t *m, int v);
 int pc98_get_gdc_clock_override(const pc98_machine_t *m);
+void pc98_set_machine_model(pc98_machine_t *m, int model);
+int pc98_get_machine_model(const pc98_machine_t *m);
 int pc98_get_gdc_clock(const pc98_machine_t *m);
 int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14]);

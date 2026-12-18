@@ -603,6 +603,39 @@ GitHub Issue #172に重複の観測、通常の配置改善案と検証条件を
 追記 2026-12-18 05:21:32 +09:00
 数値回帰はテストドライバがIF=0時にもIRQ9を実行した問題と判明。保留・再配送とゲストスタック使用を実装し、専用2件成功。BASIC内部をプログラム直後の既存64KB予約へ移す試作（通常2000h、常駐2600h）に変更し、対象数値3ケースと380KB配列、低メモリ回帰8件が成功。複製D88はSPACE待ち継続、ロゴ破損は未解決。全テスト再実行中。
 
+追記 2026-12-18 11:28:50 +09:00
+origin/feat/gdc-unimplemented-batch を feat/basic-boot に fast-forward（801b683）。既存の追跡済み変更は stash から復元し、egg-info の依存関係競合を解消。stash は保全のため残存。統合後ビルド・回帰を実行中。SPACE後の INT 98h 未設定を検出し、純正ROMの外部観測に基づく限定的テキストクリアを追加、CALL回帰4件成功。ロゴ破損とその後の進行は未解決。
+
+追記 2026-12-18 11:30:16 +09:00
+統合後 banks と diff ライブラリのビルド、BASIC 全回帰 CPU 461/461、ROM 349/349 成功。複製ディスクを隔離起動しSPACE待ちまで到達、ロゴ部分のVRAM破損は引き続き再現。
+
+追記 2026-12-18 11:43:02 +09:00
+GDC統合版の複製ディスク起動を時系列観測。ロゴ描画直後からロード後までGDC PRAM表示開始は0、表示・アクセスページは0のまま。A800:0000への後続データロードが表示先と重なる。本家の表示開始・ページは未測定。
+
+追記 2026-12-18 12:08:52 +09:00
+純正NP21Wのタイトル待ち保存状態でGDC表示開始0、表示0、アクセス0、PRAM 00 00 00 59を測定。ロード済みデータは純正のVRAMページ1と一致。ディスク上の起動BASICは053Ch bit7と0501hのクロックを見て分岐し、400ライン版はロード中にA6hを切り替える。
+
+追記 2026-12-18T12:16:54+09:00
+複製ディスクを最終ROMで起動。GDCは400ライン、表示開始0、表示・アクセスページ0でタイトル待ち。ロゴ、文字、案内行、カーソルを実画面で検証。SPACE後は機械語処理へ進行。元D88のハッシュは複製と一致。BASIC CPU 461件とROM 349件を通過。
+
+追記 2026-12-18T12:18:28+09:00
+検証済みコミット4eef572をorigin/feat/basic-bootにSSHでpushし、fetchで一致確認。
+
+追記 2026-12-18T12:21:13+09:00
+GUI既定のdist/romsに旧ROMバンクが残存。dist/banksのビルド済み8バンクを反映しハッシュ一致。ROM上書き指定なしの独立GUIを複製ディスクで起動し、MCPの画面と400ライン状態を照合。ユーザーも改善を確認。
+
+追記 2026-12-18T12:23:16+09:00
+スコア画面の黄色い断片を稼働GUI（MCP 9800）から読取観測。TVRAM単独で再現、GVRAMは黒。A1000hテンプレートのA1714hとA1B98h付近のバイトが表示文字と一致。ユーザーのGUIは操作していない。
+
+追記 2026-12-18T12:26:05+09:00
+ユーザー指示でMCP 9800を一時停止。1700:2F2Cのキー状態待ち。複製MCP 9812の書込監視でFDD BIOSのA1714hとA1B98hへの書込を捕捉。
+
+追記 2026-12-18T12:33:19+09:00
+FDD BIOSのBASIC公開スタック経路は、転送先が重ならない場合に呼び出し元スタックで処理し、文字VRAMの保留領域にも書かない。赤でA1704h上書き、緑でセクターとVRAMの両方を確認。複製のハイスコアで黄色い断片なし。GUI既定bank7更新、9812通常起動でA1710h/A1B98hを確認。9800は一時停止を維持。
+
+追記 2026-12-18 12:35:26 +09:00
+FDD文字VRAM保持修正 db3b523 を feat/basic-boot にpushしリモート一致を確認。
+
 追記 2026-12-18 18:28:00 +09:00
 別 worktree `build/bios-shared-stack-worktree`、ブランチ `exp/bios-shared-stack`（origin/develop ベース）で BIOS 私有スタックを共通化。FD/IDE/SASI のスタックを INT 1Fh と同じ `0A1C0:0400` の 1 KiB 共有スタックへ統一し、IDE PRD テーブルを `A1800h` へ移動。INT 1Fh は共有スタック上からの呼び出し時に SP を固定トップへ戻さず現在のスタックを継続する。`CORE-INT1F-SHARED-STACK` を追加し、Unicorn BIOS core 全件通過。メイン作業ツリーの未コミット変更には未着手。
 
@@ -615,3 +648,44 @@ Issue #160 の INT C4h 常駐コールバックディスパッチャをブラン
 
 追記 2026-12-18 21:21:55 +09:00
 INT C4h 後の常駐 ROM 容量を追跡する Issue #177 を作成。96 KiB は banks 5-7 全体（BASIC 本体 64 KiB + BIOS/コールド 32 KiB）で、メイン `basic.bin` は 65,327/65,536 B（残り 209 B）、コールドは DOS エントリ前まで 254 B、バンク2 は固定 Kanji オフセット 0x3000 まで 639 B / その後 0x4000 まで 1,153 B の空き。bank 7 のグラフ LIO 前空きは約 1,230 B。FAR CALL で別バンクへ移す案は、呼び出し 3→5 バイト増とバンク切替コスト、`mbf32`/`mbf64` のメイン・バンク2重複（約 4.9 KiB）を整理する必要性を Issue に記載した。容量確保 PR は別途方針決定後に進める。
+
+追記 2026-12-18T22:38:33+09:00
+イコちゃんのオープニングが横に繰り返され、本編は正常とユーザー報告。旧版では正常。機種別グラフィック初期設定の調査中。現行 POST は 0500h bit0 と 054Ch bit2 を固定セット。実装変更は未着手。
+
+追記 2026-12-18T22:40:25+09:00
+MCP 127.0.0.1:9800 を読取。ゲーム実行中、本編 Analog16/400L、表示1・描画0、0500h=21h、054Ch=84h。実行・媒体は変更していない。develop af4209a の隔離コピー build/graphics-machine-config を用意。
+
+追記 2026-12-18T22:48:27+09:00
+pc98_get_gdc_state をMCPへ追加。Pitch、4領域の開始ワードと行数、PRAM、垂直繰返し、6Ah、実効クロックと上書き設定を返す。ユーザーがGUIを閉じた後にローカルコアを再ビルド。別GUIのMCP往復テスト2件成功。
+
+追記 2026-12-18T22:49:57+09:00
+ユーザー再起動後、稼働MCPで pc98_get_gdc_state を実機能確認。OPの一場面は Pitch 40、実効クロック3、PRAM開始0/400行、別場面はPitch 80、クロック3、垂直2倍。稼働GUIは操作していない。
+
+追記 2026-12-18T22:57:46+09:00
+GDC表示行幅を各PRAM領域のbit6から選ぶ修正、MCP GDC状態取得、アクセスランプ配置を develop 向けドラフトPR #179 に提出。commit 0505657。通常コア再ビルド済み。
+
+追記 2026-12-18T22:58:45+09:00
+ユーザー指摘により PR #179 を Ready for review に変更。head 0505657、GitHub は mergeable と返答。CI 状態は未確認。
+
+追記 2026-12-18T22:59:34+09:00
+PR #178 のドラフトを解除し Ready for review に変更。GitHub は mergeable と返答。
+
+追記 2026-12-18T23:03:16+09:00
+PR #178 は44bae0c、PR #179 は496423aとしてdevelopにマージ。Issue #177と#162を完了でクローズ。ローカルdevelopはaf4209aのまま既存変更あり。
+
+追記 2026-12-18T23:08:22+09:00
+マージ後develop 496423aの隔離コピーからWindows版をローカルビルド。dist-gui/pc98-gui/pc98-gui.exe、ROMとDLL同梱。--headless-smokeが終了0でHEADLESS_SMOKE_OK。
+
+追記 2026-12-18T23:32:01+09:00
+Windows版 pc98-gui.exe の BOOT 押下クラッシュ（0xC0000409 / FAST_FAIL_INVALID_SET_OF_CONTEXT）を修正。原因は PyInstaller bootloader の GUARD_CF と Unicorn 2.1.4 の Windows 用 setjmp/longjmp の非互換（unicorn#2281、pyinstaller#9352）。ビルド後処理 unicorn-harness/gui/clear_cfg_flag.py を追加し windows-gui.yml と pc98-gui.spec の手順に組み込んだ。既存 dist-gui の EXE から GUARD_CF を除去し、オフスクリーン起動50秒以上がクラッシュせず継続することを確認。既存の --headless-smoke はゲスト実行前のため本不具合を検出できない。
+
+追記 2026-12-19 00:27:49 +09:00
+GDC表示ピッチの PRAM byte3 bit6 (IM) 解釈を撤回し、クロック3 (5MHz) は PITCH をバイト単位、それ以外は2倍とする規則へ戻した (pc98_gfx.c, spec/bios/spec-18-42.md, test_gui_core_abi.py)。あわせて Windows で日本語・空白を含む FDD/HDD パスを開けるよう UTF-8→UTF-16 の pc98_fopen_utf8 をコア/CLI/GUI に導入 (pc98_core.h/.c, pc98_cli.c, back_console.py, test_gui_core_abi.py 追加テスト)。test_gui_core_abi 47件・test_gui_pe_cfg 3件通過。未コミット・PR未作成、Windows 再ビルドと実GUI確認は未実施。
+
+追記 2026-12-19 00:42:53 +09:00
+Iko とゼビウスの表示を修正・検証。表示ピッチは PRAM byte3 bit6 (IM) 単位（NP21W makegrph と同じ）に戻し、BIOS INT 18h AH=42h の 200-line 経路で 82h/84h・PITCH 40・IM=0 を必ず設定するよう修正。POST は port 9A4h の機種コードを読み、Hardware -> Machine Model（PC-9801 8色/200-line、PC-9821 16色、PC-9821 256色 PEGC）で初期値（0500h/054Ch/054Dh、PEGC 有無）を切替可能にした。実機相当オフスクリーンで PC-9821 16/256色モデルの Iko OP/メニュー正常表示、PC-9801 モデルの Xevious 200-line 正常表示を確認。test_gui_core_abi 48件、新規 GUI 機種メニューテスト、bios_harness CORE-GFX-AREA/CORE-POST-WA 通過。Windows 版再ビルド・コミット/PR は未実施。
+
+追記 2026-12-19 00:47:00 +09:00
+PC-9801 8色モデルで Xevious タイトルが縦2倍になる件を修正。ALL を 200-line 扱いにしていたため、400-line SCROLL {00 00 00 19}・PITCH 40・2.5MHz clock・08h to 68h で 200LINE flip-flop を解除する旧98仕様へ変更。タイトルは正常な 400 ライン縦横比、ゲーム画面も IM=0 + PITCH 40 で stride 80 バイトとなり正常表示を確認。メニュー表記は PC-9801 (8-color)。Iko は 16/256色モデルで問題なしとのユーザー確認済み。
+追記 2026-12-19 00:55:00 +09:00
+PC-98 システムビープ（PIT ch1 73h/77h + PPI port C bit3 ゲート）の合成をコアに追加し、48kHz PCM へ混合するようにした。コア ABI テストで約2kHzの矩形波とゲート開閉を確認。短いゲートパルスの取りこぼし対策は Issue #180 に残し、本 PR に含める。
