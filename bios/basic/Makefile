@@ -18,7 +18,7 @@ WLINK_CMD := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
 WCC_FLAGS := -q -za99 -0 -os -ms -zl -s -Isrc $(if $(WATCOM_H),-I$(WATCOM_H))
 
 OW_CORE_OBJS := src/entry.obj src/core.obj src/c4.obj src/list.obj src/program.obj \
-	src/tokenizer.obj src/gfx_ext.obj src/kwtab.obj src/mbf32.obj src/mbf64.obj
+	src/tokenizer.obj src/gfx_ext.obj src/kwtab.obj src/mbf_bank.obj
 
 all: basic.bin basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
 
@@ -36,9 +36,6 @@ src/%.obj: src/%.c
 src/core.obj: src/core.c
 	$(WCC_CMD) $(WCC_FLAGS) -of+ $< -fo=$@
 
-src/mbf32_k.obj: src/mbf32.c src/mbf.h
-	$(WCC_CMD) $(WCC_FLAGS) -DMBF32_ONLY_FROM_I32 $< -fo=$@
-
 src/%.obj: src/%.asm
 	$(WASM_CMD) -q -0 -ms -Isrc $< -fo=$@
 
@@ -47,6 +44,8 @@ src/core.obj src/cold.obj src/gfx_ext.obj: src/cold_using.h src/mbf.h
 src/kanji_ext.obj: src/basic_internal.h src/mbf.h
 src/num_ext.obj: src/cold_using.h src/mbf.h
 src/mbf32.obj src/mbf64.obj: src/mbf.h
+src/mbf_bank.obj: src/mbf.h src/cold_using.h src/basic_internal.h src/mdl.h
+src/kanji_ext.obj src/mdl_harness.obj src/mdl_qemu.obj: src/cold_using.h
 src/core.obj src/tokenizer.obj: src/tokenizer.h
 src/core.obj src/c4.obj src/list.obj src/program.obj src/entry.obj src/mdl_harness.obj src/mdl_qemu.obj: src/mdl.h
 
@@ -64,7 +63,7 @@ basic_cold.bin: src/cold_entry.obj src/cold.obj src/cold_tokenizer.obj src/rt_al
 basic_num_ext.bin: src/gate_num.obj src/num_ext.obj src/mbf32.obj src/mbf64.obj src/rt_all.obj num_ext.lnk
 	$(WLINK_CMD) @num_ext.lnk
 
-basic_kanji_ext.bin: src/gate_kanji.obj src/kanji_ext.obj src/mbf32_k.obj src/rt_all.obj kanji_ext.lnk
+basic_kanji_ext.bin: src/gate_kanji.obj src/kanji_ext.obj src/rt_all.obj kanji_ext.lnk
 	$(WLINK_CMD) @kanji_ext.lnk
 
 PYTHON ?= $(abspath ../../.venv/bin/python)

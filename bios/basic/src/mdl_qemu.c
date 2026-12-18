@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "mdl.h"
 #include "basic_internal.h"
+#include "cold_using.h"
 
 #define FAR_AT(seg, off, type) ((type __far *)(((uint32_t)(seg) << 16) | (off)))
 #define PAINT_TABLE_OFF 0x2d00
@@ -38,8 +39,6 @@ uint16_t int1a_ax(uint16_t ax);
 #pragma aux int1a_ax = "int 1Ah" parm [ax] value [ax] modify [ax];
 void inta3_bx(uint16_t bx);
 #pragma aux inta3_bx = "int 0A3h" parm [bx] modify [ax];
-int ow_gate_0000(int service, void __far *req);
-#pragma aux ow_gate_0000 = "db 9Ah, 00h, 00h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
 uint16_t ow_pushf_cli(void);
 #pragma aux ow_pushf_cli = "pushf" "pop ax" "cli" value [ax] modify exact [ax];
 void ow_popf(uint16_t f);
