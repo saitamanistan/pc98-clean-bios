@@ -76,4 +76,3 @@ source = '''10 OPEN "COM1:" AS #1
 run = ""
 serial = " 1  2  3 \r\n 2  4  6 \r\n 3  6  9 \r\n"
 memory_only = true
-

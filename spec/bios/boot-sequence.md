@@ -316,6 +316,10 @@ neither does the ROM.
   [0597] = 84h, [053C] (CRT_MODE) = 87h. Screen samples at
   1 s and 2 s after reset were still blank; the prompt was
   present at 4 s.
+  The project's default display uses the dedicated 400-line CRT.
+  Publish that selection in CRT_MODE bit 7 during POST so software
+  can select its 400-line graphics path. The text width and row count
+  remain independently configurable.
 - POST's own visible phase: when POST halts, its display
   shows a CPU-mode line ("CPU MODE High") followed by a
   memory line ("MEMORY 640KB OK") before the halt reason —

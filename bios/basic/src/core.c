@@ -3019,6 +3019,18 @@ static int st_poke(void)
     return 0;
 }
 
+static int st_out(void)
+{
+    int port = expr_int();
+    int value;
+    if (err || !function_comma()) return 1;
+    value = expr_int();
+    if (err) return 1;
+    if (port < 0 || (unsigned int)value > 255u) return err_fc();
+    mdl_port_write((uint16_t)port, (uint8_t)value);
+    return 0;
+}
+
 struct MachineCallArg { uint16_t offset, segment; };
 static struct MachineCallArg machine_call_args[16];
 
@@ -4389,8 +4401,13 @@ static int read_opt_int_args(int *vals, int max_args)
 
 static int st_console(void)
 {
-    int a[5];
-    return read_opt_int_args(a, 5);
+    int a[5] = {0, 0, -1, 0, 0};
+    if (read_opt_int_args(a, 5)) return 1;
+    if (a[2] >= 0) {
+        if (a[2] > 1) return err_fc();
+        mdl_show_function_keys(a[2]);
+    }
+    return 0;
 }
 
 static int st_locate(void)
@@ -4572,6 +4589,7 @@ static int exec_line(void) {
         }
         if (c == 0x88) { adv(); if (st_clear()) return 1; continue; }      /* CLEAR */
         if (c == 0xC2) { adv(); if (st_poke()) return 1; continue; }        /* POKE */
+        if (c == 0xBC) { adv(); if (st_out()) return 1; continue; }         /* OUT */
         if (c == 0x89) { adv(); if (st_call()) return 1; continue; }        /* CALL */
         if (c == 0xC8 || c == 0xB1 || c == 0x82) {
             unsigned int n = 0;

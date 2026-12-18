@@ -264,6 +264,7 @@ int mdl_gfx_fill_area(int x1, int y1, int x2, int y2, int colour)
 }
 
 static uint8_t fkey_pos, fkey_rem;
+static uint8_t fkey_hidden;
 
 static int console_ext(int op)
 {
@@ -272,12 +273,29 @@ static int console_ext(int op)
 
 static void draw_fkey_bar(void)
 {
-    console_ext(0);
+    if (!fkey_hidden) console_ext(0);
+}
+
+void mdl_show_function_keys(int show)
+{
+    volatile uint16_t __far *chars = FAR_AT(0xa000, 24 * 160, volatile uint16_t);
+    volatile uint8_t __far *attrs = FAR_AT(0xa000, 0x2000 + 24 * 160, volatile uint8_t);
+    uint16_t i;
+
+    if (show == !fkey_hidden) return;
+    fkey_hidden = (uint8_t)!show;
+    if (show) {
+        draw_fkey_bar();
+        return;
+    }
+    for (i = 0; i < 80; ++i) {
+        chars[i] = 0x0020;
+        attrs[i * 2] = 0xe1;
+    }
 }
 
 void mdl_init(void)
 {
-    uint16_t ax = 0x1100;
     *cursor_row() = 7;
     *cursor_col() = 0;
     con_esc = 0;
@@ -286,11 +304,6 @@ void mdl_init(void)
     fkey_rem = 0;
     resident_available = 1;
     draw_fkey_bar();
-#ifdef __WATCOMC__
-    int18_a(ax);
-#else
-    __asm__ volatile ("int $0x18" : "+a" (ax) : : "cc", "memory");
-#endif
 }
 
 int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
@@ -444,7 +457,7 @@ void mdl_set_cursor(int x, int y)
     sync_cursor();
 }
 
-int mdl_getkey(void)
+static int getkey_raw(void)
 {
     uint16_t ax = 0;
     uint8_t ah;
@@ -474,6 +487,27 @@ int mdl_getkey(void)
     return ax & 0xff;
 }
 
+static void set_cursor_visible(int visible)
+{
+    uint16_t ax = visible ? 0x1100 : 0x1200;
+#ifdef __WATCOMC__
+    int18_a(ax);
+#else
+    __asm__ volatile ("int $0x18" : "+a" (ax) : : "cc", "memory");
+#endif
+}
+
+int mdl_getkey(void)
+{
+    int key;
+    const volatile uint8_t __far *visible = FAR_AT(0, 0x053e, const volatile uint8_t);
+    if (fkey_rem || *visible) return getkey_raw();
+    set_cursor_visible(1);
+    key = getkey_raw();
+    set_cursor_visible(0);
+    return key;
+}
+
 static int bios_poll_key(uint16_t fn, uint16_t *ax_out)
 {
     uint16_t ax = 0, bx = 0;
@@ -497,10 +531,10 @@ static int bios_poll_key(uint16_t fn, uint16_t *ax_out)
 int mdl_inkey(void)
 {
     uint16_t key;
-    if (fkey_rem) return mdl_getkey();
+    if (fkey_rem) return getkey_raw();
     if (!bios_poll_key(0x0100, &key)) return -1;
     if ((uint8_t)key == 3 || (key & 0xff00u) == 0x6000u) return -1;
-    return mdl_getkey();
+    return getkey_raw();
 }
 
 void mdl_text_mode(int columns, int rows)
@@ -524,6 +558,15 @@ void mdl_gfx_show_existing(void)
 #else
     __asm__ volatile ("outb %%al,$0xa6\n\tmovb $0x0d,%%al\n\toutb %%al,$0xa2"
                       : : "a" (0) : "memory");
+#endif
+}
+
+void mdl_port_write(uint16_t port, uint8_t value)
+{
+#ifdef __WATCOMC__
+    q_outb(port, value);
+#else
+    __asm__ volatile ("outb %0, %w1" : : "a" (value), "Nd" (port));
 #endif
 }
 

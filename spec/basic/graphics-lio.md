@@ -67,6 +67,12 @@ A2=4Bh, A0=01h, A2=70h, and A0=00h,00h,00h,19h. These are
 specific observed inputs; the general parameter and error contracts
 remain UNVERIFIED.
 
+On the dedicated 400-line path, the title program requests words
+`0003h,0100h`. The genuine title state displays 400 lines from
+address 0 on graphics page 0 with a one-line character raster.
+The clean handler configures the existing BIOS 400-line area for this
+request, while `0003h,0000h` uses the page-0 display-enable path.
+
 The following details remain **UNVERIFIED** pending the ongoing routine
 analysis:
 

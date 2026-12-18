@@ -52,4 +52,3 @@ name = "print_string_without_final_quote"
 source = '''10 PRINT "ABC
 20 END'''
 run = "ABC\n"
-
