@@ -63,11 +63,12 @@
 #define BMDMA_CMD_READ      0x08    /* direction: device -> memory */
 #define BMDMA_ST_INT        0x04
 
-/* PRD table scratch at phys 9E800h: clear of the FD bounce buffer
- * (9E000h) and the FD guard block (9E400h).  8 entries of 8 bytes;
- * a maximal transfer (127 sectors) needs at most 2. */
-#define IDE_PRD_SEG         0xA1C0
-#define IDE_PRD_PHYS        0xA1C00UL
+/* PRD table scratch at phys A1800h: clear of the shared BIOS stack
+ * (A1C00h-A1FFFh), the FD bounce buffer (A1000h) and the FD guard
+ * block (A1400h-A173Fh).  8 entries of 8 bytes; a maximal transfer
+ * (127 sectors) needs at most 2. */
+#define IDE_PRD_SEG         0xA180
+#define IDE_PRD_PHYS        0xA1800UL
 #define IDE_PRD_MAX         8
 #define IDE_STATUS_BSY      0x80
 #define IDE_STATUS_DRQ      0x08

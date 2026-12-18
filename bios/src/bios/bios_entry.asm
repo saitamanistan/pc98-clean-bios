@@ -62,14 +62,14 @@ fd_entry_ proc near
 fd_entry_legacy:
     mov cx, ss
     mov dx, sp
-    cmp cx, 0A180h
+    cmp cx, 0A1C0h
     je short fd_entry_nosw
     mov ax, 0A140h
     mov ds, ax
     mov word ptr ds:[0304h], 0
     mov ds:[0336h], cx
     mov ds:[0338h], dx
-    mov ax, 0A180h
+    mov ax, 0A1C0h
     mov ss, ax
     mov sp, 0400h
     mov ds, ax
