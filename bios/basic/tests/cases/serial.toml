@@ -63,3 +63,17 @@ source = '''10 OPEN "COM1:" AS #1
 serial_in = "one, two  three\r\n"
 run = '''one, two  three
 '''
+[[case]]
+name = "serial_nested_loop_products"
+source = '''10 OPEN "COM1:" AS #1
+20 FOR I=1 TO 3
+30 FOR J=1 TO 3
+40 PRINT #1,I*J;
+50 NEXT J
+60 PRINT #1,
+70 NEXT I
+80 END'''
+run = ""
+serial = " 1  2  3 \r\n 2  4  6 \r\n 3  6  9 \r\n"
+memory_only = true
+

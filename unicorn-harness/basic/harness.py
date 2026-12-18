@@ -14,7 +14,7 @@ and assert the published work-area cells, the captured output and,
 for the resident-system case, the INT C6h/INT B4h call sequence
 recorded by fake in-RAM handlers (log count word at linear 40000h,
 entries from 40010h)."""
-import atexit, ctypes, json, os, re, signal, struct, sys, threading
+import atexit, ctypes, importlib.util, json, os, re, signal, struct, sys, threading
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _BASIC_TOOLS_DIR = os.path.join(_REPO_ROOT, "bios", "basic", "tools")
 if _BASIC_TOOLS_DIR not in sys.path:
@@ -29,7 +29,11 @@ from pc98_c_backend import (
     Pc98BasicRunRes as _BasicRes,
 )
 from pc98_gfx_hw import Pc98GfxDevice
-from tokenize import tokenize
+_tokenizer_spec = importlib.util.spec_from_file_location(
+    "pc98_basic_tokenize", os.path.join(_BASIC_TOOLS_DIR, "tokenize.py"))
+_tokenizer_module = importlib.util.module_from_spec(_tokenizer_spec)
+_tokenizer_spec.loader.exec_module(_tokenizer_module)
+tokenize = _tokenizer_module.tokenize
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INTR, \
     UC_HOOK_MEM_WRITE
 from unicorn.x86_const import (UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_SS,
@@ -437,8 +441,40 @@ def run_cold(bank, syms, cfg):
         uc.mem_write(0x10000, struct.pack("<HHHH", 1, 0, 0xB4, 0x0100))
         uc.mem_write(0x10100, B4_HANDLER)
         # segment 1200h: registration table for INT C6h + its handler
-        uc.mem_write(0x12000, struct.pack("<HHHH", 1, 0, 0xC6, 0x0100))
+        uc.mem_write(0x12000, struct.pack("<HHHH", 1, cfg.get("resident_reserved", 0), 0xC6, 0x0100))
         uc.mem_write(0x12100, C6_HANDLER)
+        if "disk_file_source" in cfg or "disk_binary_hex" in cfg:
+            # Synthetic resident C6 service: start, open, byte read, close.
+            # File bytes use the protected-record encoding seen on the test disk.
+            handler = bytes.fromhex(
+                "83ff2d740d83ff00740c83ff06741831c0cfb80300cf807f01497507c647"
+                "0fa031c0cfb80040cf531ebb00408edb8b1e00018a870201ff06000130e4"
+                "3c1a7502b4371f5bcf")
+            if "disk_binary_hex" in cfg:
+                handler = handler.replace(bytes.fromhex("c6470fa0"),
+                                          bytes.fromhex("c6470f01"))
+            elif cfg.get("disk_plain_basic"):
+                handler = handler.replace(bytes.fromhex("c6470fa0"),
+                                          bytes.fromhex("c6470f80"))
+            uc.mem_write(0xB0A, struct.pack("<H", 0x8000))
+            if "disk_binary_hex" in cfg:
+                payload = bytes.fromhex(cfg["disk_binary_hex"])
+            else:
+                program = tokenize(cfg["disk_file_source"])[:-2]
+                if cfg.get("disk_raw_labels"):
+                    program = program.replace(b"\xf5", b"\x2a")
+                payload = (program if cfg.get("disk_plain_basic") else
+                           bytes(((x >> 1) | (x << 7)) & 0xff for x in program))
+            # Signal EOF by position, not by byte value: 1Ah can also be
+            # a legitimate record-length byte inside the file.
+            handler = handler.replace(bytes.fromhex("3c1a7502b437"),
+                                      bytes.fromhex("813e0001") +
+                                      struct.pack("<H", len(payload) + 1) +
+                                      bytes.fromhex("7502b437"))
+            uc.mem_write(0x12100, handler)
+            uc.mem_write(0x40100, b"\0\0" + payload + b"\x1a")
+    if "startup_command" in cfg:
+        uc.mem_write(0x802, cfg["startup_command"].encode("ascii") + b"\x00")
     if "source" in cfg:
         uc.mem_write(0x10000, tokenize(cfg["source"]))
     uc.mem_write(KEY_PTR, struct.pack("<H", 0))
