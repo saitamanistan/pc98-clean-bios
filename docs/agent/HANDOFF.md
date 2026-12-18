@@ -689,3 +689,5 @@ Iko とゼビウスの表示を修正・検証。表示ピッチは PRAM byte3 b
 PC-9801 8色モデルで Xevious タイトルが縦2倍になる件を修正。ALL を 200-line 扱いにしていたため、400-line SCROLL {00 00 00 19}・PITCH 40・2.5MHz clock・08h to 68h で 200LINE flip-flop を解除する旧98仕様へ変更。タイトルは正常な 400 ライン縦横比、ゲーム画面も IM=0 + PITCH 40 で stride 80 バイトとなり正常表示を確認。メニュー表記は PC-9801 (8-color)。Iko は 16/256色モデルで問題なしとのユーザー確認済み。
 追記 2026-12-19 00:55:00 +09:00
 PC-98 システムビープ（PIT ch1 73h/77h + PPI port C bit3 ゲート）の合成をコアに追加し、48kHz PCM へ混合するようにした。コア ABI テストで約2kHzの矩形波とゲート開閉を確認。短いゲートパルスの取りこぼし対策は Issue #180 に残し、本 PR に含める。
+追記 2026-12-19 01:05:00 +09:00
+未コミット変更を branch feat/gdc-pitch-machine-model-beeper（commit a0b4e73）にまとめ、develop 向け PR #181 を作成。GDC ピッチ/AH=42h 200/400ライン、Machine Model 選択、ビープ合成、Windows UTF-8 パスと GUARD_CF 対応を含む。CI 結果は未確認。

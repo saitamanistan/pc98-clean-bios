@@ -539,3 +539,5 @@ GDC 表示行ストライドは各 PRAM 領域の byte3 bit6=1 なら PITCH バ�
 PC-9801 (8色) モデルは GDC 2.5MHz のため ALL でも PITCH 40（word 単位、IM=0）を使う。PRAM は 400 ライン {00 00 00 19} を書き、68h 08h で 200LINE flip-flop を解除して縦2倍を防ぐ。16色/256色モデルは 5MHz/PITCH 80/IM=1 の 400 ライン経路。Iko は 16/256色で正常、Xevious は 8色モデルでタイトル・プレイ画面とも正常。
 追記 2026-12-19 00:55:00 +09:00
 ビープ音は PIT ch1 (73h/77h channel=1) の周波数（base_clock/divisor、ITF は 1229 で約2kHz）を PPI port C bit3 が 0 の間だけ出力する。pc98_read_opna_pcm が OPNA PCM に矩形波を加算し、OPNA 無効時もビープのみ出力する。短いゲートパルスの取りこぼし対策は Issue #180。
+追記 2026-12-19 01:05:00 +09:00
+PR #181 のブランチは feat/gdc-pitch-machine-model-beeper、base は develop (496423a)。CI 名は Build, Test, and Release。
