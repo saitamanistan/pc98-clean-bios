@@ -298,88 +298,31 @@ basic_text_clear_:
     pop ax
     iret
 
-; GSCREEN (INT A1h): DS:BX points to four bytes -- screen
-; mode, screen switch, active page, display page; FFh leaves a
-; field at its saved value (the graph-LIO state cells at
-; 05D4h-05D7h).  AH returns 00h on success, 05h when the mode
-; byte names no mode (no processing then).  The port sequence
-; for the observed (0,0,0,1) call is preserved byte for byte,
-; and the all-zero state keeps its observed short form
-; (draw page + START only).  The 400-line CSRFORM/SCROLL
-; parameters follow the BIOS's own INT 18h AH=42h forms; the
-; display page is recorded in its state cell (the observed
-; full form writes display bank 0 for page 1).
+; Minimal GSCREEN forms observed for the disk boot program.
 public basic_gscreen_
 basic_gscreen_:
     push ax
-    push bx
-    push es
-    xor ax, ax
-    mov es, ax
-    mov al, [bx]
-    cmp al, 0FFh
-    je gscreen_mode_kept
-    cmp al, 3
-    ja gscreen_invalid
-    mov byte ptr es:[05D4h], al
-gscreen_mode_kept:
-    mov al, [bx+1]
-    cmp al, 0FFh
-    je gscreen_switch_kept
-    mov byte ptr es:[05D5h], al
-gscreen_switch_kept:
-    mov al, [bx+2]
-    cmp al, 0FFh
-    je gscreen_active_kept
-    mov byte ptr es:[05D6h], al
-gscreen_active_kept:
-    mov al, [bx+3]
-    cmp al, 0FFh
-    je gscreen_display_kept
-    mov byte ptr es:[05D7h], al
-gscreen_display_kept:
-    cmp word ptr es:[05D4h], 0
-    jne gscreen_full
-    cmp word ptr es:[05D6h], 0
-    jne gscreen_full
+    cmp word ptr [bx], 3
+    je gscreen_400
+    cmp word ptr [bx], 0
+    jne gscreen_done
+    cmp word ptr [bx+2], 0
+    je gscreen_enable
+    cmp word ptr [bx+2], 0100h
+    jne gscreen_done
     xor al, al
     out 0A6h, al
     mov al, 0Dh
-    out 0A2h, al
-    jmp short gscreen_ok
-gscreen_full:
-    mov al, es:[05D6h]
-    and al, 1
-    out 0A6h, al
-    mov al, es:[05D5h]
-    test al, 2
-    mov al, 0Dh
-    jz gscreen_show
-    mov al, 0Ch
-gscreen_show:
     out 0A2h, al
     xor al, al
     out 0A4h, al
-    mov al, es:[05D4h]
-    cmp al, 1
-    je gscreen_mode_prog
-    cmp al, 2
-    je gscreen_mode_prog
     mov al, 02h
     out 68h, al
     mov al, 09h
     out 68h, al
-gscreen_mode_prog:
     mov al, 4Bh
     out 0A2h, al
-    mov al, es:[05D4h]
-    cmp al, 2
-    jae gscreen_csr400
     mov al, 01h
-    jmp short gscreen_csr_out
-gscreen_csr400:
-    xor al, al
-gscreen_csr_out:
     out 0A0h, al
     mov al, 70h
     out 0A2h, al
@@ -387,26 +330,29 @@ gscreen_csr_out:
     out 0A0h, al
     out 0A0h, al
     out 0A0h, al
-    mov al, es:[05D4h]
-    cmp al, 2
-    jae gscreen_sl400
     mov al, 19h
-    jmp short gscreen_sl_out
-gscreen_sl400:
-    mov al, 59h
-gscreen_sl_out:
     out 0A0h, al
-gscreen_ok:
-    pop es
-    pop bx
+    jmp short gscreen_done
+gscreen_400:
+    cmp word ptr [bx+2], 0
+    je gscreen_enable
+    cmp word ptr [bx+2], 0100h
+    jne gscreen_done
+    push cx
+    mov ax, 4200h
+    mov cx, 0C000h
+    int 18h
+    pop cx
+    xor al, al
+    out 6Ah, al             ; GSCREEN mode 3 uses the digital palette.
+    out 0A4h, al
+gscreen_enable:
+    xor al, al
+    out 0A6h, al
+    mov al, 0Dh
+    out 0A2h, al
+gscreen_done:
     pop ax
-    mov ah, 0
-    iret
-gscreen_invalid:
-    pop es
-    pop bx
-    pop ax
-    mov ah, 05h
     iret
 
 _TEXT ends
