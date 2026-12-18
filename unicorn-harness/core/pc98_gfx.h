@@ -30,6 +30,8 @@ int gfx_mode_68(void *vg);
 int gfx_mode_6a(void *vg);
 int gfx_is_200(void *vg);
 void gfx_debug_state(const void *vg, uint8_t out[72]);
+void gfx_gdc_sync_params(const void *vg, uint8_t gfx_out[8],
+                         uint8_t text_out[8]);
 void gfx_palette(void *vg, uint8_t *out);
 int gfx_vram_dirty(void *vg, int plane);
 uint32_t gfx_snapshot_size(void);
