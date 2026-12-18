@@ -35,6 +35,8 @@ uint32_t int18_poll_key(uint16_t ax);
 #pragma aux int18_poll_key = "xor bx, bx" "int 18h" "mov dx, bx" parm [ax] value [dx ax] modify exact [ax bx dx];
 uint16_t int1a_ax(uint16_t ax);
 #pragma aux int1a_ax = "int 1Ah" parm [ax] value [ax] modify [ax];
+void inta3_bx(uint16_t bx);
+#pragma aux inta3_bx = "int 0A3h" parm [bx] modify [ax];
 int ow_gate_0000(int service, void __far *req);
 #pragma aux ow_gate_0000 = "db 9Ah, 00h, 00h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
 uint16_t ow_pushf_cli(void);
@@ -97,7 +99,22 @@ void mdl_gfx_set_mode(int mode, int display_switch)
 
 void mdl_gfx_set_foreground(int colour)
 {
-    (void)colour;
+    /* GCOLOR1 (INT A3h): the parameter list at DS:BX is
+     * +0 unused, +1 background, +2 border, +3 foreground,
+     * +5 palette mode; FFh leaves a field unchanged, so only
+     * the foreground field carries a value here.  The BIOS
+     * side publishes it in the graph-LIO state cell, where
+     * the LIO drawing services pick it up as their default
+     * colour. */
+    static uint8_t lio_color1[6] = { 0, 0xFF, 0xFF, 0, 0, 0xFF };
+    uint16_t bx;
+    lio_color1[3] = (uint8_t)colour;
+    bx = (uint16_t)(unsigned long)lio_color1;
+#ifdef __WATCOMC__
+    inta3_bx(bx);
+#else
+    __asm__ volatile ("int $0xa3" : : "b" (bx) : "cc", "memory");
+#endif
 }
 
 void mdl_gfx_set_border(int colour)

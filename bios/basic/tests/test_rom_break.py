@@ -93,8 +93,20 @@ class RomBreakTests(unittest.TestCase):
             machine.run_slice(200000)
 
             send_scancodes(machine, break_scancodes)
-            machine.run_slice(400000)
-            screen = machine.screen_text()
+            # The harness delivers IRQ1 only at slice starts and only
+            # while IF is set, one queued byte per delivery, so a
+            # single long slice can deterministically miss every
+            # delivery window depending on where the guest code
+            # layout makes the slice boundaries land.  Pump short
+            # slices until the break lands (bounded), which is what
+            # the continuous interruptibility of real hardware gives
+            # the polling loop anyway.
+            screen = ""
+            for _ in range(100):
+                machine.run_slice(20000)
+                screen = machine.screen_text()
+                if "Break" in screen:
+                    break
             self.assertIn("Break", screen)
 
             type_line(machine, "PRINT 456\r")
