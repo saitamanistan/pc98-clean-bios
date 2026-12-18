@@ -15,16 +15,16 @@
  * (measured on the fork, 2026-12-09).
  *
  * Stack contract (spec/bios/spec-1f-90.md): the whole
- * dispatch runs on a private stack in the work-area slack,
- * because callers may arrive on a stack perched directly
- * above the IVT -- the FreeDOS(98) kernel's SYSINIT calls
- * AH=90h on the inherited POST stack 0000:0400, and a
- * handler that runs its C frames there overwrites the top
- * IVT slots (the DCh/DDh vectors, in that instance) with
- * register saves.  The private stack has two levels,
- * claimed through INT1F_DEPTH (05FCh), in the unused TVRAM
+ * dispatch runs on the shared BIOS stack in the TVRAM
  * scratch tail (0A1C0:0000-03FF, physical A1C00h-A1FFFh,
- * keeping 0600h-06FFh completely free for MS-DOS IO.SYS):
+ * keeping 0600h-06FFh completely free for MS-DOS IO.SYS;
+ * FD/IDE/SASI use the same stack from top 0A1C0:0400), because
+ * callers may arrive on a stack perched directly above the
+ * IVT -- the FreeDOS(98) kernel's SYSINIT calls AH=90h on the
+ * inherited POST stack 0000:0400, and a handler that runs its
+ * C frames there overwrites the top IVT slots (the DCh/DDh
+ * vectors, in that instance) with register saves.  INT 1Fh
+ * has two levels, claimed through INT1F_DEPTH (05FCh):
  * level 0 at SS:SP = 0A1C0:0400 (A1F00h-A1FFFh) and level 1
  * at 0A1C0:0300 (A1E00h-A1EFFh).  The entry trampoline
  * (int1fcopy.asm) holds every piece of saved state on the
@@ -35,6 +35,9 @@
  * call, and the exit pops the frame back and switches stacks
  * with a single LSS through the save pair; the caller's stack
  * sees only the CPU interrupt frame plus eight transient bytes.
+ * If the caller is already on the shared stack (SS=0A1C0h),
+ * the trampoline keeps the live SP and builds the frame below
+ * it instead of resetting to a level top.
  * (spec/memory-map.md, spec/bios/spec-1f-90.md).
  */
 #include <stdint.h>

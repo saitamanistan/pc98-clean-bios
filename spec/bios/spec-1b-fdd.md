@@ -373,8 +373,9 @@ Verified under NP21W with HLE BIOS disabled:
 - **Parameter scope**: `N > 3` validation applies only to transfer/format
   commands (`01h`/`02h`/`05h`/`06h`/`0Dh`), not to `SENSE (04h)` or
   `INITIALIZE (03h)`.
-- **INT 1Bh internal stack**: uses `0030:00FE` (the reserved BIOS stack area)
-  rather than `0030:FFFE` (which overlaps DOS user buffers around `10000h`).
+- **INT 1Bh internal stack**: the FD entry switches to the shared BIOS stack
+  at `0A1C0:0400` (`A1C00h`-`A1FFFh`) when not already on it, rather than
+  using an IVT-page stack or overlapping DOS buffers.
 ## Code-derived records (reverse audit, 2026-12-06)
 
 Recorded from the implementation at main `d54ca4b` (`src/bios/fd.c`).
