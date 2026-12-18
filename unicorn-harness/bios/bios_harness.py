@@ -6348,6 +6348,59 @@ def case_int1f_shallow_stack(banks):
     return "pass", "AH=90h on SS:SP=0000:0400 moved 40h bytes, IVT "         "byte-identical (DCh/DDh intact), private stack in bounds"
 
 
+def case_int1f_shared_stack(banks):
+    """INT 1Fh AH=90h called while already on the shared BIOS stack
+    (for example from an FD/IDE/SASI service) keeps using the live
+    stack instead of resetting SP to the fixed 0A1C0:0400 top.  A
+    caller frame planted above the caller's SP must survive the call,
+    and SP must return to its original value."""
+    m, err = _census_machine(banks)
+    if err:
+        return "fail", err
+    uc = m.uc
+    src = bytes((i * 7 + 3) & 0xFF for i in range(0x100))
+    uc.mem_write(0x30000, src)
+    uc.mem_write(0x50000, bytes(0x100))
+    regs = _int1f_table(m, 0x30000, 0xFFFF, 0x50000, 0xFFFF)
+    regs.update({UC_X86_REG_AX: 0x9000, UC_X86_REG_SI: 0,
+                 UC_X86_REG_DI: 0, UC_X86_REG_CX: 0x100,
+                 UC_X86_REG_SS: 0x0A1C0, UC_X86_REG_SP: 0x0380})
+    base = 0x0A1C0 * 16
+    sentinel = bytes((i * 13 + 5) & 0xFF for i in range(0x80))
+    uc.mem_write(base + 0x0380, sentinel)
+    spills = []
+
+    def hook(uc_, access, address, size, value, user):
+        if base + 0x0380 <= address < base + 0x0400:
+            spills.append(address)
+
+    h = uc.hook_add(UC_HOOK_MEM_WRITE, hook)
+    cf = _int1f_probe(m, regs)
+    uc.hook_del(h)
+    if cf is None:
+        return "fail", "probe did not reach the halt after INT 1Fh"
+    problems = []
+    if cf:
+        problems.append("CF set after a valid move")
+    if bytes(uc.mem_read(0x50000, 0x100)) != src:
+        problems.append("moved bytes differ from source")
+    if (uc.reg_read(UC_X86_REG_SS) != 0x0A1C0 or
+            uc.reg_read(UC_X86_REG_SP) != 0x0380):
+        problems.append("SS:SP not restored to 0A1C0:0380 (got %04x:%04x)"
+                        % (uc.reg_read(UC_X86_REG_SS),
+                           uc.reg_read(UC_X86_REG_SP)))
+    if bytes(uc.mem_read(base + 0x0380, len(sentinel))) != sentinel:
+        problems.append("caller stack above SP was overwritten "
+                        "(resetting SP to the fixed top?)")
+    if spills:
+        problems.append("writes at %s above the caller's SP"
+                        % ", ".join("%05x" % a for a in spills[:6]))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", ("shared-stack AH=90h stayed on the live stack, "
+                    "SP restored, caller frame intact")
+
+
 def case_int1f_nested(banks):
     """INT 1Fh AH=90h re-entrancy (spec/bios/spec-1f-90.md,
     "Re-entrancy requirement"): a nested AH=90h issued while
@@ -8788,6 +8841,7 @@ CASE_FUNCS = {
     "CORE-INT1F-MOVE-WRAP": case_int1f_move_wrap,
     "CORE-INT1F-MOVE-LIMIT": case_int1f_move_limit,
     "CORE-INT1F-SHALLOW-STACK": case_int1f_shallow_stack,
+    "CORE-INT1F-SHARED-STACK": case_int1f_shared_stack,
     "CORE-INT1F-NESTED": case_int1f_nested,
     "CORE-INT1F-DISPATCH": case_int1f_dispatch,
     "CORE-FD-IPL-SNAPSHOT": case_fd_ipl_snapshot,

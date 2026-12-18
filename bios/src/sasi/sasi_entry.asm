@@ -86,9 +86,9 @@ sasi_entry_ proc near
     push ds
     mov cx, ss
     mov dx, sp
-    cmp cx, 0A180h
+    cmp cx, 0A1C0h
     je short sasi_entry_nosw
-    mov ax, 0A180h
+    mov ax, 0A1C0h
     mov ss, ax
     mov sp, 0400h
     mov ds, ax

@@ -130,24 +130,27 @@ at all.
 This implementation deliberately diverges in mechanism
 while keeping the observable contract: the dispatch is C
 and its frames do not fit a genuine-class caller-stack
-budget, so the whole dispatch runs on a private stack in
-the work-area slack (spec/memory-map.md).  The divergence
+budget, so the whole dispatch runs on the shared BIOS
+stack in the TVRAM scratch tail (spec/memory-map.md).  The divergence
 is internal only -- results, register preservation, the
 interrupt-flag contract above and the IVT guarantee are
 unchanged.
 
-### Private stack levels and per-invocation save
+### Shared BIOS stack levels and per-invocation save
 
-The private stack has two levels, selected by the
-nesting-depth cell INT1F_DEPTH (05FCh,
-spec/memory-map.md), and lives in the unused TVRAM
-scratch tail (`0A1C0:0000`–`0A1C0:03FF`, physical
-`A1C00h`–`A1FFFh`, immediately after `fd_entry_`'s
-private stack at `0A180:0000`–`0A180:03FF`):
+One shared BIOS stack occupies `0A1C0:0000`–`0A1C0:03FF`,
+physical `A1C00h`–`A1FFFh`; the FD, IDE, SASI and INT 1Fh
+services all use it.  FD/IDE/SASI switch to `SS:SP =
+0A1C0:0400` when the caller is not already on it.  INT 1Fh
+selects one of two levels through the nesting-depth cell
+INT1F_DEPTH (05FCh, spec/memory-map.md):
 
 - level 0 -- top `0A1C0:0400`, claim `A1F00h`-`A1FFFh`;
 - level 1 -- top `0A1C0:0300`, claim `A1E00h`-`A1EFFh`;
 - GDTR save slot (`INT1F_SAVEGDTR`) -- `0A1C0:0000` (`A1C00h`-`A1C05h`).
+
+The IDE PRD table moved out of the shared stack to physical
+`A1800h`–`A183Fh` (`0A180:0000`–`0A180:003F`).
 
 > **Lesson learned (2026-12-14):** The private stack and
 > GDTR save slot previously lived at `0000:0600`–`06FFh`
@@ -184,7 +187,12 @@ invocation's own level: the caller's SS:SP is held in the
 level frame, and the trampoline saves and restores the
 copy helper's GDTR slot (`INT1F_SAVEGDTR`, `0A1C0:0000`) around
 the dispatch, so the helper's one fixed slot composes
-across nesting as well.  The exit restores the GDTR slot,
+across nesting as well.  When the caller is already
+running on the shared stack (`SS = 0A1C0h`, for example
+from an FD/IDE/SASI service), the trampoline keeps the
+live `SP` and builds the same frame below it instead of
+resetting to a level top, so the caller's frames survive
+(`CORE-INT1F-SHARED-STACK`).  The exit restores the GDTR slot,
 restores the frame registers, releases the level
 (decrementing INT1F_DEPTH) and returns the carry by
 patching the FLAGS word in the caller's own interrupt
