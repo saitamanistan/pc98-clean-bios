@@ -456,7 +456,15 @@ void post_main(uint16_t seg)
     ivt_set(0x1B, 0xF800, (uint16_t)&int1b_entry);
     ivt_set(0x19, 0xF800, (uint16_t)&int19_entry);
     ivt_set(0x1A, 0xF800, (uint16_t)&int1a_entry);
+    ivt_set(0xA0, 0xF800, (uint16_t)&lio_init_entry);
+    ivt_set(0xA2, 0xF800, (uint16_t)&lio_view_entry);
+    ivt_set(0xA3, 0xF800, (uint16_t)&lio_color1_entry);
+    ivt_set(0xA4, 0xF800, (uint16_t)&lio_color2_entry);
+    ivt_set(0xA5, 0xF800, (uint16_t)&lio_cls_entry);
+    ivt_set(0xA6, 0xF800, (uint16_t)&lio_pset_entry);
+    ivt_set(0xA7, 0xF800, (uint16_t)&lio_line_entry);
     ivt_set(0xA8, 0xF800, (uint16_t)&lio_circle_entry);
+    lio_init_state();
     ivt_set(0x1C, 0xF800, (uint16_t)&int1c_entry);
     ivt_set(0x1D, 0xF800, (uint16_t)&iret_stub);
     ivt_set(0x1F, 0xF800, (uint16_t)&int1f_entry);

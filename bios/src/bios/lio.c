@@ -1,11 +1,19 @@
 /* Copyright (C) 2026 @saitamanistan
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Clean graph-LIO services.  This first slice implements GCIRCLE (INT A8h)
- * using the parameter contract in spec/basic/graphics-lio.md.
+ * Clean graph-LIO services (INT A0h-A8h) using the parameter
+ * contracts in spec/basic/graphics-lio.md.
  */
 #include <stdint.h>
 #include "bios.h"
+
+/* The whole graph-LIO module lives in its own section,
+ * placed by build_ow_bios.py in the bank-7 slack between the
+ * BASIC cold image and the FD section (the CODE_INT1F /
+ * CODE_TAIL placement pattern); the main image is full. */
+#ifdef __WATCOMC__
+#pragma code_seg("CODE_LIO", "CODE_LIO")
+#endif
 
 static uint16_t lio_w16(struct saved_regs __far *r, uint16_t off)
 {
@@ -44,6 +52,8 @@ static int lio_arc_contains(int cx, int cy, int x, int y,
     return c1 >= 0 && c2 >= 0;
 }
 
+static void lio_pixel(int x, int y, uint8_t colour);
+
 static void lio_plot(int cx, int cy, int rx, int ry, int x, int y,
                      uint8_t colour)
 {
@@ -55,7 +65,7 @@ static void lio_plot(int cx, int cy, int rx, int ry, int x, int y,
         px = cx + (ry ? x * rx / ry : 0);
         py = cy + y;
     }
-    graphics_lio_pixel(px, py, colour);
+    lio_pixel(px, py, colour);
 }
 
 static uint32_t lio_sqrt(uint32_t n)
@@ -79,7 +89,7 @@ static void lio_line(int x1, int y1, int x2, int y2, uint8_t colour)
     int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
     int err = ax - ay;
     for (;;) {
-        graphics_lio_pixel(x1, y1, colour);
+        lio_pixel(x1, y1, colour);
         if (x1 == x2 && y1 == y2) break;
         if (2 * err > -ay) { err -= ay; x1 += sx; }
         if (2 * err < ax) { err += ax; y1 += sy; }
@@ -95,7 +105,7 @@ void lio_circle_dispatch(struct saved_regs __far *r)
     int ex = lio_s16(r, 14), ey = lio_s16(r, 16);
     int fill = lio_b8(r, 18), radius, x, y, d;
 
-    if (colour == 0xff) colour = 7;
+    if (colour == 0xff) colour = wa_rd8(WA_LIO_FG);
     if (rx < 0 || ry < 0) {
         r->ax = (uint16_t)((r->ax & 0x00ff) | 0x0600);
         return;
@@ -119,7 +129,7 @@ void lio_circle_dispatch(struct saved_regs __far *r)
             for (col = left; col <= right; col++) {
                 if (lio_arc_contains(cx, cy, col, cy + row,
                                      sx, sy, ex, ey, flags))
-                    graphics_lio_pixel(col, cy + row, (uint8_t)fill);
+                    lio_pixel(col, cy + row, (uint8_t)fill);
             }
         }
     }
@@ -141,7 +151,7 @@ void lio_circle_dispatch(struct saved_regs __far *r)
                     wx = cx + px[i]; wy = cy + (rx ? py[i] * ry / rx : 0);
                 }
                 else { wx = cx + px[i] * rx / ry; wy = cy + py[i]; }
-                graphics_lio_pixel(wx, wy, colour);
+                lio_pixel(wx, wy, colour);
             }
         }
         y++;
@@ -152,6 +162,272 @@ void lio_circle_dispatch(struct saved_regs __far *r)
     if (flags & 8) lio_line(cx, cy, ex, ey, colour);
     r->ax &= 0x00ff;
 }
+
+/* ---- graph-LIO session services (INT A0h-A7h) ----
+ *
+ * Parameter contracts are from spec/basic/graphics-lio.md as
+ * evidenced by PC-9800 Technical Data Book BIOS (1992) ch. 6
+ * and PC-Techknow 9800 (1983) 4-6: DS names the graph-LIO work
+ * area, SS:SP the LIO stack, BX the parameter list at DS:BX.
+ * Session state lives in the WA_LIO_* cells; only DS, SS and
+ * SP are guaranteed preserved by the genuine services, and the
+ * entry stubs preserve the rest except AH (the result code).
+ */
+
+void lio_init_state(void)
+{
+    wa_wr8(WA_LIO_FG, 7);
+    wa_wr8(WA_LIO_BG, 0);
+    wa_wr8(WA_LIO_BORDER, 0);
+    wa_wr8(WA_LIO_PALMODE, 0);
+    wa_wr8(WA_LIO_MODE, 0);
+    wa_wr8(WA_LIO_SWITCH, 0);
+    wa_wr8(WA_LIO_ACTIVE, 0);
+    wa_wr8(WA_LIO_DISPLAY, 1);
+    wa_wr16(WA_LIO_VX1, 0);
+    wa_wr16(WA_LIO_VY1, 0);
+    wa_wr16(WA_LIO_VX2, 639);
+    wa_wr16(WA_LIO_VY2, 399);
+}
+
+static void lio_pixel(int x, int y, uint8_t colour)
+{
+    if (x < (int)wa_rd16(WA_LIO_VX1) || x > (int)wa_rd16(WA_LIO_VX2) ||
+        y < (int)wa_rd16(WA_LIO_VY1) || y > (int)wa_rd16(WA_LIO_VY2))
+        return;
+    graphics_lio_pixel(x, y, colour);
+}
+
+/* Fill a rectangle straight into the three colour planes.
+ * Callers guarantee 0 <= x1 <= x2 <= 639, 0 <= y1 <= y2 <= 399. */
+static void lio_fill_rect(int x1, int y1, int x2, int y2, uint8_t colour)
+{
+    int y, plane;
+    for (y = y1; y <= y2; y++) {
+        for (plane = 0; plane < 3; plane++) {
+            uint8_t __far *row = (uint8_t __far *)
+                (((uint32_t)(0xA800u + (uint16_t)plane * 0x800u) << 16)
+                 | (uint16_t)(y * 80));
+            uint8_t v = (uint8_t)(((colour >> plane) & 1) ? 0xFF : 0x00);
+            int b1 = x1 >> 3, b2 = x2 >> 3, b;
+            uint8_t m1 = (uint8_t)(0xFFu >> (x1 & 7));
+            uint8_t m2 = (uint8_t)(0xFFu << (7 - (x2 & 7)));
+            if (b1 == b2) {
+                uint8_t m = (uint8_t)(m1 & m2);
+                row[b1] = (uint8_t)((row[b1] & (uint8_t)~m) | (v & m));
+            } else {
+                row[b1] = (uint8_t)((row[b1] & (uint8_t)~m1) | (v & m1));
+                for (b = b1 + 1; b < b2; b++) row[b] = v;
+                row[b2] = (uint8_t)((row[b2] & (uint8_t)~m2) | (v & m2));
+            }
+        }
+    }
+}
+
+static void lio_set_ah(struct saved_regs __far *r, uint8_t v)
+{
+    r->ax = (uint16_t)((r->ax & 0x00FFu) | ((uint16_t)v << 8));
+}
+
+/* GINIT (INT A0h): no parameter list.  Reset the session to
+ * the documented defaults: colour graphics, active page 0,
+ * display page 1, palette mode 0 with the identity palette
+ * map, foreground 7, background 0, border 0, the active
+ * screen cleared to the background palette. */
+void lio_init_dispatch(struct saved_regs __far *r)
+{
+    lio_init_state();
+    outb(0x6A, 0x00);   /* digital palette (palette mode 0) */
+    outb(0xA8, 0x37);   /* identity palette map: the register */
+    outb(0xAA, 0x15);   /* values the identity state publishes */
+    outb(0xAC, 0x26);
+    outb(0xAE, 0x04);
+    outb(0x6C, 0x00);   /* border colour code 0 */
+    lio_fill_rect(0, 0, 639, 399, 0);
+    lio_set_ah(r, 0);
+}
+
+/* GVIEW (INT A2h): +0 X1, +2 Y1, +4 X2, +6 Y2 (signed words),
+ * +8 viewport fill palette (FFh: none), +9 frame palette
+ * (FFh: none).  X1 < X2 and Y1 < Y2 must hold inside the
+ * active screen; an invalid call returns AH=05h and changes
+ * nothing. */
+void lio_view_dispatch(struct saved_regs __far *r)
+{
+    int x1 = lio_s16(r, 0), y1 = lio_s16(r, 2);
+    int x2 = lio_s16(r, 4), y2 = lio_s16(r, 6);
+    uint8_t fill = lio_b8(r, 8), frame = lio_b8(r, 9);
+    int x, y;
+
+    if (x1 < 0 || y1 < 0 || x2 > 639 || y2 > 399 ||
+        x1 >= x2 || y1 >= y2) {
+        lio_set_ah(r, 0x05);
+        return;
+    }
+    wa_wr16(WA_LIO_VX1, (uint16_t)x1);
+    wa_wr16(WA_LIO_VY1, (uint16_t)y1);
+    wa_wr16(WA_LIO_VX2, (uint16_t)x2);
+    wa_wr16(WA_LIO_VY2, (uint16_t)y2);
+    if (fill != 0xFF)
+        lio_fill_rect(x1, y1, x2, y2, fill);
+    if (frame != 0xFF) {
+        for (x = x1; x <= x2; x++) {
+            graphics_lio_pixel(x, y1, frame);
+            graphics_lio_pixel(x, y2, frame);
+        }
+        for (y = y1 + 1; y < y2; y++) {
+            graphics_lio_pixel(x1, y, frame);
+            graphics_lio_pixel(x2, y, frame);
+        }
+    }
+    lio_set_ah(r, 0);
+}
+
+/* GCOLOR1 (INT A3h): +0 unused (the COLOR function-code slot),
+ * +1 background palette, +2 border colour code, +3 foreground
+ * palette, +5 palette mode (TDB ch. 6 offset); FFh leaves a
+ * field unchanged. */
+void lio_color1_dispatch(struct saved_regs __far *r)
+{
+    uint8_t bg = lio_b8(r, 1), border = lio_b8(r, 2);
+    uint8_t fg = lio_b8(r, 3), pm = lio_b8(r, 5);
+
+    if (bg != 0xFF) wa_wr8(WA_LIO_BG, (uint8_t)(bg & 0x0F));
+    if (fg != 0xFF) wa_wr8(WA_LIO_FG, (uint8_t)(fg & 0x0F));
+    if (border != 0xFF) {
+        wa_wr8(WA_LIO_BORDER, (uint8_t)(border & 0x0F));
+        outb(0x6C, (uint8_t)((border & 0x0F) << 4));
+    }
+    if (pm <= 2) {
+        wa_wr8(WA_LIO_PALMODE, pm);
+        outb(0x6A, pm ? 0x01 : 0x00);  /* analog palette for modes 1/2 */
+    }
+    lio_set_ah(r, 0);
+}
+
+/* GCOLOR2 (INT A4h): define the display colour of one palette
+ * number.  Palette mode 0 uses the original layout (+0 number,
+ * +1 colour code byte) and updates the digital palette
+ * register nibble (AE: 0/4, AA: 1/5, AC: 2/6, A8: 3/7; the
+ * lower palette of a pair takes the high nibble).  Modes 1/2
+ * use the TDB layout (+0 number, +2 colour code word,
+ * 0x0GRB) and program the analog palette registers. */
+void lio_color2_dispatch(struct saved_regs __far *r)
+{
+    static const uint8_t reg_port[4] = { 0xAE, 0xAA, 0xAC, 0xA8 };
+    uint8_t num = lio_b8(r, 0);
+    uint8_t pm = wa_rd8(WA_LIO_PALMODE);
+
+    if (pm == 0) {
+        uint8_t port, v;
+        if (num > 7) { lio_set_ah(r, 0); return; }
+        port = reg_port[num & 3];
+        v = inb(port);
+        if (num & 4)
+            v = (uint8_t)((v & 0xF0) | (lio_b8(r, 1) & 0x07));
+        else
+            v = (uint8_t)((v & 0x0F) | ((lio_b8(r, 1) & 0x07) << 4));
+        outb(port, v);
+    } else {
+        uint16_t code;
+        if (num > (pm == 2 ? 15 : 7)) { lio_set_ah(r, 0); return; }
+        code = lio_w16(r, 2);
+        outb(0xA8, num);
+        outb(0xAC, (uint8_t)((code >> 4) & 0x0F));  /* R */
+        outb(0xAA, (uint8_t)((code >> 8) & 0x0F));  /* G */
+        outb(0xAE, (uint8_t)(code & 0x0F));         /* B */
+    }
+    lio_set_ah(r, 0);
+}
+
+/* GCLS (INT A5h): no parameter list.  Fill the viewport with
+ * the background palette (the CLS 2 equivalent). */
+void lio_cls_dispatch(struct saved_regs __far *r)
+{
+    lio_fill_rect((int)wa_rd16(WA_LIO_VX1), (int)wa_rd16(WA_LIO_VY1),
+                  (int)wa_rd16(WA_LIO_VX2), (int)wa_rd16(WA_LIO_VY2),
+                  wa_rd8(WA_LIO_BG));
+    lio_set_ah(r, 0);
+}
+
+/* GPSET (INT A6h): AH on entry selects the omitted-colour
+ * default (1: foreground, PSET; 2: background, PRESET).
+ * +0 X, +2 Y (signed words), +4 palette (FFh: the AH default). */
+void lio_pset_dispatch(struct saved_regs __far *r)
+{
+    uint8_t mode = (uint8_t)(r->ax >> 8);
+    uint8_t colour = lio_b8(r, 4);
+
+    if (colour == 0xFF)
+        colour = (mode == 2) ? wa_rd8(WA_LIO_BG) : wa_rd8(WA_LIO_FG);
+    lio_pixel(lio_s16(r, 0), lio_s16(r, 2), colour);
+    lio_set_ah(r, 0);
+}
+
+/* GLINE (INT A7h): +0 X1, +2 Y1, +4 X2, +6 Y2 (signed words),
+ * +8 palette (FFh: foreground), +9 draw code (0 line, 1 box
+ * outline, 2 box fill), +0A line-style switch (0: solid),
+ * +0B/+0C line style Lo/Hi (the pattern's first dot is its
+ * most significant bit). */
+static void lio_line_styled(int x1, int y1, int x2, int y2,
+                            uint8_t colour, uint16_t pattern)
+{
+    int dx = x2 - x1, dy = y2 - y1;
+    int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+    int err = ax - ay, i = 0;
+    for (;;) {
+        if ((pattern >> (15 - (i & 15))) & 1)
+            lio_pixel(x1, y1, colour);
+        i++;
+        if (x1 == x2 && y1 == y2) break;
+        if (2 * err > -ay) { err -= ay; x1 += sx; }
+        if (2 * err < ax) { err += ax; y1 += sy; }
+    }
+}
+
+void lio_line_dispatch(struct saved_regs __far *r)
+{
+    int x1 = lio_s16(r, 0), y1 = lio_s16(r, 2);
+    int x2 = lio_s16(r, 4), y2 = lio_s16(r, 6);
+    uint8_t colour = lio_b8(r, 8), code = lio_b8(r, 9);
+    uint16_t pattern = 0xFFFF;
+
+    if (colour == 0xFF) colour = wa_rd8(WA_LIO_FG);
+    if (code > 2) {
+        lio_set_ah(r, 0x05);
+        return;
+    }
+    if (lio_b8(r, 10))
+        pattern = (uint16_t)(lio_b8(r, 11) | ((uint16_t)lio_b8(r, 12) << 8));
+    if (code == 0) {
+        lio_line_styled(x1, y1, x2, y2, colour, pattern);
+    } else {
+        int t;
+        if (x1 > x2) { t = x1; x1 = x2; x2 = t; }
+        if (y1 > y2) { t = y1; y1 = y2; y2 = t; }
+        if (code == 2) {
+            int vx1 = (int)wa_rd16(WA_LIO_VX1), vy1 = (int)wa_rd16(WA_LIO_VY1);
+            int vx2 = (int)wa_rd16(WA_LIO_VX2), vy2 = (int)wa_rd16(WA_LIO_VY2);
+            if (x1 < vx1) x1 = vx1;
+            if (y1 < vy1) y1 = vy1;
+            if (x2 > vx2) x2 = vx2;
+            if (y2 > vy2) y2 = vy2;
+            if (x1 <= x2 && y1 <= y2)
+                lio_fill_rect(x1, y1, x2, y2, colour);
+        } else {
+            lio_line_styled(x1, y1, x2, y1, colour, pattern);
+            lio_line_styled(x2, y1, x2, y2, colour, pattern);
+            lio_line_styled(x2, y2, x1, y2, colour, pattern);
+            lio_line_styled(x1, y2, x1, y1, colour, pattern);
+        }
+    }
+    lio_set_ah(r, 0);
+}
+
+#ifdef __WATCOMC__
+#pragma code_seg()
+#endif
 
 #ifndef __WATCOMC__
 __asm__(
@@ -168,4 +444,109 @@ __asm__(
     "  pop %dx\n  pop %cx\n  pop %bx\n  pop %ax\n"
     "  iret\n"
 );
+__asm__(
+    ".text\n"
+    ".globl lio_init_entry\n"
+    "lio_init_entry:\n"
+    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
+    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
+    "\tmov %sp, %bp\n"
+    "\tpush %ss\n\tpush %bp\n"
+    "\tcall lio_init_dispatch\n"
+    "\tadd $4, %sp\n"
+    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
+    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
+    "\tiret\n"
+);
+
+__asm__(
+    ".text\n"
+    ".globl lio_view_entry\n"
+    "lio_view_entry:\n"
+    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
+    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
+    "\tmov %sp, %bp\n"
+    "\tpush %ss\n\tpush %bp\n"
+    "\tcall lio_view_dispatch\n"
+    "\tadd $4, %sp\n"
+    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
+    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
+    "\tiret\n"
+);
+
+__asm__(
+    ".text\n"
+    ".globl lio_color1_entry\n"
+    "lio_color1_entry:\n"
+    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
+    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
+    "\tmov %sp, %bp\n"
+    "\tpush %ss\n\tpush %bp\n"
+    "\tcall lio_color1_dispatch\n"
+    "\tadd $4, %sp\n"
+    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
+    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
+    "\tiret\n"
+);
+
+__asm__(
+    ".text\n"
+    ".globl lio_color2_entry\n"
+    "lio_color2_entry:\n"
+    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
+    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
+    "\tmov %sp, %bp\n"
+    "\tpush %ss\n\tpush %bp\n"
+    "\tcall lio_color2_dispatch\n"
+    "\tadd $4, %sp\n"
+    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
+    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
+    "\tiret\n"
+);
+
+__asm__(
+    ".text\n"
+    ".globl lio_cls_entry\n"
+    "lio_cls_entry:\n"
+    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
+    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
+    "\tmov %sp, %bp\n"
+    "\tpush %ss\n\tpush %bp\n"
+    "\tcall lio_cls_dispatch\n"
+    "\tadd $4, %sp\n"
+    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
+    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
+    "\tiret\n"
+);
+
+__asm__(
+    ".text\n"
+    ".globl lio_pset_entry\n"
+    "lio_pset_entry:\n"
+    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
+    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
+    "\tmov %sp, %bp\n"
+    "\tpush %ss\n\tpush %bp\n"
+    "\tcall lio_pset_dispatch\n"
+    "\tadd $4, %sp\n"
+    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
+    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
+    "\tiret\n"
+);
+
+__asm__(
+    ".text\n"
+    ".globl lio_line_entry\n"
+    "lio_line_entry:\n"
+    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
+    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
+    "\tmov %sp, %bp\n"
+    "\tpush %ss\n\tpush %bp\n"
+    "\tcall lio_line_dispatch\n"
+    "\tadd $4, %sp\n"
+    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
+    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
+    "\tiret\n"
+);
+
 #endif
