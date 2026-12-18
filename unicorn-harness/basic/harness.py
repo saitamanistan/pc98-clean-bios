@@ -99,6 +99,13 @@ C6_HANDLER = bytes([
     0x5B,                   # pop bx
     0xCF,                   # iret
 ])
+# Variant used by the disk-boot handover regression: when the resident
+# service is called with DI=002Eh, call the machine-language loader at
+# 1600:0000 from the resident code, as the real DISK-BASIC overlay does.
+C6_HANDLER_1600 = C6_HANDLER.replace(
+    bytes([0x26, 0xFF, 0x06, 0x00, 0x00]),
+    bytes([0x26, 0xFF, 0x06, 0x00, 0x00,
+           0x83, 0xFF, 0x2E, 0x75, 0x05, 0x9A, 0x00, 0x00, 0x00, 0x16]))
 B4_HANDLER = bytes([
     0x53,                   # push bx
     0x06,                   # push es
@@ -442,7 +449,9 @@ def run_cold(bank, syms, cfg):
         uc.mem_write(0x10100, B4_HANDLER)
         # segment 1200h: registration table for INT C6h + its handler
         uc.mem_write(0x12000, struct.pack("<HHHH", 1, cfg.get("resident_reserved", 0), 0xC6, 0x0100))
-        uc.mem_write(0x12100, C6_HANDLER)
+        uc.mem_write(0x12100,
+                     C6_HANDLER_1600 if cfg.get("resident_calls_1600")
+                     else C6_HANDLER)
         if "disk_file_source" in cfg or "disk_binary_hex" in cfg:
             # Synthetic resident C6 service: start, open, byte read, close.
             # File bytes use the protected-record encoding seen on the test disk.
@@ -473,6 +482,8 @@ def run_cold(bank, syms, cfg):
                                       bytes.fromhex("7502b437"))
             uc.mem_write(0x12100, handler)
             uc.mem_write(0x40100, b"\0\0" + payload + b"\x1a")
+    if "loader_1600" in cfg:
+        uc.mem_write(0x16000, bytes.fromhex(cfg["loader_1600"]))
     if "startup_command" in cfg:
         uc.mem_write(0x802, cfg["startup_command"].encode("ascii") + b"\x00")
     if "source" in cfg:

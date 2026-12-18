@@ -10,6 +10,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gui"))
 import back_console
 
 
+def refresh_lamps(win):
+    """Drive the lamp update from a fresh snapshot (the worker is async)."""
+    snapshot = win.frame_worker._capture_snapshot(win, win.machine)
+    with win.frame_worker.snapshot_lock:
+        win.frame_worker.latest_snapshot = snapshot
+    win._update_lamps()
+
+
 class GuiKeyboardTest(unittest.TestCase):
     def test_modifier_combinations_and_indicators(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -33,17 +41,22 @@ class GuiKeyboardTest(unittest.TestCase):
             for name, mask in (("SHIFT", 1), ("GRPH", 8), ("KANA", 4), ("CAPS", 2), ("CTRL", 16)):
                 value = ctypes.c_uint8(mask)
                 win.lib.pc98_mem_write(win.machine, 0x53a, ctypes.byref(value), 1)
-                win._update_lamps()
+                refresh_lamps(win)
                 self.assertIn("#1f4d2e", buttons[name].styleSheet())
                 for other in set(("SHIFT", "GRPH", "KANA", "CAPS", "CTRL")) - {name}:
                     self.assertNotIn("#1f4d2e", buttons[other].styleSheet())
             ins_on = ctypes.c_uint8(1)
-            win.lib.pc98_mem_write(win.machine, 0x0B05, ctypes.byref(ins_on), 1)
-            win._update_lamps()
+            win.lib.pc98_mem_write(win.machine, 0x05E0, ctypes.byref(ins_on), 1)
+            refresh_lamps(win)
             self.assertIn("#1f4d2e", buttons["INS"].styleSheet())
             ins_off = ctypes.c_uint8(0)
-            win.lib.pc98_mem_write(win.machine, 0x0B05, ctypes.byref(ins_off), 1)
-            win._update_lamps()
+            win.lib.pc98_mem_write(win.machine, 0x05E0, ctypes.byref(ins_off), 1)
+            refresh_lamps(win)
+            self.assertNotIn("#1f4d2e", buttons["INS"].styleSheet())
+            # 0060:0505h is the genuine N88-BASIC SRV-type work cell, not INS.
+            srv_type = ctypes.c_uint8(1)
+            win.lib.pc98_mem_write(win.machine, 0x0B05, ctypes.byref(srv_type), 1)
+            refresh_lamps(win)
             self.assertNotIn("#1f4d2e", buttons["INS"].styleSheet())
             events.clear()
             def host(key, mods, release=False, text=""):

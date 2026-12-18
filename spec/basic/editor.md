@@ -197,6 +197,10 @@ branch `basic/screen-editor-cursor`):
   `CTRL+K` homes to the screen's (0, 0), so Return after
   `CTRL+K` gathers row 0's line, not the typed line — the old
   pin encoded the buffer model.
+- The clean-room editor publishes the insert state for the Back Console
+  INS lamp at the project-defined work-area cell `0000:05E0h` (0 =
+  overwrite, 1 = insert). It leaves the genuine N88-BASIC work-area cell
+  `0060:0505h` (SRV type) untouched.
 - `core_repl()`'s terminating newline: a program line gathered
   from a roamed-to line and submitted unedited is stored
   silently — no newline is printed, and the cursor moves to the

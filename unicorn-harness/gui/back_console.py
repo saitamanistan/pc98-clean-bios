@@ -47,6 +47,10 @@ else:
 _CORE_LIB_NAME = ("libunicorn_pc98.dll" if sys.platform == "win32"
                   else "libunicorn_pc98.so")
 CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", _CORE_LIB_NAME)
+# Project-defined BIOS work-area cell published by the clean-room BASIC
+# editor for the INS lamp.  Do not confuse this with 0060:0505h (the genuine
+# N88-BASIC SRV-type work area written by disk boot sectors).
+INS_MODE_PHYS_ADDR = 0x05E0
 
 PC98_IO_PORT_NAMES = {
     0x00: "PIC Master Cmd / ISR",
@@ -339,7 +343,7 @@ class _FrameWorker(threading.Thread):
         window.lib.pc98_get_opna_pcm86_debug(machine, pcm86)
         window.lib.pc98_kbd_get_state(machine, ctypes.byref(rep), ctypes.byref(leds))
         window.lib.pc98_mem_read(machine, 0x053A, key_flags, 1)
-        window.lib.pc98_mem_read(machine, 0x0B05, ins_state, 1)
+        window.lib.pc98_mem_read(machine, INS_MODE_PHYS_ADDR, ins_state, 1)
         window.lib.pc98_heatmap_diff(machine, window._heat_shadow, heat_dirty)
         window.lib.pc98_io_map_drain(machine, io_rw, io_values)
         return {
