@@ -5,6 +5,7 @@
 
 import argparse
 import base64
+import ctypes
 import json
 import os
 import sys
@@ -31,6 +32,14 @@ class GuiMcpServerTests(unittest.TestCase):
             mcp_port=0, no_mcp=False, headless_smoke=True,
         )
         win = back_console.BackConsoleWindow(args)
+        core = win.lib._lib
+        core.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                       ctypes.c_uint32, ctypes.c_int]
+        core.pc98_port_out(win.machine, 0xA2, 0x47, 1)
+        core.pc98_port_out(win.machine, 0xA0, 80, 1)
+        core.pc98_port_out(win.machine, 0xA2, 0x70, 1)
+        for value in (0x41, 0x00, 0x00, 0x19):
+            core.pc98_port_out(win.machine, 0xA0, value, 1)
         port = win.mcp_srv.server_address[1]
         url = f"http://127.0.0.1:{port}/mcp"
 
@@ -51,6 +60,7 @@ class GuiMcpServerTests(unittest.TestCase):
                 results["init"] = rpc("initialize", {}, 1)
                 results["list"] = rpc("tools/list", {}, 2)
                 results["state"] = rpc("tools/call", {"name": "pc98_get_state", "arguments": {}}, 3)
+                results["gdc"] = rpc("tools/call", {"name": "pc98_get_gdc_state", "arguments": {}}, 7)
                 results["disasm"] = rpc("tools/call", {"name": "pc98_disassemble", "arguments": {"count": 4}}, 4)
                 results["step"] = rpc("tools/call", {"name": "pc98_control", "arguments": {"action": "step_into"}}, 5)
                 results["shot"] = rpc("tools/call", {"name": "pc98_screenshot", "arguments": {"layer": 0}}, 6)
@@ -66,6 +76,11 @@ class GuiMcpServerTests(unittest.TestCase):
 
         self.assertIn("mcp", win.lamps)
         self.assertGreater(win.lamps["mcp"]._intensity, 0.0)
+        toolbar = win.findChild(QtWidgets.QToolBar, "ControlsToolBar")
+        widgets = [toolbar.widgetForAction(action) for action in toolbar.actions()]
+        self.assertEqual(widgets.count(win.lamps["mcp"]), 1)
+        self.assertEqual(widgets.index(win.lamps["fdd1"]),
+                         widgets.index(win.lamps["mcp"]) + 1)
         win.close()
 
         self.assertNotIn("err", results)
@@ -73,6 +88,15 @@ class GuiMcpServerTests(unittest.TestCase):
         tool_names = {t["name"] for t in results["list"]["result"]["tools"]}
         self.assertIn("pc98_get_state", tool_names)
         self.assertIn("pc98_screenshot", tool_names)
+        self.assertIn("pc98_get_gdc_state", tool_names)
+
+        gdc = json.loads(results["gdc"]["result"]["content"][0]["text"])
+        self.assertEqual(gdc["pitch"], 80)
+        self.assertEqual(len(gdc["pram"]), 16)
+        self.assertEqual(gdc["pram"][:4], [0x41, 0, 0, 0x19])
+        self.assertEqual(len(gdc["display_areas"]), 4)
+        self.assertEqual(gdc["display_areas"][0], {"start_word": 0x41, "lines": 400})
+        self.assertEqual(gdc["clock_override"], -1)
 
         state_json = json.loads(results["state"]["result"]["content"][0]["text"])
         self.assertIn("regs_hex", state_json)

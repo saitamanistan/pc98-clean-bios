@@ -1154,6 +1154,7 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_port_out(self.m, 0x6A, 0x83, 1)
         self.lib.pc98_port_out(self.m, 0x6A, 0x85, 1)
         command(0x47, 96)  # Equivalent byte stride at 5 MHz.
+        command(0x70, 0, 0, 0x20, 0x40)  # Byte pitch for this display area.
         self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
         self.assertEqual(pixel(0, 1), (0, 0, 255))
         command(0x0C)
@@ -1168,6 +1169,30 @@ class GuiCoreAbiTests(unittest.TestCase):
         command(0x6B)
         self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 0)
         self.assertEqual(pixel(0, 1), (0, 0, 255))
+
+    def test_graphic_gdc_pitch_unit_uses_each_display_area(self):
+        def command(cmd, *params):
+            self.lib.pc98_port_out(self.m, 0xA2, cmd, 1)
+            for param in params:
+                self.lib.pc98_port_out(self.m, 0xA0, param, 1)
+
+        self.lib.pc98_port_out(self.m, 0xAA, 0x10, 1)
+        self.lib.pc98_port_out(self.m, 0x6A, 0x83, 1)
+        self.lib.pc98_port_out(self.m, 0x6A, 0x85, 1)
+        command(0x47, 40)
+        command(0x70, 0, 0, 0x20, 0x00)  # Two lines, word pitch.
+        command(0x74, 0, 1, 0x20, 0x40)  # Two lines, byte pitch.
+        self._write_code(0xA8000 + 80, b"\x80")
+        self._write_code(0xA8000 + 512 + 40, b"\x40")
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.lib.pc98_render_frame_rgb24(self.m, rgb, len(rgb), 2)
+
+        def pixel(x, y):
+            offset = (y * 640 + x) * 3
+            return tuple(rgb[offset:offset + 3])
+
+        self.assertEqual(pixel(0, 1), (0, 0, 255))
+        self.assertEqual(pixel(1, 3), (0, 0, 255))
 
     def test_graphic_gdc_two_200_line_partitions_are_not_doubled(self):
         self.lib.pc98_port_out(self.m, 0xAA, 0x10, 1)
