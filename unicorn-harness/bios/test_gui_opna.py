@@ -237,6 +237,59 @@ class GuiOpnaTest(unittest.TestCase):
             finally:
                 win2.close()
 
+    def test_hardware_menu_machine_model_and_persistence(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "machine.ini")
+            settings1 = QtCore.QSettings(ini_path, QtCore.QSettings.IniFormat)
+            args1 = argparse.Namespace(
+                bank7=None, font=None, fdd1=None, fdd2=None,
+                mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+                settings=settings1,
+            )
+            win1 = back_console.BackConsoleWindow(args1)
+            win1.timer.stop()
+            try:
+                self.assertEqual(win1.machine_model, 2)
+                hw_menu = next(
+                    a.menu() for a in win1.menuBar().actions()
+                    if a.text().replace("&", "") == "Hardware"
+                )
+                model_menu = next(
+                    a.menu() for a in hw_menu.actions()
+                    if a.menu() and a.text() == "Machine Model"
+                )
+                labels = [a.text() for a in model_menu.actions() if not a.isSeparator()]
+                self.assertEqual(labels, [
+                    "PC-9801 (8-color)",
+                    "PC-9821 (16-color)",
+                    "PC-9821 (256-color PEGC)",
+                ])
+                actions = {a.text(): a for a in model_menu.actions() if not a.isSeparator()}
+                self.assertTrue(actions["PC-9821 (256-color PEGC)"].isChecked())
+                actions["PC-9801 (8-color)"].trigger()
+                self.assertEqual(win1.machine_model, 0)
+                self.assertEqual(win1.cfg.machine_model, 0)
+                self.assertEqual(win1.lib.pc98_get_machine_model(win1.machine), 0)
+                self.assertTrue(actions["PC-9801 (8-color)"].isChecked())
+            finally:
+                win1.close()
+
+            settings2 = QtCore.QSettings(ini_path, QtCore.QSettings.IniFormat)
+            args2 = argparse.Namespace(
+                bank7=None, font=None, fdd1=None, fdd2=None,
+                mcp_port=0, no_mcp=True, headless_smoke=True, opna=False,
+                settings=settings2,
+            )
+            win2 = back_console.BackConsoleWindow(args2)
+            win2.timer.stop()
+            try:
+                self.assertEqual(win2.machine_model, 0)
+                self.assertEqual(win2.cfg.machine_model, 0)
+                self.assertEqual(win2.lib.pc98_get_machine_model(win2.machine), 0)
+            finally:
+                win2.close()
+
     def test_hardware_menu_sound_buffer_presets_and_persistence(self):
         QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         self.assertEqual(back_console.OpnaAudioOutput.buffer_bytes(80), 15360)

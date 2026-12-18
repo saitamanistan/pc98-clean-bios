@@ -419,10 +419,26 @@ void post_main(uint16_t seg)
     for (i = 0; i < 6; i++)
         wa_wr8((uint16_t)(0x04F8 + i), tramp[i]);
     wa_wr8(0x0597, itf_crtbios);
-    /* BIOS_FLAG0 bit 0 advertises the 16-color graphics option. */
-    wa_wr8(0x0500, 0x01);
-    /* The CRT extension flag must agree with the graphics option. */
-    wa_wr8(WA_PRXCRT, 0x04);
+    /* Machine model selector (emulator hardware config register at
+     * 9A4h): A0h=PC-9801 (8-color, 200-line), A1h=PC-9821 (16-color),
+     * A2h=PC-9821 (256-color PEGC).  Absent/unknown reads fall back to
+     * the modern default (2) so older harness stubs keep their
+     * previous POST values. */
+    {
+        uint8_t mm = inb(0x9A4);
+        if ((mm & 0xF0u) != 0xA0u)
+            mm = 2;
+        mm &= 3u;
+        /* BIOS_FLAG0 bit 0 advertises the analog 16-color option. */
+        wa_wr8(0x0500, (mm == 0) ? 0x00 : 0x01);
+        /* The CRT extension flag must agree with the graphics option.
+         * The old 8-color machine also publishes the 24 kHz CRT timing
+         * class (bit 6) like the genuine DIP SW1-1 OFF configuration. */
+        wa_wr8(WA_PRXCRT, (mm == 0) ? 0x40 : 0x04);
+        /* PRXDUPD bit 5 arms the AH=42h 400-line transition; the old
+         * 8-color machine stays in the 200-line class. */
+        wa_wr8(WA_PRXDUPD, (mm == 0) ? 0x00 : 0x20);
+    }
     /* Publish SYS_TYPE (0480h = 53h, low 2 bits = 3) so 386+ software
      * sees a 386+ system instead of 00h (8086/286). */
     wa_wr8(0x0480, 0x53);

@@ -150,6 +150,7 @@ class Pc98Config(ctypes.Structure):
         ("gfx_enabled", ctypes.c_int),
         ("log_ports", ctypes.c_int),
         ("fd_drives_mask", ctypes.c_uint32),
+        ("machine_model", ctypes.c_int),
     ]
 
 
@@ -574,6 +575,11 @@ def load_core():
         lib.pc98_get_gdc_clock_override.restype = ctypes.c_int
         lib.pc98_get_gdc_clock.argtypes = [ctypes.c_void_p]
         lib.pc98_get_gdc_clock.restype = ctypes.c_int
+    if hasattr(lib, "pc98_set_machine_model"):
+        lib.pc98_set_machine_model.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_machine_model.restype = None
+        lib.pc98_get_machine_model.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_machine_model.restype = ctypes.c_int
     lib.pc98_load_opna_rhythm_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_load_opna_rhythm_rom.restype = ctypes.c_int
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -1004,6 +1010,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "2"))
         self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
         self.cfg.fd_drives_mask = 0x3
+        self.machine_model = 2
+        self.cfg.machine_model = self.machine_model
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.lib.set_machine(self.machine)
         self._fdd1_path = args.fdd1
@@ -1146,11 +1154,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             sbuf = (ctypes.c_uint8 * len(sdata))(*sdata)
             self.lib.pc98_load_sasi_rom(self.machine, sbuf, len(sdata))
         if self._fdd1_path and os.path.isfile(self._fdd1_path):
-            self.lib.pc98_swap_media(self.machine, 1, self._fdd1_path.encode())
+            self.lib.pc98_swap_media(self.machine, 1, self._fdd1_path.encode("utf-8"))
         if self._fdd2_path and os.path.isfile(self._fdd2_path):
-            self.lib.pc98_swap_media(self.machine, 2, self._fdd2_path.encode())
+            self.lib.pc98_swap_media(self.machine, 2, self._fdd2_path.encode("utf-8"))
         if self._hdd1_path and os.path.isfile(self._hdd1_path):
-            self.lib.pc98_swap_media(self.machine, 3, self._hdd1_path.encode())
+            self.lib.pc98_swap_media(self.machine, 3, self._hdd1_path.encode("utf-8"))
         self.lib.pc98_reset_cpu(self.machine)
 
     def _build_toolbar(self):
@@ -1993,7 +2001,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if files:
                 path = files[0]
                 self._last_media_dir = os.path.dirname(path) or self._last_media_dir
-                rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode())
+                rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode("utf-8"))
                 if rc == 0:
                     if drive_id == 1:
                         self._fdd1_path = path
@@ -2292,6 +2300,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_emu.addAction("Step Over", self.on_step_over)
 
         m_hw = mb.addMenu("&Hardware")
+        m_model = m_hw.addMenu("Machine Model")
+        self._machine_model_menu = m_model
+        model_grp = QtGui.QActionGroup(self)
+        self._machine_model_actions = {}
+        for label, mm in (
+            ("PC-9801 (8-color)", 0),
+            ("PC-9821 (16-color)", 1),
+            ("PC-9821 (256-color PEGC)", 2),
+        ):
+            act_model = m_model.addAction(label)
+            act_model.setCheckable(True)
+            act_model.setChecked(mm == self.machine_model)
+            act_model.triggered.connect(
+                lambda checked=False, val=mm: self._set_machine_model(val))
+            model_grp.addAction(act_model)
+            self._machine_model_actions[mm] = act_model
         m_cpu = m_hw.addMenu("CPU Speed")
         cpu_grp = QtGui.QActionGroup(self)
         for label, ips in (
@@ -2702,6 +2726,21 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         v = self.gdc_clock_override
         label = "Auto (Guest)" if v < 0 else f"Force {v}"
         self._gdc_clock_menu.setTitle(f"GDC Clock: {label}")
+
+    def _set_machine_model(self, model, reboot=True):
+        model = max(0, min(2, int(model)))
+        changed = model != getattr(self, "machine_model", 2)
+        self.machine_model = model
+        self.cfg.machine_model = model
+        act = getattr(self, "_machine_model_actions", {}).get(model)
+        if act is not None and not act.isChecked():
+            act.setChecked(True)
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_machine_model"):
+            self.lib.pc98_set_machine_model(self.machine, model)
+        if hasattr(self, "_settings"):
+            self._settings.setValue("hardware/machine_model", model)
+        if reboot and changed and getattr(self, "machine", None) and hasattr(self, "frame_worker"):
+            self.on_reset()
 
     def _set_gdc_clock_override(self, v):
         self.gdc_clock_override = -1 if v < 0 else (int(v) & 3)
@@ -3777,6 +3816,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("opna/ssg_volume", self.opna_ssg_volume.value())
         s.setValue("opna/mute", self.opna_mute.isChecked())
         s.setValue("opna/buffer_ms", self.opna_buffer_ms)
+        s.setValue("hardware/machine_model", getattr(self, "machine_model", 2))
         s.sync()
 
     def _restore_ui_settings(self):
@@ -3801,6 +3841,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_ssg_volume.setValue(max(0, min(150, int(s.value("opna/ssg_volume", 100, type=int)))))
         self.opna_mute.setChecked(bool(s.value("opna/mute", False, type=bool)))
         self._set_opna_buffer_ms(int(s.value("opna/buffer_ms", 80, type=int)))
+        mm = int(s.value("hardware/machine_model", 2, type=int))
+        self._set_machine_model(mm, reboot=False)
 
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
@@ -4149,6 +4191,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 "display_areas": areas,
                 "clock_effective": clock,
                 "clock_override": override,
+                "machine_model": self.machine_model,
             }
 
         if name == "pc98_get_crt_info":
@@ -4198,7 +4241,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             prefix = f"FDD{drv}" if drv in (1, 2) else "HDD1"
             empty_label = "[Empty]" if drv in (1, 2) else "[None]"
             if path:
-                rc = self.lib.pc98_swap_media(self.machine, drv, str(path).encode())
+                rc = self.lib.pc98_swap_media(self.machine, drv, str(path).encode("utf-8"))
                 if rc != 0:
                     return {"ok": False, "rc": rc, "drive": drv, "path": path}
                 if drv == 1:

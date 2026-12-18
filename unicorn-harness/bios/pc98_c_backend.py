@@ -39,6 +39,7 @@ class Pc98Config(ctypes.Structure):
         ("gfx_enabled", ctypes.c_int),
         ("log_ports", ctypes.c_int),
         ("fd_drives_mask", ctypes.c_uint32),
+        ("machine_model", ctypes.c_int),
     ]
 
 

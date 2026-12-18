@@ -32,6 +32,13 @@ jobs:
       - name: Build the executable
         run: python -m PyInstaller unicorn-harness/gui/pc98-gui.spec --distpath dist-gui --workpath build-gui
 
+      # PyInstaller's bootloader is linked with /GUARD:CF; Unicorn's Windows
+      # setjmp/longjmp wrapper then dies in longjmp with 0xC0000409
+      # (FAST_FAIL_INVALID_SET_OF_CONTEXT) as soon as guest execution starts.
+      # Clear GUARD_CF from the frozen EXE (see unicorn#2281, pyinstaller#9352).
+      - name: Disable Control Flow Guard in the frozen launcher
+        run: python unicorn-harness/gui/clear_cfg_flag.py dist-gui/pc98-gui/pc98-gui.exe
+
       - name: Smoke test
         shell: pwsh
         timeout-minutes: 5

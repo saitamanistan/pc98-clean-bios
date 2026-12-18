@@ -1665,6 +1665,15 @@ struct pc98_machine {
     uint8_t pit_latch;
     uint64_t pit_elapsed;
     uint64_t pit_last_ns;
+    /* PIT channel 1 (port 73h) drives the programmable beeper; port C
+     * bit 3 of the system PPI (37h/35h) is the active-low gate. */
+    uint32_t pit1_divisor;
+    uint8_t pit1_access;
+    uint8_t pit1_ctrl;
+    uint8_t pit1_latch;
+    uint8_t pit1_wr_lo;
+    uint32_t beep_phase;
+    uint8_t beep_gate;
     int irq0_in_service;
     int irq0_pending;
     int timer_suspend;
@@ -2673,6 +2682,7 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (port == 0x92) return fdc_read_data(&m->fdc);
     if (port == 0x94) return 0x44;
     if (port == 0xBE) return 0xFC;
+    if (port == 0x9A4) return 0xA0u | (uint32_t)(m->cfg.machine_model & 3);
     if (port == 0xA9) return cg_read(m);
     if (port >= 0x140 && port <= 0x14E)
         return pp1284_read(&m->pp1284, port);
@@ -2767,8 +2777,32 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     }
 
     if (port == 0x77) {
-        m->pit_access = (uint8_t)((b >> 4) & 3u);
-        m->pit_has_latch = 0;
+        uint8_t chn = (uint8_t)((b >> 6) & 3u);
+        if (chn == 0u) {
+            m->pit_access = (uint8_t)((b >> 4) & 3u);
+            m->pit_has_latch = 0;
+        } else if (chn == 1u) {
+            m->pit1_ctrl = b;
+            m->pit1_access = (uint8_t)((b >> 4) & 3u);
+            m->pit1_wr_lo = 1;
+        }
+        /* channel 2 is the RS-232C baud-rate source; unused here. */
+    } else if (port == 0x73) {
+        if (m->pit1_access == 1u) {
+            m->pit1_divisor = b ? b : 0x10000u;
+        } else if (m->pit1_access == 2u) {
+            uint32_t d = (uint32_t)b << 8;
+            m->pit1_divisor = d ? d : 0x10000u;
+        } else {
+            if (m->pit1_wr_lo) {
+                m->pit1_latch = b;
+                m->pit1_wr_lo = 0;
+            } else {
+                uint32_t d = (uint32_t)m->pit1_latch | ((uint32_t)b << 8);
+                m->pit1_divisor = d ? d : 0x10000u;
+                m->pit1_wr_lo = 1;
+            }
+        }
     } else if (port == 0x71) {
         int committed = 0;
         if (m->pit_access == 1) {
@@ -3017,6 +3051,7 @@ void pc98_config_default(pc98_config_t *cfg)
     cfg->prt_ready = 1;
     cfg->gfx_enabled = 1;
     cfg->fd_drives_mask = 0x1u;
+    cfg->machine_model = 2; /* PC-9821 256-color / PEGC default */
 }
 
 static int cb_ide_rom_wp(uc_engine *uc, uc_mem_type type, uint64_t address,
@@ -3096,6 +3131,12 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     m->sys_port_c = 0xFFu;
     m->pit_divisor = 0x10000u;
     m->pit_access = 3;
+    m->pit1_divisor = 1229u;
+    m->pit1_access = 3;
+    m->pit1_ctrl = 0x76;
+    m->pit1_wr_lo = 1;
+    m->beep_phase = 0;
+    m->beep_gate = 0;
     m->pit_last_ns = vsync_clock_ns();
     /* Genuine 8255 mouse power-on state (NP21W mouseif_reset): port C
      * high, mode 93h, no latched mickeys, all three buttons released. */
@@ -3127,6 +3168,9 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     if (m->cfg.gfx_enabled) {
         m->gfx = gfx_create();
         if (m->gfx) {
+            if (m->cfg.machine_model < 0 || m->cfg.machine_model > 2)
+                m->cfg.machine_model = 2;
+            gfx_set_machine_model(m->gfx, m->cfg.machine_model);
             gfx_attach(m->gfx, uc, 0);
             gfx_set_gaiji(m->gfx, m->gaiji, GAIJI_SIZE);
         }
@@ -3601,7 +3645,7 @@ int pc98_fdc_load_file_drive(pc98_machine_t *m, int drive_id,
     if (!m || !path || drive_id < 1 || drive_id > 4)
         return -1;
     media = &m->fdc.media[drive_id - 1];
-    fp = fopen(path, "rb");
+    fp = pc98_fopen_utf8(path, "rb");
     if (!fp)
         return -1;
     if (fseek(fp, 0, SEEK_END) != 0 || (sz = ftell(fp)) <= 0) {
@@ -3720,7 +3764,7 @@ static int fdc_save_media_file(fd_media_t *media, const char *path_or_null)
     target = (path_or_null && path_or_null[0]) ? path_or_null : media->img_path;
     if (!target || !target[0])
         return -1;
-    fp = fopen(target, "r+b");
+    fp = pc98_fopen_utf8(target, "r+b");
     if (!fp)
         return -1;
     for (i = 0; i < media->n_sectors; i++) {
@@ -5276,6 +5320,12 @@ void pc98_reset_cpu(pc98_machine_t *m)
     m->stopped_addr = 0;
     m->stopped_magic = 0;
     m->sys_port_c = 0xFFu;
+    m->pit1_divisor = 1229u;
+    m->pit1_access = 3;
+    m->pit1_ctrl = 0x76;
+    m->pit1_wr_lo = 1;
+    m->beep_phase = 0;
+    m->beep_gate = 0;
     m->soft_reset_pending = 0;
     m->pm_ss_fixup = 0;
     m->clear_old_excp = 0;
@@ -5719,9 +5769,62 @@ int pc98_enable_opna(pc98_machine_t *m)
     return m->opna ? 0 : -1;
 }
 
+static void beep_mix_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
+{
+    uint8_t clk = 0;
+    uint32_t base_hz;
+    uint64_t inc;
+    size_t i;
+    int gate;
+
+    if (!m || !pcm || !frames)
+        return;
+    gate = (m->sys_port_c & 0x08u) == 0u;
+    if (!gate || m->pit1_divisor == 0u) {
+        m->beep_gate = 0;
+        m->beep_phase = 0;
+        return;
+    }
+    if (!m->beep_gate) {
+        m->beep_gate = 1;
+        m->beep_phase = 0;
+    }
+    if (m->uc)
+        uc_mem_read(m->uc, 0x0501u, &clk, 1);
+    base_hz = (clk & 0x80u) ? 1996800u : 2457600u;
+    /* Beep frequency is base_hz / divisor (NP21W beep_hzset); 4x
+     * oversampled square wave per 48 kHz output frame, peak ~2048
+     * (matches NP21W's default beeper volume). */
+    inc = ((uint64_t)base_hz << 32) / ((uint64_t)m->pit1_divisor * 192000ull);
+    for (i = 0; i < frames; i++) {
+        int32_t sum = 0;
+        int32_t l, r;
+        unsigned k;
+        for (k = 0; k < 4u; k++) {
+            m->beep_phase += (uint32_t)inc;
+            sum += (m->beep_phase & 0x80000000u) ? 1 : -1;
+        }
+        sum *= 512;
+        l = (int32_t)pcm[2 * i] + sum;
+        r = (int32_t)pcm[2 * i + 1] + sum;
+        pcm[2 * i] = (int16_t)(l < -32768 ? -32768 : (l > 32767 ? 32767 : l));
+        pcm[2 * i + 1] = (int16_t)(r < -32768 ? -32768 : (r > 32767 ? 32767 : r));
+    }
+}
+
 size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
 {
-    return m && pcm ? opna_read_pcm(m->opna, pcm, frames) : 0;
+    size_t got;
+    if (!m || !pcm || !frames)
+        return 0;
+    if (m->opna) {
+        got = opna_read_pcm(m->opna, pcm, frames);
+    } else {
+        memset(pcm, 0, frames * 2u * sizeof(*pcm));
+        got = frames;
+    }
+    beep_mix_pcm(m, pcm, got);
+    return got;
 }
 
 void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent)
@@ -5739,6 +5842,24 @@ int pc98_get_gdc_clock_override(const pc98_machine_t *m)
 int pc98_get_gdc_clock(const pc98_machine_t *m)
 {
     return gfx_clock_effective(m ? m->gfx : NULL);
+}
+
+void pc98_set_machine_model(pc98_machine_t *m, int model)
+{
+    if (!m)
+        return;
+    if (model < 0 || model > 2)
+        model = 2;
+    m->cfg.machine_model = model;
+    if (m->gfx)
+        gfx_set_machine_model(m->gfx, model);
+}
+
+int pc98_get_machine_model(const pc98_machine_t *m)
+{
+    if (!m)
+        return 2;
+    return m->cfg.machine_model;
 }
 
 int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)
@@ -6050,9 +6171,9 @@ static int hdd_parse_header(const char *path, FILE **out_fp, long *out_file_len,
     const char *ext;
     if (!path)
         return -1;
-    fp = fopen(path, "r+b");
+    fp = pc98_fopen_utf8(path, "r+b");
     if (!fp)
-        fp = fopen(path, "rb");
+        fp = pc98_fopen_utf8(path, "rb");
     if (!fp)
         return -1;
     if (fseek(fp, 0, SEEK_END) != 0 || (file_len = ftell(fp)) <= 0 ||
@@ -6188,9 +6309,9 @@ int pc98_ide_load_file(pc98_machine_t *m, const char *path)
     const char *ext;
     if (!m || !path)
         return -1;
-    fp = fopen(path, "r+b");
+    fp = pc98_fopen_utf8(path, "r+b");
     if (!fp)
-        fp = fopen(path, "rb");
+        fp = pc98_fopen_utf8(path, "rb");
     if (!fp)
         return -1;
     if (fseek(fp, 0, SEEK_END) != 0 || (file_len = ftell(fp)) <= 0 ||
