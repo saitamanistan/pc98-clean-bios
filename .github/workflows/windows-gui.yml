@@ -27,7 +27,7 @@ jobs:
 
       - name: Build the core DLL
         shell: msys2 {0}
-        run: make -C unicorn-harness/core -f Makefile.mingw PYTHON=python
+        run: make -C unicorn-harness/core -f Makefile.mingw PYTHON="$(cygpath -u "$pythonLocation")/python"
 
       - name: Build the executable
         run: python -m PyInstaller unicorn-harness/gui/pc98-gui.spec --distpath dist-gui --workpath build-gui
