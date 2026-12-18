@@ -871,6 +871,7 @@ void gfx_reset(void *vg)
     const uint8_t *gaiji;
     uint32_t gaiji_len;
     uint8_t *pegc_vram;
+    int clock_override;
     if (!g)
         return;
     if (g->uc && g->pegc_lfb_mapped) {
@@ -889,9 +890,11 @@ void gfx_reset(void *vg)
     gaiji = g->gaiji;
     gaiji_len = g->gaiji_len;
     pegc_vram = g->pegc_vram;
+    clock_override = g->gdc_clock_override;
     memset(g, 0, sizeof(*g));
     g->uc = uc;
     g->io_armed = io_armed;
+    g->gdc_clock_override = clock_override;
     g->io_hooks[0] = io_hooks[0];
     g->io_hooks[1] = io_hooks[1];
     g->gaiji = gaiji;
@@ -1287,6 +1290,7 @@ void gfx_debug_state(const void *vg, uint8_t out[72])
     memcpy(out + 20, g->palette, sizeof(g->palette));
     memcpy(out + 24, g->analog_pal, sizeof(g->analog_pal));
 }
+
 
 /* Retained SYNC parameter blocks of both GDCs (the
  * graphics GDC's at A0h/A2h, the text GDC's at 60h/62h). */
