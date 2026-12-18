@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "mdl.h"
 #include "basic_internal.h"
+#include "cold_using.h"
 
 #define PAINT_TABLE_OFF 0x2d00
 static uint8_t resident_available;
@@ -185,8 +186,6 @@ void mdl_set_cursor(int x, int y)
 #ifdef __WATCOMC__
 void h_outb(uint16_t port, uint8_t val);
 #pragma aux h_outb = "out dx, al" parm [dx] [al] modify exact [];
-int ow_gate_0000(int service, void __far *req);
-#pragma aux ow_gate_0000 = "db 9Ah, 00h, 00h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
 #else
 static inline void h_outb(uint16_t port, uint8_t val)
 {

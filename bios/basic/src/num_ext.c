@@ -28,11 +28,9 @@
  * script asserts it), never calls back into the resident image
  * or the BIOS, and its services are short pure computations --
  * while bank 2 is paged in, the F8000h window does not show
- * bank 7.  The one apparent exception is mbf_overflow_flag:
- * the MBF sources write it, nothing in this image (or in the
- * cold image before it) reads it, and the cold link always
- * discarded its .bss cell; the module link discards it the
- * same way, so the writes land exactly where they did before.
+ * bank 7. The raw ROM has no writable .bss image. The arithmetic
+ * service saves and restores the byte used for mbf_overflow_flag
+ * in the caller's data segment and returns overflow in the request.
  */
 #include "cold_using.h"
 #include <stdint.h>
@@ -525,8 +523,81 @@ static unsigned char __far *num_control_scan(
     return num_find_if_else(req->rec, req->from);
 }
 
-/* Module gate at F800:0000 (see the file header).  A far
-   function; everything it calls is module-local and near. */
+static int num_mbf_arithmetic(int service, struct BasicMbfRequest *req)
+{
+    uint8_t saved = mbf_overflow_flag;
+    mbf_overflow_flag = 0;
+    switch (service) {
+    case BASIC_NUM_SVC_MBF32_ADD:
+        req->left.narrow = mbf32_add(req->left.narrow, req->right.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF32_SUB:
+        req->left.narrow = mbf32_sub(req->left.narrow, req->right.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF32_MUL:
+        req->left.narrow = mbf32_mul(req->left.narrow, req->right.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF32_DIV:
+        req->left.narrow = mbf32_div(req->left.narrow, req->right.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF32_CMP:
+        req->left.comparison = mbf32_cmp(req->left.narrow, req->right.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF32_FROM_I32:
+        req->left.narrow = mbf32_from_i32(req->left.signed32);
+        break;
+    case BASIC_NUM_SVC_MBF32_FROM_U32:
+        req->left.narrow = mbf32_from_u32(req->left.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF32_TO_I32:
+        req->left.signed32 = mbf32_to_i32(req->left.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF32_TO_U32:
+        req->left.narrow = mbf32_to_u32(req->left.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF64_ADD:
+        req->left.wide = mbf64_add(req->left.wide, req->right.wide);
+        break;
+    case BASIC_NUM_SVC_MBF64_SUB:
+        req->left.wide = mbf64_sub(req->left.wide, req->right.wide);
+        break;
+    case BASIC_NUM_SVC_MBF64_MUL:
+        req->left.wide = mbf64_mul(req->left.wide, req->right.wide);
+        break;
+    case BASIC_NUM_SVC_MBF64_DIV:
+        req->left.wide = mbf64_div(req->left.wide, req->right.wide);
+        break;
+    case BASIC_NUM_SVC_MBF64_CMP:
+        req->left.comparison = mbf64_cmp(req->left.wide, req->right.wide);
+        break;
+    case BASIC_NUM_SVC_MBF64_FROM_MBF32:
+        req->left.wide = mbf64_from_mbf32(req->left.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF64_TO_MBF32:
+        req->left.narrow = mbf64_to_mbf32(req->left.wide);
+        break;
+    case BASIC_NUM_SVC_MBF64_FROM_I32:
+        req->left.wide = mbf64_from_i32(req->left.signed32);
+        break;
+    case BASIC_NUM_SVC_MBF64_FROM_U32:
+        req->left.wide = mbf64_from_u32(req->left.narrow);
+        break;
+    case BASIC_NUM_SVC_MBF64_TO_I32:
+        req->left.signed32 = mbf64_to_i32(req->left.wide);
+        break;
+    case BASIC_NUM_SVC_MBF64_TO_U32:
+        req->left.narrow = mbf64_to_u32(req->left.wide);
+        break;
+    default:
+        mbf_overflow_flag = saved;
+        return -1;
+    }
+    req->overflow = mbf_overflow_flag;
+    mbf_overflow_flag = saved;
+    return 0;
+}
+
+/* Called by the far entry at F800:0000 with DS set to the caller's SS. */
 int basic_num_gate(int service, void __far *request)
 {
     uint16_t seg = REQUEST_SEG(request);
@@ -555,6 +626,10 @@ int basic_num_gate(int service, void __far *request)
             req->result = num_control_scan(req);
         }
         return 0;
+    default:
+        if (seg != REQUEST_SEG((void __far *)&service))
+            return -1;
+        return num_mbf_arithmetic(service,
+                                  (struct BasicMbfRequest *)(uint16_t)(uint32_t)request);
     }
-    return -1;
 }
