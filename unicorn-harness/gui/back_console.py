@@ -1155,6 +1155,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.setObjectName("ControlsToolBar")
         self.addToolBar(tb)
 
+        # Access lamp at the far left: pulses on every MCP request.
+        self.lamps = {"mcp": ActivityLamp("MCP", "#4ea1ff")}
+        tb.addWidget(self.lamps["mcp"])
+        tb.addSeparator()
+
         self.btn_fdd1 = QtWidgets.QPushButton()
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd1.clicked.connect(lambda: self._fdd_menu(1, self.btn_fdd1, "FDD1"))
@@ -1184,7 +1189,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addWidget(self.btn_tb_reset)
         tb.addSeparator()
 
-        self.lamps = {
+        self.lamps.update({
             "fdd1": ActivityLamp("FDD1", "#38d96c"),
             "fdd2": ActivityLamp("FDD2", "#38d96c"),
             "hdd": ActivityLamp("HDD", "#f5a623"),
@@ -1192,7 +1197,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             "com": ActivityLamp("COM1 TX/RX", "#3dc2ff"),
             "fm_opna": ActivityLamp("FM OPNA", "#e056fd"),
             "kbd": ActivityLamp("KBD", "#7bed9f"),
-        }
+        })
         for lamp in self.lamps.values():
             tb.addWidget(lamp)
 
@@ -1204,9 +1209,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lbl_status.setStyleSheet("color: #9aa5b4; padding-right: 8px;")
         tb.addWidget(self.lbl_status)
 
-        # Access lamp at the far upper-right: pulses on every MCP request.
-        self.lamps["mcp"] = ActivityLamp("MCP", "#4ea1ff")
-        tb.addWidget(self.lamps["mcp"])
 
     def _build_central_screen(self):
         central = QtWidgets.QWidget()
