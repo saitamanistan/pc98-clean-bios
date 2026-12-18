@@ -2,6 +2,10 @@
 
 ## Contract
 
+- A machine-code file on the local test disk has directory type `01h` and
+  starts with little-endian words `1000h`, `7000h`. Their interpretation
+  as load offset and length is a working hypothesis, not yet verified.
+
 - **Form:** `BLOAD <file descriptor>[, <address>][, R]`.
 - **Effect:** loads a binary machine-code file into memory.
 - **Address:** relative to the segment base last set by `DEF SEG`; when

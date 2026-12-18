@@ -110,6 +110,15 @@ int basic_tokenize(const char *s, unsigned char *out, int cap) {
         if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '?') {
             int len = 0, tok;
             if (ch == '?') { TOKPUT(0xC0); i++; lineref = 0; continue; }
+            if (upcase(s[i]) == 'U' && upcase(s[i + 1]) == 'S' &&
+                upcase(s[i + 2]) == 'R' && s[i + 3] >= '0' && s[i + 3] <= '9' &&
+                !((s[i + 4] >= 'A' && s[i + 4] <= 'Z') ||
+                  (s[i + 4] >= 'a' && s[i + 4] <= 'z') ||
+                  (s[i + 4] >= '0' && s[i + 4] <= '9') || s[i + 4] == '.' ||
+                  s[i + 4] == '$' || s[i + 4] == '%' || s[i + 4] == '!' || s[i + 4] == '#')) {
+                TOKPUT(0xDD); TOKPUT(0x10 + s[i + 3] - '0');
+                i += 4; lineref = 0; continue;
+            }
             tok = tab_lookup(kwtab, s + i, &len);
             if (tok >= 0) {
                 if (len == 4 && name_is(s + i, "LOAD")) tok = 0xB1;

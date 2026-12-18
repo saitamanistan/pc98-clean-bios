@@ -21,6 +21,51 @@ source = '''10 PRINT "OK"
 '''
 
 [[case]]
+name = "cmt_run_file"
+
+[case.cold]
+keys = "\rRUN \"CAS1:test\"\r"
+out_contains = '''RUN "CAS1:test"
+OK
+Ok
+'''
+
+[[case.cold.cmt_files]]
+name = "test"
+source = '''10 PRINT "OK"
+'''
+
+[[case]]
+name = "cmt_load_unclosed_quote"
+
+[case.cold]
+keys = "\rLOAD \"CAS1:test\rRUN\r"
+out_contains = '''LOAD "CAS1:test
+Ok
+RUN
+OK
+Ok
+'''
+
+[[case.cold.cmt_files]]
+name = "test"
+source = '''10 PRINT "OK"
+'''
+
+[[case]]
+name = "cmt_run_file_from_program"
+
+[case.cold]
+keys = "\r10 RUN \"CAS1:test\"\rRUN\r"
+out_contains = "RUN\n 7 \nOk\n"
+
+[[case.cold.cmt_files]]
+name = "test"
+source = '''10 PRINT 7
+20 END
+'''
+
+[[case]]
 name = "cmt_load_run"
 
 [case.cold]

@@ -278,3 +278,10 @@ run = ''' 0  0  639  199
  0  0 
  639  399  0  0 
 '''
+[[case]]
+name = "gfx_screen_zero_pages"
+source = '''10 SCREEN 0,0,0,0
+20 PRINT 42
+30 END
+'''
+run = " 42 \n"

@@ -48,10 +48,6 @@
 #define N_BANKS 8
 #define MEM_SIZE 0x100000
 #define PLOT_ADDR 0xF491C /* F320:171C, the plot store */
-#define STOP_ADDR 0x8000  /* invoke() HLT return cell (0800:0000) */
-#define HALT_SEG 0x0800
-#define STACK_SEG 0x8000
-#define STACK_TOP 0x8000
 #define BUDGET_DEFAULT 20000000u
 
 static const int ALL_REGS[] = {
@@ -170,6 +166,7 @@ typedef struct {
     size_t kbd_head, kbd_len;
     fd_stub fd;
     int stop_armed;
+    uint32_t stop_addr;
     int plot_enabled;
     uint32_t *plot; /* (dx, cx, al) triples */
     size_t plot_len, plot_cap;
@@ -530,7 +527,7 @@ static void cb_stop(uc_engine *uc, uint64_t address, uint32_t size,
 {
     gr_session *s = user_data;
     (void)size;
-    if (s->stop_armed && address == STOP_ADDR)
+    if (s->stop_armed && address == s->stop_addr)
         uc_emu_stop(uc);
 }
 
@@ -576,22 +573,33 @@ static void run_raw(gr_session *s, uint16_t cs, uint32_t ip,
 static void invoke(gr_session *s, uint16_t seg, uint16_t off,
                    uint32_t budget)
 {
-    /* Mirror of Machine.invoke: FLAGS/CS/IP frame on a scratch
-     * stack, return to a HLT cell, run until the stop hook (or
-     * the budget) ends the slice; errors are swallowed. */
-    uint8_t hlt = 0xF4;
+    /* Use the interrupted guest's stack, as a hardware interrupt does.
+       A fixed scratch stack or return byte can overlap live guest RAM. */
+    uint16_t ss = (uint16_t)reg_read(s, UC_X86_REG_SS);
+    uint16_t sp = (uint16_t)reg_read(s, UC_X86_REG_SP);
+    uint16_t cs = (uint16_t)reg_read(s, UC_X86_REG_CS);
+    uint16_t ip = (uint16_t)reg_read(s, UC_X86_REG_IP);
+    uint16_t flags = (uint16_t)reg_read(s, UC_X86_REG_EFLAGS);
+    uint16_t frame_sp = (uint16_t)(sp - 6u);
     uint8_t stack[6];
-    uc_mem_write(s->uc, HALT_SEG * 16, &hlt, 1);
-    stack[0] = 0x00; stack[1] = 0x00; /* ret_off 0x0000 */
-    stack[2] = 0x00; stack[3] = 0x08; /* ret_seg 0x0800 */
-    stack[4] = 0x02; stack[5] = 0x02; /* flags 0x0202 */
-    uc_mem_write(s->uc, (uint64_t)STACK_SEG * 16 + STACK_TOP - 6,
-                 stack, 6);
-    reg_write(s, UC_X86_REG_SS, STACK_SEG);
-    reg_write(s, UC_X86_REG_SP, STACK_TOP - 6);
+    uc_hook stop_hook;
+    unsigned int i;
+    stack[0] = (uint8_t)ip; stack[1] = (uint8_t)(ip >> 8);
+    stack[2] = (uint8_t)cs; stack[3] = (uint8_t)(cs >> 8);
+    stack[4] = (uint8_t)flags; stack[5] = (uint8_t)(flags >> 8);
+    for (i = 0; i < sizeof(stack); ++i)
+        uc_mem_write(s->uc, (uint64_t)ss * 16 + (uint16_t)(frame_sp + i),
+                     &stack[i], 1);
+    reg_write(s, UC_X86_REG_SP, frame_sp);
+    reg_write(s, UC_X86_REG_EFLAGS, flags & (uint16_t)~0x0300u);
+    s->stop_addr = (uint32_t)cs * 16u + ip;
+    if (uc_hook_add(s->uc, &stop_hook, UC_HOOK_CODE, (void *)cb_stop, s,
+                    s->stop_addr, s->stop_addr) != UC_ERR_OK)
+        return;
     s->stop_armed = 1;
     run_raw(s, seg, off, budget);
     s->stop_armed = 0;
+    uc_hook_del(s->uc, stop_hook);
 }
 
 static void save_regs(gr_session *s, uint64_t *saved)
@@ -625,14 +633,8 @@ static void deliver_irq(gr_session *s, uint32_t vec)
 
 static void deliver_make(gr_session *s, uint8_t make)
 {
-    uint16_t off, seg;
-    uint64_t saved[N_ALL_REGS];
-    save_regs(s, saved);
     kbd_push(s, make);
-    off = mem16(s, 4 * 0x09);
-    seg = mem16(s, 4 * 0x09 + 2);
-    invoke(s, seg, off, BUDGET_DEFAULT);
-    restore_regs(s, saved);
+    deliver_irq(s, 0x09);
 }
 
 static void do_slice(gr_session *s, uint32_t budget)
@@ -642,6 +644,8 @@ static void do_slice(gr_session *s, uint32_t budget)
     uint8_t b = 0;
     deliver_irq(s, 0x08);
     deliver_irq(s, 0x0A);
+    if (s->kbd_len)
+        deliver_irq(s, 0x09);
     if (s->com_rx && s->com_rx_pos < s->com_rx_len && (s->com_cmd & 0x04u))
         deliver_irq(s, 0x0C);
     cs = (uint16_t)reg_read(s, UC_X86_REG_CS);
@@ -748,8 +752,6 @@ void *gr_create(const uint8_t *banks, const uint8_t *writes,
     uc_hook_add(s->uc, &hh, UC_HOOK_INSN, (void *)cb_out, s, 1, 0,
                 UC_X86_INS_OUT);
     uc_hook_add(s->uc, &hh, UC_HOOK_INTR, (void *)cb_intr, s, 1, 0);
-    uc_hook_add(s->uc, &hh, UC_HOOK_CODE, (void *)cb_stop, s,
-                STOP_ADDR, STOP_ADDR);
     uc_hook_add(s->uc, &hh, UC_HOOK_CODE, (void *)cb_plot, s,
                 PLOT_ADDR, PLOT_ADDR);
     uc_hook_add(s->uc, &hh, UC_HOOK_MEM_UNMAPPED, (void *)cb_unmapped, s,

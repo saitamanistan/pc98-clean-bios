@@ -39,6 +39,12 @@ extern int mdl_gfx_map_coord_ext();
 
 unsigned int g_prog_seg;              /* set by the cold start / trampoline */
 
+#ifdef __WATCOMC__
+void basic_machine_call(uint16_t segment, uint16_t offset, uint16_t count, uint16_t args);
+#pragma aux basic_machine_call parm [ax] [dx] [cx] [bx] modify [ax cx dx];
+#endif
+static uint16_t usr_offsets[10], usr_defined;
+
 #define MAXVAR 32
 struct BasicNumericVariable __attribute__((used)) vars[MAXVAR];
 #define MAXARRAY 24
@@ -84,6 +90,7 @@ static uint32_t basic_array_free(void)
 static unsigned char option_base_set, array_base;
 static unsigned char input_text[80];
 static uint16_t def_segment;
+uint16_t basic_get_def_segment(void) { return def_segment; }
 static uint16_t rnd_state;
 static mbf32_t rnd_last;
 typedef mbf32_t (*basic_rnd_ext_fn)(uint16_t __far *, mbf32_t __far *,
@@ -228,6 +235,9 @@ static uint8_t print_com;
 static uint8_t com_open;
 static uint8_t serial_skip_lf;
 static uint8_t break_flag;
+static uint8_t stop_trap_enabled;
+static uint8_t stop_trap_pending;
+static const unsigned char __far *stop_trap_record;
 static const unsigned char __far *cont_rec;
 static unsigned char __far *cont_txt;
 static int last_point_x, last_point_y;
@@ -312,6 +322,7 @@ void basic_clear_vars(void)
     array_heap_cur = array_heap_base();
     option_base_set = array_base = 0;
     def_segment = 0;
+    usr_defined = 0;
     rnd_state = 1;
     rnd_last = MBF32_ZERO;
     string_used = 0;
@@ -1384,6 +1395,12 @@ static struct BasicString string_atom(void) {
     if (c == 0xff && txt[1] >= 0x80 && txt[1] <= 0xcf) {
         unsigned char fn;
         adv(); fn = (unsigned char)(adv() - 0x80);
+        if (fn == 0x28) {
+            int key = mdl_inkey();
+            struct BasicString s = alloc_string(key < 0 ? 0 : 1);
+            if (key >= 0) s.data[0] = (unsigned char)key;
+            return s;
+        }
         skip_ws();
         if (rd() != '(') { err = 1; return alloc_string(0); }
         adv();
@@ -1420,7 +1437,7 @@ static int is_string_function_token(void) {
     unsigned char fn;
     if (rd() != 0xff || txt[1] < 0x80 || txt[1] > 0xcf) return 0;
     fn = (unsigned char)(txt[1] - 0x80);
-    return fn == 0x01 || fn == 0x1c || fn == 0x24 || fn == 0x2d ||
+    return fn == 0x01 || fn == 0x1c || fn == 0x24 || fn == 0x28 || fn == 0x2d ||
            fn == 0x2f || fn == 0x30 || fn == 0x31 || fn == 0x33 ||
            fn == 0x36 || fn == 0x3c || fn == 0x3d || fn == 0x3e ||
            fn == 0x44 || fn == 0x49 || fn == 0x4a;
@@ -1821,6 +1838,35 @@ static mbf32_t primary(void) {
     mbf32_t v;
     skip_ws();
     c = rd();
+    if (c == 0xDD) {
+        unsigned int index = 0;
+        long integer;
+        mbf32_t value;
+        unsigned char __far *saved;
+        volatile uint8_t __far *kind = (volatile uint8_t __far *)0x00601414UL;
+        volatile uint16_t __far *word = (volatile uint16_t __far *)0x0060141AUL;
+        volatile mbf32_t __far *single = (volatile mbf32_t __far *)0x0060141AUL;
+        adv();
+        if (rd() >= 0x10 && rd() <= 0x19) index = adv() - 0x10;
+        if (!(usr_defined & (1u << index))) { err = RAISED_ERROR | 18; return MBF32_ZERO; }
+        skip_ws();
+        if (rd() != '(') { err = RAISED_ERROR | 2; return MBF32_ZERO; }
+        adv(); saved = txt;
+        if (try_int_expr(&integer) && integer >= -32768L && integer <= 32767L) {
+            skip_ws();
+            if (rd() == ')') { *kind = 2; *word = (uint16_t)integer; }
+            else { txt = saved; value = expr(); *kind = 4; *single = value; }
+        } else { txt = saved; value = expr(); *kind = 4; *single = value; }
+        if (!function_close() || err) return MBF32_ZERO;
+#ifdef __WATCOMC__
+        basic_machine_call(def_segment, usr_offsets[index], *kind, 0x141A);
+        clear_caches();
+        if (*kind == 2) return mbf32_from_i32((int16_t)*word);
+        if (*kind == 4) return *single;
+#endif
+        err = RAISED_ERROR | 2;
+        return MBF32_ZERO;
+    }
     if (c == 0xa1) { adv(); return user_fn_call(); }
     if (c == 0xFF && txt[1] >= 0x80 && txt[1] <= 0xCF) {
         unsigned char fn; adv(); fn=(unsigned char)(adv()-0x80);
@@ -2024,7 +2070,8 @@ static mbf32_t expr_precedence(int min_precedence)
     skip_ws();
     if (min_precedence <= 7 && rd() == '"' && try_string_relation(&v)) {
         if (err) return MBF32_ZERO;
-    } else if (min_precedence <= 7 && is_string_variable_token()) {
+    } else if (min_precedence <= 7 &&
+               (is_string_variable_token() || is_string_function_token())) {
         v = string_variable_relation();
     } else if (rd() == 0xBA) {
         int n;
@@ -2118,7 +2165,10 @@ extern struct BasicNumericVariable *fast_scalar_cache(void);
 int __attribute__((noinline, used)) try_int_atom_slow(long *out, unsigned char *next)
 {
     unsigned char c = *txt;
-    if (c >= 'A' && c <= 'Z') {
+    if (c == 0x0F) {
+        adv();
+        *out = adv();
+    } else if (c >= 'A' && c <= 'Z') {
         struct BasicNumericVariable *slot = try_scalar_var();
         if (slot) {
             if (slot->type == '%') *out = slot->int_value;
@@ -2797,6 +2847,7 @@ static int st_cls(void) {
 static int st_screen(void)
 {
     int mode = graphics_mode, display_switch = 1;
+    int active_page = 0, display_page = -1;
     skip_ws();
     if (rd() != ',' && rd() != 0 && rd() != ':') {
         mode = expr_int();
@@ -2810,9 +2861,27 @@ static int st_screen(void)
             if (err) return 1;
         }
     }
+    skip_ws();
+    if (rd() == ',') {
+        adv(); skip_ws();
+        if (rd() != ',' && rd() != 0 && rd() != ':') {
+            active_page = expr_int();
+            if (err) return 1;
+        }
+        skip_ws();
+        if (rd() == ',') {
+            adv(); skip_ws();
+            if (rd() != 0 && rd() != ':') {
+                display_page = expr_int();
+                if (err) return 1;
+            }
+        }
+    }
     if ((unsigned)mode > 3) {
         return err_fc();
     }
+    if (active_page != 0 || display_page > 0 || display_page < -1)
+        return err_fc();
     graphics_mode = mode;
     view_x1 = view_y1 = 0;
     view_x2 = 639;
@@ -2820,7 +2889,10 @@ static int st_screen(void)
     view_border_enabled = 0;
     window_active = 0;
     last_point_x = last_point_y = last_point_sx = last_point_sy = 0;
-    mdl_gfx_set_mode(mode, display_switch);
+    if (mode == 0 && display_switch == 0 && display_page == 0)
+        mdl_gfx_show_existing();
+    else
+        mdl_gfx_set_mode(mode, display_switch);
     return 0;
 }
 
@@ -2884,6 +2956,21 @@ static int st_view(void)
 static int st_color(void)
 {
     int slot;
+    skip_ws();
+    if (rd() == 0xF1) {
+        int index, colour;
+        adv(); skip_ws();
+        if (rd() != '(') { err = RAISED_ERROR | 2; return 1; }
+        adv(); index = expr_int();
+        if (!function_comma()) return 1;
+        colour = expr_int();
+        if (!function_close() || err) return 1;
+        if (index < 0 || index > 7 || colour < 0 || colour > 7) {
+            err = ERR_ILLEGAL_FUNCTION; return 1;
+        }
+        mdl_gfx_set_palette(index, colour);
+        return 0;
+    }
     for (slot = 0; slot < 5; slot++) {
         mbf32_t value;
         skip_ws();
@@ -2930,6 +3017,86 @@ static int st_poke(void)
     *p = (uint8_t)mbf32_to_i32(mbf32_add(value, MBF32_HALF));
     clear_caches();
     return 0;
+}
+
+static int st_out(void)
+{
+    int port = expr_int();
+    int value;
+    if (err || !function_comma()) return 1;
+    value = expr_int();
+    if (err) return 1;
+    if (port < 0 || (unsigned int)value > 255u) return err_fc();
+    mdl_port_write((uint16_t)port, (uint8_t)value);
+    return 0;
+}
+
+struct MachineCallArg { uint16_t offset, segment; };
+static struct MachineCallArg machine_call_args[16];
+
+static int st_call(void)
+{
+    mbf32_t __far *address;
+    char a, b, type;
+    uint16_t offset, count = 0, i;
+    skip_ws();
+    if (rd() < 'A' || rd() > 'Z') { err = RAISED_ERROR | 2; return 1; }
+    read_name(&a, &b, &type);
+    if (type == '$') { err = RAISED_ERROR | 2; return 1; }
+    address = find_var(a, b, type);
+    if (err) return 1;
+    offset = (uint16_t)mbf32_to_i32(read_numeric_cell(address, normalized_type(type)));
+    skip_ws();
+    if (rd() == '(') {
+        adv(); skip_ws();
+        if (rd() != ')') for (;;) {
+            unsigned long ptr;
+            unsigned int index;
+            if (count == 16 || rd() < 'A' || rd() > 'Z') { err = RAISED_ERROR | 2; return 1; }
+            address = variable_pointer();
+            if (err) return 1;
+            if (variable_type != '%') { err = RAISED_ERROR | 2; return 1; }
+            ptr = (unsigned long)address;
+            index = (unsigned int)ptr - (unsigned int)(unsigned long)vars;
+            if (index < sizeof(vars)) {
+                struct BasicNumericVariable *slot = &vars[index / sizeof(vars[0])];
+                slot->int_value = (short)mbf32_to_i32(read_numeric_cell(address, '%'));
+                slot->int_dirty = 1;
+                ptr = (unsigned long)basic_near_far(&slot->int_value);
+            }
+            machine_call_args[count].offset = (uint16_t)ptr;
+            machine_call_args[count].segment = (uint16_t)(ptr >> 16);
+            count++;
+            skip_ws();
+            if (rd() != ',') break;
+            adv(); skip_ws();
+        }
+        if (rd() != ')') { err = RAISED_ERROR | 2; return 1; }
+        adv();
+    }
+    skip_ws();
+    if (rd() && rd() != ':') { err = RAISED_ERROR | 2; return 1; }
+    for (i = 0; i < count / 2; i++) {
+        struct MachineCallArg tmp = machine_call_args[i];
+        machine_call_args[i] = machine_call_args[count - i - 1];
+        machine_call_args[count - i - 1] = tmp;
+    }
+#ifdef __WATCOMC__
+    {
+        volatile struct MachineCallArg __far *public_args =
+            (volatile struct MachineCallArg __far *)0x00601e00UL;
+        for (i = 0; i < count; ++i) {
+            public_args[i].offset = machine_call_args[i].offset;
+            public_args[i].segment = machine_call_args[i].segment;
+        }
+        basic_machine_call(def_segment, offset, count, 0x1e00);
+    }
+    clear_caches();
+    return 0;
+#else
+    err = RAISED_ERROR | 2;
+    return 1;
+#endif
 }
 
 static int st_randomize(void)
@@ -2987,6 +3154,7 @@ static int st_width(void)
         screen_rows = rows;
     }
     screen_cols = cols;
+    mdl_text_mode(screen_cols, screen_rows);
     col = 0;
     return 0;
 }
@@ -3445,7 +3613,8 @@ static const unsigned char __far *find_label_record(char a, char b, uint16_t h)
         uint16_t ch;
         if (link == 0 || ((link & 0xFF) == 0x1A && ln == 0)) return 0;
         while (p[pos] >= 1 && p[pos] <= 10) pos++;
-        if (p[pos] == 0xF5 && read_label_sig(p + pos + 1, &ca, &cb, &ch, 0) &&
+        if ((p[pos] == 0xF5 || p[pos] == 0x2A) &&
+            read_label_sig(p + pos + 1, &ca, &cb, &ch, 0) &&
             ca == a && cb == b && ch == h)
             return p;
         p += link;
@@ -3459,7 +3628,7 @@ static int read_jump_target(const unsigned char __far **out_rec)
     if (rd() == 0x0E) {
         if (!read_lineref(&no)) { err = RAISED_ERROR | 2; return 1; }
         *out_rec = find_line(no);
-    } else if (rd() == 0xF5) {
+    } else if (rd() == 0xF5 || rd() == 0x2A) {
         char a, b;
         uint16_t h;
         unsigned int len = 0;
@@ -3564,6 +3733,15 @@ static int st_on(void) {                /* ON token already consumed */
     unsigned char tok;
     skip_ws();
     if (rd() == 0x9d) return st_on_error();
+    if (rd() == 0xD1) {
+        const unsigned char __far *target;
+        adv(); skip_ws();
+        if (rd() != 0xA4) { err = RAISED_ERROR | 2; return 1; }
+        adv();
+        if (read_jump_target(&target)) return 1;
+        stop_trap_record = target;
+        return 0;
+    }
     val = expr();
     if (err) return 1;
     if (mbf32_is_neg(val) || mbf32_cmp(val, 0x887F0000UL) > 0) {
@@ -4223,8 +4401,13 @@ static int read_opt_int_args(int *vals, int max_args)
 
 static int st_console(void)
 {
-    int a[5];
-    return read_opt_int_args(a, 5);
+    int a[5] = {0, 0, -1, 0, 0};
+    if (read_opt_int_args(a, 5)) return 1;
+    if (a[2] >= 0) {
+        if (a[2] > 1) return err_fc();
+        mdl_show_function_keys(a[2]);
+    }
+    return 0;
 }
 
 static int st_locate(void)
@@ -4286,14 +4469,37 @@ static int st_save(void) {
     return 0;
 }
 
+static unsigned char run_file_buffer[256];
+
 static int exec_line(void) {
     for (;;) {
         unsigned char c = *txt;
         if ((unsigned char)(c - 1) < 0x0A) { skip_ws(); c = *txt; }
         if (c == 0) return 0;
         if (c == ':') { FAST_ADV(); continue; }
-        if (mdl_check_break()) { break_flag = 1; return 1; }
+        {
+            int signal = mdl_check_break();
+            if (signal == 2 && stop_trap_enabled == 2) {
+                stop_trap_pending = 1;
+                signal = 0;
+            }
+            if ((signal == 2 || (!signal && stop_trap_pending)) &&
+                stop_trap_enabled == 1 && stop_trap_record) {
+                stop_trap_pending = 0;
+                if (gosub_sp >= MAXGOSUB) return legacy_runtime_error(7, "?OM\n");
+                gosubstk[gosub_sp].rec = cur_rec;
+                gosubstk[gosub_sp].txt = txt;
+                gosub_sp++;
+                jump_rec = stop_trap_record;
+                jump_txt = 0;
+                return 0;
+            }
+            if (signal) { break_flag = 1; return 1; }
+        }
         statement_start = txt;
+        /* Values retained in variables and arrays have their own storage.
+           Temporary expression strings are live only for this statement. */
+        string_used = 0;
         if (c == 0xFF) {                                        /* REM, or a */
             if (txt[1] == 0x81) {                               /* MID$ assignment */
                 adv(); adv();
@@ -4367,15 +4573,55 @@ static int exec_line(void) {
         if (c == 0x98) {
             adv(); skip_ws();
             if (rd() == 0xa1) { adv(); if (st_def_fn()) return 1; }
+            else if (rd() == 0xDD) {
+                unsigned int index = 0;
+                adv();
+                if (rd() >= 0x10 && rd() <= 0x19) index = adv() - 0x10;
+                skip_ws();
+                if (rd() != 0xF1) { err = RAISED_ERROR | 2; return 1; }
+                adv();
+                usr_offsets[index] = (uint16_t)expr_int();
+                if (err) return 1;
+                usr_defined |= (uint16_t)(1u << index);
+            }
             else if (st_def_seg()) return 1;
             continue;
         }
         if (c == 0x88) { adv(); if (st_clear()) return 1; continue; }      /* CLEAR */
         if (c == 0xC2) { adv(); if (st_poke()) return 1; continue; }        /* POKE */
+        if (c == 0xBC) { adv(); if (st_out()) return 1; continue; }         /* OUT */
+        if (c == 0x89) { adv(); if (st_call()) return 1; continue; }        /* CALL */
+        if (c == 0xC8 || c == 0xB1 || c == 0x82) {
+            unsigned int n = 0;
+            int quote = 0, run_after;
+            unsigned char __far *p = txt;
+            while (*p && n < sizeof(run_file_buffer) - 1) {
+                unsigned char ch = *p++;
+                if (!quote && (ch == ':' || ch == 0x99)) { p--; break; }
+                if (ch == '"') quote = !quote;
+                run_file_buffer[n++] = ch;
+            }
+            run_file_buffer[n] = 0;
+            if (n == sizeof(run_file_buffer) - 1) { err = RAISED_ERROR | 2; return 1; }
+            run_after = c == 0xC8 ? basic_run_file(run_file_buffer) : basic_load(run_file_buffer);
+            if (!basic_last_load_ok) return 1;
+            if (!run_after) { txt = p; continue; }
+            for_sp = gosub_sp = while_sp = 0;
+            stop_trap_record = 0; stop_trap_enabled = 0; stop_trap_pending = 0;
+            data_rec = basic_prog_base(); data_pos = 0;
+            jump_rec = basic_prog_base(); jump_txt = 0;
+            return 0;
+        }
         if (c == 0xCE) { adv(); if (st_randomize()) return 1; continue; }   /* RANDOMIZE */
         if (c == 0xDE) { adv(); if (st_width()) return 1; continue; }       /* WIDTH */
         if (c == 0x9A) { return 1; }                                       /* END */
-        if (c == 0xD1) { adv(); break_flag = 1; return 1; }               /* STOP */
+        if (c == 0xD1) {
+            adv(); skip_ws();
+            if (rd() == 0xB6 || rd() == 0xBD) { adv(); stop_trap_enabled = 1; continue; }
+            if (rd() == 0xBF) { adv(); stop_trap_enabled = 0; stop_trap_pending = 0; continue; }
+            if (rd() == 0xD1) { adv(); stop_trap_enabled = 2; continue; }
+            break_flag = 1; return 1;
+        }
         if (c == 0x87) {                                                   /* CONT */
             adv();
             skip_ws();
@@ -4399,7 +4645,7 @@ static int exec_line(void) {
                                                   ERR_ILLEGAL_FUNCTION;
             return 1;
         }
-        if (c == 0xF5) {
+        if (c == 0xF5 || c == 0x2A) {
             char a, b;
             uint16_t h;
             unsigned int len = 0;
@@ -4488,6 +4734,7 @@ int core_run_from(unsigned int line)
     if (com_open) { mdl_com_close(); com_open = 0; }
     basic_clear_vars();
     for_sp = 0; gosub_sp = 0; while_sp = 0;
+    stop_trap_record = 0; stop_trap_enabled = 0; stop_trap_pending = 0;
     data_rec = basic_prog_base(); data_pos = 0;
     trapped_record = 0;
     if (line && !(p = find_line(line))) {
@@ -4565,10 +4812,16 @@ void basic_repl_line(void) {
         if (tokbuf[k] == 0xB1) {
             if (!basic_load(tokbuf + k)) return;
         } else {
-            txt = tokbuf + k + 1;
-            read_lineref(&line);
-            skip_ws();
-            if (rd()) { error_output(2, 0); return; }
+            const unsigned char *p = tokbuf + k + 1;
+            while (*p >= 0x01 && *p <= 0x0A) p++;
+            if (*p == '"') {
+                if (!basic_run_file(tokbuf + k)) return;
+            } else {
+                txt = tokbuf + k + 1;
+                read_lineref(&line);
+                skip_ws();
+                if (rd()) { error_output(2, 0); return; }
+            }
         }
         if (core_run_from(line)) {
             if (!has_runtime_error_message()) error_output(2, 0);

@@ -316,6 +316,10 @@ neither does the ROM.
   [0597] = 84h, [053C] (CRT_MODE) = 87h. Screen samples at
   1 s and 2 s after reset were still blank; the prompt was
   present at 4 s.
+  The project's default display uses the dedicated 400-line CRT.
+  Publish that selection in CRT_MODE bit 7 during POST so software
+  can select its 400-line graphics path. The text width and row count
+  remain independently configurable.
 - POST's own visible phase: when POST halts, its display
   shows a CPU-mode line ("CPU MODE High") followed by a
   memory line ("MEMORY 640KB OK") before the halt reason —
@@ -401,6 +405,15 @@ bit 0x40 is set.
 
 **Steps, in order.**
 
+The following describes the observed reference layout. The experimental
+clean-room implementation places internal data and stack in its existing
+64 KiB symbol/string reservation immediately after the program segment when
+at least 256 KiB is reported. Its current symbol and string objects are held
+in the interpreter's internal data rather than a separate 64 KiB arena.
+At 128 KiB it retains the old layout, whose overlap with low-address binary
+loads remains unresolved. This placement and resident-service interaction
+are still under evaluation.
+
 1. Flag update per the entry point (above). Interrupts off,
    direction flag cleared.
 2. Segments and stack established: **DS = SS = ES = 0060,
@@ -434,7 +447,7 @@ bit 0x40 is set.
 
    ```
    +00  word  count (low byte used)
-   +02  word  reserved (0)
+   +02  word  reserved (0 in the measured specimen)
    +04  count × { word interrupt number, word handler offset }
    ```
 
@@ -442,6 +455,16 @@ bit 0x40 is set.
    how a resident program's own INT C6h handler (e.g. at
    1200:006E in the measured specimen) becomes the service
    entry the cold start then calls.
+
+   A disk specimen contains `FFFFh` at +02 in its RAM
+   registration table for INT C6h/C7h, rather than zero.
+   The project accepts both values; genuine ROM behavior for
+   this particular specimen remains UNVERIFIED.
+   In a genuine ROM BASIC no-resident boot, INT B0h and B1h
+   initially share a handler. Measured INT B1h calls with
+   AX=0000h, 0100h, 0400h, 0490h and 5600h preserved AX and
+   returned carry clear when entered with carry clear;
+   disk-resident re-registration is separate.
 8. Device initialisation through the internal INT 80h /
    82h / A0h vectors.
 9. The identification string "Disk version" is printed.
@@ -461,6 +484,10 @@ bit 0x40 is set.
        loaded program runs under the interpreter, which
        keeps issuing INT C6h runtime services while it
        executes.
+    The observed floppy specimen places `RUN "ORG"` in the
+    command buffer pointed to by `0060:1406` after the load
+    service. Executing that command is distinct from calling
+    the resident service with unprepared file arguments.
 11. **No-program path**: the files prompt
     ("How many files(0-15)?") is printed and the count is
     read; the interpreter starts with the file-buffer size

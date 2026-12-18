@@ -1,4 +1,74 @@
 [[case]]
+name = "disk_binary_load"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = 'LOAD "TEST"'
+disk_binary_hex = "00 70 03 70 11 22 33"
+mem = [[28672, 1, 17], [28673, 1, 34], [28674, 1, 51]]
+out = '''N-88 BASIC(86) compatible interpreter version 0.1.14
+Copyright (C) 2026 @saitamanistan
+167920 Bytes free
+Ok
+'''
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_protected_program_raw_labels"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = 'RUN "TEST"'
+disk_raw_labels = true
+disk_file_source = '''10 ON STOP GOSUB *T
+20 STOP ON
+30 PRINT 7
+40 END
+100 *T:RETURN
+'''
+out = " 7 \n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_protected_program_startup"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = 'RUN "TEST"'
+disk_file_source = '''10 PRINT 7
+20 END
+'''
+out = " 7 \n"
+mem = [[90112, 2, 8], [90114, 2, 10]]
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "cold_handover_startup_command"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT 1+1"
+log = [45, 46080, 46]
+out = " 2 \nN-88 BASIC(86) compatible interpreter version 0.1.14\nCopyright (C) 2026 @saitamanistan\n167920 Bytes free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
 name = "cold_handover"
 
 [case.cold]
@@ -41,6 +111,69 @@ mem = [
     [794, 2, 4608],
     [720, 2, 256],
     [722, 2, 4096],
+    [120, 2, 10],
+    [122, 2, 59392],
+    [1534, 2, 96]
+]
+memstr = [
+    [4276, "Disk version\n"]
+]
+out = '''N-88 BASIC(86) compatible interpreter version 0.1.14
+Copyright (C) 2026 @saitamanistan
+167920 Bytes free
+Ok
+'''
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "cold_handover_ffff_reserved"
+
+[case.cold]
+entry = 3
+resident = true
+resident_reserved = 65535
+log = [45, 46080, 46, 0]
+mem = [
+    [1280, 1, 112],
+    [1281, 1, 1],
+    [2820, 1, 3],
+    [6656, 2, 4096],
+    [6672, 2, 5632],
+    [6658, 2, 16384],
+    [6660, 2, 16384],
+    [6670, 2, 96],
+    [6697, 1, 0],
+    [3234, 2, 9727],
+    [3244, 2, 63998],
+    [3242, 2, 63486],
+    [3240, 2, 62462],
+    [3236, 2, 7424],
+    [6664, 2, 6912],
+    [7086, 2, 6912],
+    [6662, 2, 514],
+    [7042, 2, 65520],
+    [7040, 2, 63472],
+    [3250, 2, 63472],
+    [6666, 2, "sym:int_default"],
+    [6668, 2, 36864],
+    [6828, 2, 9329],
+    [7028, 2, 3840],
+    [7030, 2, 4096],
+    [6970, 2, 255],
+    [6972, 2, 255],
+    [6974, 2, 255],
+    [6976, 2, 255],
+    [6674, 2, 40960],
+    [7038, 1, 0],
+    [792, 2, 256],
+    [794, 2, 4608],
+    [720, 2, 256],
+    [722, 2, 4096],
+    [708, 2, "sym:int_default"],
+    [710, 2, 36864],
     [120, 2, 10],
     [122, 2, 59392],
     [1534, 2, 96]
@@ -662,3 +795,56 @@ Ok
 '''
 
 
+
+[[case]]
+name = "disk_protected_multisector_program"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = 'RUN "TEST"'
+disk_file_source = '''
+10 PRINT 7
+20 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+30 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+40 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+50 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+60 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+70 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+80 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+90 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+100 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+110 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+120 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+130 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+140 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+150 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+160 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+170 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+180 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+190 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+200 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+210 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+220 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+230 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+240 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+250 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+260 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+270 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+280 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+290 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+300 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+310 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+320 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+330 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+340 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+350 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+360 REM AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+370 END
+'''
+out = " 7 \n"
+mem = [[90112, 2, 8], [90114, 2, 10]]
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1

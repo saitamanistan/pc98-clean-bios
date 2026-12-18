@@ -1508,7 +1508,7 @@ mdl_basic_strrel_ext(const unsigned char __far *start,
     if (*p != '"') { *consumed = 0; return 0; }
     p++; left = p;
     while (*p && *p != '"') { p++; left_len++; }
-    if (*p != '"') return -1;
+    if (*p != '"') { *consumed = 0; return 0; }
     relation = relation_parse(p + 1, consumed);
     if (!relation) { *consumed = 0; return 0; }
     if (relation < 0) return -1;
