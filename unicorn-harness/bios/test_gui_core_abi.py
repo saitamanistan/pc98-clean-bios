@@ -710,6 +710,26 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual([row1_col_byte(0), row1_col_byte(1), row1_col_byte(2)],
                          [0xFF, 0xAA, 0x00])
 
+    def test_swap_media_japanese_and_space_path(self):
+        """UTF-8 paths with Japanese text and spaces must mount on Windows too."""
+        sec_hdr = struct.pack("<BBBBHBB6sH", 0, 0, 1, 2, 1, 0, 0, b"\x00" * 6, 512)
+        payload = b"\x5A" * 512
+        hdr = bytearray(0x2B0)
+        struct.pack_into("<I", hdr, 0x1C, 0x2B0 + len(sec_hdr) + len(payload))
+        struct.pack_into("<I", hdr, 0x20, 0x2B0)
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = os.path.join(tmp, "【PC98】テスト ディスク")
+            os.mkdir(sub)
+            d88_path = os.path.join(sub, "ゼビウス 体験版.D88")
+            with open(d88_path, "wb") as f:
+                f.write(hdr)
+                f.write(sec_hdr)
+                f.write(payload)
+            self.assertEqual(
+                self.lib.pc98_swap_media(self.m, 1, d88_path.encode("utf-8")), 0)
+            self.assertEqual(self.lib.pc98_fdc_get_write_protect(self.m), 1)
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 1, None), 0)
+
     def test_fdd_write_protect_and_deferred_save(self):
         """#73: Mounted FDD images default to write-protected; disabling WP
         buffers writes in memory (dirty=1) until pc98_fdc_save_file() flushes."""
@@ -782,6 +802,7 @@ class GuiCoreAbiTests(unittest.TestCase):
                 ("gfx_enabled", ctypes.c_int),
                 ("log_ports", ctypes.c_int),
                 ("fd_drives_mask", ctypes.c_uint32),
+                ("machine_model", ctypes.c_int),
             ]
 
         self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
@@ -878,6 +899,7 @@ class GuiCoreAbiTests(unittest.TestCase):
                 ("gfx_enabled", ctypes.c_int),
                 ("log_ports", ctypes.c_int),
                 ("fd_drives_mask", ctypes.c_uint32),
+                ("machine_model", ctypes.c_int),
             ]
 
         self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
@@ -939,6 +961,7 @@ class GuiCoreAbiTests(unittest.TestCase):
                 ("gfx_enabled", ctypes.c_int),
                 ("log_ports", ctypes.c_int),
                 ("fd_drives_mask", ctypes.c_uint32),
+                ("machine_model", ctypes.c_int),
             ]
 
         self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
@@ -1180,8 +1203,8 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_port_out(self.m, 0x6A, 0x83, 1)
         self.lib.pc98_port_out(self.m, 0x6A, 0x85, 1)
         command(0x47, 40)
-        command(0x70, 0, 0, 0x20, 0x00)  # Two lines, word pitch.
-        command(0x74, 0, 1, 0x20, 0x40)  # Two lines, byte pitch.
+        command(0x70, 0, 0, 0x20, 0x00)  # Two lines, word pitch (IM clear).
+        command(0x74, 0, 1, 0x20, 0x40)  # Two lines, byte pitch (IM set).
         self._write_code(0xA8000 + 80, b"\x80")
         self._write_code(0xA8000 + 512 + 40, b"\x40")
         rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
@@ -1576,6 +1599,7 @@ class GuiCoreAbiTests(unittest.TestCase):
                 ("gfx_enabled", ctypes.c_int),
                 ("log_ports", ctypes.c_int),
                 ("fd_drives_mask", ctypes.c_uint32),
+                ("machine_model", ctypes.c_int),
             ]
 
         self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
@@ -1598,6 +1622,41 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.assertTrue(seen_one, "GDC 60h bit 6 (HSYNC) never went high")
         finally:
             self.lib.pc98_destroy(m)
+
+    def test_pit1_beep_tone_and_ppi_gate(self):
+        self.lib.pc98_read_opna_pcm.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]
+        self.lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+        pcm = (ctypes.c_int16 * (480 * 2))()
+        self.assertEqual(self.lib.pc98_read_opna_pcm(self.m, pcm, 480), 480)
+        self.assertTrue(all(v == 0 for v in pcm))
+        # ITF default: PIT ch1 (73h/77h) mode 3 lo/hi, divisor 1229.
+        self.lib.pc98_port_out(self.m, 0x77, 0x76, 1)
+        self.lib.pc98_port_out(self.m, 0x73, 0xCD, 1)
+        self.lib.pc98_port_out(self.m, 0x73, 0x04, 1)
+        self.lib.pc98_port_out(self.m, 0x37, 0x06, 1)  # clear PC3: gate open
+        self.assertEqual(self.lib.pc98_read_opna_pcm(self.m, pcm, 480), 480)
+        samples = list(pcm[0::2])
+        self.assertTrue(any(s != 0 for s in samples))
+        trans = sum(1 for a, b in zip(samples, samples[1:])
+                    if (a < 0) != (b < 0))
+        self.assertTrue(36 <= trans <= 44, trans)  # ~2000 Hz over 10 ms
+        silent = (ctypes.c_int16 * (480 * 2))()
+        self.lib.pc98_port_out(self.m, 0x37, 0x07, 1)  # set PC3: gate closed
+        self.assertEqual(self.lib.pc98_read_opna_pcm(self.m, silent, 480), 480)
+        self.assertTrue(all(v == 0 for v in silent))
+
+    def test_machine_model_selector_and_pegc_presence(self):
+        self.assertEqual(self.lib.pc98_get_machine_model(self.m), 2)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x9A4, 1), 0xA2)
+        self.lib.pc98_port_out(self.m, 0x9A0, 0x0A, 1)
+        self.assertTrue(self.lib.pc98_port_in(self.m, 0x9A0, 1) & 1)
+        for model, sig, pegc in ((0, 0xA0, 0), (1, 0xA1, 0), (2, 0xA2, 1)):
+            self.lib.pc98_set_machine_model(self.m, model)
+            self.assertEqual(self.lib.pc98_get_machine_model(self.m), model)
+            self.assertEqual(self.lib.pc98_port_in(self.m, 0x9A4, 1), sig)
+            self.lib.pc98_port_out(self.m, 0x9A0, 0x0A, 1)
+            self.assertEqual(self.lib.pc98_port_in(self.m, 0x9A0, 1) & 1, pegc)
 
 
 if __name__ == "__main__":

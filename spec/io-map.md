@@ -214,6 +214,14 @@ board118 model) and is not fixed in this map.
 
 ## 7. Aliases and emulator-only ports
 
+- Machine model selector (unicorn-harness Back Console Hardware menu):
+  reads of port `9A4h` return `A0h` = PC-9801 (8-color, 2.5 MHz GDC),
+  `A1h` = PC-9821 (16-color), `A2h` = PC-9821 (256-color PEGC). POST
+  consumes it to publish the matching `0500h`/`054Ch`/`054Dh` initial
+  values; the core gates PEGC presence (port `9A0h` selector `0Ah`)
+  to model 2. Harness stubs returning anything else fall back to the
+  modern default `A2h`.
+
 - Wide-access aliases in the NP21W model: PIT at 3FD9h–3FDFh,
   graphics GDC at 9A0h/9A8h, FDC media register at 4BEh.
 - Not hardware: NP21W's own tooling ports (E9h, 7EDh/7EFh,
