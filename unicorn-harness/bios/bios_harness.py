@@ -501,6 +501,7 @@ class FDStub:
         self.data_in_ctx = None
         self.result = bytearray()
         self.cyl = [0, 0, 0, 0]
+        self.last_cyl = [0, 0, 0, 0]
         self.last_unit = 0
         self.seek_done = False
 
@@ -624,6 +625,7 @@ class FDStub:
             unit = p[0] & 3
             self.last_unit = unit
             self.cyl[unit] = p[1]
+            self.last_cyl[unit] = self.cyl[unit]
             self.seek_done = True
             return
         if cmd in (0x0A, 0x4A):  # READ ID
@@ -645,6 +647,19 @@ class FDStub:
                 self.result = bytearray([0x40, 0x01, 0, 0, 0, 0, 0])
                 return
             c, h, r, n = p[1], p[2], p[3], p[4]
+            unit = p[0] & 3
+            head = (p[0] >> 2) & 1
+            # Slot rule (mirrors the C core): the searched
+            # track is the seek position plus the command's
+            # head-select bit; a position left stale by
+            # RECALIBRATE re-syncs from the command's C.  An
+            # ID whose home track is not the addressed slot
+            # keeps the not-found error.
+            if self.last_cyl[unit] != self.cyl[unit]:
+                self.cyl[unit] = c
+            if c * 2 + h != self.cyl[unit] * 2 + head:
+                self.result = bytearray([0x40, 0x04, 0, c, h, r, n])
+                return
             data = self.media["sectors"].get((c, h, r))
             if data is None or _sector_n(len(data)) != n:
                 self.result = bytearray([0x40, 0x04, 0, c, h, r, n])
@@ -3889,6 +3904,38 @@ def case_fd_diagread(banks):
     return "pass", "diagnostic READ forms 02h/52h return AH=00h, CF=0 | " + detail
 
 
+def case_fd_preserves_text_vram(banks):
+    """A READ from the BASIC public stack preserves the text-VRAM tail."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    sector = bytes(range(256)) * 4
+    m = Machine(banks, media={"n": 3, "sectors": {(0, 0, 1): sector}})
+    run_post(m)
+    m.uc.mem_write(0x500, bytes([m.uc.mem_read(0x500, 1)[0] | 0x20]))
+    marker = bytes((i * 7 + 3) & 255 for i in range(0x1000))
+    m.uc.mem_write(0xA1000, marker)
+    m.uc.mem_write(0x8100, b"\xcd\x1b\xf4")
+    for reg, value in (
+        (UC_X86_REG_SS, 0x0060), (UC_X86_REG_SP, 0xF800),
+        (UC_X86_REG_AX, 0xD690), (UC_X86_REG_BX, 1024),
+        (UC_X86_REG_CX, 0x0300), (UC_X86_REG_DX, 1),
+        (UC_X86_REG_BP, 0), (UC_X86_REG_ES, 0x3000), (UC_X86_REG_DS, 0x0060),
+    ):
+        m.uc.reg_write(reg, value)
+    m.stop_addrs = {0x8102}
+    m.run(0x0800, 0x0100)
+    if m.stopped is None or m.uc.reg_read(UC_X86_REG_EFLAGS) & 1:
+        return "fail", "READ did not return successfully"
+    if bytes(m.uc.mem_read(0x30000, 1024)) != sector:
+        return "fail", "READ did not deliver the sector"
+    after = bytes(m.uc.mem_read(0xA1000, len(marker)))
+    if after != marker:
+        offset = next(i for i, (a, b) in enumerate(zip(after, marker)) if a != b)
+        return "fail", "READ overwrote text VRAM at %05Xh" % (0xA1000 + offset)
+    return "pass", "READ delivered the sector and preserved the text-VRAM tail"
+
+
 def case_fd_shallow_stack(banks):
     """INT 1Bh READ on the DOS IPL's stack layout
     (spec/bios/spec-fd-ipl.md, section "The IPL's stack"):
@@ -4694,14 +4741,18 @@ def case_fd_n1_walk(banks):
     2HD medium with 256-byte sectors (N=1) a track holds 26
     sectors; a 27-sector READ from C0/H0/S1 delivers sectors
     1-26 of head 0 and then sector 1 of head 1."""
-    err = need_banks(banks)
+    m, err = _fd_machine(banks)
     if err:
         return "fail", err
+    # The patterned medium is mounted only after POST (the
+    # _fd_machine convention, as in CORE-FD-RESULTPUB): with
+    # it mounted during POST, fd_try_ipl would far-call its
+    # first sector and the runaway execution spray the work
+    # area, class table included, before INT 1Bh is reached.
     sectors = {(0, 0, r): bytes([r]) * 256 for r in range(1, 27)}
     sectors[(0, 1, 1)] = bytes([0x81]) * 256
-    media = {"n": 1, "sectors": sectors}
-    m = Machine(banks, media=media)
-    run_post(m)
+    m.fdc.media = {"n": 1, "sectors": sectors}
+    m.fdc.reset()
     got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=27 * 256,
                           cx=0x0100, dx=0x0001)
     if got_ah != 0 or cf != 0:
@@ -5127,18 +5178,25 @@ def case_fd_mixed_n(banks):
     """spec-1b-fdd.md, READ ID: on a mixed-sector-size disk
     (cylinder 0 = 256B N=1, cylinder 1 = 512B N=2), SEEK + READ ID
     reports the sector size of the addressed cylinder."""
-    err = need_banks(banks)
+    m, err = _fd_machine(banks)
     if err:
         return "fail", err
-    media = {
+    # The case medium is mounted only after POST (the
+    # _fd_machine convention, as in CORE-FD-N1-WALK): with
+    # it mounted during POST, fd_try_ipl would far-call its
+    # first sector and the runaway execution spray the work
+    # area, class table included, before INT 1Bh is reached.
+    # The zero-filled sectors here happen not to hit the
+    # class table today, but the setup follows the same
+    # pattern so the case does not depend on that luck.
+    m.fdc.media = {
         "n": 1,
         "sectors": {
             (0, 0, 1): bytes(256),
             (1, 0, 1): bytes(512),
         },
     }
-    m = Machine(banks, media=media)
-    run_post(m)
+    m.fdc.reset()
     problems = []
     for cyl, want_n in ((0, 1), (1, 2)):
         got_ah, cf, out = _fdx(m, 0x1A, al=0x90, bx=0,
@@ -5152,6 +5210,209 @@ def case_fd_mixed_n(banks):
         return "fail", "; ".join(problems)
     return "pass", "READ ID reports N=1 on cyl 0 and N=2 on cyl 1"
 
+
+def case_fd_dupview_read(banks):
+    """spec-1b-fdd.md, READ: some images record one physical
+    track in two table entries, one per sector-size view (a
+    256-byte N=1 view and a 1024-byte N=3 view of the same
+    (C,H)).  The core resolves the full (C,H,R,N) ID inside
+    the addressed track slot only (the NP-line slot model):
+    the N=3 view stays reachable through the flipped head
+    select (AL bit 2) that addresses its entry, the same ID
+    read from the N=1 entry's slot keeps the not-found
+    error, and an ID present in no entry keeps it too.
+    Exercised on both container formats that carry such
+    duplicate track entries (NFD R0 and D88)."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    if not hasattr(m, "load_fd_file"):
+        return "skip", "C core backend unavailable for image loading"
+    problems = []
+
+    def check(tag, path):
+        m.load_fd_file(path)
+        # The N=1 view of (0,0,1) reads as it always did:
+        # it sits in the entry the positioned slot (0,0)
+        # addresses.
+        m.uc.mem_write(0x3000 * 16, bytes(5120))
+        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=256,
+                          cx=(1 << 8) | 0, dx=(0 << 8) | 1)
+        if got != 0 or cf != 0:
+            problems.append("%s: N=1 READ AH=%02x CF=%d, want 00/0"
+                            % (tag, got, cf))
+        elif bytes(m.uc.mem_read(0x3000 * 16, 256)) != bytes([0x11]) * 256:
+            problems.append("%s: N=1 READ data differs" % tag)
+        # The N=3 view of (0,0,1..5) lives in the second
+        # recorded entry for the same (C,H) -- the slot the
+        # flipped head select (AL bit 2) addresses.  From
+        # the unflipped slot the same ID keeps the
+        # not-found error: the core does not search across
+        # entries.
+        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024,
+                          cx=(3 << 8) | 0, dx=(0 << 8) | 1)
+        if cf != 1:
+            problems.append("%s: N=3 READ from the N=1 slot "
+                            "AH=%02x CF=%d, want CF=1" % (tag, got, cf))
+        m.uc.mem_write(0x3000 * 16, bytes(5120))
+        got, cf, _ = _fdx(m, 0x06, al=0x94, bx=5120,
+                          cx=(3 << 8) | 0, dx=(0 << 8) | 1)
+        want = b"".join(bytes([0xA0 + r]) * 1024 for r in range(1, 6))
+        if got != 0 or cf != 0:
+            problems.append("%s: N=3 READ AH=%02x CF=%d, want 00/0"
+                            % (tag, got, cf))
+        elif bytes(m.uc.mem_read(0x3000 * 16, 5120)) != want:
+            problems.append("%s: N=3 READ data differs" % tag)
+        # An ID present in no entry keeps the not-found error.
+        got, cf, _ = _fdx(m, 0x06, al=0x94, bx=1024,
+                          cx=(3 << 8) | 0, dx=(0 << 8) | 6)
+        if cf != 1:
+            problems.append("%s: absent-sector READ AH=%02x CF=%d, "
+                            "want CF=1" % (tag, got, cf))
+
+    tmp = tempfile.mkdtemp(prefix="fd-dupview")
+
+    # --- NFD R0: 26-slot records; record 0 holds the N=1 view
+    # of (0,0) (16 sectors, the remaining slots empty), record
+    # 1 the N=3 view (5 sectors, the rest empty). ---
+    nfd_slots = ([(0, 0, r, 1) for r in range(1, 17)]
+                 + [None] * 10
+                 + [(0, 0, r, 3) for r in range(1, 6)]
+                 + [None] * 21)
+    nfd_hdr_size = 0x120 + len(nfd_slots) * 16
+    nfd = bytearray(nfd_hdr_size)
+    nfd[0:14] = b"T98FDDIMAGE.R0"
+    struct.pack_into("<I", nfd, 0x110, nfd_hdr_size)
+    nfd_data = bytearray()
+    for i, slot in enumerate(nfd_slots):
+        ent = nfd[0x120 + i * 16:0x120 + i * 16 + 16]
+        if slot is None:
+            nfd[0x120 + i * 16:0x120 + i * 16 + 16] = b"\xff" * 16
+            continue
+        c, h, r, n = slot
+        ent[0], ent[1], ent[2], ent[3] = c, h, r, n
+        ent[4] = 1        # MFM, as recorded in such images
+        ent[10] = 0x90    # PDA byte, likewise
+        nfd[0x120 + i * 16:0x120 + i * 16 + 16] = ent
+        if n == 1:
+            nfd_data += bytes([0x10 + r]) * 256
+        else:
+            nfd_data += bytes([0xA0 + r]) * 1024
+    nfd_path = os.path.join(tmp, "dupview.nfd")
+    with open(nfd_path, "wb") as f:
+        f.write(nfd)
+        f.write(nfd_data)
+    check("NFD", nfd_path)
+
+    # --- D88: track table entry 0 holds the N=1 view of
+    # (0,0), entry 1 the N=3 view of the same (C,H). ---
+    def d88_track(n, count):
+        out = bytearray()
+        size = 128 << n
+        for r in range(1, count + 1):
+            out += struct.pack("<BBBBHBBB5sH", 0, 0, r, n, count,
+                               0, 0, 0, b"\0" * 5, size)
+            out += bytes([(0x10 if n == 1 else 0xA0) + r]) * size
+        return bytes(out)
+
+    tracks = {0: d88_track(1, 16), 1: d88_track(3, 5)}
+    hdr_size = 0x20 + 164 * 4
+    body = bytearray()
+    offsets = {}
+    for idx in sorted(tracks):
+        offsets[idx] = hdr_size + len(body)
+        body += tracks[idx]
+    hdr = bytearray(hdr_size)
+    hdr[0:9] = b"CASE-D88\0"
+    hdr[0x1B] = 0x20  # 2HD media byte
+    struct.pack_into("<I", hdr, 0x1C, hdr_size + len(body))
+    for idx, off in offsets.items():
+        struct.pack_into("<I", hdr, 0x20 + idx * 4, off)
+    d88_path = os.path.join(tmp, "dupview.d88")
+    with open(d88_path, "wb") as f:
+        f.write(hdr)
+        f.write(body)
+    check("D88", d88_path)
+
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ resolves the full (C,H,R,N) ID within " \
+        "the addressed slot in both NFD and D88 images; the " \
+        "duplicate entry is reached by the head-select flip, " \
+        "and out-of-slot or absent IDs keep the not-found error"
+
+
+def case_fd_slot_dispatch(banks):
+    """spec-1b-fdd.md, READ: the two-directory loader pattern
+    on an image whose (0,1) track is recorded twice (two
+    entries, same IDs, different data).  The caller SEEKs
+    once (CL=1, DH left at 1), then reads the same ID
+    (0,1,1,N=3) twice, flipping only AL bit 2: the AL=94h
+    form must deliver the first recorded entry and the
+    AL=90h form the second, because the issued head select
+    -- not the ID -- picks the entry, while the ID H stays
+    DH=1 for both.  A read naming an ID whose home track is
+    a third entry keeps the not-found error."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    if not hasattr(m, "load_fd_file"):
+        return "skip", "C core backend unavailable for image loading"
+
+    def d88_track(c, h, n, count, fill):
+        out = bytearray()
+        size = 128 << n
+        for r in range(1, count + 1):
+            out += struct.pack("<BBBBHBBB5sH", c, h, r, n, count,
+                               0, 0, 0, b"\0" * 5, size)
+            out += bytes([fill]) * size
+        return bytes(out)
+
+    tracks = {0: d88_track(0, 0, 1, 1, 0xE1),
+              1: d88_track(0, 0, 3, 2, 0x01),
+              2: d88_track(0, 1, 3, 2, 0xAA),
+              3: d88_track(0, 1, 3, 2, 0xBB)}
+    hdr_size = 0x20 + 164 * 4
+    body = bytearray()
+    offsets = {}
+    for idx in sorted(tracks):
+        offsets[idx] = hdr_size + len(body)
+        body += tracks[idx]
+    hdr = bytearray(hdr_size)
+    hdr[0:9] = b"CASE-D88\0"
+    hdr[0x1B] = 0x20  # 2HD media byte
+    struct.pack_into("<I", hdr, 0x1C, hdr_size + len(body))
+    for idx, off in offsets.items():
+        struct.pack_into("<I", hdr, 0x20 + idx * 4, off)
+    tmp = tempfile.mkdtemp(prefix="fd-slot")
+    path = os.path.join(tmp, "slot.d88")
+    with open(path, "wb") as f:
+        f.write(hdr)
+        f.write(body)
+    m.load_fd_file(path)
+
+    got_ah, cf, _ = _fdx(m, 0x10, al=0x90, bx=0, cx=0x0001, dx=0x0100)
+    if got_ah != 0 or cf != 0:
+        return "fail", "SEEK CL=1 DH=1 AH=%02x CF=%d" % (got_ah, cf)
+    m.uc.mem_write(0x3000 * 16, bytes(2048))
+    got_ah, cf, _ = _fdx(m, 0x46, al=0x94, bx=0x800, cx=0x0300, dx=0x0101)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ#1 AL=94h AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 2048)) != bytes([0xAA]) * 2048:
+        return "fail", "READ#1 did not deliver the first (0,1) entry"
+    m.uc.mem_write(0x3000 * 16, bytes(2048))
+    got_ah, cf, _ = _fdx(m, 0x46, al=0x90, bx=0x800, cx=0x0300, dx=0x0101)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ#2 AL=90h AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 2048)) != bytes([0xBB]) * 2048:
+        return "fail", "READ#2 did not deliver the second (0,1) entry"
+    got_ah, cf, _ = _fdx(m, 0x46, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if cf != 1:
+        return "fail", "out-of-slot READ AH=%02x CF=%d, want CF=1" % \
+            (got_ah, cf)
+    return "pass", "one SEEK plus two reads differing only in " \
+        "AL bit 2 deliver the two recorded (0,1) entries in " \
+        "order; an out-of-slot ID keeps the not-found error"
 
 
 def case_post_biosflag1(banks):
@@ -5664,11 +5925,55 @@ def case_post_banner(banks):
 
 
 
+def case_fd_cl_seek_read(banks):
+    """spec-1b-fdd.md, Transfers: a transfer addresses CL as
+    the ID cylinder unconditionally; the 10h modifier only
+    pre-seeks.  The core searches the track the FDC is
+    positioned on (the SEEK target plus the command's head
+    select), so after a SEEK to cylinder 1 a READ naming
+    CL=0 -- whose home track is not the addressed slot --
+    keeps the not-found error even though the ID exists in
+    the image; the 10h form pre-seeks to CL and delivers
+    its sector.  (The NP-line behaviour, directed
+    2026-12-18; measurement queue item 4.)"""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    # Mounted after POST (the _fd_machine convention, as in
+    # CORE-FD-N1-WALK): a patterned first sector present
+    # during POST would be far-called by fd_try_ipl.
+    p0 = bytes([0xC0]) * 1024
+    p1 = bytes([0xC1]) * 1024
+    m.fdc.media = {"n": 3, "sectors": {(0, 0, 1): p0, (1, 0, 1): p1}}
+    m.fdc.reset()
+    got_ah, cf, _ = _fdx(m, 0x10, al=0x90, bx=0, cx=0x0001, dx=0x0000)
+    if got_ah != 0 or cf != 0:
+        return "fail", "SEEK CL=1 AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if got_ah != 0xD0 or cf != 1:
+        return "fail", "READ CL=0 AH=%02x CF=%d, want D0/1 " \
+            "(the CL=0 ID is outside the addressed slot)" % (got_ah, cf)
+    got_ah, cf, _ = _fdx(m, 0x16, al=0x90, bx=1024, cx=0x0301, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ with 10h CL=1 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p1:
+        return "fail", "READ with 10h did not deliver the CL=1 sector"
+    return "pass", "SEEK to 1, then a no-10h READ naming CL=0 " \
+        "keeps the not-found error (outside the slot); the " \
+        "10h form pre-seeks to CL and delivers its sector"
+
+
 def case_fd_pos_seek(banks):
-    """spec-1b-fdd.md, Transfers (Positional drive): SEEK (AH=10h)
-    records cylinder 2 for the unit; a subsequent READ without
-    the 10h bit (AH=06h, CL=0) issues at cylinder 2.  RECALIBRATE
-    resets the recorded cylinder to 0."""
+    """spec-1b-fdd.md, Transfers: SEEK (AH=10h) and
+    RECALIBRATE still update the recorded unit cylinder
+    (05F6h).  A transfer addresses CL as the ID cylinder,
+    but the core searches the track the FDC is positioned
+    on: after a SEEK to cylinder 2 a READ naming CL=0 keeps
+    the not-found error, while after RECALIBRATE -- which
+    leaves the seek position stale -- the first transfer
+    re-syncs the position from CL and delivers its sector
+    (the NP-line FDC rule, directed 2026-12-18;
+    measurement queue item 4)."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -5680,25 +5985,38 @@ def case_fd_pos_seek(banks):
     got_ah, cf, _ = _fdx(m, 0x10, al=0x90, bx=0, cx=0x0002, dx=0x0000)
     if got_ah != 0 or cf != 0:
         return "fail", "SEEK AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    if m.byte(0x05F6) != 2:
+        return "fail", "SEEK did not record cylinder 2 (05F6h=%02x)" % \
+            m.byte(0x05F6)
     got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
-    if got_ah != 0 or cf != 0:
-        return "fail", "READ after SEEK AH=%02x CF=%d" % (got_ah, cf)
-    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p2:
-        return "fail", "READ without 10h did not use recorded cylinder 2"
+    if got_ah != 0xD0 or cf != 1:
+        return "fail", "READ after SEEK AH=%02x CF=%d, want D0/1 " \
+            "(CL=0 is outside the addressed slot)" % (got_ah, cf)
     got_ah, cf, _ = _fdx(m, 0x07, al=0x90, bx=0, cx=0x0000, dx=0x0000)
     if got_ah != 0 or cf != 0:
         return "fail", "RECALIBRATE AH=%02x CF=%d" % (got_ah, cf)
-    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
+    if m.byte(0x05F6) != 0:
+        return "fail", "RECALIBRATE did not reset the recorded " \
+            "cylinder (05F6h=%02x)" % m.byte(0x05F6)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0302, dx=0x0001)
     if got_ah != 0 or cf != 0:
-        return "fail", "READ after RECAL AH=%02x CF=%d" % (got_ah, cf)
-    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p0:
-        return "fail", "READ after RECAL did not use cylinder 0"
-    return "pass", "SEEK/RECAL update recorded cylinder for non-seek transfers"
+        return "fail", "READ CL=2 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != p2:
+        return "fail", "READ did not deliver the CL=2 sector"
+    return "pass", "SEEK/RECAL update the recorded cylinder; " \
+        "transfers search the positioned slot, re-syncing " \
+        "from CL after RECALIBRATE"
 
 
 def case_fd_head_xor(banks):
     """spec-1b-fdd.md, Common inputs: AL bit 2 (04h) XORs the
-    issued head (DH XOR 1)."""
+    issued head select (DH XOR 1) -- the physical head the
+    core's track slot is taken from.  The ID H a transfer
+    names stays DH itself (the NP-line split: biosfd_setchrn
+    takes DH raw; the prologue's head select folds AL bit 2
+    in).  With DH=1 the two AL forms address the two slots
+    of the positioned cylinder; flipping the select to the
+    slot that holds no ID H=1 keeps the not-found error."""
     err = need_banks(banks)
     if err:
         return "fail", err
@@ -5707,17 +6025,23 @@ def case_fd_head_xor(banks):
     media = {"n": 3, "sectors": {(0, 0, 1): h0, (0, 1, 1): h1}}
     m = Machine(banks, media=media)
     run_post(m)
-    got_ah, cf, _ = _fdx(m, 0x06, al=0x94, bx=1024, cx=0x0300, dx=0x0001)
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
     if got_ah != 0 or cf != 0:
-        return "fail", "READ AL=94h DH=0 AH=%02x CF=%d" % (got_ah, cf)
-    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != h1:
-        return "fail", "AL=94h DH=0 did not select head 1"
-    got_ah, cf, _ = _fdx(m, 0x06, al=0x94, bx=1024, cx=0x0300, dx=0x0101)
-    if got_ah != 0 or cf != 0:
-        return "fail", "READ AL=94h DH=1 AH=%02x CF=%d" % (got_ah, cf)
+        return "fail", "READ AL=90h DH=0 AH=%02x CF=%d" % (got_ah, cf)
     if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != h0:
-        return "fail", "AL=94h DH=1 did not select head 0"
-    return "pass", "AL bit 2 XORs DH for head selection"
+        return "fail", "AL=90h DH=0 did not deliver the (0,0) sector"
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024, cx=0x0300, dx=0x0101)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AL=90h DH=1 AH=%02x CF=%d" % (got_ah, cf)
+    if bytes(m.uc.mem_read(0x3000 * 16, 1024)) != h1:
+        return "fail", "AL=90h DH=1 did not deliver the (0,1) sector"
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x94, bx=1024, cx=0x0300, dx=0x0101)
+    if got_ah != 0xD0 or cf != 1:
+        return "fail", "READ AL=94h DH=1 AH=%02x CF=%d, want D0/1 " \
+            "(the flipped select addresses the (0,0) slot, " \
+            "which holds no ID H=1)" % (got_ah, cf)
+    return "pass", "AL bit 2 XORs the issued head select; " \
+        "the ID H stays DH"
 
 
 def case_fd_mode144(banks):
@@ -8385,6 +8709,7 @@ CASE_FUNCS = {
     "CORE-FD-VERIFY": case_fd_verify,
     "CORE-FD-DIAGREAD": case_fd_diagread,
     "CORE-FD-SHALLOW-STACK": case_fd_shallow_stack,
+    "CORE-FD-PRESERVES-TEXT-VRAM": case_fd_preserves_text_vram,
     "CORE-INT1B-CALLER-STACK": case_int1b_caller_stack,
     "CORE-FD-SENSE": case_fd_sense,
     "CORE-FD-READID": case_fd_readid,
@@ -8410,6 +8735,9 @@ CASE_FUNCS = {
     "CORE-FD-DMA-WRITE": case_fd_dma_write,
     "CORE-FD-FORMAT": case_fd_format,
     "CORE-FD-MIXED-N": case_fd_mixed_n,
+    "CORE-FD-DUPVIEW-READ": case_fd_dupview_read,
+    "CORE-FD-CL-SEEK-READ": case_fd_cl_seek_read,
+    "CORE-FD-SLOT-DISPATCH": case_fd_slot_dispatch,
     "CORE-FD-POS-SEEK": case_fd_pos_seek,
     "CORE-FD-HEAD-XOR": case_fd_head_xor,
     "CORE-FD-MODE144": case_fd_mode144,

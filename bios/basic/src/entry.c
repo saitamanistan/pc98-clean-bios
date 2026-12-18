@@ -11,6 +11,8 @@ extern unsigned int g_prog_seg;
 extern void core_boot(void);
 extern void core_repl(void);
 extern void c6_default(void);
+extern void basic_gscreen(void);
+extern void basic_text_clear(void);
 extern void int_default(void);
 extern void cold_restack(void) __attribute__((noreturn));
 
@@ -130,7 +132,8 @@ static void zero_area(uint16_t start, uint16_t count)
 static void scan_segment(uint16_t image_seg)
 {
     uint16_t count = segment_read16(image_seg, 0), i;
-    if (!count || count > 16 || segment_read16(image_seg, 2)) return;
+    uint16_t reserved = segment_read16(image_seg, 2);
+    if (!count || count > 16 || (reserved != 0 && reserved != 0xffff)) return;
     for (i = 0; i < count; i++) {
         uint16_t intno = (uint8_t)segment_read16(image_seg, 4 + i * 4);
         uint16_t handler = segment_read16(image_seg, 6 + i * 4);
@@ -140,16 +143,11 @@ static void scan_segment(uint16_t image_seg)
 }
 
 #ifdef __WATCOMC__
-uint8_t ow_int_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
-#pragma aux ow_int_c6 = \
-    "push bp" "xor bp, bp" "int 0C6h" "pop bp" \
-    parm [ax] [bx] [cx] [di] \
-    value [al] \
-    modify [ax bx cx dx si di];
+#define ow_int_c6 basic_disk_c6
 
 uint16_t ow_int_b4(uint16_t bp_in);
 #pragma aux ow_int_b4 = \
-    "push bp" "mov bp, ax" "int 0B4h" "mov ax, bp" "pop bp" \
+    "push bp" "push ds" "push es" "mov bp, ax" "push ax" "mov ax, 0060h" "mov ds, ax" "mov es, ax" "pop ax" "int 0B4h" "mov ax, bp" "pop es" "pop ds" "pop bp" \
     parm [ax] \
     value [ax] \
     modify [ax bx cx dx si di];
@@ -313,6 +311,12 @@ void basic_cold_main(void)
     IVT16(0x031a) = 0x9000;
     IVT16(0x02d0) = (uint16_t)int_default;
     IVT16(0x02d2) = 0x9000;
+    IVT16(0x02c4) = (uint16_t)int_default;
+    IVT16(0x02c6) = 0x9000;
+    IVT16(0x0260) = (uint16_t)basic_text_clear;
+    IVT16(0x0262) = 0x9000;
+    IVT16(0x0284) = (uint16_t)basic_gscreen;
+    IVT16(0x0286) = 0x9000;
     scan_segment(0x1000);
     scan_segment(0x1200);
     scan_segment(0x1400);
@@ -326,6 +330,9 @@ void basic_cold_continue(void)
 
     WA16(0x0436) = 0;
     WA16(0x0438) = 0;
+    /* The resident loader can execute a startup command before the
+       no-resident path below; initialise its program area first. */
+    g_prog_seg = WA16(0x1410);
     if (IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000) {
         uint8_t count = resident_start();
         if (count != 0xff) {
@@ -339,6 +346,22 @@ void basic_cold_continue(void)
                 mdl_halt();
             }
             resident_load();
+            {
+                uint16_t off = WA16(0x1406);
+                unsigned int i = 0;
+                while (i < 254 && WA8((uint16_t)(off + i)) != 0) {
+                    basic_linebuf[i] = (char)WA8((uint16_t)(off + i));
+                    i++;
+                }
+                basic_linebuf[i] = 0;
+                if (i) {
+                    basic_repl_line();
+                    out_text(banner);
+                    out_free_bytes();
+                    core_repl();
+                    mdl_halt();
+                }
+            }
             resident_execute();
             out_text(banner);
             out_free_bytes();

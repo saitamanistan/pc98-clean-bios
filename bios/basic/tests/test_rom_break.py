@@ -24,6 +24,66 @@ def send_scancodes(machine, codes):
 
 
 class RomBreakTests(unittest.TestCase):
+    def test_stop_key_runs_registered_handler(self):
+        machine = make_machine(load_banks(BANKS_DIR))
+        try:
+            machine.start()
+            type_line(machine, "\r")
+            machine.run_slice(300000)
+            for line in ("10 ON STOP GOSUB 100", "20 STOP ON",
+                         "30 GOTO 30", '100 PRINT "TRAPPED":END', "CLS", "RUN"):
+                type_line(machine, line + "\r")
+            machine.run_slice(300000)
+            send_scancodes(machine, [0x60, 0xE0])
+            machine.run_slice(500000)
+            self.assertIn("TRAPPED", machine.screen_text())
+        finally:
+            machine.close()
+
+    def test_stop_handler_returns_and_ctrl_c_still_breaks(self):
+        machine = make_machine(load_banks(BANKS_DIR))
+        try:
+            machine.start()
+            type_line(machine, "\r")
+            machine.run_slice(300000)
+            for line in ("10 ON STOP GOSUB 100", "20 STOP ON", "30 GOTO 30",
+                         '100 PRINT "HANDLED":RETURN', "CLS", "RUN"):
+                type_line(machine, line + "\r")
+            machine.run_slice(300000)
+            send_scancodes(machine, [0x60, 0xE0])
+            machine.run_slice(300000)
+            self.assertIn("HANDLED", machine.screen_text())
+            self.assertNotIn("Break in", machine.screen_text())
+            send_scancodes(machine, [0x74, 0x2B, 0xAB, 0xF4])
+            machine.run_slice(300000)
+            self.assertIn("Break in", machine.screen_text())
+        finally:
+            machine.close()
+
+    def test_stop_stop_defers_stop_key(self):
+        machine = make_machine(load_banks(BANKS_DIR))
+        try:
+            machine.start()
+            type_line(machine, "\r")
+            machine.run_slice(300000)
+            for line in ("10 ON STOP GOSUB 100", "20 STOP ON:STOP STOP",
+                         "30 DEF SEG=&H2000", "40 IF PEEK(0)=0 THEN 40",
+                         "50 STOP ON:GOTO 50", '100 PRINT "HANDLED":END', "CLS", "RUN"):
+                type_line(machine, line + "\r")
+            machine.run_slice(300000)
+            send_scancodes(machine, [0x60, 0xE0])
+            machine.run_slice(300000)
+            self.assertNotIn("HANDLED", machine.screen_text())
+            self.assertNotIn("Break in", machine.screen_text())
+            if hasattr(machine, "_sess"):
+                machine._lib.gr_mem_write(machine._sess, 0x20000, b"\x01", 1)
+            else:
+                machine.uc.mem_write(0x20000, b"\x01")
+            machine.run_slice(500000)
+            self.assertIn("HANDLED", machine.screen_text())
+        finally:
+            machine.close()
+
     def _run_loop_and_break(self, break_scancodes):
         banks = load_banks(BANKS_DIR)
         machine = make_machine(banks)
@@ -93,8 +153,20 @@ class RomBreakTests(unittest.TestCase):
             machine.run_slice(200000)
 
             send_scancodes(machine, break_scancodes)
-            machine.run_slice(400000)
-            screen = machine.screen_text()
+            # The harness delivers IRQ1 only at slice starts and only
+            # while IF is set, one queued byte per delivery, so a
+            # single long slice can deterministically miss every
+            # delivery window depending on where the guest code
+            # layout makes the slice boundaries land.  Pump short
+            # slices until the break lands (bounded), which is what
+            # the continuous interruptibility of real hardware gives
+            # the polling loop anyway.
+            screen = ""
+            for _ in range(100):
+                machine.run_slice(20000)
+                screen = machine.screen_text()
+                if "Break" in screen:
+                    break
             self.assertIn("Break", screen)
 
             type_line(machine, "PRINT 456\r")

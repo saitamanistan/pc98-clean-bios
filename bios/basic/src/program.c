@@ -5,10 +5,19 @@
 #include "mdl.h"
 #include "basic_internal.h"
 
+static uint16_t basic_data_segment(void);
+#ifdef __WATCOMC__
+#pragma aux basic_data_segment = "mov ax, ds" value [ax] modify exact [ax];
+#else
+static uint16_t basic_data_segment(void) {
+    uint16_t segment;
+    __asm__ volatile ("mov %%ds,%0" : "=r" (segment));
+    return segment;
+}
+#endif
+
 unsigned char __far *basic_near_far(void *p) {
-    /* C data lives in segment 0060 (the cold start's DS); build the
-       matching far pointer arithmetically, like prog_base does. */
-    return (unsigned char __far *)(((unsigned long)0x0060 << 16) |
+    return (unsigned char __far *)(((unsigned long)basic_data_segment() << 16) |
                                    (unsigned int)p);
 }
 
@@ -234,12 +243,110 @@ static __attribute__((noinline)) const unsigned char *skip_sp(const unsigned cha
     return p;
 }
 
-int basic_load(const unsigned char *t)
+#ifdef __WATCOMC__
+#define disk_resident_call basic_disk_c6
+#endif
+
+/* Protected BASIC record files use the resident disk byte service.  This
+   path is limited to the file form observed on the local test disk. */
+static int disk_load_protected_program(const char *name)
+{
+#ifdef __WATCOMC__
+    volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+    volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+    unsigned char __far *dst = (unsigned char __far *)basic_prog_base();
+    unsigned int fcb = words[0x050A / 2], cap = basic_prog_cap();
+    unsigned int i, pos = 0;
+    int protected_file;
+    uint16_t result;
+    if (!fcb || fcb > 0xFFD0u) return 0;
+    wa[0x152A] = 0;
+    wa[0x152B] = 1;
+    for (i = 0; i < 9; i++) wa[0x152C + i] = ' ';
+    for (i = 0; name[i] && i < 9; i++) {
+        unsigned char ch = (unsigned char)name[i];
+        wa[0x152C + i] = (ch >= 'a' && ch <= 'z') ? ch - 'a' + 'A' : ch;
+    }
+    if (name[i]) return 0;
+    words[0x1538 / 2] = (uint16_t)fcb;
+    wa[fcb + 1] = 0x49;  /* input mode */
+    wa[fcb + 0x14] = 0;
+    words[(fcb + 0x18) / 2] = 0;
+    wa[fcb + 0x1D] = 0;
+    wa[fcb + 0x1E] = 0;
+    wa[fcb + 0x1F] = 0;
+    wa[fcb + 0x22] = 0;
+    wa[fcb + 0x23] = 0;
+    result = disk_resident_call(0, (uint16_t)fcb, 0, 0);
+    if (result & 0xFF00u) return 0;
+    if (wa[fcb + 0x0F] == 0x01) {
+        uint16_t start = 0, length = 0;
+        unsigned char __far *target;
+        for (i = 0; i < 4; i++) {
+            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
+            if (result & 0xFF00u) return 0;
+            if (i < 2) start |= (uint16_t)(uint8_t)result << (8 * i);
+            else length |= (uint16_t)(uint8_t)result << (8 * (i - 2));
+        }
+        if (length < start) return 0;
+        length = (uint16_t)(length - start);
+        target = (unsigned char __far *)(((uint32_t)basic_get_def_segment() << 16) | start);
+        for (i = 0; i < length; i++) {
+            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
+            if (result & 0xFF00u) return 0;
+            target[i] = (uint8_t)result;
+        }
+        result = disk_resident_call(0, (uint16_t)fcb, 0, 1);
+        return (result & 0xFF00u) ? 0 : 2;
+    }
+    protected_file = wa[fcb + 0x0F] == 0xA0;
+    if (!protected_file && wa[fcb + 0x0F] != 0x80) return 0;
+    for (;;) {
+        unsigned int length, j;
+        uint8_t first;
+        result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
+        first = (uint8_t)result;
+        if (first == 0x1A && (result >> 8) == 0x37) break;
+        if (result & 0xFF00u) return 0;
+        result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
+        if (first == 0x1A && (result >> 8) == 0x37) break;
+        if (result & 0xFF00u) return 0;
+        if (protected_file) {
+            first = (uint8_t)((first << 1) | (first >> 7));
+            result = (uint8_t)(((uint8_t)result << 1) | ((uint8_t)result >> 7));
+        }
+        length = first | ((unsigned int)(uint8_t)result << 8);
+        if (pos > cap - 2 || length < 5 || length > cap - pos - 2) return 0;
+        dst[pos++] = (uint8_t)length;
+        dst[pos++] = (uint8_t)(length >> 8);
+        for (j = 2; j < length; j++) {
+            uint8_t ch;
+            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
+            if (result & 0xFF00u) return 0;
+            ch = (uint8_t)result;
+            dst[pos++] = protected_file ? (uint8_t)((ch << 1) | (ch >> 7)) : ch;
+        }
+    }
+    dst[pos++] = 0;
+    dst[pos] = 0;
+    result = disk_resident_call(0, (uint16_t)fcb, 0, 1);
+    if (result & 0xFF00u) return 0;
+    return 1;
+#else
+    (void)name;
+    return 0;
+#endif
+}
+
+int basic_last_load_ok;
+
+static int basic_load_impl(const unsigned char *t, int force_run)
 {
     const unsigned char *p = t + 1;
     char name[40];
-    int ni = 0, verify = 0, run_after = 0, rate, i;
+    int ni = 0, verify = 0, run_after = force_run, rate, i;
     unsigned char block[6];
+    basic_last_load_ok = 0;
 
     if (*p == 0xC0) { verify = 1; p++; }       /* LOAD? */
     p = skip_sp(p);
@@ -249,8 +356,7 @@ int basic_load(const unsigned char *t)
         if (ni < (int)sizeof(name) - 1) name[ni++] = (char)*p;
         p++;
     }
-    if (*p != '"') goto sn_err;
-    p++;
+    if (*p == '"') p++;
     name[ni] = 0;
     p = skip_sp(p);
     if (*p == ',') {
@@ -273,6 +379,12 @@ int basic_load(const unsigned char *t)
     if (!((name[0] | 0x20) == 'c' && (name[1] | 0x20) == 'a' &&
           (name[2] | 0x20) == 's' &&
           (name[3] == '1' || name[3] == '2') && name[4] == ':')) {
+        volatile uint16_t __far *ivt = (volatile uint16_t __far *)0x00000318UL;
+        if (ivt[1] != 0 && ivt[1] != 0x9000) {
+            int disk_kind = disk_load_protected_program(name);
+            if (disk_kind == 1) goto loaded;
+            if (disk_kind == 2 && !force_run) { basic_last_load_ok = 1; return 0; }
+        }
     sn_err:
         basic_command_error(2);
         return 0;
@@ -306,6 +418,7 @@ int basic_load(const unsigned char *t)
             mdl_cmt_close();
         loaded:
             basic_clear_vars();
+            basic_last_load_ok = 1;
             return run_after;
         }
     }
@@ -314,3 +427,6 @@ io_err:
     out_str("?IO\n");
     return 0;
 }
+
+int basic_load(const unsigned char *t) { return basic_load_impl(t, 0); }
+int basic_run_file(const unsigned char *t) { return basic_load_impl(t, 1); }

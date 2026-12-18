@@ -11,7 +11,8 @@
 - **Prerequisite:** the routine must already be in memory (`POKE`, `BLOAD`).
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `DEF USR` entry, printed
   p. 94.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM measurement:** `DEF USR=0` and `DEF USR1=0` each reached an
+  IRET-only routine at the current DEF SEG base in separate probes.
 
 ## Tests
 

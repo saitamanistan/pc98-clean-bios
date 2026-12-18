@@ -2,6 +2,11 @@
 
 ## Contract
 
+- The genuine ROM accepts `COLOR=(palette,colour)` for digital palette
+  entries. With the default palette, `(2,7)` produced port bytes A8=37h,
+  AA=15h, AC=76h, AE=04h. `(3,2)` produced A8=27h, AA=15h,
+  AC=26h, AE=04h. Bounds and other display modes remain UNVERIFIED.
+
 - **Form:** `COLOR [<function code>][, <background>][, <border>][, <foreground>][, <palette mode>]`.
 - **Text function code** (no palette number meaning; it does not change with the
   palette):

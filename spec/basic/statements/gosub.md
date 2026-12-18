@@ -2,6 +2,11 @@
 
 ## Contract
 
+- A protected BASIC file on the local test disk encodes the label marker
+  as byte `2Ah`; the in-tree typed-program tokenizer uses `F5h`. The
+  following counted label name in the observed file follows the same
+  one-character form. Other disk label forms remain UNVERIFIED.
+
 - **Forms:** `GOSUB <line>` and `GOSUB <label>`.
 - **Behaviour:** transfers control to the named line, starting a subroutine that
   is expected to end with `RETURN`; the return address is the statement after

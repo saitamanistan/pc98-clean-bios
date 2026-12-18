@@ -470,8 +470,7 @@
    "id": "CORE-KCG-MODE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 18h AH=1Bh is not implemented in this BIOS yet: the dispatch falls through, so CRT_MODE bit 3 never changes and port 68h is never written. Case written from spec/bios/spec-18-1b.md (test-first); flip to pass in the commit that implements the function."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-1b.md",
@@ -511,8 +510,7 @@
    "id": "CORE-BUZZER",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 18h AH=17h/18h are not implemented in this BIOS yet: the dispatch falls through, so the BSR writes to PPI control port 37h never happen. Case written from spec/bios/spec-18-17.md and spec-18-18.md (test-first); flip to pass in the commit that implements the pair."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-17.md; spec/bios/spec-18-18.md",
@@ -667,6 +665,16 @@
    },
    "spec": "spec/bios/spec-1b-52.md; spec/bios/spec-fd-ipl.md",
    "title": "INT 1Bh floppy diagnostic READ forms 02h/52h: AH=00h, CF=0 on a known-good sector"
+  },
+  {
+   "id": "CORE-FD-PRESERVES-TEXT-VRAM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh READ with a separate buffer preserves the text-VRAM tail"
   },
   {
    "id": "CORE-FD-SHALLOW-STACK",
@@ -939,6 +947,36 @@
    "title": "INT 1Bh READ ID on a mixed-sector-size disk reports per-cylinder N"
   },
   {
+   "id": "CORE-FD-DUPVIEW-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (READ)",
+   "title": "INT 1Bh READ resolves the full (C,H,R,N) ID within the addressed slot, across duplicate track entries (mixed-N views)"
+  },
+  {
+   "id": "CORE-FD-CL-SEEK-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh READ without the 10h modifier after a SEEK searches the positioned slot; CL names the ID (loader pattern)"
+  },
+  {
+   "id": "CORE-FD-SLOT-DISPATCH",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (READ)",
+   "title": "INT 1Bh two reads differing only in AL bit 2 after one SEEK deliver the two recorded entries of one track in order"
+  },
+  {
    "id": "CORE-POST-BIOSFLAG1",
    "layers": {
     "core": {
@@ -1106,7 +1144,7 @@
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
-   "title": "INT 1Bh SEEK/RECALIBRATE update recorded unit cylinder for non-seek transfers"
+   "title": "INT 1Bh SEEK/RECALIBRATE update the recorded unit cylinder; transfers address CL, not the recorded position"
   },
   {
    "id": "CORE-FD-HEAD-XOR",

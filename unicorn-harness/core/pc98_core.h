@@ -369,6 +369,13 @@ int pc98_enable_opna(pc98_machine_t *m);
 /* Interleaved signed 16-bit stereo frames at 48 kHz. */
 size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames);
 void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent);
+/* GDC clock override: -1 = auto (guest 6Ah writes), 0..3 = forced.
+   The override survives gfx_reset; it is a harness-side display
+   setting, not guest state. pc98_get_gdc_clock returns the
+   effective clock (the override when set, else the guest value). */
+void pc98_set_gdc_clock_override(pc98_machine_t *m, int v);
+int pc98_get_gdc_clock_override(const pc98_machine_t *m);
+int pc98_get_gdc_clock(const pc98_machine_t *m);
 int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len);
 void pc98_get_opna_ssg_debug(const pc98_machine_t *m, uint8_t out[14]);
 void pc98_get_opna_adpcm_debug(const pc98_machine_t *m, uint8_t out[8]);
@@ -376,6 +383,7 @@ void pc98_get_opna_rhythm_debug(pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_pcm86_debug(pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24]);
 void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72]);
+int pc98_get_pegc_state(const pc98_machine_t *m, uint8_t out[768]);
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out);
 void pc98_serial_dump_enable(pc98_machine_t *m, int enable);
 uint32_t pc98_serial_dump_read(pc98_machine_t *m, pc98_serial_event_t *out,

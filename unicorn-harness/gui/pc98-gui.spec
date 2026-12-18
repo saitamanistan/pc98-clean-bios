@@ -1,0 +1,83 @@
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# PyInstaller spec for a Windows pc98-gui executable (one-folder).
+# Build the core DLL first (unicorn-harness/core/Makefile.mingw), then:
+#
+#   python -m PyInstaller unicorn-harness/gui/pc98-gui.spec
+#
+# The bundle mirrors the layout the GUI resolves when frozen:
+# dist/roms and unicorn-harness/core/libunicorn_pc98.dll sit at the
+# bundle root, which back_console finds through sys._MEIPASS.
+
+import os
+
+GUI_DIR = os.path.dirname(os.path.abspath(SPEC))
+ROOT = os.path.dirname(os.path.dirname(GUI_DIR))
+
+CORE_DLL = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.dll")
+if not os.path.exists(CORE_DLL):
+    raise SystemExit(
+        "libunicorn_pc98.dll not found; build it first: "
+        "make -C unicorn-harness/core -f Makefile.mingw")
+
+# dist/ is a build product and is not in git, so a fresh CI
+# checkout has no ROM tree to bundle.  Include it when a local
+# build produced it; the GUI starts without ROMs otherwise.
+DATAS = []
+_ROMS_DIR = os.path.join(ROOT, "dist", "roms")
+if os.path.isdir(_ROMS_DIR):
+    DATAS.append((_ROMS_DIR, os.path.join("dist", "roms")))
+
+# The unicorn package loads unicorn.dll out of its own lib/
+# directory at import time, and PyInstaller dependency analysis
+# cannot resolve it from libunicorn_pc98.dll either, so bundle
+# it explicitly at the location the package loader searches.
+import importlib.util
+_UC_DLL = os.path.join(
+    os.path.dirname(importlib.util.find_spec("unicorn").origin),
+    "lib", "unicorn.dll")
+if not os.path.exists(_UC_DLL):
+    raise SystemExit("unicorn.dll not found in the unicorn package")
+
+a = Analysis(
+    [os.path.join(GUI_DIR, "back_console.py")],
+    pathex=[GUI_DIR],
+    binaries=[(CORE_DLL, os.path.join("unicorn-harness", "core")),
+              (_UC_DLL, os.path.join("unicorn", "lib"))],
+    datas=DATAS,
+    hiddenimports=["PySide6.QtMultimedia"],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="pc98-gui",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="pc98-gui",
+)

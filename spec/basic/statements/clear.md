@@ -17,6 +17,14 @@
   clear variables on the PC-9821 reference ROM (measured). The ROM bank
   has no child process and no DISK buffers, so those parameters do not
   apply to it.
+- **Observed second-argument effect (2026-12-17):** On the local genuine-ROM
+  Unicorn stub, after `CLEAR ,&H1700`, `FRE(0)` was 13055 and `FRE(3)` was
+  13312; after `CLEAR ,&H1800`, they were 15103 and 15360. In separate short
+  listings, `&H1200` produced 2815 and 3072, `&H1400` produced 6911 and
+  7168, and `&H2000` produced 31487 and 31744. `CLEAR ,&H1000` produced
+  `Illegal function call` in that stub. These are observations for that boot
+  and memory configuration, not a general formula; real DISK BASIC, other
+  configurations, and allocation boundaries remain UNVERIFIED.
 
 ## Tests
 
@@ -29,7 +37,9 @@
 
 ## In-tree support
 
-`CLEAR` (with optional size arguments `CLEAR [string_space][, [max_addr][, stack_size]]`)
-zeros numeric variable cells, resets `DEF SEG` and the in-tree RND state, and
-clears the string pool. It leaves graphics state intact; whether the reference
-ROM changes graphics state is UNVERIFIED.
+`CLEAR` parses and evaluates up to four optional expressions but currently
+does not use their values to configure memory areas. It zeros numeric variable
+cells, resets `DEF SEG` and the in-tree RND state, and clears the string pool.
+It leaves graphics state intact; whether the reference ROM changes graphics
+state is UNVERIFIED. The argument meaning and limits must be established for
+the reference configuration before implementing layout changes.
