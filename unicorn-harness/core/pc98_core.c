@@ -2386,7 +2386,11 @@ static void cal_latch(pc98_machine_t *m)
     if (!m->cal_pinned && m->cfg.gfx_enabled) {
         time_t now = time(NULL);
         struct tm lt;
+#if defined(_WIN32)
+        if (localtime_s(&lt, &now) == 0) {
+#else
         if (localtime_r(&now, &lt)) {
+#endif
             m->cal_time[0] = to_bcd(lt.tm_year % 100);
             m->cal_time[1] = (uint8_t)(lt.tm_mon + 1);
             m->cal_time[2] = (uint8_t)lt.tm_wday;
