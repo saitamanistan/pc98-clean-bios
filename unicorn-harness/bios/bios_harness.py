@@ -5196,6 +5196,123 @@ def case_fd_mixed_n(banks):
     return "pass", "READ ID reports N=1 on cyl 0 and N=2 on cyl 1"
 
 
+def case_fd_dupview_read(banks):
+    """spec-1b-fdd.md, READ: some images record one physical
+    track in two table entries, one per sector-size view (a
+    256-byte N=1 view and a 1024-byte N=3 view of the same
+    (C,H)).  A READ must resolve the full (C,H,R,N) ID across
+    the recorded entries: the N=3 view of (0,0,1) stays
+    reachable even though the N=1 view of the same (C,H,R)
+    sits in the earlier entry, and an ID present in no entry
+    keeps the not-found error.  Exercised on both container
+    formats that carry such duplicate track entries (NFD R0
+    and D88)."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    if not hasattr(m, "load_fd_file"):
+        return "skip", "C core backend unavailable for image loading"
+    problems = []
+
+    def check(tag, path):
+        m.load_fd_file(path)
+        # The N=1 view of (0,0,1) reads as it always did.
+        m.uc.mem_write(0x3000 * 16, bytes(5120))
+        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=256,
+                          cx=(1 << 8) | 0, dx=(0 << 8) | 1)
+        if got != 0 or cf != 0:
+            problems.append("%s: N=1 READ AH=%02x CF=%d, want 00/0"
+                            % (tag, got, cf))
+        elif bytes(m.uc.mem_read(0x3000 * 16, 256)) != bytes([0x11]) * 256:
+            problems.append("%s: N=1 READ data differs" % tag)
+        # The N=3 view of (0,0,1..5) lives in the second
+        # recorded entry for the same (C,H).
+        m.uc.mem_write(0x3000 * 16, bytes(5120))
+        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=5120,
+                          cx=(3 << 8) | 0, dx=(0 << 8) | 1)
+        want = b"".join(bytes([0xA0 + r]) * 1024 for r in range(1, 6))
+        if got != 0 or cf != 0:
+            problems.append("%s: N=3 READ AH=%02x CF=%d, want 00/0"
+                            % (tag, got, cf))
+        elif bytes(m.uc.mem_read(0x3000 * 16, 5120)) != want:
+            problems.append("%s: N=3 READ data differs" % tag)
+        # An ID present in no entry keeps the not-found error.
+        got, cf, _ = _fdx(m, 0x06, al=0x90, bx=1024,
+                          cx=(3 << 8) | 0, dx=(0 << 8) | 6)
+        if cf != 1:
+            problems.append("%s: absent-sector READ AH=%02x CF=%d, "
+                            "want CF=1" % (tag, got, cf))
+
+    tmp = tempfile.mkdtemp(prefix="fd-dupview")
+
+    # --- NFD R0: 26-slot records; record 0 holds the N=1 view
+    # of (0,0) (16 sectors, the remaining slots empty), record
+    # 1 the N=3 view (5 sectors, the rest empty). ---
+    nfd_slots = ([(0, 0, r, 1) for r in range(1, 17)]
+                 + [None] * 10
+                 + [(0, 0, r, 3) for r in range(1, 6)]
+                 + [None] * 21)
+    nfd_hdr_size = 0x120 + len(nfd_slots) * 16
+    nfd = bytearray(nfd_hdr_size)
+    nfd[0:14] = b"T98FDDIMAGE.R0"
+    struct.pack_into("<I", nfd, 0x110, nfd_hdr_size)
+    nfd_data = bytearray()
+    for i, slot in enumerate(nfd_slots):
+        ent = nfd[0x120 + i * 16:0x120 + i * 16 + 16]
+        if slot is None:
+            nfd[0x120 + i * 16:0x120 + i * 16 + 16] = b"\xff" * 16
+            continue
+        c, h, r, n = slot
+        ent[0], ent[1], ent[2], ent[3] = c, h, r, n
+        ent[4] = 1        # MFM, as recorded in such images
+        ent[10] = 0x90    # PDA byte, likewise
+        nfd[0x120 + i * 16:0x120 + i * 16 + 16] = ent
+        if n == 1:
+            nfd_data += bytes([0x10 + r]) * 256
+        else:
+            nfd_data += bytes([0xA0 + r]) * 1024
+    nfd_path = os.path.join(tmp, "dupview.nfd")
+    with open(nfd_path, "wb") as f:
+        f.write(nfd)
+        f.write(nfd_data)
+    check("NFD", nfd_path)
+
+    # --- D88: track table entry 0 holds the N=1 view of
+    # (0,0), entry 1 the N=3 view of the same (C,H). ---
+    def d88_track(n, count):
+        out = bytearray()
+        size = 128 << n
+        for r in range(1, count + 1):
+            out += struct.pack("<BBBBHBBB5sH", 0, 0, r, n, count,
+                               0, 0, 0, b"\0" * 5, size)
+            out += bytes([(0x10 if n == 1 else 0xA0) + r]) * size
+        return bytes(out)
+
+    tracks = {0: d88_track(1, 16), 1: d88_track(3, 5)}
+    hdr_size = 0x20 + 164 * 4
+    body = bytearray()
+    offsets = {}
+    for idx in sorted(tracks):
+        offsets[idx] = hdr_size + len(body)
+        body += tracks[idx]
+    hdr = bytearray(hdr_size)
+    hdr[0:9] = b"CASE-D88\0"
+    hdr[0x1B] = 0x20  # 2HD media byte
+    struct.pack_into("<I", hdr, 0x1C, hdr_size + len(body))
+    for idx, off in offsets.items():
+        struct.pack_into("<I", hdr, 0x20 + idx * 4, off)
+    d88_path = os.path.join(tmp, "dupview.d88")
+    with open(d88_path, "wb") as f:
+        f.write(hdr)
+        f.write(body)
+    check("D88", d88_path)
+
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "READ resolves the full (C,H,R,N) ID across " \
+        "duplicate track entries in both NFD and D88 images; " \
+        "absent IDs keep the not-found error"
+
 
 def case_post_biosflag1(banks):
     """spec/memory-map.md, 0501h (BIOS_FLAG1): bits 2:0 carry the
@@ -8454,6 +8571,7 @@ CASE_FUNCS = {
     "CORE-FD-DMA-WRITE": case_fd_dma_write,
     "CORE-FD-FORMAT": case_fd_format,
     "CORE-FD-MIXED-N": case_fd_mixed_n,
+    "CORE-FD-DUPVIEW-READ": case_fd_dupview_read,
     "CORE-FD-POS-SEEK": case_fd_pos_seek,
     "CORE-FD-HEAD-XOR": case_fd_head_xor,
     "CORE-FD-MODE144": case_fd_mode144,

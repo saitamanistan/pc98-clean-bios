@@ -947,6 +947,16 @@
    "title": "INT 1Bh READ ID on a mixed-sector-size disk reports per-cylinder N"
   },
   {
+   "id": "CORE-FD-DUPVIEW-READ",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (READ)",
+   "title": "INT 1Bh READ resolves the full (C,H,R,N) ID across duplicate track entries (mixed-N views)"
+  },
+  {
    "id": "CORE-POST-BIOSFLAG1",
    "layers": {
     "core": {

@@ -329,6 +329,43 @@ static fd_sector_t *fdc_find_sector(const fd_media_t *f, uint8_t c, uint8_t h,
     return NULL;
 }
 
+/* Full-ID variants: the sector's length must also decode to
+ * the requested N.  Some images record one physical track in
+ * two table entries, one per sector-size view (a 256-byte
+ * view and a 1024-byte view of the same (C,H)); the (C,H,R)
+ * search above stops at the first view and the transfer then
+ * fails on the N check, so READ resolves the complete
+ * (C,H,R,N) ID, on the addressed track first and then across
+ * the whole image. */
+static fd_sector_t *fdc_find_sector_on_track_id(const fd_media_t *f,
+                                                uint8_t phys_track,
+                                                uint8_t c, uint8_t h,
+                                                uint8_t r, uint8_t n)
+{
+    size_t i;
+    for (i = 0; i < f->n_sectors; i++) {
+        if (f->sectors[i].phys_track == phys_track &&
+            f->sectors[i].c == c && f->sectors[i].h == h &&
+            f->sectors[i].r == r &&
+            sector_n_from_len(f->sectors[i].len) == n)
+            return &f->sectors[i];
+    }
+    return NULL;
+}
+
+static fd_sector_t *fdc_find_sector_id(const fd_media_t *f, uint8_t c,
+                                       uint8_t h, uint8_t r, uint8_t n)
+{
+    size_t i;
+    for (i = 0; i < f->n_sectors; i++) {
+        if (f->sectors[i].c == c && f->sectors[i].h == h &&
+            f->sectors[i].r == r &&
+            sector_n_from_len(f->sectors[i].len) == n)
+            return &f->sectors[i];
+    }
+    return NULL;
+}
+
 static int fdc_put_sector_track_at(fd_media_t *f, uint8_t phys_track,
                                    uint8_t c, uint8_t h, uint8_t r,
                                    const uint8_t *data, uint16_t len,
@@ -586,11 +623,11 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         }
         {
             uint8_t pt = (uint8_t)(f->cyl[unit] * 2u + ((p[0] >> 2) & 1u));
-            s = fdc_find_sector_on_track(m, pt, c, h, r);
+            s = fdc_find_sector_on_track_id(m, pt, c, h, r, n);
             if (!s)
-                s = fdc_find_sector(m, c, h, r);
+                s = fdc_find_sector_id(m, c, h, r, n);
         }
-        if (!s || sector_n_from_len(s->len) != n) {
+        if (!s) {
             uint8_t err[7] = {0x40, 0x04, 0, c, h, r, n};
             fdc_set_result(f, err, 7);
             return;
