@@ -4726,14 +4726,18 @@ def case_fd_n1_walk(banks):
     2HD medium with 256-byte sectors (N=1) a track holds 26
     sectors; a 27-sector READ from C0/H0/S1 delivers sectors
     1-26 of head 0 and then sector 1 of head 1."""
-    err = need_banks(banks)
+    m, err = _fd_machine(banks)
     if err:
         return "fail", err
+    # The patterned medium is mounted only after POST (the
+    # _fd_machine convention, as in CORE-FD-RESULTPUB): with
+    # it mounted during POST, fd_try_ipl would far-call its
+    # first sector and the runaway execution spray the work
+    # area, class table included, before INT 1Bh is reached.
     sectors = {(0, 0, r): bytes([r]) * 256 for r in range(1, 27)}
     sectors[(0, 1, 1)] = bytes([0x81]) * 256
-    media = {"n": 1, "sectors": sectors}
-    m = Machine(banks, media=media)
-    run_post(m)
+    m.fdc.media = {"n": 1, "sectors": sectors}
+    m.fdc.reset()
     got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=27 * 256,
                           cx=0x0100, dx=0x0001)
     if got_ah != 0 or cf != 0:
