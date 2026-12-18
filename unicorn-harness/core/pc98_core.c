@@ -3765,6 +3765,11 @@ void pc98_fdc_set_drives_mask(pc98_machine_t *m, uint32_t mask)
     if (m) m->fdc.drives_mask = mask;
 }
 
+uint32_t pc98_fdc_get_drives_mask(const pc98_machine_t *m)
+{
+    return m ? m->fdc.drives_mask : 0;
+}
+
 void pc98_fdc_set_write_protect(pc98_machine_t *m, int wp)
 {
     pc98_fdc_set_write_protect_drive(m, 1, wp);
@@ -6270,11 +6275,11 @@ int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null)
     if (!m)
         return -1;
     if (drive_id == 1 || drive_id == 2) {
-        uint32_t mask = m->cfg.fd_drives_mask ? m->cfg.fd_drives_mask : 1u;
+        /* FDD units are attached independently of media presence: ejecting
+         * a disk must not clear DISK_EQUIP's attached-drive bit (ST3 FAULT). */
+        uint32_t mask = m->fdc.drives_mask ? m->fdc.drives_mask : 1u;
         if (!path_or_null || !path_or_null[0]) {
             pc98_fdc_clear_media_drive(m, drive_id);
-            mask &= ~(1u << (drive_id - 1));
-            pc98_fdc_set_drives_mask(m, mask);
             return 0;
         }
         mask |= (1u << (drive_id - 1));

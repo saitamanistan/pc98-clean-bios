@@ -547,3 +547,5 @@ HDD2はプライマリIDEチャネルのスレーブ（ATA unit 1）。64Ch bit4
 PR #182 は HDD2（プライマリIDEスレーブ）実装。base は develop 585d793。
 追記 2026-12-19 01:13:58 +09:00
 PC-98 DOS のドライブ割当は接続構成で変わる。FDDなしでHDD1から起動すると HDD1=A: / HDD2=B:（DOS 6.20で確認）。FDD1/FDD2を装着するとFDDがA:/B:、HDD1/HDD2がC:/D:。HDD2の確認は構成に合わせて `dir b:` または `dir d:`。
+追記 2026-12-19 01:35:00 +09:00
+pc98_swap_media の FDD 1/2 で eject しても fdc.drives_mask をクリアしない（attached は media と独立）。GUI は fd_drives_mask=0x3。FDD が空でも DISK_EQUIP の bit0/bit1 が立ち、DOS のドライブは FDD=A/B、HDD=C/D になる。

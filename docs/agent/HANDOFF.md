@@ -697,3 +697,5 @@ Issue #135 の HDD2（プライマリIDEスレーブ、ATA unit 1）を実装。
 HDD2 実装を branch feat/issue-135-hdd2（commit d6a2590）にまとめ、develop 向け PR #182 を作成。CI 結果は未確認。
 追記 2026-12-19 01:13:58 +09:00
 ユーザーが実GUIで HDD2 をマウントし、DOS 6.20 の `dir d:` で HDD2 を参照できることを確認（B: は FDD2 のため対象外）。HDD2 の DOS ドライブ認識も動作。
+追記 2026-12-19 01:35:00 +09:00
+FDD のドライブ割当を修正。メディア未挿入の FDD1/FDD2 は接続済みとして扱う必要があるため、pc98_swap_media の FDD eject で drives_mask のビットを落とさないようにした。これにより DOS から常に A:/B: が FDD、C:/D: が HDD1/HDD2 になる（FDD が空でも HDD が A: に繰り上がらない）。FDD の unit map と eject の回帰テストを追加。

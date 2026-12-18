@@ -145,6 +145,7 @@ int pc98_fdc_get_sector(const pc98_machine_t *m, uint8_t c, uint8_t h,
                         uint8_t r, uint8_t *out, uint32_t cap);
 void pc98_fdc_set_default_n(pc98_machine_t *m, uint8_t n);
 void pc98_fdc_set_drives_mask(pc98_machine_t *m, uint32_t mask);
+uint32_t pc98_fdc_get_drives_mask(const pc98_machine_t *m);
 void pc98_fdc_set_write_protect(pc98_machine_t *m, int wp);
 int pc98_fdc_get_write_protect(const pc98_machine_t *m);
 int pc98_fdc_is_dirty(const pc98_machine_t *m);

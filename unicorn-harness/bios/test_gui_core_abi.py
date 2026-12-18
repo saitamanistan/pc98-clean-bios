@@ -768,6 +768,29 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.assertEqual(self.lib.pc98_fdc_get_write_protect(self.m), 1)
             self.assertEqual(self.lib.pc98_swap_media(self.m, 1, None), 0)
 
+    def test_fdd_eject_keeps_drive_attached(self):
+        """Ejecting media must not clear the attached-drive map (DISK_EQUIP)."""
+        self.lib.pc98_fdc_get_drives_mask.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_fdc_get_drives_mask.restype = ctypes.c_uint32
+        self.lib.pc98_fdc_set_drives_mask.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        self.lib.pc98_fdc_set_drives_mask(self.m, 0x3)
+        sec_hdr = struct.pack("<BBBBHBB6sH", 0, 0, 1, 2, 1, 0, 0, b"\x00" * 6, 512)
+        payload = b"\x5A" * 512
+        hdr = bytearray(0x2B0)
+        struct.pack_into("<I", hdr, 0x1C, 0x2B0 + len(sec_hdr) + len(payload))
+        struct.pack_into("<I", hdr, 0x20, 0x2B0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "fdd.d88")
+            with open(path, "wb") as f:
+                f.write(hdr)
+                f.write(sec_hdr)
+                f.write(payload)
+            for drv in (1, 2):
+                self.assertEqual(self.lib.pc98_swap_media(self.m, drv, path.encode()), 0)
+                self.assertEqual(self.lib.pc98_fdc_get_drives_mask(self.m), 0x3)
+                self.assertEqual(self.lib.pc98_swap_media(self.m, drv, None), 0)
+                self.assertEqual(self.lib.pc98_fdc_get_drives_mask(self.m), 0x3)
+
     def test_fdd_write_protect_and_deferred_save(self):
         """#73: Mounted FDD images default to write-protected; disabling WP
         buffers writes in memory (dirty=1) until pc98_fdc_save_file() flushes."""

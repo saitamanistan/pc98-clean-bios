@@ -97,6 +97,22 @@ class GuiHddTest(unittest.TestCase):
             finally:
                 win.close()
 
+    def test_fdd_drives_stay_attached_without_media(self):
+        import ctypes
+        win = back_console.BackConsoleWindow(make_args())
+        win.timer.stop()
+        try:
+            win.lib.pc98_fdc_get_drives_mask.argtypes = [ctypes.c_void_p]
+            win.lib.pc98_fdc_get_drives_mask.restype = ctypes.c_uint32
+            self.assertEqual(win.cfg.fd_drives_mask, 0x3)
+            self.assertEqual(win.lib.pc98_fdc_get_drives_mask(win.machine), 0x3)
+            for drive in (1, 2):
+                res = win.mcp_call_tool("pc98_swap_media", {"drive": drive, "path": None})
+                self.assertTrue(res["ok"])
+                self.assertEqual(win.lib.pc98_fdc_get_drives_mask(win.machine), 0x3)
+        finally:
+            win.close()
+
     def test_create_hdd_menu_action(self):
         actions = {
             action.text().split("\t")[0]: action
