@@ -325,22 +325,27 @@ and 80h to its IDE/SASI handler. The IDE ROM's install entry registers both clas
 entries to the ROM's own service entry (segment D800h) by claiming
 them while unclaimed (`../option-rom/spec-ide-rom.md`); POST itself
 registers nothing for IDE. AL's low nibble selects a unit; this slice
-supports unit 0 only. Classes 1/3/7/9 remain the floppy class's, served
-by the main BIOS's own entry.
+supports units 0 and 1 on the primary channel (master/slave). Classes
+1/3/7/9 remain the floppy class's, served by the main BIOS's own entry.
+The unit reaches the ATA task file as bit 4 of 064Ch (`0xB0`/`0xF0` for
+unit 1), and each unit has its own published geometry cache
+(05F0h/05F2h/05F4h for unit 0, 05E6h/05E8h/05EAh for unit 1) and
+`DISK_EQUIP` bit (bit 8/bit 9).
 
 | Request | Input | Successful output | Failure |
 |---|---|---|---|
-| INITIALIZE | AH=03h, AL class/unit | Recheck primary master; set/clear only `DISK_EQUIP` bit 8; AH=00h, CF=0; preserve other registers | No separate no-media error |
-| SENSE | AH=04h, AL=00h or 80h | AH=0Fh for mounted IDE disk; CF=0; other registers preserved | AH=60h, CF=1 if unit unavailable |
-| Extended SENSE | AH=84h, AL=00h or 80h | AH=0Fh; BX=logical sector size; CX=cylinders; DH=heads; DL=sectors/track; CF=0 | AH=60h, CF=1 if unit unavailable |
+| INITIALIZE | AH=03h, AL class/unit | Recheck both primary-channel units; set/clear only `DISK_EQUIP` bits 8/9; AH=00h, CF=0; preserve other registers | No separate no-media error |
+| SENSE | AH=04h, AL=00h/01h/80h/81h | AH=0Fh for a mounted IDE disk; CF=0; other registers preserved | AH=60h, CF=1 if unit unavailable |
+| Extended SENSE | AH=84h, AL=00h/01h/80h/81h | AH=0Fh; BX=logical sector size; CX=cylinders; DH=heads; DL=sectors/track; CF=0 | AH=60h, CF=1 if unit unavailable |
 | READ | AH=06h, BX=byte length, ES:BP=destination | Read 512-byte sectors; AH=00h, CF=0; preserve other registers | AH=60h unavailable; AH=D0h range or ATA I/O failure |
 | WRITE | AH=05h, BX=byte length, ES:BP=source | Write 512-byte sectors; AH=00h, CF=0; preserve other registers | AH=60h unavailable; AH=D0h range or ATA I/O failure |
 | Unsupported request | Other AH low nibble | — | AH=40h, CF=1 |
 
 For this first transfer slice, BX is a nonzero multiple of 512 bytes; BX=0,
 partial-sector lengths, and requests larger than 64 KiB are unsupported and
-return AH=20h, CF=1. Unit 0 is the only supported unit. For class 00h (AL bit
-7 clear), the 100 MB profile uses a 24-bit LBA in `DL:CX`, with CX as the low
+return AH=20h, CF=1. Units 0 and 1 are supported; unit selection is AL's low
+nibble for every service above (IPL boot remains fixed to unit 0). For class
+00h (AL bit 7 clear), the 100 MB profile uses a 24-bit LBA in `DL:CX`, with CX as the low
 word. For class 80h (AL bit 7 set), CX is the cylinder, DH the head, and DL
 the zero-based sector within the track. Multi-sector requests advance across
 sectors and heads, then cylinders. Range or ATA status errors return AH=D0h.

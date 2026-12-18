@@ -541,3 +541,5 @@ PC-9801 (8色) モデルは GDC 2.5MHz のため ALL でも PITCH 40（word 単�
 ビープ音は PIT ch1 (73h/77h channel=1) の周波数（base_clock/divisor、ITF は 1229 で約2kHz）を PPI port C bit3 が 0 の間だけ出力する。pc98_read_opna_pcm が OPNA PCM に矩形波を加算し、OPNA 無効時もビープのみ出力する。短いゲートパルスの取りこぼし対策は Issue #180。
 追記 2026-12-19 01:05:00 +09:00
 PR #181 のブランチは feat/gdc-pitch-machine-model-beeper、base は develop (496423a)。CI 名は Build, Test, and Release。
+追記 2026-12-19 01:10:14 +09:00
+HDD2はプライマリIDEチャネルのスレーブ（ATA unit 1）。64Ch bit4=1、LBAは0xF0、CHSは0xB0。BIOSのunit選択はAL low nibble、DISK_EQUIP bit9、ジオメトリキャッシュは05E6h/05E8h/05EAh。コアは ide_drive_t drive[2] を保持し、pc98_swap_media の drive 4 がスレーブ。

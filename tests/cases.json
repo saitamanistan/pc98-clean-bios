@@ -1227,6 +1227,16 @@
    "title": "IDE READ copies consecutive LBA sectors to ES:BP"
   },
   {
+   "id": "CORE-IDE-UNIT1",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (unit selection)",
+   "title": "Primary IDE slave is published and addressable as unit 1"
+  },
+  {
    "id": "CORE-IDE-CHS-READ",
    "layers": {
     "core": {

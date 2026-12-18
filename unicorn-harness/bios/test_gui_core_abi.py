@@ -469,6 +469,44 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(bytes(phys), b"PHYS-PAGE!!")
         self.assertEqual(self.lib.pc98_mem_read_linear(self.m, 0x800000, buf, 4), -1)
 
+    def test_ide_primary_slave_slot_and_unit_selection(self):
+        master = bytes(((i * 3 + 1) & 0xFF) for i in range(1024))
+        slave = bytes(((i * 5 + 0x40) & 0xFF) for i in range(1024))
+        paths = []
+        for data in (master, slave):
+            f = tempfile.NamedTemporaryFile(suffix=".raw", delete=False)
+            f.write(data)
+            f.close()
+            paths.append(f.name)
+        try:
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 3, paths[0].encode()), 0)
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 4, paths[1].encode()), 0)
+
+            def read_lba(device, lba):
+                self.lib.pc98_port_out(self.m, 0x64C, device | ((lba >> 24) & 0x0F), 1)
+                self.lib.pc98_port_out(self.m, 0x644, 1, 1)
+                self.lib.pc98_port_out(self.m, 0x646, lba & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x648, (lba >> 8) & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x64A, (lba >> 16) & 0xFF, 1)
+                self.lib.pc98_port_out(self.m, 0x64E, 0x20, 1)
+                self.assertEqual(self.lib.pc98_port_in(self.m, 0x64E, 1) & 0x08, 0x08)
+                words = [self.lib.pc98_port_in(self.m, 0x640, 2) for _ in range(256)]
+                return b"".join(w.to_bytes(2, "little") for w in words)
+
+            self.assertEqual(read_lba(0xE0, 1), master[512:])
+            self.assertEqual(read_lba(0xF0, 0), slave[:512])
+            self.assertEqual(read_lba(0xE0, 0), master[:512])
+
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 4, None), 0)
+            self.lib.pc98_port_out(self.m, 0x64C, 0xF0, 1)
+            self.assertEqual(self.lib.pc98_port_in(self.m, 0x64E, 1) & 0xFF, 0xFF)
+            self.assertEqual(read_lba(0xE0, 0), master[:512])
+        finally:
+            self.lib.pc98_swap_media(self.m, 4, None)
+            self.lib.pc98_swap_media(self.m, 3, None)
+            for path in paths:
+                os.unlink(path)
+
     def test_ide_bmdma_64k_boundary(self):
         # 4 sectors = 2048 bytes of deterministic pattern
         disk_data = bytes(((i * 37 + (i >> 9) * 13) & 0xFF) for i in range(2048))
