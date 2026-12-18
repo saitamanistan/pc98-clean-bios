@@ -76,6 +76,7 @@ test: basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
 	$(PYTHON) tests/test_rom_break.py
 	$(PYTHON) tests/test_rom_machine_call.py
 	$(PYTHON) tests/test_rom_interrupt_integrity.py
+	$(PYTHON) tests/test_rom_handover.py
 	$(PYTHON) tests/test_disk_low_memory.py
 	$(PYTHON) tests/test_rom_color_palette.py
 	$(PYTHON) tests/test_rom_save.py
