@@ -29,10 +29,22 @@ _ROMS_DIR = os.path.join(ROOT, "dist", "roms")
 if os.path.isdir(_ROMS_DIR):
     DATAS.append((_ROMS_DIR, os.path.join("dist", "roms")))
 
+# The unicorn package loads unicorn.dll out of its own lib/
+# directory at import time, and PyInstaller dependency analysis
+# cannot resolve it from libunicorn_pc98.dll either, so bundle
+# it explicitly at the location the package loader searches.
+import importlib.util
+_UC_DLL = os.path.join(
+    os.path.dirname(importlib.util.find_spec("unicorn").origin),
+    "lib", "unicorn.dll")
+if not os.path.exists(_UC_DLL):
+    raise SystemExit("unicorn.dll not found in the unicorn package")
+
 a = Analysis(
     [os.path.join(GUI_DIR, "back_console.py")],
     pathex=[GUI_DIR],
-    binaries=[(CORE_DLL, os.path.join("unicorn-harness", "core"))],
+    binaries=[(CORE_DLL, os.path.join("unicorn-harness", "core")),
+              (_UC_DLL, os.path.join("unicorn", "lib"))],
     datas=DATAS,
     hiddenimports=["PySide6.QtMultimedia"],
     hookspath=[],
