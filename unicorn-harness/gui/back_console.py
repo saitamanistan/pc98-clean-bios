@@ -936,7 +936,7 @@ class FmKeyboard(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         self.note = None
-        self.setMinimumHeight(24)
+        self.setFixedHeight(24)
 
     def set_note(self, note):
         if note != self.note:
@@ -1156,6 +1156,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addWidget(self.btn_fdd1)
         tb.addWidget(self.btn_fdd2)
         tb.addWidget(self.btn_hdd1)
+        self.btn_tb_boot = QtWidgets.QPushButton("BOOT")
+        self.btn_tb_boot.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_tb_boot.setToolTip("Boot (起動)")
+        self.btn_tb_boot.clicked.connect(self.on_boot)
+        tb.addWidget(self.btn_tb_boot)
         self.btn_tb_reset = QtWidgets.QPushButton("RESET")
         self.btn_tb_reset.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_tb_reset.setToolTip("Cold Reset (PC-98再起動)")
@@ -2538,6 +2543,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_mute.setCheckable(True)
         output_row.addWidget(self.opna_mute)
         opna_layout.addLayout(output_row)
+        # Cross-platform monospace: Courier New (native on Windows) and
+        # Liberation Mono (metric-compatible, common on Linux) keep the
+        # same advances and nearly the same look on both platforms.
+        fixed_font = QtGui.QFont()
+        _fixed_families = QtGui.QFontDatabase.families()
+        for _family in ("Courier New", "Liberation Mono",
+                        "DejaVu Sans Mono", "Consolas", "Monospace"):
+            if _family in _fixed_families:
+                fixed_font.setFamily(_family)
+                break
+        else:
+            fixed_font = QtGui.QFontDatabase.systemFont(
+                QtGui.QFontDatabase.FixedFont)
+        fixed_font.setPixelSize(12)
+        fixed_font.setFixedPitch(True)
+        fixed_fm = QtGui.QFontMetrics(fixed_font)
+
+        def pin_label(label, lines=1):
+            label.setFont(fixed_font)
+            label.setFixedHeight(fixed_fm.lineSpacing() * lines + 4)
+            return label
+
         def add_slider_row(title, maximum=150, default=100, tick=50):
             row = QtWidgets.QHBoxLayout()
             lbl_title = QtWidgets.QLabel(title)
@@ -2547,7 +2574,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             slider.setRange(0, maximum)
             slider.setValue(default)
             slider.setTickInterval(tick)
-            lbl_val = QtWidgets.QLabel(f"{default}%")
+            lbl_val = pin_label(QtWidgets.QLabel(f"{default:>3}%"))
             lbl_val.setMinimumWidth(40)
             row.addWidget(slider, 1)
             row.addWidget(lbl_val)
@@ -2558,25 +2585,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_fm_volume, self.opna_fm_volume_label = add_slider_row("FM")
         self.opna_ssg_volume, self.opna_ssg_volume_label = add_slider_row("SSG")
         self.opna_view = QtWidgets.QLabel()
-        self.opna_view.setWordWrap(True)
+        self.opna_view.setWordWrap(False)
+        pin_label(self.opna_view, 3)
+        self.opna_view.setSizePolicy(
+            QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         opna_layout.addWidget(self.opna_view)
         self.opna_channels = []
         for channel in range(1, 7):
-            label = QtWidgets.QLabel(f"FM {channel}")
+            label = pin_label(QtWidgets.QLabel(f"FM {channel}"))
             keyboard = FmKeyboard()
             opna_layout.addWidget(label)
             opna_layout.addWidget(keyboard)
             self.opna_channels.append((label, keyboard))
         self.opna_ssg = []
         for channel in ("A", "B", "C"):
-            label = QtWidgets.QLabel(f"SSG {channel} · —")
+            label = pin_label(QtWidgets.QLabel(f"SSG {channel} · —"))
             keyboard = FmKeyboard()
             opna_layout.addWidget(label)
             opna_layout.addWidget(keyboard)
             self.opna_ssg.append((label, keyboard))
-        self.opna_adpcm_label = QtWidgets.QLabel("ADPCM · STOP")
+        self.opna_adpcm_label = pin_label(QtWidgets.QLabel("ADPCM · STOP"))
         opna_layout.addWidget(self.opna_adpcm_label)
-        self.opna_rhythm_label = QtWidgets.QLabel("Rhythm")
+        self.opna_rhythm_label = pin_label(QtWidgets.QLabel("Rhythm"))
         opna_layout.addWidget(self.opna_rhythm_label)
         rhythm_row = QtWidgets.QHBoxLayout()
         rhythm_row.setSpacing(4)
@@ -2585,7 +2615,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         for name in ("BD", "SD", "TOP", "HH", "TOM", "RIM"):
             box = QtWidgets.QLabel(name)
             box.setAlignment(QtCore.Qt.AlignCenter)
-            box.setMinimumHeight(22)
+            box.setFont(fixed_font)
+            box.setFixedHeight(22)
             box.setStyleSheet(self._rhythm_box_style(0.0))
             rhythm_row.addWidget(box, 1)
             self.opna_rhythm_boxes[name] = box
@@ -2598,7 +2629,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         rhythm_row.addSpacing(4)
         self.opna_pcm86_box = QtWidgets.QLabel("86PCM")
         self.opna_pcm86_box.setAlignment(QtCore.Qt.AlignCenter)
-        self.opna_pcm86_box.setMinimumHeight(22)
+        self.opna_pcm86_box.setFont(fixed_font)
+        self.opna_pcm86_box.setFixedHeight(22)
         self.opna_pcm86_box.setStyleSheet(self._rhythm_box_style(0.0))
         rhythm_row.addWidget(self.opna_pcm86_box, 1)
         opna_layout.addLayout(rhythm_row)
@@ -2768,14 +2800,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_opna_view()
 
     def _set_opna_volume(self, percent):
-        self.opna_volume_label.setText(f"{percent}%")
+        self.opna_volume_label.setText(f"{percent:>3}%")
         self.opna_output_gain.emit(percent / 100.0)
 
     def _set_opna_mix(self, _value=0):
         fm = self.opna_fm_volume.value()
         ssg = self.opna_ssg_volume.value()
-        self.opna_fm_volume_label.setText(f"{fm}%")
-        self.opna_ssg_volume_label.setText(f"{ssg}%")
+        self.opna_fm_volume_label.setText(f"{fm:>3}%")
+        self.opna_ssg_volume_label.setText(f"{ssg:>3}%")
         if self.machine:
             self.lib.pc98_set_opna_mix(self.machine, fm, ssg)
 
@@ -2840,7 +2872,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 hz = fnum * (2.0 ** (block - 1)) * 7987200 / (144 * 2**20)
                 midi = round(69 + 12 * math.log2(hz / 440))
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
-            label.setText(f"FM {index + 1}   {note}   ·   Key-on {key:X}")
+            label.setText(f"FM {index + 1}   {note:<3}   ·   Key-on {key:02X}")
             keyboard.set_note(midi)
         for index, (label, keyboard) in enumerate(self.opna_ssg):
             tone = not bool(ssg[7] & (1 << index))
@@ -2854,9 +2886,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 hz = 7987200 / (64 * max(1, period))
                 midi = round(69 + 12 * math.log2(hz / 440))
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
-            label.setText(f"SSG {'ABC'[index]}   {note}   ·   "
-                          f"Tone {'on' if tone else 'off'}   ·   "
-                          f"Noise {'on' if noise else 'off'}   ·   Vol {volume}")
+            label.setText(f"SSG {'ABC'[index]}   {note:<3}   ·   "
+                          f"Tone {'on ' if tone else 'off'}   ·   "
+                          f"Noise {'on ' if noise else 'off'}   ·   Vol {volume:>3}")
             keyboard.set_note(midi)
         adpcm = snapshot.get("adpcm") or (0,) * 8
         ctrl1, ctrl2 = adpcm[0], adpcm[1]
@@ -2868,11 +2900,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         pan = ("L" if (ctrl2 & 0x80) else "") + ("R" if (ctrl2 & 0x40) else "") or "--"
         rate_hz = round(delta_n * 55467 / 65536) if delta_n else 0
         self.opna_adpcm_label.setText(
-            f"ADPCM · {state} · {pan} · {rate_hz} Hz · Lvl {adpcm_lvl}"
+            f"ADPCM · {state:<8} · {pan:<2} · {rate_hz:>5} Hz · Lvl {adpcm_lvl:>3}"
         )
         rhythm = snapshot.get("rhythm") or (0,) * 8
         r_mask, r_tl = rhythm[0] & 0x3F, rhythm[1] & 0x3F
-        self.opna_rhythm_label.setText(f"Rhythm · TL {r_tl}")
+        self.opna_rhythm_label.setText(f"Rhythm · TL {r_tl:>2}")
         for bit, name in enumerate(("BD", "SD", "TOP", "HH", "TOM", "RIM")):
             if r_mask & (1 << bit):
                 ch_lvl = rhythm[2 + bit] & 0x1F
@@ -2903,10 +2935,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_pcm86_box.setStyleSheet(self._rhythm_box_style(p_norm))
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
         self.opna_view.setText(
-            f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"
-            f"IRQ12: {'on' if data[1] else 'off'} · Timers: {timers or 'off'} · "
-            f"Busy: {'yes' if data[3] else 'no'}\n"
-            f"Address: {data[4]:02X}h / {data[5]:02X}h · I/O: {count}"
+            f"YM2608 · {self.opna_audio_label} · {'Muted' if muted else '     '}\n"
+            f"IRQ12: {'on ' if data[1] else 'off'} · Timers: {(timers or 'off'):<4} · "
+            f"Busy: {'yes' if data[3] else 'no '}\n"
+            f"Address: {data[4]:02X}h / {data[5]:02X}h · I/O: {count:>10}"
         )
 
     def _jump_hex_addr(self):
