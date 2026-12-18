@@ -12,7 +12,7 @@
 
 import os
 
-GUI_DIR = SPECDIR
+GUI_DIR = os.path.dirname(os.path.abspath(SPEC))
 ROOT = os.path.dirname(os.path.dirname(GUI_DIR))
 
 CORE_DLL = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.dll")
