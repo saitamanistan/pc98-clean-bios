@@ -139,6 +139,13 @@ def tokenize_line(text):
             lineref = False
             continue
         if ch.isalpha() or ch == '?':
+            if (text[i:i + 3].upper() == 'USR' and i + 3 < n and
+                    text[i + 3] in '0123456789' and _boundary(text, i + 4) and
+                    (i + 4 >= n or text[i + 4] not in '%!#')):
+                out.extend((0xDD, 0x10 + int(text[i + 3])))
+                i += 4
+                lineref = False
+                continue
             hit = None
             for kw in KEYS:
                 if text.upper().startswith(kw, i) and \

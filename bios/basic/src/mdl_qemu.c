@@ -3,6 +3,7 @@
 /* Hardware MDL. BIOS service calls remain small inline interrupt gates. */
 #include <stdint.h>
 #include "mdl.h"
+#include "basic_internal.h"
 
 #define FAR_AT(seg, off, type) ((type __far *)(((uint32_t)(seg) << 16) | (off)))
 #define PAINT_TABLE_OFF 0x2d00
@@ -35,6 +36,8 @@ uint32_t int18_poll_key(uint16_t ax);
 #pragma aux int18_poll_key = "xor bx, bx" "int 18h" "mov dx, bx" parm [ax] value [dx ax] modify exact [ax bx dx];
 uint16_t int1a_ax(uint16_t ax);
 #pragma aux int1a_ax = "int 1Ah" parm [ax] value [ax] modify [ax];
+void inta3_bx(uint16_t bx);
+#pragma aux inta3_bx = "int 0A3h" parm [bx] modify [ax];
 int ow_gate_0000(int service, void __far *req);
 #pragma aux ow_gate_0000 = "db 9Ah, 00h, 00h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
 uint16_t ow_pushf_cli(void);
@@ -64,6 +67,7 @@ static volatile uint16_t __far *cursor_col(void)
 { return FAR_AT(0x0060, 0x1f02, volatile uint16_t); }
 
 static uint8_t gfx_ucw[0x50];
+static uint8_t digital_palette[8] = {0, 1, 2, 3, 4, 5, 6, 7};
 static uint8_t gfx_pattern;
 static uint8_t gfx_read[3];
 
@@ -97,7 +101,22 @@ void mdl_gfx_set_mode(int mode, int display_switch)
 
 void mdl_gfx_set_foreground(int colour)
 {
-    (void)colour;
+    /* GCOLOR1 (INT A3h): the parameter list at DS:BX is
+     * +0 unused, +1 background, +2 border, +3 foreground,
+     * +5 palette mode; FFh leaves a field unchanged, so only
+     * the foreground field carries a value here.  The BIOS
+     * side publishes it in the graph-LIO state cell, where
+     * the LIO drawing services pick it up as their default
+     * colour. */
+    static uint8_t lio_color1[6] = { 0, 0xFF, 0xFF, 0, 0, 0xFF };
+    uint16_t bx;
+    lio_color1[3] = (uint8_t)colour;
+    bx = (uint16_t)(unsigned long)lio_color1;
+#ifdef __WATCOMC__
+    inta3_bx(bx);
+#else
+    __asm__ volatile ("int $0xa3" : : "b" (bx) : "cc", "memory");
+#endif
 }
 
 void mdl_gfx_set_border(int colour)
@@ -106,6 +125,22 @@ void mdl_gfx_set_border(int colour)
     uint16_t bx = (uint16_t)(unsigned long)gfx_ucw;
     uint16_t cx = 0xb000;
     gfx_ucw[1] = (uint8_t)(colour & 7) << 4;
+#ifdef __WATCOMC__
+    int18_abc(ax, bx, cx);
+#else
+    __asm__ volatile ("int $0x18" : "+a" (ax), "+b" (bx), "+c" (cx)
+                      : : "cc", "memory");
+#endif
+}
+
+void mdl_gfx_set_palette(int index, int colour)
+{
+    uint16_t ax = 0x4300, bx = (uint16_t)(unsigned long)gfx_ucw, cx = 0;
+    int i;
+    digital_palette[index] = (uint8_t)colour;
+    for (i = 0; i < 4; i++)
+        gfx_ucw[4 + i] = (uint8_t)((digital_palette[6 - i * 2] << 4) |
+                                    digital_palette[7 - i * 2]);
 #ifdef __WATCOMC__
     int18_abc(ax, bx, cx);
 #else
@@ -179,8 +214,7 @@ int mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border)
     request.x1 = (int16_t)x1; request.y1 = (int16_t)y1;
     request.x2 = (int16_t)x2; request.y2 = (int16_t)y2;
     request.inset_border = (uint16_t)inset_border;
-    return mdl_clear_rect_ext(FAR_AT(0x0060, (uint16_t)(unsigned long)&request,
-                                     struct mdl_clear_request));
+    return mdl_clear_rect_ext((struct mdl_clear_request __far *)basic_near_far(&request));
 }
 
 void mdl_gfx_draw(int x1, int y1, int x2, int y2, int colour,
@@ -214,8 +248,7 @@ static int gfx_fill_call(int (*service)(struct mdl_fill_request __far *),
     request.clip_bottom = (int16_t)clip_y2;
     request.write_pixel = (mdl_paint_write_fn)(((uint32_t)cs << 16) |
                                                write_off);
-    return service(FAR_AT(0x0060, (uint16_t)(unsigned long)&request,
-                          struct mdl_fill_request));
+    return service((struct mdl_fill_request __far *)basic_near_far(&request));
 }
 
 int mdl_gfx_fill_rect(int x1, int y1, int x2, int y2, int colour,
@@ -278,12 +311,10 @@ int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
     request.fill = (uint16_t)fill; request.border = (uint16_t)border;
     request.left = (int16_t)left; request.right = (int16_t)right;
     request.top = (int16_t)top; request.bottom = (int16_t)bottom;
-    request.workspace = FAR_AT(0x0060,
-        (uint16_t)(unsigned long)&__paint_workspace, uint16_t);
+    request.workspace = (uint16_t __far *)basic_near_far(&__paint_workspace);
     request.read_pixel = (mdl_paint_read_fn)(((uint32_t)cs << 16) | read_off);
     request.write_pixel = (mdl_paint_write_fn)(((uint32_t)cs << 16) | write_off);
-    return mdl_paint_fill_ext(FAR_AT(0x0060, (uint16_t)(unsigned long)&request,
-                         struct mdl_paint_request));
+    return mdl_paint_fill_ext((struct mdl_paint_request __far *)basic_near_far(&request));
 }
 
 static void scroll_up(void)
@@ -294,14 +325,15 @@ static void scroll_up(void)
 static void text_cell(uint16_t word)
 {
     uint16_t row = *cursor_row(), col = *cursor_col();
+    int width40 = (*FAR_AT(0, 0x053c, volatile uint8_t) & 2) != 0;
     volatile uint16_t __far *chars = FAR_AT(0xa000, 0, volatile uint16_t);
     volatile uint8_t __far *attrs = FAR_AT(0xa000, 0x2000, volatile uint8_t);
-    uint16_t cell = row * 80 + col;
+    uint16_t cell = row * 80 + col * (width40 ? 2 : 1);
     chars[cell] = word;
     attrs[cell * 2] = text_attr;
     col++;
     *cursor_col() = col;
-    if (col < 80) return;
+    if (col < (width40 ? 40 : 80)) return;
     *cursor_col() = 0;
     if (row < 23) *cursor_row() = row + 1;
     else scroll_up();
@@ -364,7 +396,8 @@ static void display_putc(uint8_t c)
 static void sync_cursor(void)
 {
     uint16_t ax = 0x1300;
-    uint16_t dx = (uint16_t)((*cursor_row() * 80 + *cursor_col()) * 2);
+    uint16_t dx = (uint16_t)((*cursor_row() * 80 + *cursor_col() *
+        ((*FAR_AT(0, 0x053c, volatile uint8_t) & 2) ? 2 : 1)) * 2);
 #ifdef __WATCOMC__
     int18_ad(ax, dx);
 #else
@@ -461,6 +494,39 @@ static int bios_poll_key(uint16_t fn, uint16_t *ax_out)
     return 1;
 }
 
+int mdl_inkey(void)
+{
+    uint16_t key;
+    if (fkey_rem) return mdl_getkey();
+    if (!bios_poll_key(0x0100, &key)) return -1;
+    if ((uint8_t)key == 3 || (key & 0xff00u) == 0x6000u) return -1;
+    return mdl_getkey();
+}
+
+void mdl_text_mode(int columns, int rows)
+{
+    volatile uint8_t __far *mode = FAR_AT(0, 0x053c, volatile uint8_t);
+    uint16_t ax = (uint16_t)(0x0a00 | (*mode & 0xfc) |
+                              (columns == 40 ? 2 : 0) |
+                              (rows == 20 ? 1 : 0));
+#ifdef __WATCOMC__
+    int18_a(ax);
+#else
+    __asm__ volatile ("int $0x18" : "+a" (ax) : : "cc", "memory");
+#endif
+}
+
+void mdl_gfx_show_existing(void)
+{
+#ifdef __WATCOMC__
+    q_outb(0xa6, 0);
+    q_outb(0xa2, 0x0d);
+#else
+    __asm__ volatile ("outb %%al,$0xa6\n\tmovb $0x0d,%%al\n\toutb %%al,$0xa2"
+                      : : "a" (0) : "memory");
+#endif
+}
+
 int mdl_check_break(void)
 {
     uint16_t ax = 0;
@@ -472,7 +538,7 @@ int mdl_check_break(void)
     if (al == 0x03 || (al == 0x00 && ah == 0x60)) {
         while (bios_poll_key(0x0500, 0))
             ;
-        return 1;
+        return (al == 0x00 && ah == 0x60) ? 2 : 1;
     }
     return 0;
 }

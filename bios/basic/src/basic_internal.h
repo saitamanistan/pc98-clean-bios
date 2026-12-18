@@ -74,10 +74,17 @@ const unsigned char __far *basic_prog_base(void);
 unsigned int basic_prog_cap(void);
 unsigned int basic_prog_used(void);
 uint16_t basic_ram_end_seg(void);
+#ifdef __WATCOMC__
+uint16_t basic_disk_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
+#pragma aux basic_disk_c6 parm [ax] [bx] [cx] [di] value [ax] modify [ax bx cx dx si di];
+#endif
 unsigned char __far *basic_near_far(void *pointer);
 void basic_prog_store(unsigned int number, const unsigned char *body, int length);
 int basic_load(const unsigned char *tokens);
 extern char basic_linebuf[];
+int basic_run_file(const unsigned char *t);
+extern int basic_last_load_ok;
+uint16_t basic_get_def_segment(void);
 void basic_repl_line(void);
 void basic_command_error(unsigned int code);
 void basic_clear_vars(void);
