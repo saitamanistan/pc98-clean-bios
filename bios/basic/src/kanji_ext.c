@@ -31,6 +31,16 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "basic_internal.h"
+#include "cold_using.h"
+
+static mbf32_t data_integer_to_mbf(int32_t value)
+{
+    struct BasicMbfRequest request;
+    request.left.signed32 = value;
+    /* The DATA gate already runs with bank 2 mapped and interrupts masked. */
+    ow_gate_0000(BASIC_NUM_SVC_MBF32_FROM_I32, (void __far *)&request);
+    return request.left.narrow;
+}
 
 /* ---- kanji K-functions and the DATA item scanner ----
  * These two scanners are this module's whole payload.
@@ -330,7 +340,7 @@ data_service(struct BasicDataRequest __far *r)
                 r->val_pending = 1;
                 r->number = MBF32_ZERO;
             } else {
-                r->number = mbf32_from_i32((long)n * sign);
+                r->number = data_integer_to_mbf((long)n * sign);
             }
         } else {
             r->is_string = 1;
@@ -340,8 +350,7 @@ data_service(struct BasicDataRequest __far *r)
     }
 }
 
-/* Module gate at F800:3000 (see the file header).  A far
-   function; everything it calls is module-local and near. */
+/* Called by the far entry at F800:3000. */
 int basic_kanji_data_gate(int service, void __far *request)
 {
     if (service == 0)
