@@ -162,9 +162,10 @@ def main():
         print("bios.bin spans %d bytes; the bank 7 image must end by 0x7FF0"
               % len(bios))
         return 1
-    if COLD_OFF + len(cold) > INT1F_OFF:
-        print("basic_cold.bin (%d bytes) overruns the INT 1Fh "
-              "section at 0x%x" % (len(cold), INT1F_OFF))
+    LIO_OFF = 0x6600
+    if COLD_OFF + len(cold) > LIO_OFF:
+        print("basic_cold.bin (%d bytes) overruns the graph-LIO "
+              "section at 0x%x" % (len(cold), LIO_OFF))
         return 1
     b7[COLD_OFF:COLD_OFF + len(cold)] = cold
     b7[0x7FF0:0x7FF0 + len(RESET_JMP)] = RESET_JMP

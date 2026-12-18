@@ -28,8 +28,14 @@ int gfx_draw_bank(void *vg);
 int gfx_grcg_mode(void *vg);
 int gfx_mode_68(void *vg);
 int gfx_mode_6a(void *vg);
+void gfx_set_clock_override(void *vg, int v);
+int gfx_clock_override(const void *vg);
+int gfx_clock_effective(const void *vg);
 int gfx_is_200(void *vg);
 void gfx_debug_state(const void *vg, uint8_t out[72]);
+int gfx_pegc_state(const void *vg, uint8_t pal_out[768]);
+void gfx_gdc_sync_params(const void *vg, uint8_t gfx_out[8],
+                         uint8_t text_out[8]);
 void gfx_palette(void *vg, uint8_t *out);
 int gfx_vram_dirty(void *vg, int plane);
 uint32_t gfx_snapshot_size(void);

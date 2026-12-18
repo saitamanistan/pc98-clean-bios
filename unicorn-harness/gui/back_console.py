@@ -38,8 +38,15 @@ import unicorn  # noqa: F401
 import tvram_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.so")
+if getattr(sys, "frozen", False):
+    # PyInstaller bundle: the spec collects dist/roms and the core
+    # library at the bundle root (sys._MEIPASS).
+    ROOT = sys._MEIPASS
+else:
+    ROOT = os.path.dirname(os.path.dirname(HERE))
+_CORE_LIB_NAME = ("libunicorn_pc98.dll" if sys.platform == "win32"
+                  else "libunicorn_pc98.so")
+CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", _CORE_LIB_NAME)
 
 PC98_IO_PORT_NAMES = {
     0x00: "PIC Master Cmd / ISR",
@@ -316,6 +323,10 @@ class _FrameWorker(threading.Thread):
         window.lib.pc98_get_crt_info(machine, ctypes.byref(crt))
         gdc = (ctypes.c_uint8 * 72)()
         window.lib.pc98_get_gdc_debug(machine, gdc)
+        pegc = (ctypes.c_uint8 * 768)()
+        pegc_on = 0
+        if hasattr(window.lib, "pc98_get_pegc_state"):
+            pegc_on = window.lib.pc98_get_pegc_state(machine, pegc)
         opna = (ctypes.c_uint8 * 24)()
         ssg = (ctypes.c_uint8 * 14)()
         adpcm = (ctypes.c_uint8 * 8)()
@@ -337,6 +348,7 @@ class _FrameWorker(threading.Thread):
                               for name, _ in Pc98AccessCounters._fields_),
             "crt": tuple(getattr(crt, name) for name, _ in Pc98CrtInfo._fields_),
             "gdc": bytes(gdc),
+            "pegc": (int(pegc_on), bytes(pegc)),
             "opna": bytes(opna),
             "ssg": bytes(ssg),
             "adpcm": tuple(adpcm),
@@ -438,9 +450,20 @@ class _FrameWorker(threading.Thread):
 
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
-    for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
-        ctypes.CDLL(so, mode=ctypes.RTLD_GLOBAL)
-        break
+    # Preload the Unicorn engine library so the core library can bind
+    # its uc_* imports: RTLD_GLOBAL on POSIX; on Windows an already
+    # loaded module satisfies the core DLL's import by name.
+    if sys.platform == "win32":
+        uc_patterns = ("unicorn.dll", "libunicorn.dll")
+    else:
+        uc_patterns = ("libunicorn.so*", "libunicorn.dylib*")
+    uc_candidates = []
+    for pattern in uc_patterns:
+        uc_candidates.extend(
+            sorted(glob.glob(os.path.join(uc_lib_dir, pattern))))
+    if uc_candidates:
+        ctypes.CDLL(uc_candidates[0],
+                    mode=getattr(ctypes, "RTLD_GLOBAL", 0))
     # DrvFS can return stale executable mappings for rebuilt libraries.
     core_path = os.path.realpath(CORE_LIB)
     if sys.platform == "linux" and core_path.startswith("/mnt/"):
@@ -540,6 +563,13 @@ def load_core():
     lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
     lib.pc98_set_opna_mix.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     lib.pc98_set_opna_mix.restype = None
+    if hasattr(lib, "pc98_set_gdc_clock_override"):
+        lib.pc98_set_gdc_clock_override.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_gdc_clock_override.restype = None
+        lib.pc98_get_gdc_clock_override.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_gdc_clock_override.restype = ctypes.c_int
+        lib.pc98_get_gdc_clock.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_gdc_clock.restype = ctypes.c_int
     lib.pc98_load_opna_rhythm_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_load_opna_rhythm_rom.restype = ctypes.c_int
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -554,6 +584,9 @@ def load_core():
     lib.pc98_get_opna_debug.restype = None
     lib.pc98_get_gdc_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_gdc_debug.restype = None
+    if hasattr(lib, "pc98_get_pegc_state"):
+        lib.pc98_get_pegc_state.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_get_pegc_state.restype = ctypes.c_int
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
     lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.pc98_heatmap_diff.restype = ctypes.c_uint32
@@ -977,6 +1010,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.running = False
         self.cpu_ips_limit = 0
         self.opna_buffer_ms = 80
+        self.gdc_clock_override = -1
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.scanlines_200 = False
         self.aspect_4_3 = False
@@ -1121,6 +1155,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.setObjectName("ControlsToolBar")
         self.addToolBar(tb)
 
+        # Access lamp at the far left: pulses on every MCP request.
+        self.lamps = {"mcp": ActivityLamp("MCP", "#4ea1ff")}
+        tb.addWidget(self.lamps["mcp"])
+        tb.addSeparator()
+
         self.btn_fdd1 = QtWidgets.QPushButton()
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_fdd1.clicked.connect(lambda: self._fdd_menu(1, self.btn_fdd1, "FDD1"))
@@ -1150,7 +1189,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addWidget(self.btn_tb_reset)
         tb.addSeparator()
 
-        self.lamps = {
+        self.lamps.update({
             "fdd1": ActivityLamp("FDD1", "#38d96c"),
             "fdd2": ActivityLamp("FDD2", "#38d96c"),
             "hdd": ActivityLamp("HDD", "#f5a623"),
@@ -1158,7 +1197,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             "com": ActivityLamp("COM1 TX/RX", "#3dc2ff"),
             "fm_opna": ActivityLamp("FM OPNA", "#e056fd"),
             "kbd": ActivityLamp("KBD", "#7bed9f"),
-        }
+        })
         for lamp in self.lamps.values():
             tb.addWidget(lamp)
 
@@ -1170,9 +1209,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lbl_status.setStyleSheet("color: #9aa5b4; padding-right: 8px;")
         tb.addWidget(self.lbl_status)
 
-        # Access lamp at the far upper-right: pulses on every MCP request.
-        self.lamps["mcp"] = ActivityLamp("MCP", "#4ea1ff")
-        tb.addWidget(self.lamps["mcp"])
 
     def _build_central_screen(self):
         central = QtWidgets.QWidget()
@@ -2286,6 +2322,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             buf_grp.addAction(act_buf)
             self._opna_buffer_actions[ms] = act_buf
 
+        m_gdc_clock = m_hw.addMenu("GDC Clock")
+        self._gdc_clock_menu = m_gdc_clock
+        gdc_clock_grp = QtGui.QActionGroup(self)
+        self._gdc_clock_actions = {}
+        for label, v in (
+            ("Auto (Guest)", -1),
+            ("Force 0", 0),
+            ("Force 1", 1),
+            ("Force 2", 2),
+            ("Force 3", 3),
+        ):
+            act_clk = m_gdc_clock.addAction(label)
+            act_clk.setCheckable(True)
+            act_clk.setChecked(v == self.gdc_clock_override)
+            act_clk.triggered.connect(
+                lambda checked=False, val=v: self._set_gdc_clock_override(val))
+            gdc_clock_grp.addAction(act_clk)
+            self._gdc_clock_actions[v] = act_clk
+        self._refresh_gdc_clock_title()
+
         m_view = mb.addMenu("&View")
         m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
         m_view.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
@@ -2640,6 +2696,21 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if hasattr(self, "opna_media_devices"):
             self._select_opna_output()
 
+    def _refresh_gdc_clock_title(self):
+        v = self.gdc_clock_override
+        label = "Auto (Guest)" if v < 0 else f"Force {v}"
+        self._gdc_clock_menu.setTitle(f"GDC Clock: {label}")
+
+    def _set_gdc_clock_override(self, v):
+        self.gdc_clock_override = -1 if v < 0 else (int(v) & 3)
+        act = self._gdc_clock_actions.get(self.gdc_clock_override)
+        if act is not None:
+            act.setChecked(True)
+        if self.machine and hasattr(self.lib, "pc98_set_gdc_clock_override"):
+            self.lib.pc98_set_gdc_clock_override(
+                self.machine, self.gdc_clock_override)
+        self._refresh_gdc_clock_title()
+
     def _all_docks(self):
         return (
             self.heatmap_dock,
@@ -2671,9 +2742,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not snapshot:
             return
         state = snapshot["gdc"]
-        if state == self._last_gdc_debug:
+        pegc_on, pegc_pal = snapshot.get("pegc", (0, b""))
+        key = (state, pegc_on, pegc_pal if pegc_on else b"")
+        if key == self._last_gdc_debug:
             return
-        self._last_gdc_debug = state
+        self._last_gdc_debug = key
         cmd, pitch, zoom, mode = state[:4]
         pram = state[4:20]
         digital = state[20:24]
@@ -2699,6 +2772,25 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 + "".join(rows) + "</table>"
             )
 
+        def pegc_table(pal):
+            groups = 4
+            per = 256 // groups
+            rows = []
+            for row in range(per):
+                cells = []
+                for grp in range(groups):
+                    index = grp * per + row
+                    r, g, b = pal[3 * index:3 * index + 3]
+                    cells.append(
+                        f'<td>{index:02X}</td><td bgcolor="#{r:02X}{g:02X}{b:02X}">'
+                        f'&nbsp;&nbsp;&nbsp;</td><td>{r:02X} {g:02X} {b:02X}</td>'
+                    )
+                rows.append("<tr>" + "".join(cells) + "</tr>")
+            head = "".join("<th>Index</th><th>Color</th><th>RGB</th>"
+                           for _ in range(groups))
+            return ("<h4>PEGC 256</h4><table><tr>" + head + "</tr>"
+                    + "".join(rows) + "</table>")
+
         sad = pram[0] | ((pram[1] & 0x3F) << 8)
         lines = ((pram[3] & 0x3F) << 4) | (pram[2] >> 4)
         self.gdc_view.setHtml(
@@ -2707,7 +2799,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             f"PRAM: {pram.hex(' ').upper()}</p>"
             f"<p>6Ah = {mode:02X}h<br>"
             f"Digital registers A8 / AA / AC / AE: {digital.hex(' ').upper()}</p>"
-            + palette_table(analog)
+            + (pegc_table(pegc_pal) if pegc_on else palette_table(analog))
         )
 
     def _setup_opna_audio(self):

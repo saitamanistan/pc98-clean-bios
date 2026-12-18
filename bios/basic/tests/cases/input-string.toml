@@ -5,3 +5,50 @@ source = '''10 PRINT INPUT$(3)
 keys = "ABC"
 run = "ABC\n"
 memory_only = true
+[[case]]
+name = "inkey_returns_pending_key_once"
+memory_only = true
+source = '''10 A$=INKEY$
+20 PRINT "[";A$;"]"
+30 PRINT "[";INKEY$;"]"
+40 END'''
+keys = "X"
+run = '''[X]
+[]
+'''
+
+[[case]]
+name = "inkey_string_relation"
+memory_only = true
+source = '''10 IF INKEY$=" " THEN PRINT 1 ELSE PRINT 2
+20 END'''
+keys = " "
+run = " 1 \n"
+
+[[case]]
+name = "inkey_empty_string_relation_else"
+source = '''10 IF INKEY$=" " THEN PRINT 1 :ELSE PRINT 2
+20 END'''
+run = " 2 \n"
+
+[[case]]
+name = "inkey_empty_else_goto"
+source = '''10 IF INKEY$=" " THEN A=1:GOTO 20 :ELSE GOTO 30
+20 PRINT 1:END
+30 PRINT 2:END'''
+run = " 2 \n"
+
+[[case]]
+name = "string_temporary_reuse_in_loop"
+source = '''10 FOR I=1 TO 1200
+20 A$="X"
+30 NEXT I
+40 PRINT A$
+50 END'''
+run = "X\n"
+
+[[case]]
+name = "print_string_without_final_quote"
+source = '''10 PRINT "ABC
+20 END'''
+run = "ABC\n"

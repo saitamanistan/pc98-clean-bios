@@ -43,6 +43,12 @@
   `POINT` result and state reset pass in both the CPU harness and packaged-ROM
   suite. The clipped drawing fallback executes from the auxiliary code in
   BIOS bank 6.
+- **ROM observation:** with `SCREEN 0,0,0,0` in the genuine-ROM test rig,
+  the observed graphics-controller command was `0Dh` (display enabled).
+  This measured ROM behavior differs from the manual's page-mask description
+  above; its applicability to other models remains UNVERIFIED. The clean-room
+  implementation accepts zero for both pages; nonzero page values remain
+  unsupported pending their graphics-memory and display mapping.
 
 ## Tests
 

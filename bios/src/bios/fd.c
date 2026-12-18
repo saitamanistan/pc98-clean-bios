@@ -193,11 +193,6 @@ static void fd_if_init(uint8_t al)
     outb(0x94, 0x98);   /* nRESET | DMAE | MTON */
 }
 
-static uint8_t fd_pos_get(uint8_t unit)
-{
-    return wa_rd8((uint16_t)(0x05F6u + (unit & 3u)));
-}
-
 static void fd_pos_set(uint8_t unit, uint8_t cyl)
 {
     wa_wr8((uint16_t)(0x05F6u + (unit & 3u)), cyl);
@@ -342,6 +337,8 @@ struct fd_pend {
  * costs 2 (the INT 1Bh stack budget again). */
 struct fd_xfer_req {
     uint8_t unit, c, h, r, n;
+    uint8_t hs;                 /* head select (command byte 1);
+                                 * h above is the ID H (byte 3) */
     uint8_t __far *buf;
     uint16_t keep;
     int fdc_write;
@@ -415,7 +412,7 @@ static int fdc_xfer(const struct fd_xfer_req *q)
      * this frame.  A WRITE only reads its buffer, and the
      * POST IPL path publishes no frame top: neither is
      * guarded. */
-    if (!q->fdc_write) {
+    if (!q->fdc_write && wa_rd16(WA_FD_STK_TOP)) {
         /* fd_guard_decide (assembly, below) makes the
          * staging decision and records the window in the
          * pending block: AX:DX = phys, CX = size, BX =
@@ -446,7 +443,7 @@ static int fdc_xfer(const struct fd_xfer_req *q)
         mode |= FM_PIO;
 
     io.cmd[0] = q->fdc_write ? 0x45 : 0x46;
-    io.cmd[1] = (uint8_t)((q->h << 2) | q->unit);
+    io.cmd[1] = (uint8_t)((q->hs << 2) | q->unit);
     io.cmd[2] = q->c;
     io.cmd[3] = q->h;
     io.cmd[4] = q->r;
@@ -593,7 +590,7 @@ static uint8_t fd_spt(uint8_t n, uint8_t al)
  * out-of-line call, its argument block cost more stack
  * than its locals cost inside the dispatch frame. */
 #ifndef __WATCOMC__
-static __attribute__((always_inline)) inline int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t r,
+static __attribute__((always_inline)) inline int fd_walk(uint8_t unit, uint8_t c, uint8_t h, uint8_t hs, uint8_t r,
                    uint8_t n, uint8_t spt, uint16_t count,
                    uint8_t __far *buf, uint16_t keep, int fdc_write)
 {
@@ -608,6 +605,7 @@ static __attribute__((always_inline)) inline int fd_walk(uint8_t unit, uint8_t c
         uint16_t chunk = count < size ? count : size;
         q.c = c;
         q.h = h;
+        q.hs = hs;
         q.r = r;
         q.keep = chunk < keep ? chunk : keep;
         if (fdc_xfer(&q)) {
@@ -623,10 +621,13 @@ static __attribute__((always_inline)) inline int fd_walk(uint8_t unit, uint8_t c
             if (r > spt) {
                 r = 1;
                 h++;
+                hs++;
+                if (hs > 1)
+                    hs = 0;
                 if (h > 1) {
                     h = 0;
                     c++;
-                    if (fdc_seek(unit, h, c)) {
+                    if (fdc_seek(unit, hs, c)) {
                         fd_pos_set(unit, c);
                         return -1;
                     }
@@ -745,6 +746,7 @@ int fd_try_ipl(void)
                 q.unit = 0;
                 q.c = 0;
                 q.h = 0;
+                q.hs = 0;
                 q.r = r;
                 q.n = n;
                 q.buf = dst + got;
@@ -901,16 +903,20 @@ static void fd_read_id_cmd(struct saved_regs __far *r, uint8_t ah,
                            uint8_t unit)
 {
     uint8_t head = (uint8_t)(r->dx >> 8);
+    /* The issued head select folds AL bit 2 into DH, as in
+     * the transfer commands; the ID fields READ ID returns
+     * come from the track that select addresses. */
+    uint8_t phead = (uint8_t)(head ^ (((uint8_t)r->ax & 0x04) >> 2));
     uint8_t cyl = (uint8_t)r->cx;
     uint8_t id[4];
     if (ah & 0x10) {
-        if (fdc_seek(unit, head, cyl)) {
+        if (fdc_seek(unit, phead, cyl)) {
             fd_fail(r, 0xD0);
             return;
         }
         fd_pos_set(unit, cyl);
     }
-    if (fdc_read_id(unit, head, id)) {
+    if (fdc_read_id(unit, phead, id)) {
         fd_fail(r, 0xD0);
         return;
     }
@@ -919,7 +925,32 @@ static void fd_read_id_cmd(struct saved_regs __far *r, uint8_t ah,
     fd_ok(r);
 }
 
+#ifdef __WATCOMC__
+/* The BASIC public stack provides the depth that the DOS IPL cannot.
+ * Exclude aliases and wrapping buffers from this path. */
+#pragma code_seg("CODE_LIO", "CODE_LIO")
+int fd_can_use_caller_stack(struct saved_regs __far *r)
+{
+    uint32_t frame = ((uint32_t)(uint16_t)((uint32_t)r >> 16) << 4) +
+                     (uint16_t)(uint32_t)r;
+    uint8_t cmd = (uint8_t)((r->ax >> 8) & 15);
+    uint32_t buf, end;
+    if (!(wa_rd8(0x0500) & 0x20u) || cmd > 0x0Au)
+        return 0;
+    if (cmd != 2 && cmd != 5 && cmd != 6)
+        return 1;
+    if ((uint32_t)r->bp + r->bx > 0x10000UL)
+        return 0;
+    buf = ((uint32_t)r->es << 4) + r->bp;
+    end = buf + r->bx;
+    return end <= 0x100000UL &&
+           (end <= frame - 0x400u || buf >= frame + 24u);
+}
+#pragma code_seg("_TEXT", "CODE")
+void fd_dispatch(struct saved_regs __far *r, uint16_t seg, uint16_t guard)
+#else
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
+#endif
 {
     uint8_t ah = (uint8_t)(r->ax >> 8);
     uint8_t al = (uint8_t)r->ax;
@@ -928,6 +959,13 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     uint8_t n = (uint8_t)(r->cx >> 8);
     uint8_t cyl = (uint8_t)r->cx;
     uint8_t head = (uint8_t)(r->dx >> 8);
+    /* The head select issued to the controller folds AL
+     * bit 2 into DH (the NP-line prologue applies it to
+     * every command); the ID H a transfer names stays DH
+     * itself (biosfd_setchrn).  The two differ exactly
+     * when AL bit 2 is set, and the select is what steers
+     * the core's track slot. */
+    uint8_t phead = (uint8_t)(head ^ ((al & 0x04) >> 2));
     (void)seg;
 
     fd_if_init(al);
@@ -971,7 +1009,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     switch (cmd) {
     case 0x00:                  /* SEEK / INIT */
         if (ah & 0x10) {
-            if (fdc_seek(unit, head, cyl)) {
+            if (fdc_seek(unit, phead, cyl)) {
                 fd_fail(r, 0xD0);
                 return;
             }
@@ -1007,9 +1045,26 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
          * 6 more, so the frame top -- the caller's SP at
          * the interrupt -- sits 24 bytes above r. */
         wa_wr16(WA_FD_STK_TOP,
+#ifdef __WATCOMC__
+                !guard ? 0 :
+#endif
                 (uint16_t)((uint16_t)(uint32_t)r + 24u));
-        uint8_t tcyl = (ah & 0x10) ? cyl : fd_pos_get(unit);
-        uint8_t thead = (uint8_t)(head ^ ((al & 0x04) >> 2));
+        /* The transfer addresses CL as the ID cylinder
+         * unconditionally; the 10h modifier only
+         * pre-seeks.  This is the NP-line behaviour
+         * (biosfd_setchrn applies CL to every transfer
+         * command), adopted by direction on 2026-12-18
+         * in place of the positional reading --
+         * measurement queue item 4 of spec-1b-fdd.md.
+         * The recorded position (fd_pos_set, below and
+         * in the seek family) is still maintained; it
+         * no longer selects the transfer cylinder.  The
+         * ID H below is DH itself; the head select issued
+         * to the controller is phead, which steers the
+         * core's track slot (the two are the same value
+         * unless AL bit 2 is set). */
+        uint8_t tcyl = cyl;
+        uint8_t thead = phead;
         if ((ah & 0x10) && fdc_seek(unit, thead, tcyl)) {
             fd_fail(r, 0xD0);
             return;
@@ -1022,7 +1077,8 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
             struct fd_xfer_req q;
             q.unit = unit;
             q.c = tcyl;
-            q.h = thead;
+            q.h = head;
+            q.hs = thead;
             q.r = sect;
             q.n = n;
             q.buf = (cmd == 0x01) ? (uint8_t __far *)0 :
@@ -1046,10 +1102,13 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
                     if (q.r > fd_spt(q.n, al)) {
                         q.r = 1;
                         q.h++;
+                        q.hs++;
+                        if (q.hs > 1)
+                            q.hs = 0;
                         if (q.h > 1) {
                             q.h = 0;
                             q.c++;
-                            if (fdc_seek(unit, q.h, q.c)) {
+                            if (fdc_seek(unit, q.hs, q.c)) {
                                 fd_pos_set(unit, q.c);
                                 fd_fail(r, 0xD0);
                                 return;
@@ -1061,7 +1120,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
             fd_pos_set(unit, q.c);
         }
 #else
-        if (fd_walk(unit, tcyl, thead, sect, n, fd_spt(n, al), count,
+        if (fd_walk(unit, tcyl, head, thead, sect, n, fd_spt(n, al), count,
                     (cmd == 0x01) ? (uint8_t __far *)0 : buf,
                     (cmd == 0x01) ? 0 : 0xFFFF,
                     (cmd == 0x05) ? 1 : 0)) {
@@ -1074,7 +1133,7 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
     case 0x0D: {                /* FORMAT one track */
         uint8_t __far *fbuf = (uint8_t __far *)
             (((uint32_t)r->es << 16) | r->bp);
-        fd_format(r, al, unit, head, n, (uint8_t)r->dx, r->bx, fbuf);
+        fd_format(r, al, unit, phead, n, (uint8_t)r->dx, r->bx, fbuf);
         return;
     }
     default:                    /* 8, 9, B, C, F */

@@ -8,7 +8,15 @@ extrn int1a_dispatch_       : near
 extrn int1c_dispatch_       : near
 extrn kbd_isr_c_            : near
 extrn lio_circle_dispatch_  : near
+extrn lio_init_dispatch_    : near
+extrn lio_view_dispatch_    : near
+extrn lio_color1_dispatch_  : near
+extrn lio_color2_dispatch_  : near
+extrn lio_cls_dispatch_     : near
+extrn lio_pset_dispatch_    : near
+extrn lio_line_dispatch_    : near
 extrn fd_dispatch_          : near
+extrn fd_can_use_caller_stack_ : near
 extrn fd_deliver_           : near
 extrn int1f_trampoline_     : near
 
@@ -34,6 +42,24 @@ bios_entry_ endp
 public fd_entry_
 fd_entry_ proc near
     push ds
+    mov dx, ss
+    cmp dx, 0060h
+    jne short fd_entry_legacy
+    cmp sp, 0F400h
+    jb short fd_entry_legacy
+    mov ax, bp
+    call fd_can_use_caller_stack_
+    test ax, ax
+    jz short fd_entry_legacy
+    mov dx, ss
+    mov ds, dx
+    mov ax, bp
+    mov bx, cs
+    xor cx, cx                ; disjoint buffer, skip the workspace guard
+    call fd_dispatch_
+    pop ds
+    retf
+fd_entry_legacy:
     mov cx, ss
     mov dx, sp
     cmp cx, 0A180h
@@ -53,6 +79,7 @@ fd_entry_ proc near
     mov dx, cx
     mov ax, bp
     mov bx, cs
+    mov cx, 1
     call fd_dispatch_
     pop bp
     pop dx
@@ -65,6 +92,7 @@ fd_entry_nosw:
     mov dx, cx
     mov ax, bp
     mov bx, cs
+    mov cx, 1
     call fd_dispatch_
 fd_entry_ret:
     call fd_deliver_
@@ -321,6 +349,55 @@ lio_circle_entry_ proc near
     mov ax, offset lio_circle_dispatch_
     jmp short irq_common
 lio_circle_entry_ endp
+
+public lio_init_entry_
+lio_init_entry_ proc near
+    push ax
+    mov ax, offset lio_init_dispatch_
+    jmp short irq_common
+lio_init_entry_ endp
+
+public lio_view_entry_
+lio_view_entry_ proc near
+    push ax
+    mov ax, offset lio_view_dispatch_
+    jmp short irq_common
+lio_view_entry_ endp
+
+public lio_color1_entry_
+lio_color1_entry_ proc near
+    push ax
+    mov ax, offset lio_color1_dispatch_
+    jmp short irq_common
+lio_color1_entry_ endp
+
+public lio_color2_entry_
+lio_color2_entry_ proc near
+    push ax
+    mov ax, offset lio_color2_dispatch_
+    jmp short irq_common
+lio_color2_entry_ endp
+
+public lio_cls_entry_
+lio_cls_entry_ proc near
+    push ax
+    mov ax, offset lio_cls_dispatch_
+    jmp short irq_common
+lio_cls_entry_ endp
+
+public lio_pset_entry_
+lio_pset_entry_ proc near
+    push ax
+    mov ax, offset lio_pset_dispatch_
+    jmp short irq_common
+lio_pset_entry_ endp
+
+public lio_line_entry_
+lio_line_entry_ proc near
+    push ax
+    mov ax, offset lio_line_dispatch_
+    jmp short irq_common
+lio_line_entry_ endp
 
 public int1b_entry_
 int1b_entry_ proc near

@@ -1,0 +1,51 @@
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# MinGW build of the PC-98 machine core as a Windows DLL.
+#
+# Native (MSYS2 MINGW64 shell):
+#   make -C unicorn-harness/core -f Makefile.mingw
+# Cross from Linux (mingw-w64 toolchain installed):
+#   make -C unicorn-harness/core -f Makefile.mingw CROSS=x86_64-w64-mingw32-
+#
+# The core binds the Unicorn engine from the Python `unicorn` package,
+# exactly like the ELF build: the DLL links against the package's
+# unicorn.dll, and back_console.load_core() preloads that DLL before
+# loading this one.  Objects use a .wo suffix so a Windows build never
+# clobbers the ELF objects of the regular Makefile.
+
+CROSS ?=
+CC := $(CROSS)gcc
+CXX := $(CROSS)g++
+PYTHON ?= python
+
+UC_INC := $(shell $(PYTHON) -c "import unicorn, os; print(os.path.join(os.path.dirname(unicorn.__file__), 'include').replace(os.sep, '/'))" 2>/dev/null)
+UC_DLL := $(shell $(PYTHON) -c "import unicorn, os, glob; d=os.path.join(os.path.dirname(unicorn.__file__), 'lib'); fs=glob.glob(os.path.join(d, '*unicorn.dll')); print(fs[0].replace(os.sep, '/') if fs else '')" 2>/dev/null)
+
+LIB := libunicorn_pc98.dll
+
+YMFM := third_party/ymfm
+YMFM_OBJS := $(addprefix $(YMFM)/,ymfm_opn.wo ymfm_adpcm.wo ymfm_ssg.wo)
+CORE_OBJS := pc98_core.wo pc98_gfx.wo pc98_opna.wo $(YMFM_OBJS)
+
+CFLAGS ?= -O2 -Wall -Wextra
+CXXFLAGS ?= -O2 -Wall -Wextra
+
+all: $(LIB)
+
+$(LIB): $(CORE_OBJS) Makefile.mingw
+	$(CXX) -shared -static -o $@ $(CORE_OBJS) $(UC_DLL) -lm
+
+pc98_core.wo pc98_gfx.wo: %.wo: %.c pc98_core.h pc98_gfx.h pc98_opna.h
+	$(CC) $(CFLAGS) -I$(UC_INC) -c -o $@ $<
+
+pc98_opna.wo: pc98_opna.cpp pc98_opna.h $(wildcard $(YMFM)/*.h)
+	$(CXX) $(CXXFLAGS) -std=c++17 -pthread -isystem $(YMFM) -c -o $@ $<
+
+$(YMFM_OBJS): %.wo: %.cpp $(wildcard $(YMFM)/*.h) $(YMFM)/ymfm_fm.ipp
+	$(CXX) $(CXXFLAGS) -Wno-unused-parameter -std=c++17 -c -o $@ $<
+
+clean:
+	rm -f $(LIB) $(CORE_OBJS)
+
+.PHONY: all clean
