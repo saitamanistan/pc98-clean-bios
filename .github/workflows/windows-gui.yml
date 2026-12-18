@@ -34,9 +34,19 @@ jobs:
 
       - name: Smoke test
         shell: pwsh
+        timeout-minutes: 5
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          $p = Start-Process -FilePath "dist-gui/pc98-gui/pc98-gui.exe" -ArgumentList "--headless-smoke" -Wait -PassThru
+          $p = Start-Process -FilePath "dist-gui/pc98-gui/pc98-gui.exe" -ArgumentList "--headless-smoke" -PassThru -RedirectStandardOutput smoke-out.txt -RedirectStandardError smoke-err.txt
+          if (-not $p.WaitForExit(120000)) {
+            $p.Kill()
+            Write-Host "SMOKE TIMED OUT"
+            Get-Content smoke-out.txt -ErrorAction SilentlyContinue
+            Get-Content smoke-err.txt -ErrorAction SilentlyContinue
+            exit 1
+          }
+          Get-Content smoke-out.txt -ErrorAction SilentlyContinue
+          Get-Content smoke-err.txt -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - uses: actions/upload-artifact@v4
