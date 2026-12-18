@@ -265,6 +265,7 @@ typedef struct {
     int res_len;
     int res_pos;
     uint8_t cyl[4];
+    uint8_t last_cyl[4];
     uint8_t last_unit;
     int seek_done;
 } fdc_t;
@@ -335,8 +336,8 @@ static fd_sector_t *fdc_find_sector(const fd_media_t *f, uint8_t c, uint8_t h,
  * view and a 1024-byte view of the same (C,H)); the (C,H,R)
  * search above stops at the first view and the transfer then
  * fails on the N check, so READ resolves the complete
- * (C,H,R,N) ID, on the addressed track first and then across
- * the whole image. */
+ * (C,H,R,N) ID -- within the addressed track only (see the
+ * READ DATA case in fdc_execute for the slot rule). */
 static fd_sector_t *fdc_find_sector_on_track_id(const fd_media_t *f,
                                                 uint8_t phys_track,
                                                 uint8_t c, uint8_t h,
@@ -346,19 +347,6 @@ static fd_sector_t *fdc_find_sector_on_track_id(const fd_media_t *f,
     for (i = 0; i < f->n_sectors; i++) {
         if (f->sectors[i].phys_track == phys_track &&
             f->sectors[i].c == c && f->sectors[i].h == h &&
-            f->sectors[i].r == r &&
-            sector_n_from_len(f->sectors[i].len) == n)
-            return &f->sectors[i];
-    }
-    return NULL;
-}
-
-static fd_sector_t *fdc_find_sector_id(const fd_media_t *f, uint8_t c,
-                                       uint8_t h, uint8_t r, uint8_t n)
-{
-    size_t i;
-    for (i = 0; i < f->n_sectors; i++) {
-        if (f->sectors[i].c == c && f->sectors[i].h == h &&
             f->sectors[i].r == r &&
             sector_n_from_len(f->sectors[i].len) == n)
             return &f->sectors[i];
@@ -441,6 +429,7 @@ static void fdc_reset(fdc_t *f)
     f->res_len = 0;
     f->res_pos = 0;
     memset(f->cyl, 0, sizeof(f->cyl));
+    memset(f->last_cyl, 0, sizeof(f->last_cyl));
     f->last_unit = 0;
     f->seek_done = 0;
 }
@@ -573,6 +562,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
     }
     if (cmd == 0x0F) {
         f->cyl[unit] = p[1];
+        f->last_cyl[unit] = f->cyl[unit];
         f->seek_done = 1;
         return;
     }
@@ -622,10 +612,24 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
             return;
         }
         {
-            uint8_t pt = (uint8_t)(f->cyl[unit] * 2u + ((p[0] >> 2) & 1u));
+            uint8_t pt;
+            /* The searched track is the one the FDC is
+             * positioned on: the last SEEK target plus this
+             * command's head-select bit (the NP-line slot
+             * model; the media loaders record one table
+             * entry per such slot).  A position left stale
+             * by RECALIBRATE -- last_cyl no longer matches --
+             * re-syncs from the command's C before the
+             * search, as the NP-line FDC does.  The full ID
+             * is matched inside that track only: an ID held
+             * by another recorded entry keeps the not-found
+             * error, which is what lets a caller steer a
+             * read between two entries carrying the same ID
+             * by the head-select bit alone. */
+            if (f->last_cyl[unit] != f->cyl[unit])
+                f->cyl[unit] = c;
+            pt = (uint8_t)(f->cyl[unit] * 2u + ((p[0] >> 2) & 1u));
             s = fdc_find_sector_on_track_id(m, pt, c, h, r, n);
-            if (!s)
-                s = fdc_find_sector_id(m, c, h, r, n);
         }
         if (!s) {
             uint8_t err[7] = {0x40, 0x04, 0, c, h, r, n};

@@ -954,7 +954,7 @@
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (READ)",
-   "title": "INT 1Bh READ resolves the full (C,H,R,N) ID across duplicate track entries (mixed-N views)"
+   "title": "INT 1Bh READ resolves the full (C,H,R,N) ID within the addressed slot, across duplicate track entries (mixed-N views)"
   },
   {
    "id": "CORE-FD-CL-SEEK-READ",
@@ -964,7 +964,17 @@
     }
    },
    "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
-   "title": "INT 1Bh READ without the 10h modifier after a SEEK addresses CL, not the recorded position (loader pattern)"
+   "title": "INT 1Bh READ without the 10h modifier after a SEEK searches the positioned slot; CL names the ID (loader pattern)"
+  },
+  {
+   "id": "CORE-FD-SLOT-DISPATCH",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (READ)",
+   "title": "INT 1Bh two reads differing only in AL bit 2 after one SEEK deliver the two recorded entries of one track in order"
   },
   {
    "id": "CORE-POST-BIOSFLAG1",
