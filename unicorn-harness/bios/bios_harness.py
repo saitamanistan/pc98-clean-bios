@@ -5163,18 +5163,25 @@ def case_fd_mixed_n(banks):
     """spec-1b-fdd.md, READ ID: on a mixed-sector-size disk
     (cylinder 0 = 256B N=1, cylinder 1 = 512B N=2), SEEK + READ ID
     reports the sector size of the addressed cylinder."""
-    err = need_banks(banks)
+    m, err = _fd_machine(banks)
     if err:
         return "fail", err
-    media = {
+    # The case medium is mounted only after POST (the
+    # _fd_machine convention, as in CORE-FD-N1-WALK): with
+    # it mounted during POST, fd_try_ipl would far-call its
+    # first sector and the runaway execution spray the work
+    # area, class table included, before INT 1Bh is reached.
+    # The zero-filled sectors here happen not to hit the
+    # class table today, but the setup follows the same
+    # pattern so the case does not depend on that luck.
+    m.fdc.media = {
         "n": 1,
         "sectors": {
             (0, 0, 1): bytes(256),
             (1, 0, 1): bytes(512),
         },
     }
-    m = Machine(banks, media=media)
-    run_post(m)
+    m.fdc.reset()
     problems = []
     for cyl, want_n in ((0, 1), (1, 2)):
         got_ah, cf, out = _fdx(m, 0x1A, al=0x90, bx=0,
