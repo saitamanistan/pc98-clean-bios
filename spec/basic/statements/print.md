@@ -23,6 +23,8 @@ specify `PRINT USING`, file/printer output, `TAB`, or `SPC`.
   next line.
 - `?` may be used as a short form of `PRINT`; when such a line is later shown
   by `LIST` it appears as `PRINT`.
+- In the genuine-ROM test rig, `PRINT "ABC` at the end of a line prints
+  `ABC`; the closing quote may be omitted at that position.
 
 The manual does not make exact exponent thresholds or all rounding cases
 clear in its OCR text. The genuine ROM's numeric-overflow output uses an
