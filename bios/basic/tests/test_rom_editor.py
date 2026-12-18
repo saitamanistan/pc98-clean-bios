@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Verify INS and DEL full-screen line editing on the built ROM."""
 
+import ctypes
 import os
 import sys
 import unittest
@@ -14,6 +15,14 @@ from rom_serial_test import load_banks, make_machine, type_line  # noqa: E402
 
 
 BANKS_DIR = os.path.join(ROOT, "dist", "banks")
+
+
+def read_mem(machine, addr, size):
+    if hasattr(machine, "_lib"):
+        buf = ctypes.create_string_buffer(size)
+        machine._lib.gr_mem_read(machine._sess, addr, buf, size)
+        return buf.raw
+    return bytes(machine.uc.mem_read(addr, size))
 
 
 def send_scancodes(machine, codes):
@@ -35,9 +44,12 @@ class RomEditorTests(unittest.TestCase):
             type_line(machine, '10 PRINT "AC"')
             send_scancodes(machine, [0x3B, 0xBB, 0x3B, 0xBB])  # LEFT x2
             send_scancodes(machine, [0x38, 0xB8])              # INS make/break
+            self.assertEqual(read_mem(machine, 0x05E0, 1), b"\x01")
+            self.assertEqual(read_mem(machine, 0x0B05, 1), b"\x00")
             type_line(machine, "B")
             self.assertIn('10 PRINT "ABC"', machine.screen_text())
             type_line(machine, "\r")
+            self.assertEqual(read_mem(machine, 0x05E0, 1), b"\x00")
             type_line(machine, "RUN\r")
             machine.run_slice(300000)
             self.assertIn("ABC", machine.screen_text())

@@ -86,6 +86,7 @@ naming via the census). A field whose role is given as
 | 05C6h | 4 | KB_CODE_OFF / KB_CODE_SEG | Keyboard code table far pointer (name only). |
 | 05CAh | 1 | F2DD_MODE | 2DD floppy mode (name only). |
 | 05D0h | 16 | LIO_STATE (project) | Graph-LIO session state (lio.c): foreground/background palette, border code, palette mode, GSCREEN mode/switch/active/display, viewport rectangle; GINIT defaults, published by POST (`spec/basic/graphics-lio.md`). Project-defined cells; genuine layout UNVERIFIED. |
+| 05E0h | 1 | INS_MODE (project) | Clean-room BASIC editor insert-mode flag for the Back Console INS lamp: 0 = overwrite, 1 = insert. Written by `core.c` while the editor reads a line; not the genuine N88-BASIC `0060:0505h` SRV-type cell. |
 | 05CCh | 4 | F2DD_POINTER | 2DD parameter table far pointer (name only). |
 | 05F0h | 6 | IDE_GEOM_CACHE (project) | The IDE ROM's published primary-master geometry: cylinders at 05F0h, heads at 05F2h, sectors at 05F4h, refreshed by the ROM's initialise and INITIALIZE from IDENTIFY (zeros when no disk answers) (`option-rom/spec-ide-rom.md`). Project-defined cells; genuine publication UNVERIFIED. |
 | 05F8h | 4 | F2HD_POINTER | 2HD parameter table far pointer (name only). Cf. INT 1Eh, which points at the ROM-resident floppy parameter table. |

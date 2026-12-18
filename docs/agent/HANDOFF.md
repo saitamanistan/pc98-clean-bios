@@ -605,3 +605,6 @@ GitHub Issue #172に重複の観測、通常の配置改善案と検証条件を
 
 追記 2026-12-18 18:28:00 +09:00
 別 worktree `build/bios-shared-stack-worktree`、ブランチ `exp/bios-shared-stack`（origin/develop ベース）で BIOS 私有スタックを共通化。FD/IDE/SASI のスタックを INT 1Fh と同じ `0A1C0:0400` の 1 KiB 共有スタックへ統一し、IDE PRD テーブルを `A1800h` へ移動。INT 1Fh は共有スタック上からの呼び出し時に SP を固定トップへ戻さず現在のスタックを継続する。`CORE-INT1F-SHARED-STACK` を追加し、Unicorn BIOS core 全件通過。メイン作業ツリーの未コミット変更には未着手。
+
+追記 2026-12-18 20:02:00 +0900
+Issue #162 の前提を再確認。`0060:0505h` は N88-BASIC の SRV 種別（1 = N88-BASIC(86)）で、INS モードでも `1600:0000` ハンドオーバーフラグでもない（PC-Techknow 9800 のワークエリア表）。`1600:0000` は FD ブートディスクの常駐 DISK-BASIC が `0000:0500h` bit 4 を見て far call しており、現行 develop の `scan_segment` `0xFFFF` 対応と常駐 C6/B4 呼び出しで動作済み。`0505` を ROM から呼ぶ実装は別ディスクでクラッシュするため不採用。あわせて Back Console の INS ランプが誤って `0060:0505h` を読んでいたため、プロジェクト定義セル `0000:05E0h` に移動した。仕様を `spec/memory-map.md`・`spec/basic/rom-boundary.md`・`spec/basic/editor.md` に追記し、`test_gui_keyboard.py`・`test_rom_editor.py` を更新、`test_rom_handover.py` を常駐 C6 が `1600:0000` を1回だけ呼ぶ回帰に差し替えた。`make -C bios/basic test`、`unicorn-harness/basic/harness.py` 461 件、対象 GUI テストを通過。実ディスク起動後は `05E0h=0` / `0060:0505h=1` のままタイトル画面へ到達することを確認。
