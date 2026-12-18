@@ -545,3 +545,5 @@ PR #181 のブランチは feat/gdc-pitch-machine-model-beeper、base は develo
 HDD2はプライマリIDEチャネルのスレーブ（ATA unit 1）。64Ch bit4=1、LBAは0xF0、CHSは0xB0。BIOSのunit選択はAL low nibble、DISK_EQUIP bit9、ジオメトリキャッシュは05E6h/05E8h/05EAh。コアは ide_drive_t drive[2] を保持し、pc98_swap_media の drive 4 がスレーブ。
 追記 2026-12-19 01:12:00 +09:00
 PR #182 は HDD2（プライマリIDEスレーブ）実装。base は develop 585d793。
+追記 2026-12-19 01:13:58 +09:00
+PC-98 DOS のドライブ割当は A:/B:=FDD、C:=HDD1、D:=HDD2。HDD2 の確認は `dir b:` ではなく `dir d:`。

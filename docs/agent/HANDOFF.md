@@ -695,3 +695,5 @@ PC-98 システムビープ（PIT ch1 73h/77h + PPI port C bit3 ゲート）の�
 Issue #135 の HDD2（プライマリIDEスレーブ、ATA unit 1）を実装。コアをIDEドライブ単位の状態に分割し、64Ch bit4で選択、pc98_swap_media(4) でマウント/イジェクト。BIOSは INITIALIZE で master/slave 両方をIDENTIFYし、DISK_EQUIP bit9と05E6h/05E8h/05EAhのジオメトリを公開、AL low nibbleで unit 0/1 を SENSE/READ/WRITE/VERIFY/FORMAT に対応。GUIは --hdd2、HDD2ボタン、MCP swap drive 4 を追加。CORE-IDE-* 全件と CORE-IDE-UNIT1、GUI HDDテスト6件、コアABI 50件が通過。IPLブートとDOSからのドライブ認識は対象外。
 追記 2026-12-19 01:12:00 +09:00
 HDD2 実装を branch feat/issue-135-hdd2（commit d6a2590）にまとめ、develop 向け PR #182 を作成。CI 結果は未確認。
+追記 2026-12-19 01:13:58 +09:00
+ユーザーが実GUIで HDD2 をマウントし、DOS 6.20 の `dir d:` で HDD2 を参照できることを確認（B: は FDD2 のため対象外）。HDD2 の DOS ドライブ認識も動作。
