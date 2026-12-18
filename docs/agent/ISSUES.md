@@ -454,3 +454,7 @@ BIOS 私有スタック共通化の実験ブランチ `exp/bios-shared-stack` �
 
 追記 2026-12-18 21:16:00 +09:00
 #160（resident N88-DISK-BASIC 向け INT C4h コールバック）を PR #176 (`feat/issue-160-int-c4`, base `develop`) として作成。以前の PR #161 は未マージで狭いサブセットのみ、#162/PR #175 は別件として分離を維持。今回の実装は DI=00h..52h の実用サブセットで、倍精度系・一部編集/内部系コマンドは未実装。00h..03h の直接モード遷移、35h の行番号書き換え、48h の DATA 読み飛ばし、4Eh のメモリスイッチ取得、50h の文字列領域割り当ては部分実装または固定値。テストは `make test` 全通過（test_c4 10/10、harness 461/461、rom_test_suite 349/349）。
+
+
+追記 2026-12-18 21:21:55 +09:00
+#177「basic: recover resident ROM headroom across the 96 KiB ROM image」を作成。現状の ROM サイズ、96 KiB の内訳、FAR CALL による別バンク移設案の制約（bank2 の 0x4000 制限、bank7 の約 1,230 B 空き、mbf32/mbf64 の重複約 4.9 KiB など）を記録した。PR #176 の INT C4h 実装とは別の容量確保タスク。
