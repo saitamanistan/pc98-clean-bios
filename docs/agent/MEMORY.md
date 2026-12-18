@@ -543,3 +543,5 @@ PC-9801 (8色) モデルは GDC 2.5MHz のため ALL でも PITCH 40（word 単�
 PR #181 のブランチは feat/gdc-pitch-machine-model-beeper、base は develop (496423a)。CI 名は Build, Test, and Release。
 追記 2026-12-19 01:10:14 +09:00
 HDD2はプライマリIDEチャネルのスレーブ（ATA unit 1）。64Ch bit4=1、LBAは0xF0、CHSは0xB0。BIOSのunit選択はAL low nibble、DISK_EQUIP bit9、ジオメトリキャッシュは05E6h/05E8h/05EAh。コアは ide_drive_t drive[2] を保持し、pc98_swap_media の drive 4 がスレーブ。
+追記 2026-12-19 01:12:00 +09:00
+PR #182 は HDD2（プライマリIDEスレーブ）実装。base は develop 585d793。
