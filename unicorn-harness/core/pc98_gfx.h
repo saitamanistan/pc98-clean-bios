@@ -33,6 +33,7 @@ int gfx_clock_override(const void *vg);
 int gfx_clock_effective(const void *vg);
 int gfx_is_200(void *vg);
 void gfx_debug_state(const void *vg, uint8_t out[72]);
+int gfx_pegc_state(const void *vg, uint8_t pal_out[768]);
 void gfx_gdc_sync_params(const void *vg, uint8_t gfx_out[8],
                          uint8_t text_out[8]);
 void gfx_palette(void *vg, uint8_t *out);

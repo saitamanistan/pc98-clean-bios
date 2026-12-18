@@ -323,6 +323,10 @@ class _FrameWorker(threading.Thread):
         window.lib.pc98_get_crt_info(machine, ctypes.byref(crt))
         gdc = (ctypes.c_uint8 * 72)()
         window.lib.pc98_get_gdc_debug(machine, gdc)
+        pegc = (ctypes.c_uint8 * 768)()
+        pegc_on = 0
+        if hasattr(window.lib, "pc98_get_pegc_state"):
+            pegc_on = window.lib.pc98_get_pegc_state(machine, pegc)
         opna = (ctypes.c_uint8 * 24)()
         ssg = (ctypes.c_uint8 * 14)()
         adpcm = (ctypes.c_uint8 * 8)()
@@ -344,6 +348,7 @@ class _FrameWorker(threading.Thread):
                               for name, _ in Pc98AccessCounters._fields_),
             "crt": tuple(getattr(crt, name) for name, _ in Pc98CrtInfo._fields_),
             "gdc": bytes(gdc),
+            "pegc": (int(pegc_on), bytes(pegc)),
             "opna": bytes(opna),
             "ssg": bytes(ssg),
             "adpcm": tuple(adpcm),
@@ -579,6 +584,9 @@ def load_core():
     lib.pc98_get_opna_debug.restype = None
     lib.pc98_get_gdc_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_gdc_debug.restype = None
+    if hasattr(lib, "pc98_get_pegc_state"):
+        lib.pc98_get_pegc_state.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_get_pegc_state.restype = ctypes.c_int
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
     lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.pc98_heatmap_diff.restype = ctypes.c_uint32
@@ -2732,9 +2740,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not snapshot:
             return
         state = snapshot["gdc"]
-        if state == self._last_gdc_debug:
+        pegc_on, pegc_pal = snapshot.get("pegc", (0, b""))
+        key = (state, pegc_on, pegc_pal if pegc_on else b"")
+        if key == self._last_gdc_debug:
             return
-        self._last_gdc_debug = state
+        self._last_gdc_debug = key
         cmd, pitch, zoom, mode = state[:4]
         pram = state[4:20]
         digital = state[20:24]
@@ -2760,6 +2770,25 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 + "".join(rows) + "</table>"
             )
 
+        def pegc_table(pal):
+            groups = 4
+            per = 256 // groups
+            rows = []
+            for row in range(per):
+                cells = []
+                for grp in range(groups):
+                    index = grp * per + row
+                    r, g, b = pal[3 * index:3 * index + 3]
+                    cells.append(
+                        f'<td>{index:02X}</td><td bgcolor="#{r:02X}{g:02X}{b:02X}">'
+                        f'&nbsp;&nbsp;&nbsp;</td><td>{r:02X} {g:02X} {b:02X}</td>'
+                    )
+                rows.append("<tr>" + "".join(cells) + "</tr>")
+            head = "".join("<th>Index</th><th>Color</th><th>RGB</th>"
+                           for _ in range(groups))
+            return ("<h4>PEGC 256</h4><table><tr>" + head + "</tr>"
+                    + "".join(rows) + "</table>")
+
         sad = pram[0] | ((pram[1] & 0x3F) << 8)
         lines = ((pram[3] & 0x3F) << 4) | (pram[2] >> 4)
         self.gdc_view.setHtml(
@@ -2768,7 +2797,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             f"PRAM: {pram.hex(' ').upper()}</p>"
             f"<p>6Ah = {mode:02X}h<br>"
             f"Digital registers A8 / AA / AC / AE: {digital.hex(' ').upper()}</p>"
-            + palette_table(analog)
+            + (pegc_table(pegc_pal) if pegc_on else palette_table(analog))
         )
 
     def _setup_opna_audio(self):

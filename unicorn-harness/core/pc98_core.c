@@ -5737,6 +5737,11 @@ void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72])
         gfx_debug_state(m ? m->gfx : NULL, out);
 }
 
+int pc98_get_pegc_state(const pc98_machine_t *m, uint8_t out[768])
+{
+    return gfx_pegc_state(m ? m->gfx : NULL, out);
+}
+
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out)
 {
     if (!out)

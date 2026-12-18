@@ -383,6 +383,7 @@ void pc98_get_opna_rhythm_debug(pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_pcm86_debug(pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24]);
 void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72]);
+int pc98_get_pegc_state(const pc98_machine_t *m, uint8_t out[768]);
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out);
 void pc98_serial_dump_enable(pc98_machine_t *m, int enable);
 uint32_t pc98_serial_dump_read(pc98_machine_t *m, pc98_serial_event_t *out,

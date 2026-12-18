@@ -1291,6 +1291,18 @@ void gfx_debug_state(const void *vg, uint8_t out[72])
     memcpy(out + 24, g->analog_pal, sizeof(g->analog_pal));
 }
 
+int gfx_pegc_state(const void *vg, uint8_t pal_out[768])
+{
+    const gfx_dev *g = vg;
+    if (pal_out)
+        memset(pal_out, 0, 768);
+    if (!g)
+        return 0;
+    if (pal_out)
+        memcpy(pal_out, g->pegc_pal, sizeof(g->pegc_pal));
+    return g->pegc_256 ? 1 : 0;
+}
+
 
 /* Retained SYNC parameter blocks of both GDCs (the
  * graphics GDC's at A0h/A2h, the text GDC's at 60h/62h). */
