@@ -10,6 +10,7 @@
 extern unsigned int g_prog_seg;
 extern void core_boot(void);
 extern void core_repl(void);
+extern void c4_default(void);
 extern void c6_default(void);
 extern void basic_gscreen(void);
 extern void basic_text_clear(void);
@@ -305,8 +306,11 @@ void basic_cold_main(void)
     WA16(0x153c) = 0x00ff;
     WA16(0x153e) = 0x00ff;
     WA16(0x1540) = 0x00ff;
+    WA8(0x152b) = 1;
 
     SYS16(0x05fe) = 0x0060;
+    IVT16(0x0310) = (uint16_t)c4_default;
+    IVT16(0x0312) = 0x9000;
     IVT16(0x0318) = (uint16_t)c6_default;
     IVT16(0x031a) = 0x9000;
     IVT16(0x02d0) = (uint16_t)int_default;

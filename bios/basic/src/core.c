@@ -25,7 +25,6 @@
    boot sectors, so it must not be used for the editor insert state. */
 #define INS_MODE_CELL 0x000005E0UL
 
-extern mbf32_t mdl_numeric_operation_ext();
 extern unsigned int mdl_numeric_format_ext();
 extern int mdl_numeric_store_double_ext();
 extern mbf32_t __far *mdl_basic_array_ref_ext();
@@ -110,13 +109,13 @@ typedef int (*basic_numeric_store_double_ext_fn)(
     struct BasicNumericVariable __far *, mbf32_t __far *, mbf32_t,
     const mbf64_t __far *, mbf32_t, int);
 unsigned char __far * __attribute__((used)) txt; /* current position in token stream */
-static int err;
+int err;
 static int col;
 static int screen_cols = 80;
 static int screen_rows = 25;
-static mbf64_t last_expr_double;
-static mbf32_t last_expr_single;
-static int last_expr_is_double;
+mbf64_t last_expr_double;
+mbf32_t last_expr_single;
+int last_expr_is_double;
 static const unsigned char __far *cvd_end;
 void out_str(const char *s);
 void out_unum(unsigned int u);
@@ -208,7 +207,7 @@ void basic_command_error(unsigned int code)
     error_output(code, 0);
 }
 
-static unsigned char __far *statement_end(unsigned char __far *cursor)
+unsigned char __far *statement_end(unsigned char __far *cursor)
 {
     unsigned int address = (unsigned int)&cursor;
 #ifdef __WATCOMC__
@@ -253,8 +252,6 @@ static int graphics_mode = 3;
 static int view_x1, view_y1, view_x2 = 639, view_y2 = 399;
 static int view_border_enabled;
 static int window_active, window_x1, window_y1, window_x2, window_y2;
-struct BasicString { unsigned char *data; unsigned int len; };
-struct BasicStringVariable { char n0, n1; uint16_t name_hash; unsigned char len, data[79]; };
 typedef int (*basic_strrel_ext_fn)(const unsigned char __far *,
                                          unsigned int *);
 typedef int (*basic_relop_ext_fn)(const unsigned char __far *,
@@ -403,7 +400,7 @@ void out_hex(unsigned int v) {
     while (i) print_putc(buf[--i]);
 }
 
-static char variable_type;
+char variable_type;
 
 static char normalized_type(char type)
 {
@@ -415,7 +412,7 @@ static char array_type(char type)
     return (type == '%' || type == '#' || type == '$') ? type : '!';
 }
 
-static long rounded_integer_operand(mbf32_t value);
+long rounded_integer_operand(mbf32_t value);
 
 static void __attribute__((noinline)) sync_int_slot(struct BasicNumericVariable *slot)
 {
@@ -486,7 +483,7 @@ static void store_double(mbf32_t __far *target, mbf32_t projection)
 static uint16_t last_name_hash;
 static uint16_t vars_hash[MAXVAR];
 
-static mbf32_t __far *find_var(char a, char b, char type) {
+mbf32_t __far *find_var(char a, char b, char type) {
     int i;
     type = normalized_type(type);
     for (i = 0; i < MAXVAR; i++) {
@@ -505,7 +502,7 @@ static mbf32_t __far *find_var(char a, char b, char type) {
     err = 1; return &vars[0].v;
 }
 
-static struct BasicStringVariable *find_string_var(char a, char b, int create)
+struct BasicStringVariable *find_string_var(char a, char b, int create)
 {
     int i;
     for (i = 0; i < MAXVAR; i++) {
@@ -534,7 +531,7 @@ extern void skip_ws(void);
 #define FAST_ADV() __asm__ volatile ("incw %0" : "+m"(txt) : : "cc")
 #endif
 static mbf32_t expr_single(void);
-static mbf32_t expr(void);
+mbf32_t expr(void);
 static int __attribute__((noinline)) try_int_expr(long *out);
 static long __attribute__((noinline)) expr_i32(void);
 static int __attribute__((noinline)) expr_int(void);
@@ -543,7 +540,7 @@ static int __attribute__((noinline)) expr_int(void);
    type suffix; variable identity is the first two chars (v1 scope).
    Without an explicit suffix the DEF-type declaration decides
    (corpus st15: DEFINT I-N / DEFDBL D / DEFSTR S). */
-static void read_name(char *pa, char *pb, char *ptype) {
+void read_name(char *pa, char *pb, char *ptype) {
     char a = (char)adv(), b = 0;
     char type = '!';
     unsigned char cnt = adv();
@@ -599,7 +596,7 @@ static struct BasicNumericVariable *cache_scalar(unsigned long location,
     return &vars[idx];
 }
 
-static mbf32_t __far *variable_pointer(void) {
+mbf32_t __far *variable_pointer(void) {
     char a, b, type;
     unsigned long location = (unsigned long)txt;
     unsigned int offset = (unsigned int)location;
@@ -695,8 +692,8 @@ static mbf32_t __far *variable_pointer(void) {
     }
     return &cache_scalar(location, find_var(a, b, variable_type))->v;
 }
-static struct BasicString string_value(void);
-static struct BasicString string_literal(void);
+struct BasicString string_value(void);
+struct BasicString string_literal(void);
 
 typedef int (*basic_input_parse_ext_fn)(const unsigned char __far *,
                                               unsigned int, mbf32_t __far *,
@@ -1119,7 +1116,7 @@ static int function_comma(void) {
     return 1;
 }
 
-static struct BasicString string_literal(void) {
+struct BasicString string_literal(void) {
     struct BasicString s = alloc_string(0);
     unsigned int len = 0;
     unsigned char __far *start;
@@ -1376,7 +1373,7 @@ static struct BasicString string_function(unsigned char fn) {
     return alloc_string(0);
 }
 
-static struct BasicString string_atom(void) {
+struct BasicString string_atom(void) {
     unsigned char c = rd();
     if (c == '"') return string_literal();
     if (c >= 'A' && c <= 'Z') {
@@ -1417,7 +1414,7 @@ static struct BasicString string_atom(void) {
     return alloc_string(0);
 }
 
-static struct BasicString string_value(void) {
+struct BasicString string_value(void) {
     struct BasicString left;
     skip_ws();
     left = string_atom();
@@ -1439,7 +1436,7 @@ static struct BasicString string_value(void) {
     return left;
 }
 
-static int is_string_function_token(void) {
+int is_string_function_token(void) {
     unsigned char fn;
     if (rd() != 0xff || txt[1] < 0x80 || txt[1] > 0xcf) return 0;
     fn = (unsigned char)(txt[1] - 0x80);
@@ -1449,7 +1446,7 @@ static int is_string_function_token(void) {
            fn == 0x44 || fn == 0x49 || fn == 0x4a;
 }
 
-static int is_string_variable_token(void)
+int is_string_variable_token(void)
 {
     unsigned char __far *saved = txt;
     char a, b, type;
@@ -1996,7 +1993,7 @@ static mbf32_t term(void) {
         else return v;
     }
 }
-static long rounded_integer_operand(mbf32_t value)
+long rounded_integer_operand(mbf32_t value)
 {
     long result;
     if (mbf32_cmp(value, 0x90800080UL) <= 0 || mbf32_cmp(value, 0x8F7FFF80UL) >= 0) {
@@ -2463,7 +2460,7 @@ static int cvd_operand(const unsigned char __far **cursor, mbf64_t *value)
     return !err;
 }
 
-static mbf32_t expr(void)
+mbf32_t expr(void)
 {
     basic_numeric_eval_ext_fn evaluate =
         (basic_numeric_eval_ext_fn)mdl_numeric_eval_ext;
@@ -3411,8 +3408,8 @@ static unsigned char __far *jump_txt;        /* resume point in jump_rec
 static unsigned char __far *pend_txt;        /* consumed by core_run */
 static const unsigned char __far *data_rec;
 static const unsigned char __far *data_pos;
-static int read_lineref(unsigned int *out);
-static const unsigned char __far *find_line(unsigned int no);
+int read_lineref(unsigned int *out);
+const unsigned char __far *find_line(unsigned int no);
 
 /* DATA stores its payload as source bytes after the DATA token
    (spec/basic/statements/data.md, read.md).  The item scanner
@@ -3535,7 +3532,7 @@ static struct {
 } whilestk[MAXWHILE];
 static int while_sp;
 
-static const unsigned char __far *find_line(unsigned int no) {
+const unsigned char __far *find_line(unsigned int no) {
     const unsigned char __far *p = basic_prog_base();
     if (cur_rec && (unsigned int)((unsigned long)cur_rec >> 16) == g_prog_seg) {
         unsigned int cur_no = (unsigned int)cur_rec[2] | ((unsigned int)cur_rec[3] << 8);
@@ -3553,7 +3550,7 @@ static const unsigned char __far *find_line(unsigned int no) {
 }
 
 /* line-reference operand (0Eh + u16); returns 1 when present */
-static int read_lineref(unsigned int *out) {
+int read_lineref(unsigned int *out) {
     skip_ws();
     if (rd() != 0x0E) return 0;
     adv();
@@ -4969,10 +4966,7 @@ static int repl_auto_command(void) {
 /* The Ok prompt loop; never returns.  The program area starts
    empty: the caller reached the prompt because no resident
    program was found there. */
-void core_repl(void) {
-    unsigned char __far *b = (unsigned char __far *)basic_prog_base();
-    b[0] = 0; b[1] = 0;
-    out_str("Ok\n");
+static void repl_loop(void) {
     for (;;) {
         int n = (int)edit_read_line((unsigned char *)linebuf, LINE_MAX, 0);
         int a;
@@ -4995,6 +4989,24 @@ void core_repl(void) {
         basic_repl_line();
         if (linebuf[0] < '0' || linebuf[0] > '9') out_str("Ok\n");
     }
+}
+
+void core_repl(void) {
+    unsigned char __far *b = (unsigned char __far *)basic_prog_base();
+    b[0] = 0; b[1] = 0;
+    out_str("Ok\n");
+    repl_loop();
+}
+
+void core_direct_mode(void) {
+    out_str("Ok\n");
+    repl_loop();
+}
+
+void core_reset_status(void) {
+    basic_clear_vars();
+    data_rec = basic_prog_base();
+    data_pos = 0;
 }
 
 void core_boot(void) {

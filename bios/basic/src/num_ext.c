@@ -327,6 +327,204 @@ num_single_print(const struct BasicColdSinglePrint __far *request)
     return length;
 }
 
+static void num_radix_str(struct BasicRadixReq __far *req)
+{
+    unsigned int u = (unsigned int)(int)mbf32_to_i32(req->x) & 0xffffU;
+    unsigned char rev[6];
+    int len = 0, i;
+    int shift = req->is_hex ? 4 : 3;
+    unsigned int mask = req->is_hex ? 15U : 7U;
+    int maxd = req->is_hex ? 4 : 6;
+    do {
+        unsigned int d = u & mask;
+        rev[len++] = (unsigned char)(d < 10 ? '0' + d : 'A' + d - 10);
+        u >>= shift;
+    } while (u && len < maxd);
+    if (mbf32_is_neg(req->x)) while (len < maxd) rev[len++] = '0';
+    for (i = 0; i < len; i++) req->out[i] = rev[len - i - 1];
+    req->result = (unsigned int)len;
+}
+
+static void num_input_parse(struct BasicInputParseReq __far *req)
+{
+    unsigned int pos = 0, item;
+    for (item = 0; item < req->count; item++) {
+        unsigned int start, end, n = 0;
+        int sign = 1, digits = 0;
+        while (pos < req->length &&
+               (req->input_text[pos] == ' ' || req->input_text[pos] == '\t')) pos++;
+        start = pos;
+        while (pos < req->length && req->input_text[pos] != ',') pos++;
+        end = pos;
+        while (end > start &&
+               (req->input_text[end - 1] == ' ' || req->input_text[end - 1] == '\t')) end--;
+        if (start == end) req->values[item] = MBF32_ZERO;
+        else {
+            if (req->input_text[start] == '+' || req->input_text[start] == '-') {
+                if (req->input_text[start++] == '-') sign = -1;
+            }
+            while (start < end && req->input_text[start] >= '0' &&
+                   req->input_text[start] <= '9') {
+                n = n * 10U + (unsigned int)(req->input_text[start++] - '0');
+                digits++;
+            }
+            if (!digits || start != end) { req->result = -1; return; }
+            req->values[item] = mbf32_from_i32(sign * (int)n);
+        }
+        if (item + 1 < req->count) {
+            if (pos >= req->length || req->input_text[pos] != ',') {
+                req->result = -1; return;
+            }
+            pos++;
+        } else if (pos < req->length) { req->result = -1; return; }
+    }
+    req->result = 0;
+}
+
+static unsigned char __far * __attribute__((section(".control_wend"), noinline))
+num_find_loop_end(
+    const unsigned char __far *start_rec, unsigned char __far *start_txt,
+    const unsigned char __far **end_rec, int for_loop)
+{
+    const unsigned char __far *rec = start_rec;
+    unsigned int nested = 0;
+    unsigned char open = for_loop ? 0x9e : 0xe0;
+    unsigned char close = for_loop ? 0xb7 : 0xe1;
+    for (;;) {
+        unsigned int link = (unsigned int)rec[0] | ((unsigned int)rec[1] << 8);
+        unsigned char __far *p;
+        unsigned char __far *end;
+        if (!link || ((link & 0xff) == 0x1a && rec[2] == 0 && rec[3] == 0))
+            return 0;
+        p = (unsigned char __far *)(rec == start_rec ? start_txt : rec + 4);
+        end = (unsigned char __far *)(rec + link - 1);
+        while (p < end) {
+            unsigned char c = *p;
+            if (!c) break;
+            if (c == '"') {
+                int span = 0;
+                p++;
+                while (p < end) {
+                    c = *p++;
+                    if (c == '"' && !span) break;
+                    if (c == 0x1b && p < end) {
+                        if (*p == 'K') span = 1;
+                        else if (*p == 'H') span = 0;
+                        p++;
+                    }
+                }
+                continue;
+            }
+            if (c == 0xff) {
+                if (p + 1 < end && p[1] >= 0x80 && p[1] <= 0xcf) p += 2;
+                else break;
+                continue;
+            }
+            if (c == 0x91) break;
+            if (c == open) { nested++; p++; continue; }
+            if (c == close) {
+                p++;
+                do {
+                    if (for_loop) {
+                        while (p < end && *p >= 1 && *p <= 9) p++;
+                        if (p + 1 < end && *p >= 'A' && *p <= 'Z') {
+                            p += 2 + p[1];
+                            if (p < end && (*p == '%' || *p == '!')) p++;
+                        }
+                        while (p < end && *p >= 1 && *p <= 9) p++;
+                    }
+                    if (!nested) { *end_rec = rec; return p; }
+                    nested--;
+                    if (!for_loop || p >= end || *p != ',') break;
+                    p++;
+                } while (p < end);
+                continue;
+            }
+            if (c == 0x0e || c == 0x0b || c == 0x0c || c == 0x1c) { p += 3; continue; }
+            if (c == 0x0f) { p += 2; continue; }
+            if (c == 0x1d) { p += 5; continue; }
+            if (c == 0x1f) { p += 9; continue; }
+            if (c >= 0x10 && c <= 0x1a) { p++; continue; }
+            if (c >= 'A' && c <= 'Z' && p + 1 < end) {
+                unsigned int n = p[1];
+                p += 2 + n;
+                if (p < end && (*p == '$' || *p == '%' || *p == '!' || *p == '#')) p++;
+                continue;
+            }
+            p++;
+        }
+        rec += link;
+    }
+}
+
+/* Find the ELSE belonging to the current IF. Token operands and quoted/raw
+   tails are skipped so payload bytes cannot masquerade as control tokens. */
+static unsigned char __far * __attribute__((section(".control_else"), noinline))
+num_find_if_else(
+    const unsigned char __far *cur_rec, unsigned char __far *from)
+{
+    unsigned int link = (unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8);
+    unsigned int end = link - 5;        /* body length excluding record header and NUL */
+    unsigned int i = (unsigned int)(from - (unsigned char __far *)(cur_rec + 4));
+    int nested = 0;
+    while (i < end) {
+        unsigned char c = cur_rec[4 + i];
+        if (c == 0) break;
+        if (c == '"') {
+            int span = 0;
+            i++;
+            while (i < end) {
+                c = cur_rec[4 + i++];
+                if (c == 0 && !span) break;
+                if (c == '"' && !span) break;
+                if (c == 0x1B && i < end) {
+                    c = cur_rec[4 + i];
+                    if (c == 'K') span = 1;
+                    else if (c == 'H') span = 0;
+                }
+            }
+            continue;
+        }
+        if (c == 0xFF) {
+            if (i + 1 < end && cur_rec[5 + i] >= 0x80 && cur_rec[5 + i] <= 0xCF) i += 2;
+            else break;                 /* REM owns the rest of the line */
+            continue;
+        }
+        if (c == 0x91) break;           /* DATA owns the rest of the line */
+        if (c == 0x0E || c == 0x0B || c == 0x0C || c == 0x1C) { i += 3; continue; }
+        if (c == 0x0F) { i += 2; continue; }
+        if (c == 0x1D) { i += 5; continue; }
+        if (c == 0x1F) { i += 9; continue; }
+        if (c >= 0x10 && c <= 0x1A) { i++; continue; }
+        if (c >= 'A' && c <= 'Z' && i + 1 < end) {
+            unsigned int n = cur_rec[5 + i];
+            i += 2 + n;
+            if (i < end && (cur_rec[4 + i] == '$' || cur_rec[4 + i] == '%' ||
+                            cur_rec[4 + i] == '!' || cur_rec[4 + i] == '#')) i++;
+            continue;
+        }
+        if (c == 0xA8) nested++;
+        else if (c == 0x99) {
+            if (nested == 0) return (unsigned char __far *)(cur_rec + 5 + i);
+            nested--;
+        }
+        i++;
+    }
+    return 0;
+}
+
+
+/* These scans do not execute statements. The main bank calls this
+   gate to skip an IF branch or locate the WEND for a new frame. */
+static unsigned char __far *num_control_scan(
+    struct BasicControlScanReq __far *req)
+{
+    if (req->end_rec)
+        return num_find_loop_end(req->rec, req->from, req->end_rec,
+                                 req->for_loop);
+    return num_find_if_else(req->rec, req->from);
+}
+
 /* Module gate at F800:0000 (see the file header).  A far
    function; everything it calls is module-local and near. */
 int basic_num_gate(int service, void __far *request)
@@ -344,6 +542,19 @@ int basic_num_gate(int service, void __far *request)
     case BASIC_NUM_SVC_SINGLE_PRINT:
         return (int)num_single_print(
             (const struct BasicColdSinglePrint __far *)request);
+    case BASIC_NUM_SVC_RADIX:
+        num_radix_str((struct BasicRadixReq __far *)request);
+        return 0;
+    case BASIC_NUM_SVC_INPUT_PARSE:
+        num_input_parse((struct BasicInputParseReq __far *)request);
+        return 0;
+    case BASIC_NUM_SVC_CONTROL_SCAN:
+        {
+            struct BasicControlScanReq __far *req =
+                (struct BasicControlScanReq __far *)request;
+            req->result = num_control_scan(req);
+        }
+        return 0;
     }
     return -1;
 }

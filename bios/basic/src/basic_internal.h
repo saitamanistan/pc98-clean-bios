@@ -5,6 +5,32 @@
 #include <stdint.h>
 #include "mbf.h"
 
+/* Resident request for the cold-bank tokenizer gate (F800:402Ch).
+   The request lives in the resident stack/data segment; all pointers
+   are near offsets in that segment. */
+struct BasicTokenizeReq {
+    const char *source;
+    unsigned char *out;
+    int capacity;
+    const unsigned char *kwtab;
+    const unsigned char *functab;
+    int result;
+};
+
+/* Request for the cold-bank array-access gate (F800:4030h). */
+struct BasicArrayRefReq {
+    char a, b;
+    uint16_t name_hash;
+    char type;
+    uint32_t __far *indices;
+    unsigned int rank;
+    unsigned char __far *raw;
+    uint16_t __far *heap_cur;
+    uint16_t heap_end;
+    int implicit_size;
+    mbf32_t __far *result;
+};
+
 #define BASIC_ERR_NUMERIC_OVERFLOW 3
 #define BASIC_ERR_INTEGER_DIVZERO 4
 #define BASIC_ERR_ILLEGAL_FUNCTION 5
@@ -99,5 +125,51 @@ void out_hex(unsigned int value);
 
 typedef int (*basic_cvd_operand_fn)(const unsigned char __far **cursor,
                                    mbf64_t *value);
+
+/* Shared interpreter state used by the INT C4h dispatcher. */
+struct BasicString {
+    unsigned char *data;
+    unsigned int len;
+};
+
+struct BasicStringVariable {
+    char n0, n1;
+    uint16_t name_hash;
+    unsigned char len, data[79];
+};
+
+extern unsigned char __far *txt;
+extern int err;
+extern mbf64_t last_expr_double;
+extern mbf32_t last_expr_single;
+extern int last_expr_is_double;
+extern char variable_type;
+
+mbf32_t expr(void);
+void skip_ws(void);
+struct BasicString string_value(void);
+struct BasicString string_literal(void);
+struct BasicString string_atom(void);
+int is_string_function_token(void);
+int is_string_variable_token(void);
+void read_name(char *pa, char *pb, char *ptype);
+int read_lineref(unsigned int *out);
+const unsigned char __far *find_line(unsigned int no);
+mbf32_t __far *variable_pointer(void);
+mbf32_t __far *find_var(char a, char b, char type);
+struct BasicStringVariable;
+struct BasicStringVariable *find_string_var(char a, char b, int create);
+unsigned char __far *statement_end(unsigned char __far *cursor);
+long rounded_integer_operand(mbf32_t value);
+void core_direct_mode(void);
+void core_reset_status(void);
+extern unsigned int mdl_numeric_format_ext(const mbf32_t __far *,
+    const unsigned char __far *, int, unsigned char __far *);
+extern unsigned int mdl_numeric_format_double_ext(const mbf64_t __far *,
+                                                  unsigned char __far *);
+extern unsigned int mdl_radix_str_ext(int, mbf32_t, unsigned char __far *);
+extern mbf32_t mdl_val_ext(const unsigned char __far *, unsigned int);
+extern mbf64_t mdl_val_double_ext(const unsigned char __far *, unsigned int,
+                                  int __far *, int __far *);
 
 #endif

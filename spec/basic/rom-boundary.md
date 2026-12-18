@@ -83,9 +83,10 @@ UNVERIFIED extras.
 ## The shared interface
 
 The overlay needs ROM routines for output, input, error reporting and the
-language core. The exact entry vectors, calling convention and work-area
-layout belong to the ROM contract once measured; until then they are
-UNVERIFIED and no sheet defines them.
+language core. The resident callback surface provided by `INT C4h` is
+specified in [`int-c4.md`](int-c4.md), including its entry convention,
+work-area cells and the currently implemented subset. Other handover vectors
+remain UNVERIFIED until measured.
 
 ## Disk-boot handover at 1600:0000
 
