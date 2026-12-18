@@ -161,6 +161,12 @@ until measured otherwise:
 
 ## Transfers (READ 6h, WRITE 5h, diagnostic READ 2h, VERIFY 1h)
 
+- An INT 1Bh request from the BASIC public stack (`0060h`, with its
+  stack pointer at or above `F400h` on class entry) with a transfer
+  buffer disjoint from that stack does not use text VRAM as firmware
+  workspace. The existing shallow-stack and overlapping-buffer paths
+  retain their separate compatibility handling.
+
 - The transfer starts at (CL, DH, DL) and runs BX bytes,
   advancing sector, then head, then cylinder, by the medium's
   geometry (see § Geometry).

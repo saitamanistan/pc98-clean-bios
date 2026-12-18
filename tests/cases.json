@@ -667,6 +667,16 @@
    "title": "INT 1Bh floppy diagnostic READ forms 02h/52h: AH=00h, CF=0 on a known-good sector"
   },
   {
+   "id": "CORE-FD-PRESERVES-TEXT-VRAM",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-fdd.md (Transfers)",
+   "title": "INT 1Bh READ with a separate buffer preserves the text-VRAM tail"
+  },
+  {
    "id": "CORE-FD-SHALLOW-STACK",
    "layers": {
     "core": {

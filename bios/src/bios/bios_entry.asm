@@ -16,6 +16,7 @@ extrn lio_cls_dispatch_     : near
 extrn lio_pset_dispatch_    : near
 extrn lio_line_dispatch_    : near
 extrn fd_dispatch_          : near
+extrn fd_can_use_caller_stack_ : near
 extrn fd_deliver_           : near
 extrn int1f_trampoline_     : near
 
@@ -41,6 +42,24 @@ bios_entry_ endp
 public fd_entry_
 fd_entry_ proc near
     push ds
+    mov dx, ss
+    cmp dx, 0060h
+    jne short fd_entry_legacy
+    cmp sp, 0F400h
+    jb short fd_entry_legacy
+    mov ax, bp
+    call fd_can_use_caller_stack_
+    test ax, ax
+    jz short fd_entry_legacy
+    mov dx, ss
+    mov ds, dx
+    mov ax, bp
+    mov bx, cs
+    xor cx, cx                ; disjoint buffer, skip the workspace guard
+    call fd_dispatch_
+    pop ds
+    retf
+fd_entry_legacy:
     mov cx, ss
     mov dx, sp
     cmp cx, 0A180h
@@ -60,6 +79,7 @@ fd_entry_ proc near
     mov dx, cx
     mov ax, bp
     mov bx, cs
+    mov cx, 1
     call fd_dispatch_
     pop bp
     pop dx
@@ -72,6 +92,7 @@ fd_entry_nosw:
     mov dx, cx
     mov ax, bp
     mov bx, cs
+    mov cx, 1
     call fd_dispatch_
 fd_entry_ret:
     call fd_deliver_
