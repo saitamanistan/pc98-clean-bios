@@ -268,7 +268,11 @@ uint16_t int1f_dispatch(struct saved_regs __far *r, uint16_t seg);
 /* ---- FD class (fd.c) ---- */
 int  fd_try_ipl(void);
 void fd_probe_units(void);
+#ifdef __WATCOMC__
+void fd_dispatch(struct saved_regs __far *r, uint16_t seg, uint16_t guard);
+#else
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg);
+#endif
 void fd_entry(void);
 
 /* ---- POST screen printing (post_verbose.c) ---- */

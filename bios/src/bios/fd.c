@@ -415,7 +415,7 @@ static int fdc_xfer(const struct fd_xfer_req *q)
      * this frame.  A WRITE only reads its buffer, and the
      * POST IPL path publishes no frame top: neither is
      * guarded. */
-    if (!q->fdc_write) {
+    if (!q->fdc_write && wa_rd16(WA_FD_STK_TOP)) {
         /* fd_guard_decide (assembly, below) makes the
          * staging decision and records the window in the
          * pending block: AX:DX = phys, CX = size, BX =
@@ -919,7 +919,32 @@ static void fd_read_id_cmd(struct saved_regs __far *r, uint8_t ah,
     fd_ok(r);
 }
 
+#ifdef __WATCOMC__
+/* The BASIC public stack provides the depth that the DOS IPL cannot.
+ * Exclude aliases and wrapping buffers from this path. */
+#pragma code_seg("CODE_LIO", "CODE_LIO")
+int fd_can_use_caller_stack(struct saved_regs __far *r)
+{
+    uint32_t frame = ((uint32_t)(uint16_t)((uint32_t)r >> 16) << 4) +
+                     (uint16_t)(uint32_t)r;
+    uint8_t cmd = (uint8_t)((r->ax >> 8) & 15);
+    uint32_t buf, end;
+    if (!(wa_rd8(0x0500) & 0x20u) || cmd > 0x0Au)
+        return 0;
+    if (cmd != 2 && cmd != 5 && cmd != 6)
+        return 1;
+    if ((uint32_t)r->bp + r->bx > 0x10000UL)
+        return 0;
+    buf = ((uint32_t)r->es << 4) + r->bp;
+    end = buf + r->bx;
+    return end <= 0x100000UL &&
+           (end <= frame - 0x400u || buf >= frame + 24u);
+}
+#pragma code_seg("_TEXT", "CODE")
+void fd_dispatch(struct saved_regs __far *r, uint16_t seg, uint16_t guard)
+#else
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
+#endif
 {
     uint8_t ah = (uint8_t)(r->ax >> 8);
     uint8_t al = (uint8_t)r->ax;
@@ -1007,6 +1032,9 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
          * 6 more, so the frame top -- the caller's SP at
          * the interrupt -- sits 24 bytes above r. */
         wa_wr16(WA_FD_STK_TOP,
+#ifdef __WATCOMC__
+                !guard ? 0 :
+#endif
                 (uint16_t)((uint16_t)(uint32_t)r + 24u));
         uint8_t tcyl = (ah & 0x10) ? cyl : fd_pos_get(unit);
         uint8_t thead = (uint8_t)(head ^ ((al & 0x04) >> 2));

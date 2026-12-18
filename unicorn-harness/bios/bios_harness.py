@@ -3889,6 +3889,38 @@ def case_fd_diagread(banks):
     return "pass", "diagnostic READ forms 02h/52h return AH=00h, CF=0 | " + detail
 
 
+def case_fd_preserves_text_vram(banks):
+    """A READ from the BASIC public stack preserves the text-VRAM tail."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    sector = bytes(range(256)) * 4
+    m = Machine(banks, media={"n": 3, "sectors": {(0, 0, 1): sector}})
+    run_post(m)
+    m.uc.mem_write(0x500, bytes([m.uc.mem_read(0x500, 1)[0] | 0x20]))
+    marker = bytes((i * 7 + 3) & 255 for i in range(0x1000))
+    m.uc.mem_write(0xA1000, marker)
+    m.uc.mem_write(0x8100, b"\xcd\x1b\xf4")
+    for reg, value in (
+        (UC_X86_REG_SS, 0x0060), (UC_X86_REG_SP, 0xF800),
+        (UC_X86_REG_AX, 0xD690), (UC_X86_REG_BX, 1024),
+        (UC_X86_REG_CX, 0x0300), (UC_X86_REG_DX, 1),
+        (UC_X86_REG_BP, 0), (UC_X86_REG_ES, 0x3000), (UC_X86_REG_DS, 0x0060),
+    ):
+        m.uc.reg_write(reg, value)
+    m.stop_addrs = {0x8102}
+    m.run(0x0800, 0x0100)
+    if m.stopped is None or m.uc.reg_read(UC_X86_REG_EFLAGS) & 1:
+        return "fail", "READ did not return successfully"
+    if bytes(m.uc.mem_read(0x30000, 1024)) != sector:
+        return "fail", "READ did not deliver the sector"
+    after = bytes(m.uc.mem_read(0xA1000, len(marker)))
+    if after != marker:
+        offset = next(i for i, (a, b) in enumerate(zip(after, marker)) if a != b)
+        return "fail", "READ overwrote text VRAM at %05Xh" % (0xA1000 + offset)
+    return "pass", "READ delivered the sector and preserved the text-VRAM tail"
+
+
 def case_fd_shallow_stack(banks):
     """INT 1Bh READ on the DOS IPL's stack layout
     (spec/bios/spec-fd-ipl.md, section "The IPL's stack"):
@@ -8385,6 +8417,7 @@ CASE_FUNCS = {
     "CORE-FD-VERIFY": case_fd_verify,
     "CORE-FD-DIAGREAD": case_fd_diagread,
     "CORE-FD-SHALLOW-STACK": case_fd_shallow_stack,
+    "CORE-FD-PRESERVES-TEXT-VRAM": case_fd_preserves_text_vram,
     "CORE-INT1B-CALLER-STACK": case_int1b_caller_stack,
     "CORE-FD-SENSE": case_fd_sense,
     "CORE-FD-READID": case_fd_readid,
