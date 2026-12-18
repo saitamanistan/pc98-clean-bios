@@ -10,9 +10,12 @@
  * B8000h), the guest-visible model the reference HLE
  * handler implements: the contract is the VRAM contents,
  * the work area and the registers, not the GDC command
- * stream (spec/bios/minimal-boot.md section 11).  AH=4Dh
- * is a PC-9821-generation function and is not implemented
- * (spec-18-4d.md).
+ * stream (spec/bios/minimal-boot.md section 11).  AH=4Dh,
+ * the PC-9821-generation PEGC 256-colour switch, IS
+ * implemented in the dispatch below (spec-18-4d.md); the
+ * codes outside the genuine provided set {40h-4Ah, 4Dh}
+ * (4Bh / 4Ch / 4Eh and up) fall through unclaimed, matching
+ * the genuine bare-return behaviour (spec-18-4a.md).
  *
  * Every handler preserves all registers (the documented
  * return convention for the set): handlers read the saved

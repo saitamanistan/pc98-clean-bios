@@ -470,8 +470,7 @@
    "id": "CORE-KCG-MODE",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 18h AH=1Bh is not implemented in this BIOS yet: the dispatch falls through, so CRT_MODE bit 3 never changes and port 68h is never written. Case written from spec/bios/spec-18-1b.md (test-first); flip to pass in the commit that implements the function."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-1b.md",
@@ -511,8 +510,7 @@
    "id": "CORE-BUZZER",
    "layers": {
     "core": {
-     "expect": "red",
-     "reason": "INT 18h AH=17h/18h are not implemented in this BIOS yet: the dispatch falls through, so the BSR writes to PPI control port 37h never happen. Case written from spec/bios/spec-18-17.md and spec-18-18.md (test-first); flip to pass in the commit that implements the pair."
+     "expect": "pass"
     }
    },
    "spec": "spec/bios/spec-18-17.md; spec/bios/spec-18-18.md",

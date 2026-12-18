@@ -65,9 +65,32 @@
  * is FIFO empty; command written at 62h, FIFO data read at
  * 62h; mode register 1 at 68h; the KCG access values
  * 0Ah/0Bh are the data book's).
- * AH=06h/09h are keyboard functions and live in keyboard.c;
- * the rest of the display OUT set (0Fh, 15h, 17h-19h, 1Bh,
- * 30h+, LIO) is not implemented, per the minimal spec.
+ *   AH=15h  Light-pen position read (TDB BIOS ch. 3): no
+ *           light pen exists in this implementation, so AH
+ *           returns 1 (not pressed).  DX is defined only for
+ *           the pressed state and is left unchanged; every
+ *           other register is preserved.
+ *   AH=17h  Buzzer start (spec-18-17.md): BSR value 06h to
+ *           the system PPI control port (37h) clears port C
+ *           bit 3, the active-low buzzer gate.  AH=18h
+ *           Buzzer stop (spec-18-18.md): BSR value 07h sets
+ *           the bit again.  Registers preserved.
+ *   AH=19h  Light-pen state init (TDB BIOS ch. 3): this
+ *           implementation keeps no light-pen state, so the
+ *           call is claimed as a no-op.
+ *   AH=1Bh  KCG access mode (spec-18-1b.md): AL = 0 selects
+ *           code access (CRT_MODE bit 3 cleared, 0Ah written
+ *           to port 68h), AL = 1 dot access (bit 3 set, 0Bh
+ *           written); any other AL is ignored.  All
+ *           registers, AX included, are preserved.
+ *
+ * AH=06h/09h are keyboard functions and live in keyboard.c.
+ * AH=30h and up belong to the graphics module (graphics.c).
+ * Still unimplemented on the text side: AH=1Ch-1Fh and
+ * AH=20h-24h (CRT init / display width / cursor type /
+ * 24-dot font read and define / memory-switch read and
+ * write / buzzer pitch -- all defined in TDB BIOS ch. 3 but
+ * without a project spec or test pair yet).
  */
 
 #include <stdint.h>
@@ -77,6 +100,7 @@
 #define PORT_GDC_STAT    0x60
 #define PORT_GDC_CMD     0x62
 #define PORT_GDC_MODE1   0x68
+#define PORT_PPI_CTRL    0x37   /* system PPI control (BSR) */
 
 /* CG (character generator) window, spec/io-map.md: the code
  * register takes the text-RAM code word split across two
@@ -395,6 +419,38 @@ static void h_gaiji_define(struct saved_regs __far *r)
     }
 }
 
+/* AH=15h: light-pen position read.  No light pen is attached,
+ * so the state is always "not pressed" (AH = 1); DX carries a
+ * position only in the pressed state and is left alone. */
+static void h_lightpen_read(struct saved_regs __far *r)
+{
+    r->ax = (uint16_t)((r->ax & 0x00FFu) | 0x0100u);
+}
+
+/* AH=17h / AH=18h: buzzer start / stop (spec-18-17.md,
+ * spec-18-18.md).  One BSR write to the PPI control port
+ * clears / sets port C bit 3, the active-low buzzer gate;
+ * the buzzer frequency itself is not programmed here.
+ * AH=19h (light-pen press-state init) keeps no state and is
+ * claimed as a bare no-op in the dispatch below. */
+static void h_buzzer_bsr(uint8_t v)
+{
+    outb(PORT_PPI_CTRL, v);
+}
+
+/* AH=1Bh: KCG access mode (spec-18-1b.md). */
+static void h_kcg_mode(struct saved_regs __far *r)
+{
+    uint8_t al = (uint8_t)(r->ax & 0xFF);
+    if (al == 0) {
+        wa_wr8(WA_CRT_MODE, (uint8_t)(wa_rd8(WA_CRT_MODE) & ~0x08u));
+        outb(PORT_GDC_MODE1, 0x0A);
+    } else if (al == 1) {
+        wa_wr8(WA_CRT_MODE, (uint8_t)(wa_rd8(WA_CRT_MODE) | 0x08u));
+        outb(PORT_GDC_MODE1, 0x0B);
+    }
+}
+
 int display_dispatch(struct saved_regs __far *r, uint16_t seg)
 {
     switch ((uint8_t)(r->ax >> 8)) {
@@ -411,7 +467,12 @@ int display_dispatch(struct saved_regs __far *r, uint16_t seg)
     case 0x14: h_font_read(r);                              return 1;
     case 0x16: disp_vram_clear((uint8_t)(r->dx & 0xFF),
                                (uint8_t)(r->dx >> 8));     return 1;
+    case 0x15: h_lightpen_read(r);                          return 1;
+    case 0x17: h_buzzer_bsr(0x06);                          return 1;
+    case 0x18: h_buzzer_bsr(0x07);                          return 1;
+    case 0x19:                                              return 1;
     case 0x1A: h_gaiji_define(r);                           return 1;
+    case 0x1B: h_kcg_mode(r);                               return 1;
     default:                                                return 0;
     }
 }
