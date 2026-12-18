@@ -488,6 +488,8 @@ def run_cold(bank, syms, cfg):
         uc.mem_write(0x802, cfg["startup_command"].encode("ascii") + b"\x00")
     if "source" in cfg:
         uc.mem_write(0x10000, tokenize(cfg["source"]))
+    for address, data in cfg.get("patches", ()):
+        uc.mem_write(address, bytes(data))
     uc.mem_write(KEY_PTR, struct.pack("<H", 0))
     uc.mem_write(KEY_BUF, cfg.get("keys", "").encode("latin-1") + b"\x00")
     if "cmt_files" in cfg or "cmt_raw" in cfg:
