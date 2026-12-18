@@ -21,11 +21,19 @@ if not os.path.exists(CORE_DLL):
         "libunicorn_pc98.dll not found; build it first: "
         "make -C unicorn-harness/core -f Makefile.mingw")
 
+# dist/ is a build product and is not in git, so a fresh CI
+# checkout has no ROM tree to bundle.  Include it when a local
+# build produced it; the GUI starts without ROMs otherwise.
+DATAS = []
+_ROMS_DIR = os.path.join(ROOT, "dist", "roms")
+if os.path.isdir(_ROMS_DIR):
+    DATAS.append((_ROMS_DIR, os.path.join("dist", "roms")))
+
 a = Analysis(
     [os.path.join(GUI_DIR, "back_console.py")],
     pathex=[GUI_DIR],
     binaries=[(CORE_DLL, os.path.join("unicorn-harness", "core"))],
-    datas=[(os.path.join(ROOT, "dist", "roms"), os.path.join("dist", "roms"))],
+    datas=DATAS,
     hiddenimports=["PySide6.QtMultimedia"],
     hookspath=[],
     hooksconfig={},
