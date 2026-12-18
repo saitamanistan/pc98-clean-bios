@@ -12,15 +12,6 @@
 #define ARRAY_CELLS 2816
 #define MAXVAR 32
 
-mbf32_t __attribute__((section(".numeric_runtime"), used))
-mdl_numeric_operation_ext(mbf32_t left, mbf32_t right, unsigned char op)
-{
-    if (op == 0xF3) return mbf32_add(left, right);
-    if (op == 0xF4) return mbf32_sub(left, right);
-    if (op == 0xF5) return mbf32_mul(left, right);
-    return mbf32_div(left, right);
-}
-
 void *__attribute__((section(".numeric_memcpy"), used))
 memcpy(void *destination, const void *source, size_t length)
 {
@@ -917,201 +908,27 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
     return 1;
 }
 
-static unsigned char __far * __attribute__((section(".control_wend"), noinline))
-find_loop_end(
-    const unsigned char __far *start_rec, unsigned char __far *start_txt,
-    const unsigned char __far **end_rec, int for_loop)
-{
-    const unsigned char __far *rec = start_rec;
-    unsigned int nested = 0;
-    unsigned char open = for_loop ? 0x9e : 0xe0;
-    unsigned char close = for_loop ? 0xb7 : 0xe1;
-    for (;;) {
-        unsigned int link = (unsigned int)rec[0] | ((unsigned int)rec[1] << 8);
-        unsigned char __far *p;
-        unsigned char __far *end;
-        if (!link || ((link & 0xff) == 0x1a && rec[2] == 0 && rec[3] == 0))
-            return 0;
-        p = (unsigned char __far *)(rec == start_rec ? start_txt : rec + 4);
-        end = (unsigned char __far *)(rec + link - 1);
-        while (p < end) {
-            unsigned char c = *p;
-            if (!c) break;
-            if (c == '"') {
-                int span = 0;
-                p++;
-                while (p < end) {
-                    c = *p++;
-                    if (c == '"' && !span) break;
-                    if (c == 0x1b && p < end) {
-                        if (*p == 'K') span = 1;
-                        else if (*p == 'H') span = 0;
-                        p++;
-                    }
-                }
-                continue;
-            }
-            if (c == 0xff) {
-                if (p + 1 < end && p[1] >= 0x80 && p[1] <= 0xcf) p += 2;
-                else break;
-                continue;
-            }
-            if (c == 0x91) break;
-            if (c == open) { nested++; p++; continue; }
-            if (c == close) {
-                p++;
-                do {
-                    if (for_loop) {
-                        while (p < end && *p >= 1 && *p <= 9) p++;
-                        if (p + 1 < end && *p >= 'A' && *p <= 'Z') {
-                            p += 2 + p[1];
-                            if (p < end && (*p == '%' || *p == '!')) p++;
-                        }
-                        while (p < end && *p >= 1 && *p <= 9) p++;
-                    }
-                    if (!nested) { *end_rec = rec; return p; }
-                    nested--;
-                    if (!for_loop || p >= end || *p != ',') break;
-                    p++;
-                } while (p < end);
-                continue;
-            }
-            if (c == 0x0e || c == 0x0b || c == 0x0c || c == 0x1c) { p += 3; continue; }
-            if (c == 0x0f) { p += 2; continue; }
-            if (c == 0x1d) { p += 5; continue; }
-            if (c == 0x1f) { p += 9; continue; }
-            if (c >= 0x10 && c <= 0x1a) { p++; continue; }
-            if (c >= 'A' && c <= 'Z' && p + 1 < end) {
-                unsigned int n = p[1];
-                p += 2 + n;
-                if (p < end && (*p == '$' || *p == '%' || *p == '!' || *p == '#')) p++;
-                continue;
-            }
-            p++;
-        }
-        rec += link;
-    }
-}
-
-/* Find the ELSE belonging to the current IF. Token operands and quoted/raw
-   tails are skipped so payload bytes cannot masquerade as control tokens. */
-static unsigned char __far * __attribute__((section(".control_else"), noinline))
-find_if_else(
-    const unsigned char __far *cur_rec, unsigned char __far *from)
-{
-    unsigned int link = (unsigned int)cur_rec[0] | ((unsigned int)cur_rec[1] << 8);
-    unsigned int end = link - 5;        /* body length excluding record header and NUL */
-    unsigned int i = (unsigned int)(from - (unsigned char __far *)(cur_rec + 4));
-    int nested = 0;
-    while (i < end) {
-        unsigned char c = cur_rec[4 + i];
-        if (c == 0) break;
-        if (c == '"') {
-            int span = 0;
-            i++;
-            while (i < end) {
-                c = cur_rec[4 + i++];
-                if (c == 0 && !span) break;
-                if (c == '"' && !span) break;
-                if (c == 0x1B && i < end) {
-                    c = cur_rec[4 + i];
-                    if (c == 'K') span = 1;
-                    else if (c == 'H') span = 0;
-                }
-            }
-            continue;
-        }
-        if (c == 0xFF) {
-            if (i + 1 < end && cur_rec[5 + i] >= 0x80 && cur_rec[5 + i] <= 0xCF) i += 2;
-            else break;                 /* REM owns the rest of the line */
-            continue;
-        }
-        if (c == 0x91) break;           /* DATA owns the rest of the line */
-        if (c == 0x0E || c == 0x0B || c == 0x0C || c == 0x1C) { i += 3; continue; }
-        if (c == 0x0F) { i += 2; continue; }
-        if (c == 0x1D) { i += 5; continue; }
-        if (c == 0x1F) { i += 9; continue; }
-        if (c >= 0x10 && c <= 0x1A) { i++; continue; }
-        if (c >= 'A' && c <= 'Z' && i + 1 < end) {
-            unsigned int n = cur_rec[5 + i];
-            i += 2 + n;
-            if (i < end && (cur_rec[4 + i] == '$' || cur_rec[4 + i] == '%' ||
-                            cur_rec[4 + i] == '!' || cur_rec[4 + i] == '#')) i++;
-            continue;
-        }
-        if (c == 0xA8) nested++;
-        else if (c == 0x99) {
-            if (nested == 0) return (unsigned char __far *)(cur_rec + 5 + i);
-            nested--;
-        }
-        i++;
-    }
-    return 0;
-}
-
-
-/* These scans do not execute statements. The main bank calls this
-   gate to skip an IF branch or locate the WEND for a new frame. */
-typedef unsigned char __far *basic_control_token_ptr;
-
-basic_control_token_ptr __attribute__((section(".control_scan"), used))
+unsigned char __far *__attribute__((section(".control_scan"), used))
 mdl_basic_control_scan(const unsigned char __far *rec,
-                      unsigned char __far *from,
-                      const unsigned char __far **end_rec, int for_loop)
+                       unsigned char __far *from,
+                       const unsigned char __far **end_rec, int for_loop)
 {
-    if (end_rec)
-        return find_loop_end(rec, from, end_rec, for_loop);
-    return find_if_else(rec, from);
+    struct BasicControlScanReq req;
+    req.rec = rec;
+    req.from = from;
+    req.end_rec = end_rec;
+    req.for_loop = for_loop;
+    req.result = 0;
+    mdl_bank_call(BASIC_NUM_SVC_CONTROL_SCAN,
+                  (void __far *)basic_near_far(&req));
+    return req.result;
 }
 
-struct BasicArrayMeta;
-
-static int array_slot(char a, char b, uint16_t name_hash, char type,
-                      unsigned char __far *raw)
-{
-    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
-    unsigned int i;
-    for (i = 0; i < ARRAY_SLOTS; i++)
-        if (m[i].n0 == a && m[i].n1 == b &&
-            m[i].name_hash == name_hash && m[i].type == type)
-            return (int)i;
-    return -1;
-}
-
-static int array_free_slot(unsigned char __far *raw)
-{
-    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
-    unsigned int i;
-    for (i = 0; i < ARRAY_SLOTS; i++) if (!m[i].n0) return (int)i;
-    return -1;
-}
-
-static mbf32_t __far *array_elem_far(uint16_t base_seg, uint32_t elem_idx,
-                                     unsigned int stride)
-{
-    uint32_t byte_off = elem_idx * (uint32_t)(stride * 4U);
-    uint16_t seg = (uint16_t)(base_seg + (uint16_t)(byte_off >> 4));
-    uint16_t off = (uint16_t)(byte_off & 0x0FU);
-    return (mbf32_t __far *)(((uint32_t)seg << 16) | off);
-}
-
-static uint16_t array_alloc_paras(uint16_t __far *heap_cur, uint16_t heap_end,
-                                  uint32_t count, unsigned int stride)
-{
-    uint32_t cells_needed, paras;
-    uint16_t seg, p;
-    if (!count || count > (0xFFFFFFFFUL - 3UL) / stride) return 0;
-    cells_needed = count * (uint32_t)stride;
-    paras = (cells_needed + 3UL) >> 2;
-    if (heap_end <= *heap_cur || paras > (uint32_t)(heap_end - *heap_cur)) return 0;
-    seg = *heap_cur;
-    *heap_cur = (uint16_t)(seg + (uint16_t)paras);
-    for (p = 0; p < (uint16_t)paras; p++) {
-        uint32_t __far *q = (uint32_t __far *)((uint32_t)(seg + p) << 16);
-        q[0] = 0; q[1] = 0; q[2] = 0; q[3] = 0;
-    }
-    return seg;
-}
+#ifdef __WATCOMC__
+void ow_cold_array_ref(uint16_t addr);
+#pragma aux ow_cold_array_ref = "db 9Ah, 30h, 40h, 00h, 0F8h" \
+    parm [ax] modify [ax bx cx dx si di];
+#endif
 
 mbf32_t __far *__attribute__((section(".text.array_ref"), used))
 mdl_basic_array_ref_ext(char a, char b, uint16_t name_hash, char type,
@@ -1119,68 +936,19 @@ mdl_basic_array_ref_ext(char a, char b, uint16_t name_hash, char type,
     unsigned char __far *raw, uint16_t __far *heap_cur,
     uint16_t heap_end, int implicit_size)
 {
-    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
-    unsigned int i, n;
-    uint32_t offset = 0;
-    unsigned int stride = (type == '#') ? 2U : 1U;
-    int slot = array_slot(a, b, name_hash, type, raw);
-    if (implicit_size < 0) {
-        uint32_t count = 1;
-        uint16_t seg;
-        if (slot >= 0 || rank == 0 || (slot = array_free_slot(raw)) < 0) return 0;
-        for (i = 0; i < rank; i++) {
-            if (!indices[i] || count > 0xFFFFFFFFUL / indices[i]) return 0;
-            count *= indices[i];
-        }
-        seg = array_alloc_paras(heap_cur, heap_end, count, stride);
-        if (!seg) return 0;
-        i = (unsigned int)slot;
-        m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].name_hash = name_hash;
-        m[i].base_seg = seg;
-        m[i].para_count = (uint16_t)(*heap_cur - seg);
-        m[i].count = count; m[i].rank = rank;
-        for (n = 0; n < rank; n++) m[i].dims[n] = indices[n];
-        return array_elem_far(seg, 0, stride);
-    }
-    if (slot < 0) {
-        uint16_t seg;
-        if (!implicit_size || rank != 1 || (slot = array_free_slot(raw)) < 0) return 0;
-        seg = array_alloc_paras(heap_cur, heap_end, (uint32_t)implicit_size, stride);
-        if (!seg) return 0;
-        i = (unsigned int)slot;
-        m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].name_hash = name_hash;
-        m[i].base_seg = seg;
-        m[i].para_count = (uint16_t)(*heap_cur - seg);
-        m[i].count = (uint32_t)implicit_size; m[i].rank = 1; m[i].dims[0] = (uint32_t)implicit_size;
-    }
-    i = (unsigned int)slot;
-    if (rank != m[i].rank) return 0;
-    for (n = 0; n < rank; n++) {
-        if (indices[n] >= m[i].dims[n]) return 0;
-        offset = offset * m[i].dims[n] + indices[n];
-    }
-    return array_elem_far(m[i].base_seg, offset, stride);
-}
-
-int __attribute__((section(".text.array_dim"), used))
-mdl_basic_array_dim_ext(char a, char b, unsigned int count,
-    unsigned char __far *raw, uint16_t __far *heap_cur,
-    uint16_t heap_end)
-{
-    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
-    unsigned int i;
-    int slot;
-    uint16_t seg;
-    if (array_slot(a, b, 21661U, '%', raw) >= 0 ||
-        (slot = array_free_slot(raw)) < 0) return -1;
-    seg = array_alloc_paras(heap_cur, heap_end, (uint32_t)count, 1U);
-    if (!seg) return -1;
-    i = (unsigned int)slot;
-    m[i].n0 = a; m[i].n1 = b; m[i].type = '%'; m[i].name_hash = 21661U;
-    m[i].base_seg = seg;
-    m[i].para_count = (uint16_t)(*heap_cur - seg);
-    m[i].count = (uint32_t)count;
-    return 0;
+    struct BasicArrayRefReq req;
+    uint16_t address = (uint16_t)(unsigned long)&req;
+    req.a = a; req.b = b; req.name_hash = name_hash; req.type = type;
+    req.indices = indices; req.rank = rank; req.raw = raw;
+    req.heap_cur = heap_cur; req.heap_end = heap_end;
+    req.implicit_size = implicit_size; req.result = 0;
+#ifdef __WATCOMC__
+    ow_cold_array_ref(address);
+#else
+    __asm__ volatile ("lcall $0xf800, $0x4030"
+                      : "+a" (address) : : "bx", "cx", "dx", "si", "di", "cc", "memory");
+#endif
+    return req.result;
 }
 
 #ifdef __WATCOMC__
@@ -1488,14 +1256,6 @@ static int relation_parse(const unsigned char __far *start,
     return relation;
 }
 
-int __attribute__((section(".text.relop_entry"), used))
-mdl_basic_relop_ext(const unsigned char __far *start,
-                    unsigned int *consumed)
-{
-    return relation_parse(start, consumed);
-}
-
-
 int __attribute__((section(".text.strcmp_entry"), used))
 mdl_basic_strrel_ext(const unsigned char __far *start,
                      unsigned int *consumed)
@@ -1538,20 +1298,13 @@ mdl_basic_strrel_ext(const unsigned char __far *start,
 unsigned int __attribute__((section(".text.radix_str"), used))
 mdl_radix_str_ext(int is_hex, mbf32_t x, unsigned char __far *out)
 {
-    unsigned int u = (unsigned int)(int)mbf32_to_i32(x) & 0xffffU;
-    unsigned char rev[6];
-    int len = 0, i;
-    int shift = is_hex ? 4 : 3;
-    unsigned int mask = is_hex ? 15U : 7U;
-    int maxd = is_hex ? 4 : 6;
-    do {
-        unsigned int d = u & mask;
-        rev[len++] = (unsigned char)(d < 10 ? '0' + d : 'A' + d - 10);
-        u >>= shift;
-    } while (u && len < maxd);
-    if (mbf32_is_neg(x)) while (len < maxd) rev[len++] = '0';
-    for (i = 0; i < len; i++) out[i] = rev[len - i - 1];
-    return (unsigned int)len;
+    struct BasicRadixReq req;
+    req.is_hex = is_hex;
+    req.x = x;
+    req.out = out;
+    req.result = 0;
+    mdl_bank_call(BASIC_NUM_SVC_RADIX, (void __far *)basic_near_far(&req));
+    return req.result;
 }
 
 int __attribute__((section(".text.gfx_map"), used))
@@ -1717,36 +1470,15 @@ mdl_parse_input_values_ext(const unsigned char __far *input_text,
                            unsigned int length, mbf32_t __far *values,
                            unsigned int count)
 {
-    unsigned int pos = 0, item;
-    for (item = 0; item < count; item++) {
-        unsigned int start, end, n = 0;
-        int sign = 1, digits = 0;
-        while (pos < length &&
-               (input_text[pos] == ' ' || input_text[pos] == '\t')) pos++;
-        start = pos;
-        while (pos < length && input_text[pos] != ',') pos++;
-        end = pos;
-        while (end > start &&
-               (input_text[end - 1] == ' ' || input_text[end - 1] == '\t')) end--;
-        if (start == end) values[item] = MBF32_ZERO;
-        else {
-            if (input_text[start] == '+' || input_text[start] == '-') {
-                if (input_text[start++] == '-') sign = -1;
-            }
-            while (start < end && input_text[start] >= '0' &&
-                   input_text[start] <= '9') {
-                n = n * 10U + (unsigned int)(input_text[start++] - '0');
-                digits++;
-            }
-            if (!digits || start != end) return -1;
-            values[item] = mbf32_from_i32(sign * (int)n);
-        }
-        if (item + 1 < count) {
-            if (pos >= length || input_text[pos] != ',') return -1;
-            pos++;
-        } else if (pos < length) return -1;
-    }
-    return 0;
+    struct BasicInputParseReq req;
+    req.input_text = input_text;
+    req.length = length;
+    req.values = values;
+    req.count = count;
+    req.result = -1;
+    mdl_bank_call(BASIC_NUM_SVC_INPUT_PARSE,
+                  (void __far *)basic_near_far(&req));
+    return req.result;
 }
 
 /* ---- kanji / DATA gate ----

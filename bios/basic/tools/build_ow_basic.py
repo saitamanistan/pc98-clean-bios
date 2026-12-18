@@ -19,6 +19,7 @@ OBJS = [
     *(["mdl_harness_entry.obj"] if TARGET == "basic_harness" else []),
     "entry.obj",
     "core.obj",
+    "c4.obj",
     "list.obj",
     "program.obj",
     "tokenizer.obj",

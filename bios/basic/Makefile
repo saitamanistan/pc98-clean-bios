@@ -17,7 +17,7 @@ WASM_CMD  := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wasm
 WLINK_CMD := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
 WCC_FLAGS := -q -za99 -0 -os -ms -zl -s -Isrc $(if $(WATCOM_H),-I$(WATCOM_H))
 
-OW_CORE_OBJS := src/entry.obj src/core.obj src/list.obj src/program.obj \
+OW_CORE_OBJS := src/entry.obj src/core.obj src/c4.obj src/list.obj src/program.obj \
 	src/tokenizer.obj src/gfx_ext.obj src/kwtab.obj src/mbf32.obj src/mbf64.obj
 
 all: basic.bin basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
@@ -42,13 +42,13 @@ src/mbf32_k.obj: src/mbf32.c src/mbf.h
 src/%.obj: src/%.asm
 	$(WASM_CMD) -q -0 -ms -Isrc $< -fo=$@
 
-src/core.obj src/list.obj src/program.obj src/entry.obj: src/basic_internal.h src/mbf.h
+src/core.obj src/c4.obj src/list.obj src/program.obj src/entry.obj src/tokenizer.obj src/cold_tokenizer.obj: src/basic_internal.h src/mbf.h
 src/core.obj src/cold.obj src/gfx_ext.obj: src/cold_using.h src/mbf.h
 src/kanji_ext.obj: src/basic_internal.h src/mbf.h
 src/num_ext.obj: src/cold_using.h src/mbf.h
 src/mbf32.obj src/mbf64.obj: src/mbf.h
 src/core.obj src/tokenizer.obj: src/tokenizer.h
-src/core.obj src/list.obj src/program.obj src/entry.obj src/mdl_harness.obj src/mdl_qemu.obj: src/mdl.h
+src/core.obj src/c4.obj src/list.obj src/program.obj src/entry.obj src/mdl_harness.obj src/mdl_qemu.obj: src/mdl.h
 
 basic.bin: $(OW_CORE_OBJS) src/mdl_qemu.obj src/dgroup_pad.asm src/dgroup_end.asm src/resident_table.asm src/entry_boot.asm src/try_int_atom.asm src/rt_all.asm tools/build_ow_basic.py
 	OW_WASM=$(WASM_CMD) OW_WLINK=$(WLINK_CMD) python3 tools/build_ow_basic.py basic
@@ -56,7 +56,7 @@ basic.bin: $(OW_CORE_OBJS) src/mdl_qemu.obj src/dgroup_pad.asm src/dgroup_end.as
 basic_harness.bin: $(OW_CORE_OBJS) src/mdl_harness.obj src/dgroup_pad.asm src/dgroup_end.asm src/resident_table.asm src/entry_boot.asm src/mdl_harness_entry.asm src/try_int_atom.asm src/rt_all.asm tools/build_ow_basic.py
 	OW_WASM=$(WASM_CMD) OW_WLINK=$(WLINK_CMD) python3 tools/build_ow_basic.py basic_harness
 
-basic_cold.bin: src/cold_entry.obj src/cold.obj src/rt_all.obj src/dos_entry.obj cold.lnk
+basic_cold.bin: src/cold_entry.obj src/cold.obj src/cold_tokenizer.obj src/rt_all.obj src/dos_entry.obj cold.lnk
 	$(WLINK_CMD) @cold.lnk
 	$(WLINK_CMD) FORMAT RAW BIN OPTION NODEFAULTLIBS OPTION QUIET NAME src/dos_entry.bin FILE src/dos_entry.obj
 	python3 -c 'h=open("basic_cold_head.bin","rb").read(); d=open("src/dos_entry.bin","rb").read(); assert len(h)<=0x211e; open("basic_cold.bin","wb").write(h+b"\xff"*(0x211e-len(h))+d)'
@@ -72,6 +72,7 @@ PYTHON ?= $(abspath ../../.venv/bin/python)
 test: basic_harness.bin basic_cold.bin basic_kanji_ext.bin basic_num_ext.bin
 	$(MAKE) -C ../src banks
 	$(PYTHON) tests/test_case_loader.py
+	$(PYTHON) tests/test_c4.py
 	$(PYTHON) tests/test_run_basic.py
 	$(PYTHON) tests/test_rom_break.py
 	$(PYTHON) tests/test_rom_machine_call.py

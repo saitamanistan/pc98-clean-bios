@@ -5,6 +5,7 @@ include rom_syms.inc
 
 extrn basic_cold_main_     : near
 extrn basic_cold_continue_ : near
+extrn basic_c4_dispatch_   : near
 extrn mdl_halt_            : near
 
 _TEXT segment byte public 'CODE'
@@ -119,6 +120,59 @@ cold_restack_:
     mov es, ax
     mov sp, word ptr es:[06AAh]
     jmp basic_cold_continue_
+
+public c4_default_
+c4_default_:
+    push ds
+    push es
+    push bp
+    push di
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    mov ax, ss
+    mov ds, ax
+    mov ax, sp
+    mov word ptr ds:[1790h], ax
+    xor ax, ax
+    mov es, ax
+    mov al, es:[0501h]
+    and al, 7
+    jz short c4_no_extra
+    mov ax, 2000h
+    test byte ptr es:[0500h], 40h
+    jz short c4_seg_ready
+    mov ax, 2600h
+    jmp short c4_seg_ready
+c4_no_extra:
+    mov ax, 0060h
+c4_seg_ready:
+    cli
+    mov ss, ax
+    mov sp, 0A000h
+    mov ds, ax
+    mov es, ax
+    cld
+    sti
+    call basic_c4_dispatch_
+    cli
+    mov ax, 0060h
+    mov ss, ax
+    mov ds, ax
+    mov es, ax
+    mov sp, word ptr ds:[1790h]
+    pop ax
+    pop bx
+    pop cx
+    pop dx
+    pop si
+    pop di
+    pop bp
+    pop es
+    pop ds
+    iret
 
 public c6_default_
 c6_default_:

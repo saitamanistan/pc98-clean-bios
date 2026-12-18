@@ -23,6 +23,32 @@
 #define BASIC_NUM_SVC_DECODE       1
 #define BASIC_NUM_SVC_ENCODE       2
 #define BASIC_NUM_SVC_SINGLE_PRINT 3
+#define BASIC_NUM_SVC_RADIX        4
+#define BASIC_NUM_SVC_INPUT_PARSE  5
+#define BASIC_NUM_SVC_CONTROL_SCAN 6
+
+struct BasicRadixReq {
+    int is_hex;
+    mbf32_t x;
+    unsigned char __far *out;
+    unsigned int result;
+};
+
+struct BasicInputParseReq {
+    const unsigned char __far *input_text;
+    unsigned int length;
+    mbf32_t __far *values;
+    unsigned int count;
+    int result;
+};
+
+struct BasicControlScanReq {
+    const unsigned char __far *rec;
+    unsigned char __far *from;
+    const unsigned char __far **end_rec;
+    int for_loop;
+    unsigned char __far *result;
+};
 
 struct UsingNum {
     unsigned char int_digits;
