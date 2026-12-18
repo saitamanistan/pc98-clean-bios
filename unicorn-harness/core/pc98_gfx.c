@@ -9,6 +9,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 #include <unicorn/unicorn.h>
 #include <unicorn/x86.h>
@@ -834,7 +837,12 @@ void *gfx_create(void)
     g->gdc_pram[9] = 0xFFu;
     g->pegc_bank[0] = 0;
     g->pegc_bank[1] = 1;
+#if defined(_WIN32)
+    g->pegc_vram = _aligned_malloc(PEGC_VRAM_SIZE, 4096);
+    if (g->pegc_vram)
+#else
     if (posix_memalign((void **)&g->pegc_vram, 4096, PEGC_VRAM_SIZE) == 0)
+#endif
         memset(g->pegc_vram, 0, PEGC_VRAM_SIZE);
     return g;
 }
@@ -842,8 +850,13 @@ void *gfx_create(void)
 void gfx_destroy(void *vg)
 {
     gfx_dev *g = vg;
-    if (g)
+    if (g) {
+#if defined(_WIN32)
+        _aligned_free(g->pegc_vram);
+#else
         free(g->pegc_vram);
+#endif
+    }
     free(vg);
 }
 
