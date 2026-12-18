@@ -558,6 +558,13 @@ def load_core():
     lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
     lib.pc98_set_opna_mix.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     lib.pc98_set_opna_mix.restype = None
+    if hasattr(lib, "pc98_set_gdc_clock_override"):
+        lib.pc98_set_gdc_clock_override.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_gdc_clock_override.restype = None
+        lib.pc98_get_gdc_clock_override.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_gdc_clock_override.restype = ctypes.c_int
+        lib.pc98_get_gdc_clock.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_gdc_clock.restype = ctypes.c_int
     lib.pc98_load_opna_rhythm_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_load_opna_rhythm_rom.restype = ctypes.c_int
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -995,6 +1002,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.running = False
         self.cpu_ips_limit = 0
         self.opna_buffer_ms = 80
+        self.gdc_clock_override = -1
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.scanlines_200 = False
         self.aspect_4_3 = False
@@ -2304,6 +2312,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             buf_grp.addAction(act_buf)
             self._opna_buffer_actions[ms] = act_buf
 
+        m_gdc_clock = m_hw.addMenu("GDC Clock")
+        self._gdc_clock_menu = m_gdc_clock
+        gdc_clock_grp = QtGui.QActionGroup(self)
+        self._gdc_clock_actions = {}
+        for label, v in (
+            ("Auto (Guest)", -1),
+            ("Force 0", 0),
+            ("Force 1", 1),
+            ("Force 2", 2),
+            ("Force 3", 3),
+        ):
+            act_clk = m_gdc_clock.addAction(label)
+            act_clk.setCheckable(True)
+            act_clk.setChecked(v == self.gdc_clock_override)
+            act_clk.triggered.connect(
+                lambda checked=False, val=v: self._set_gdc_clock_override(val))
+            gdc_clock_grp.addAction(act_clk)
+            self._gdc_clock_actions[v] = act_clk
+        self._refresh_gdc_clock_title()
+
         m_view = mb.addMenu("&View")
         m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
         m_view.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
@@ -2657,6 +2685,21 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             act.setChecked(True)
         if hasattr(self, "opna_media_devices"):
             self._select_opna_output()
+
+    def _refresh_gdc_clock_title(self):
+        v = self.gdc_clock_override
+        label = "Auto (Guest)" if v < 0 else f"Force {v}"
+        self._gdc_clock_menu.setTitle(f"GDC Clock: {label}")
+
+    def _set_gdc_clock_override(self, v):
+        self.gdc_clock_override = -1 if v < 0 else (int(v) & 3)
+        act = self._gdc_clock_actions.get(self.gdc_clock_override)
+        if act is not None:
+            act.setChecked(True)
+        if self.machine and hasattr(self.lib, "pc98_set_gdc_clock_override"):
+            self.lib.pc98_set_gdc_clock_override(
+                self.machine, self.gdc_clock_override)
+        self._refresh_gdc_clock_title()
 
     def _all_docks(self):
         return (

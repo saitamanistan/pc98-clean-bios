@@ -5683,6 +5683,18 @@ void pc98_set_opna_mix(pc98_machine_t *m, int fm_percent, int ssg_percent)
 {
     opna_set_mix(m ? m->opna : NULL, fm_percent, ssg_percent);
 }
+void pc98_set_gdc_clock_override(pc98_machine_t *m, int v)
+{
+    gfx_set_clock_override(m ? m->gfx : NULL, v);
+}
+int pc98_get_gdc_clock_override(const pc98_machine_t *m)
+{
+    return gfx_clock_override(m ? m->gfx : NULL);
+}
+int pc98_get_gdc_clock(const pc98_machine_t *m)
+{
+    return gfx_clock_effective(m ? m->gfx : NULL);
+}
 
 int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)
 {

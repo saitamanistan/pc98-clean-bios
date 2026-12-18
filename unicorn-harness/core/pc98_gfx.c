@@ -73,6 +73,7 @@ typedef struct {
     uint16_t gdc_mask;
     uint8_t gdc_pitch;
     uint8_t gdc_clock;
+    int gdc_clock_override; /* -1: follow guest 6Ah writes; 0..3: forced */
     uint8_t gdc_display_on;
     uint8_t gdc_display_zoom;
     uint8_t gdc_lr;
@@ -485,10 +486,16 @@ static int16_t se14(uint16_t v)
     return (v & 0x2000u) ? (int16_t)(v | 0xC000u) : (int16_t)v;
 }
 
+static unsigned gdc_clock_eff(const gfx_dev *g)
+{
+    return g->gdc_clock_override >= 0 ? (unsigned)g->gdc_clock_override
+                                      : g->gdc_clock;
+}
+
 static unsigned gdc_row_stride(const gfx_dev *g)
 {
     unsigned pitch = g->gdc_pitch;
-    return g->gdc_clock == 3u ? pitch & ~1u : pitch * 2u;
+    return gdc_clock_eff(g) == 3u ? pitch & ~1u : pitch * 2u;
 }
 
 static void gdc_plot_xy(gfx_dev *g, int x, int y, int pat_bit)
@@ -811,6 +818,7 @@ static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
 void *gfx_create(void)
 {
     gfx_dev *g = calloc(1, sizeof(*g));
+    if (g) g->gdc_clock_override = -1;
     if (!g)
         return NULL;
     g->gdc_ead = 0x4000;
@@ -1204,6 +1212,19 @@ int gfx_disp_bank(void *vg) { return ((gfx_dev *)vg)->disp_bank; }
 int gfx_draw_bank(void *vg) { return ((gfx_dev *)vg)->draw_bank; }
 int gfx_grcg_mode(void *vg) { return ((gfx_dev *)vg)->grcg_mode; }
 int gfx_mode_68(void *vg) { return ((gfx_dev *)vg)->mode_68; }
+void gfx_set_clock_override(void *vg, int v)
+{
+    gfx_dev *g = vg;
+    if (g) g->gdc_clock_override = v < 0 ? -1 : (v & 3);
+}
+int gfx_clock_override(const void *vg)
+{
+    return vg ? ((const gfx_dev *)vg)->gdc_clock_override : -1;
+}
+int gfx_clock_effective(const void *vg)
+{
+    return vg ? (int)gdc_clock_eff((const gfx_dev *)vg) : 0;
+}
 int gfx_mode_6a(void *vg) { return ((gfx_dev *)vg)->mode_6a; }
 static unsigned pram_start(const uint8_t *area)
 {

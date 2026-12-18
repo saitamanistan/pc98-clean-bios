@@ -28,6 +28,9 @@ int gfx_draw_bank(void *vg);
 int gfx_grcg_mode(void *vg);
 int gfx_mode_68(void *vg);
 int gfx_mode_6a(void *vg);
+void gfx_set_clock_override(void *vg, int v);
+int gfx_clock_override(const void *vg);
+int gfx_clock_effective(const void *vg);
 int gfx_is_200(void *vg);
 void gfx_debug_state(const void *vg, uint8_t out[72]);
 void gfx_gdc_sync_params(const void *vg, uint8_t gfx_out[8],
