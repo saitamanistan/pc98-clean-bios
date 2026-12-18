@@ -1159,10 +1159,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.setObjectName("ControlsToolBar")
         self.addToolBar(tb)
 
-        # Access lamp at the far left: pulses on every MCP request.
+        # Add the MCP lamp with the other access indicators below.
         self.lamps = {"mcp": ActivityLamp("MCP", "#4ea1ff")}
-        tb.addWidget(self.lamps["mcp"])
-        tb.addSeparator()
 
         self.btn_fdd1 = QtWidgets.QPushButton()
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -4119,6 +4117,39 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                             self._send_key(0x70, 1)
                         sent += 1
             return {"ok": True, "sent": sent}
+
+        if name == "pc98_get_gdc_state":
+            state = (ctypes.c_uint8 * 72)()
+            with self.lib.lock:
+                self.lib.pc98_emu_lock(self.machine)
+                try:
+                    core = self.lib._lib
+                    core.pc98_get_gdc_debug(self.machine, state)
+                    if hasattr(core, "pc98_get_gdc_clock"):
+                        clock = core.pc98_get_gdc_clock(self.machine)
+                        override = core.pc98_get_gdc_clock_override(self.machine)
+                    else:
+                        clock = override = None
+                finally:
+                    self.lib.pc98_emu_unlock(self.machine)
+            pram = list(state[4:20])
+            areas = []
+            for index in range(4):
+                data = pram[index * 4:index * 4 + 4]
+                areas.append({
+                    "start_word": data[0] | ((data[1] & 0x3f) << 8),
+                    "lines": ((data[3] & 0x3f) << 4) | (data[2] >> 4),
+                })
+            return {
+                "command": state[0],
+                "pitch": state[1],
+                "vertical_repeat": state[2],
+                "mode_6a": state[3],
+                "pram": pram,
+                "display_areas": areas,
+                "clock_effective": clock,
+                "clock_override": override,
+            }
 
         if name == "pc98_get_crt_info":
             crt = Pc98CrtInfo()

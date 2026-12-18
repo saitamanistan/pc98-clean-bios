@@ -159,6 +159,11 @@ TOOLS = [
         },
     },
     {
+        "name": "pc98_get_gdc_state",
+        "description": "Read the graphics GDC pitch, display areas, PRAM, vertical repeat, and effective clock.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "pc98_get_crt_info",
         "description": "Get live CRT/GDC mode (Digital8/Analog16, 200L/400L, 68h/6Ah, GRCG, 053Ch/054Ch) and top active I/O port stats.",
         "inputSchema": {"type": "object", "properties": {}},
