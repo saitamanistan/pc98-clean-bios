@@ -213,6 +213,7 @@ struct pc98_opna {
     std::array<uint8_t, 8192> rhythm_rom{};
     std::atomic<int> fm_gain_pct{100};
     std::atomic<int> ssg_gain_pct{100};
+    int32_t ssg_dc_q16 = 0;
     Pcm86 pcm86{};
 
     pc98_opna() { rhythm_rom.fill(0x08u); }
@@ -231,7 +232,12 @@ void advance_frames_locked(pc98_opna_t *opna, uint64_t pcm_frames) {
             opna->control.advance(clocks_per_sample);
             opna->control.synth.generate(&opna->last_sample);
         }
-        const int32_t ssg = (opna->last_sample.data[2] * ssg_pct) / 200;
+        const int32_t raw_ssg = (opna->last_sample.data[2] * ssg_pct) / 200;
+        // YM2149 outputs a non-zero idle level when channels are disabled or
+        // static; real hardware AC-couples it away.  Remove the DC component
+        // so an idle SSG does not leak a constant offset into the mixer.
+        opna->ssg_dc_q16 += ((raw_ssg << 16) - opna->ssg_dc_q16) >> 10;
+        const int32_t ssg = raw_ssg - (opna->ssg_dc_q16 >> 16);
         int32_t mix_l = (opna->last_sample.data[0] * fm_pct) / 100 + ssg;
         int32_t mix_r = (opna->last_sample.data[1] * fm_pct) / 100 + ssg;
         opna->pcm86.advance_frame(mix_l, mix_r, PCM_HZ);
@@ -284,6 +290,7 @@ void opna_reset(pc98_opna_t *opna) {
     opna->rhythm_latch.store(0, std::memory_order_relaxed);
     opna->rhythm_tl.store(0, std::memory_order_relaxed);
     opna->rhythm_ch = {};
+    opna->ssg_dc_q16 = 0;
     opna->head = opna->size = 0;
     opna->pcm86.reset();
 }

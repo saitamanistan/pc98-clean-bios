@@ -1553,6 +1553,30 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 0), 640 * 400 * 3)
         self.assertEqual(max(buf[:8 * 3]), 0)
 
+    def test_opna_idle_ssg_dc_offset_is_removed(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_read_opna_pcm.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t
+        ]
+        self.lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        # AVSDRV leaves the SSG mixer disabled with non-zero volumes (8,8,8).
+        # Its raw output is a constant DC level that must be AC-coupled away.
+        for reg, val in ((0x07, 0xBF), (0x08, 8), (0x09, 8), (0x0A, 8)):
+            self.lib.pc98_port_out(self.m, 0x188, reg, 1)
+            self.lib.pc98_port_out(self.m, 0x18A, val, 1)
+        peak = 0
+        pcm = (ctypes.c_int16 * (2048 * 2))()
+        for _ in range(12):
+            time.sleep(0.02)
+            frames = self.lib.pc98_read_opna_pcm(self.m, pcm, 2048)
+            if frames:
+                peak = max(abs(pcm[i]) for i in range(frames * 2))
+        self.assertLessEqual(peak, 8)
+
     def test_pcm86_fifo_playback_renders_nonzero_48khz_audio(self):
         import time
         self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
