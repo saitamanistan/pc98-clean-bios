@@ -3504,13 +3504,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_heatmap_hex()
 
     def _refresh_heatmap_hex(self):
-        if (not hasattr(self, "heatmap_hex_view") or not self.machine
-                or self.running):
+        if not hasattr(self, "heatmap_hex_view") or not self.machine:
             return
         base = self._heat_sel_cell * 0x1000
         self.heatmap_sel_lbl.setText(f"Cell: {base:05X}h-{base + 0xFFF:05X}h (4 KiB)")
         buf = (ctypes.c_uint8 * 4096)()
-        self.lib.pc98_mem_read(self.machine, base, buf, 4096)
+        with self.lib.lock:
+            self.lib.pc98_mem_read(self.machine, base, buf, 4096)
         data = bytes(buf)
         prev = self._heat_hex_prev
         doc = self.heatmap_hex_view.document()
