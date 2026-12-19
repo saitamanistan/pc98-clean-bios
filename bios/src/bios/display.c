@@ -250,7 +250,13 @@ void disp_vram_clear_n(uint8_t ch, uint8_t at, uint16_t words)
     uint16_t i;
     for (i = 0; i < words; i++) {
         charp[i] = ch;
-        attrp[i] = at;
+        /* The last 16 words contain the published memory switches in
+         * every other low byte.  DOS reads these after boot menus clear
+         * the screen, so preserve them while clearing the other bytes. */
+        if (i >= 4081 && (i & 1))
+            attrp[i] = (uint8_t)attrp[i];
+        else
+            attrp[i] = at;
     }
 }
 
