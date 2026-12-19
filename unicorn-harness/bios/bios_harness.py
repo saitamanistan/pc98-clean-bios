@@ -3356,9 +3356,9 @@ _FD_SNAP = None
 def _get_fd_snap(banks):
     global _FD_SNAP
     if _FD_SNAP is None and banks is not None and Machine is CMachine:
-        media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
-        m0 = Machine(banks, media=media)
-        run_post(m0)
+        m0 = Machine(banks, media=None)
+        if run_post(m0) != "basic":
+            raise RuntimeError("FDD fixture POST did not reach BASIC handover")
         _FD_SNAP = m0.capture_snapshot()
     return _FD_SNAP
 
@@ -3368,12 +3368,15 @@ def _fd_machine(banks):
     if err:
         return None, err
     media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     snap = _get_fd_snap(banks)
     if snap is not None:
         m.restore_snapshot(snap)
-        return m, None
-    run_post(m)
+    else:
+        if run_post(m) != "basic":
+            return None, "FDD fixture POST did not reach BASIC handover"
+    # Insert the test disk only after POST: its data is not an IPL.
+    m.fdc.media = media
     return m, None
 
 
@@ -4950,8 +4953,9 @@ def case_fd_write(banks):
     if err:
         return "fail", err
     media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     pattern = bytes((i * 7 + 3) & 0xFF for i in range(1024))
     m.uc.mem_write(0x3000 * 16, pattern)
     got_ah, cf, _ = _fdx(m, 0x05, al=0x90, bx=1024, cx=0x0300, dx=0x0001)
@@ -5014,19 +5018,18 @@ def case_fd_dma_read(banks):
     programmed for this transfer), the sector must land
     in the caller's buffer across the boundary, and the
     former staging span must stay untouched.
-    The medium is zero-filled while POST runs and the
-    pattern is swapped in afterwards, the convention of
-    CORE-FD-RESULTPUB (POST far-calls whatever IPL the
-    medium carries)."""
+    The medium is inserted after POST because its contents
+    are test data, not executable IPL code."""
     err = need_banks(banks)
     if err:
         return "fail", err
     pattern = bytes((i * 5 + 1) & 0xFF for i in range(1024))
     media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     if _no_dmac(m):
         return "fail", _NO_DMAC
     run_post(m)
+    m.fdc.media = media
     m.fdc.media["sectors"][(0, 0, 1)] = pattern
     problems = []
 
@@ -5068,9 +5071,9 @@ def case_fd_dma_read(banks):
     # Leg 2: boundary-crossing buffer -> non-DMA mode, no
     # staging: channel 2 is never programmed for the
     # transfer and the 9E000h span stays untouched.
-    m2 = Machine(banks, media={"n": 3,
-                               "sectors": {(0, 0, 1): bytes(1024)}})
+    m2 = Machine(banks, media=None)
     run_post(m2)
+    m2.fdc.media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
     m2.fdc.media["sectors"][(0, 0, 1)] = pattern
     m2.uc.mem_write(0x3FC01, bytes(1024))
     m2.uc.mem_write(0x9E000, bytes(1024))
@@ -5113,10 +5116,11 @@ def case_fd_dma_write(banks):
         return "fail", err
     pattern = bytes((i * 11 + 7) & 0xFF for i in range(1024))
     media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     if _no_dmac(m):
         return "fail", _NO_DMAC
     run_post(m)
+    m.fdc.media = media
     problems = []
     m.uc.mem_write(0x3000 * 16, pattern)
     got_ah, cf = _fd_dma_call(m, 0x05)
@@ -5160,8 +5164,9 @@ def case_fd_format(banks):
     if err:
         return "fail", err
     media = {"n": 3, "sectors": {(0, 0, 1): bytes(1024)}}
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     # 8 sectors on cylinder 1, head 0, N=3, fill=0xA5
     id_tbl = b"".join(bytes([1, 0, r, 3]) for r in range(1, 9))
     m.uc.mem_write(0x3000 * 16, id_tbl)
@@ -5984,8 +5989,9 @@ def case_fd_pos_seek(banks):
     p0 = bytes([0x11]) * 1024
     p2 = bytes([0x22]) * 1024
     media = {"n": 3, "sectors": {(0, 0, 1): p0, (2, 0, 1): p2}}
-    m = Machine(banks, media=media)
+    m = Machine(banks, media=None)
     run_post(m)
+    m.fdc.media = media
     got_ah, cf, _ = _fdx(m, 0x10, al=0x90, bx=0, cx=0x0002, dx=0x0000)
     if got_ah != 0 or cf != 0:
         return "fail", "SEEK AH=%02x CF=%d, want 00/0" % (got_ah, cf)
