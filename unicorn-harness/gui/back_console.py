@@ -1114,11 +1114,62 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._restore_ui_settings()
 
         self.mcp_srv = None
-        if not args.no_mcp:
-            try:
-                self.mcp_srv, _ = mcp_server.start_mcp_server(self, port=args.mcp_port)
-            except OSError as exc:
-                print(f"warning: MCP server disabled ({exc})", file=sys.stderr)
+        if getattr(args, "mcp", False) and not args.no_mcp:
+            self._set_mcp_enabled(True)
+        else:
+            self._refresh_mcp_menu()
+
+    def _refresh_mcp_menu(self):
+        act_en = getattr(self, "_act_mcp_enable", None)
+        act_st = getattr(self, "_act_mcp_status", None)
+        port = getattr(self.args, "mcp_port", 9800)
+        running = getattr(self, "mcp_srv", None) is not None
+        if act_en is not None:
+            old = act_en.blockSignals(True)
+            act_en.setChecked(running)
+            act_en.blockSignals(old)
+        if act_st is not None:
+            if running:
+                act_st.setText(f"Status: Listening on 127.0.0.1:{port}")
+            else:
+                act_st.setText(f"Status: Stopped (port {port})")
+
+    def _set_mcp_enabled(self, enable):
+        if enable:
+            if self.mcp_srv is None:
+                port = getattr(self.args, "mcp_port", 9800)
+                try:
+                    self.mcp_srv, _ = mcp_server.start_mcp_server(self, port=port)
+                except OSError as exc:
+                    print(f"warning: MCP server disabled ({exc})", file=sys.stderr)
+                    QtWidgets.QMessageBox.warning(
+                        self, "MCP Server",
+                        f"Failed to start MCP server on port {port}:\n{exc}",
+                    )
+        else:
+            if self.mcp_srv is not None:
+                self.mcp_srv.shutdown()
+                self.mcp_srv.server_close()
+                self.mcp_srv = None
+        self._refresh_mcp_menu()
+
+    def _on_toggle_mcp_server(self, checked=False):
+        self._set_mcp_enabled(bool(checked))
+
+    def _on_set_mcp_port(self):
+        cur = getattr(self.args, "mcp_port", 9800)
+        port, ok = QtWidgets.QInputDialog.getInt(
+            self, "MCP Server Port", "Port (1-65535):", cur, 1, 65535, 1)
+        if not ok or port == cur:
+            return
+        was_running = self.mcp_srv is not None
+        if was_running:
+            self._set_mcp_enabled(False)
+        self.args.mcp_port = port
+        if was_running:
+            self._set_mcp_enabled(True)
+        else:
+            self._refresh_mcp_menu()
 
     def _load_initial_roms_and_media(self):
         roms_dir = os.path.join(ROOT, "dist", "roms")
@@ -2381,6 +2432,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             gdc_clock_grp.addAction(act_clk)
             self._gdc_clock_actions[v] = act_clk
         self._refresh_gdc_clock_title()
+
+        m_hw.addSeparator()
+        self.m_mcp = m_hw.addMenu("MCP Server")
+        self._act_mcp_enable = self.m_mcp.addAction("Enable MCP Server")
+        self._act_mcp_enable.setCheckable(True)
+        self._act_mcp_enable.setChecked(getattr(self, "mcp_srv", None) is not None)
+        self._act_mcp_enable.triggered.connect(self._on_toggle_mcp_server)
+        self._act_mcp_status = self.m_mcp.addAction("Status: Stopped")
+        self._act_mcp_status.setEnabled(False)
+        self.m_mcp.addAction("Set Port...", self._on_set_mcp_port)
+        self._refresh_mcp_menu()
 
         m_view = mb.addMenu("&View")
         m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
@@ -4303,10 +4365,12 @@ def main():
     ap.add_argument("--hdd2", default=None, help="Path to HDD2 (primary IDE slave) image")
     ap.add_argument("--no-opna", dest="opna", action="store_false",
                     help="Disable the YM2608 FM sound device")
+    ap.add_argument("--mcp", action="store_true",
+                    help="Enable local MCP HTTP server on startup (default disabled)")
     ap.add_argument("--mcp-port", type=int, default=9800,
                     help="Local MCP HTTP port (default 9800)")
     ap.add_argument("--no-mcp", action="store_true",
-                    help="Disable local MCP server")
+                    help="Disable local MCP server (kept for compatibility; disabled by default)")
     ap.add_argument("--headless-smoke", action="store_true",
                     help="Instantiate offscreen window, render 1 frame, and exit")
     args = ap.parse_args()
