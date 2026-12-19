@@ -14,7 +14,7 @@ WLINK_CMD := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
 WCC_FLAGS := -q -za99 -0 -os -ms -zl -s -Ibios $(if $(WATCOM_H),-I$(WATCOM_H))
 
 BIOS_OW_C := post.c display.c keyboard.c int1b.c graphics.c lio.c int1a.c int19.c fd.c int18.c
-BIOS_OW_OBJS := $(addprefix bios/,$(BIOS_OW_C:.c=.obj) bios_entry.obj fd_asm.obj extmem.obj rt32.obj int1f.obj int1fcopy.obj post_verbose.obj timer.obj int08.obj int1e_thunk.obj)
+BIOS_OW_OBJS := $(addprefix bios/,$(BIOS_OW_C:.c=.obj) bios_entry.obj fd_asm.obj extmem.obj rt32.obj int1f.obj int1fcopy.obj post_verbose.obj timer.obj int08.obj int1e_thunk.obj lio_table.obj)
 
 all: banks
 
@@ -23,6 +23,17 @@ bios/bios.bin: $(BIOS_OW_OBJS) bios/build_ow_bios.py
 
 bios/%.obj: bios/%.c bios/bios.h
 	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA $< -fo=$@
+
+# CODE_HI objects are placed after the fixed F9900h graph-LIO table
+# (see bios/build_ow_bios.py); the low CODE range must end before 1900h.
+bios/graphics.obj: bios/graphics.c bios/bios.h
+	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_HI -nc=CODE_HI $< -fo=$@
+bios/int1a.obj: bios/int1a.c bios/bios.h
+	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_HI -nc=CODE_HI $< -fo=$@
+bios/int19.obj: bios/int19.c bios/bios.h
+	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_HI -nc=CODE_HI $< -fo=$@
+bios/fd.obj: bios/fd.c bios/bios.h
+	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_HI -nc=CODE_HI $< -fo=$@
 
 bios/post_verbose.obj: bios/post_verbose.c bios/bios.h
 	$(WCC_CMD) $(WCC_FLAGS) -DBIOS_EXTERN_WA -nt=CODE_TAIL -nc=CODE_TL $< -fo=$@
@@ -47,6 +58,8 @@ bios/extmem.obj: bios/extmem.asm
 	$(WASM_CMD) -q -3p -ms $< -fo=$@
 bios/int1fcopy.obj: bios/int1fcopy.asm
 	$(WASM_CMD) -q -3p -ms $< -fo=$@
+bios/lio_table.obj: bios/lio_table.asm
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 
 ITF_OW_OBJS := itf/itf_entry.obj itf/itf.obj itf/itf_pci.obj itf/extmem.obj
 
