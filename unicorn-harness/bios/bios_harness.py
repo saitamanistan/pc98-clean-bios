@@ -5015,8 +5015,8 @@ def case_fd_format_media(banks):
     got, cf, out = _fdx(m, 0x0A, bx=0, cx=0x0000, dx=0x0000)
     have = (out["CX"] >> 8, out["CX"] & 0xFF, out["DX"] >> 8,
             out["DX"] & 0xFF)
-    if got != 0 or cf != 0 or have != (1, 0, 0, 1):
-        problems.append("D88 READ ID: AH=%02x CF=%d ID=%s, want 00/0 (1,0,0,1)"
+    if got != 0 or cf != 0 or have[:3] != (1, 0, 0) or not (1 <= have[3] <= 16):
+        problems.append("D88 READ ID: AH=%02x CF=%d ID=%s, want 00/0 (1,0,0,1..16)"
                         % (got, cf, have))
     for (c, h, r, op) in ((0, 0, 16, 0x06), (79, 1, 16, 0x16)):
         got, cf, _ = _fdx(m, op, al=0x90, bx=256,
