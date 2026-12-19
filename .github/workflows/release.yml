@@ -55,8 +55,89 @@ jobs:
           name: roms-zip
           path: release-assets/*.zip
 
-  release:
+  build-windows-gui:
     needs: build-and-test
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download ROMs artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: roms-zip
+          path: release-assets
+
+      - name: Extract ROMs into dist/roms
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path release-assets -Filter "*.zip" | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path dist/roms | Out-Null
+          Expand-Archive -Path $zip.FullName -DestinationPath dist/roms -Force
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install PySide6 capstone "unicorn==2.1.4" pyinstaller
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: make mingw-w64-x86_64-gcc
+
+      - name: Build the core DLL
+        shell: msys2 {0}
+        run: make -C unicorn-harness/core -f Makefile.mingw PYTHON="$(cygpath -u "$pythonLocation")/python"
+
+      - name: Build the executable
+        run: python -m PyInstaller unicorn-harness/gui/pc98-gui.spec --distpath dist-gui --workpath build-gui
+
+      # PyInstaller's bootloader is linked with /GUARD:CF; Unicorn's Windows
+      # setjmp/longjmp wrapper then dies in longjmp with 0xC0000409
+      # (FAST_FAIL_INVALID_SET_OF_CONTEXT) as soon as guest execution starts.
+      # Clear GUARD_CF from the frozen EXE (see unicorn#2281, pyinstaller#9352).
+      - name: Disable Control Flow Guard in the frozen launcher
+        run: python unicorn-harness/gui/clear_cfg_flag.py dist-gui/pc98-gui/pc98-gui.exe
+
+      - name: Smoke test
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $p = Start-Process -FilePath "dist-gui/pc98-gui/pc98-gui.exe" -ArgumentList "--headless-smoke" -PassThru -RedirectStandardOutput smoke-out.txt -RedirectStandardError smoke-err.txt
+          if (-not $p.WaitForExit(120000)) {
+            $p.Kill()
+            Write-Host "SMOKE TIMED OUT"
+            Get-Content smoke-out.txt -ErrorAction SilentlyContinue
+            Get-Content smoke-err.txt -ErrorAction SilentlyContinue
+            exit 1
+          }
+          Get-Content smoke-out.txt -ErrorAction SilentlyContinue
+          Get-Content smoke-err.txt -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Package Windows GUI ZIP
+        shell: pwsh
+        run: |
+          $suffix = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "master" }
+          $outZip = "release-assets/pc98-gui-windows-$suffix.zip"
+          Remove-Item -Path release-assets/*.zip -Force
+          python -c "import os, sys, zipfile; src, dst = sys.argv[1], sys.argv[2]; zf = zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED, compresslevel=6); [zf.write(os.path.join(r, f), os.path.join('pc98-gui', os.path.relpath(os.path.join(r, f), src))) for r, _, fs in os.walk(src) for f in fs]; zf.close()" dist-gui/pc98-gui "$outZip"
+
+      - name: Upload Windows GUI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-gui-zip
+          path: release-assets/pc98-gui-windows-*.zip
+
+  release:
+    needs: [build-and-test, build-windows-gui]
     if: >-
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
@@ -68,10 +149,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download build artifact
+      - name: Download ROMs artifact
         uses: actions/download-artifact@v4
         with:
           name: roms-zip
+          path: release-assets
+
+      - name: Download Windows GUI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-gui-zip
           path: release-assets
 
       - name: Create or update GitHub Release
@@ -92,17 +179,23 @@ jobs:
             exit 1
           fi
 
-          ZIP_FILE="$(ls release-assets/*.zip | head -n 1)"
+          ZIP_FILE="$(ls release-assets/pc98-clean-bios-*.zip | head -n 1)"
           VERSIONED_ZIP="release-assets/pc98-clean-bios-${RELEASE_TAG}.zip"
           if [ "${ZIP_FILE}" != "${VERSIONED_ZIP}" ]; then
             cp "${ZIP_FILE}" "${VERSIONED_ZIP}"
           fi
 
+          WIN_ZIP_FILE="$(ls release-assets/pc98-gui-windows-*.zip | head -n 1)"
+          VERSIONED_WIN_ZIP="release-assets/pc98-gui-windows-${RELEASE_TAG}.zip"
+          if [ "${WIN_ZIP_FILE}" != "${VERSIONED_WIN_ZIP}" ]; then
+            cp "${WIN_ZIP_FILE}" "${VERSIONED_WIN_ZIP}"
+          fi
+
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-              gh release upload "${RELEASE_TAG}" "${VERSIONED_ZIP}" --clobber
+              gh release upload "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" --clobber
             else
-              gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" \
+              gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
                 --title "${RELEASE_TAG}" --generate-notes
             fi
             exit 0
@@ -113,10 +206,10 @@ jobs:
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             echo "release ${RELEASE_TAG} already exists; leaving it alone"
           elif git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" \
+            gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
               --title "${RELEASE_TAG}" --generate-notes
           else
-            gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" \
+            gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
               --target "${GITHUB_SHA}" \
               --title "${RELEASE_TAG}" --generate-notes
           fi
@@ -125,10 +218,10 @@ jobs:
           git tag -f master "${GITHUB_SHA}"
           git push -f origin "refs/tags/master"
           if gh release view master >/dev/null 2>&1; then
-            gh release upload master "${ZIP_FILE}" --clobber
+            gh release upload master "${ZIP_FILE}" "${WIN_ZIP_FILE}" --clobber
             gh release edit master --notes "Automated build from master (${GITHUB_SHA})."
           else
-            gh release create master "${ZIP_FILE}" \
+            gh release create master "${ZIP_FILE}" "${WIN_ZIP_FILE}" \
               --prerelease \
               --title "master (latest)" \
               --notes "Automated build from master (${GITHUB_SHA})."
