@@ -11,9 +11,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gui"))
 import back_console
 
 
-def make_args(hdd1=None):
+def make_args(hdd1=None, hdd2=None):
     return argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
-                              hdd1=hdd1, mcp_port=0, no_mcp=True,
+                              hdd1=hdd1, hdd2=hdd2, mcp_port=0, no_mcp=True,
                               headless_smoke=True)
 
 
@@ -67,6 +67,51 @@ class GuiHddTest(unittest.TestCase):
                 self.assertNotIn("[WP]", win.btn_hdd1.text())
             finally:
                 win.close()
+
+    def test_hdd2_primary_slave_slot_and_mcp_swap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hdd1 = self.win._create_hdd_image(os.path.join(tmp, "disk1"), 20)
+            hdd2 = self.win._create_hdd_image(os.path.join(tmp, "disk2"), 20)
+            win = back_console.BackConsoleWindow(make_args(hdd1=hdd1, hdd2=hdd2))
+            win.timer.stop()
+            try:
+                self.assertEqual(win.btn_hdd1.text(),
+                                 f"HDD1: {os.path.basename(hdd1)}")
+                self.assertEqual(win.btn_hdd2.text(),
+                                 f"HDD2: {os.path.basename(hdd2)}")
+                self.assertTrue(win.cfg.ide_present)
+                self.assertEqual(win.lib.pc98_port_in(win.machine, 0x430, 1), 0x01)
+                # The slave answers IDENTIFY after the GUI mounted it.
+                win.lib.pc98_port_out(win.machine, 0x64C, 0xF0, 1)
+                self.assertEqual(win.lib.pc98_port_in(win.machine, 0x64E, 1) & 0x40, 0x40)
+                win.lib.pc98_port_out(win.machine, 0x64E, 0xEC, 1)
+                self.assertEqual(win.lib.pc98_port_in(win.machine, 0x64E, 1) & 0x08, 0x08)
+
+                res = win.mcp_call_tool("pc98_swap_media", {"drive": 4, "path": None})
+                self.assertTrue(res["ok"])
+                self.assertEqual(win.btn_hdd2.text(), "HDD2: [None]")
+                win.lib.pc98_port_out(win.machine, 0x64C, 0xF0, 1)
+                self.assertEqual(win.lib.pc98_port_in(win.machine, 0x64E, 1) & 0xFF, 0xFF)
+                win.lib.pc98_port_out(win.machine, 0x64C, 0xE0, 1)
+                self.assertEqual(win.lib.pc98_port_in(win.machine, 0x64E, 1) & 0x40, 0x40)
+            finally:
+                win.close()
+
+    def test_fdd_drives_stay_attached_without_media(self):
+        import ctypes
+        win = back_console.BackConsoleWindow(make_args())
+        win.timer.stop()
+        try:
+            win.lib.pc98_fdc_get_drives_mask.argtypes = [ctypes.c_void_p]
+            win.lib.pc98_fdc_get_drives_mask.restype = ctypes.c_uint32
+            self.assertEqual(win.cfg.fd_drives_mask, 0x3)
+            self.assertEqual(win.lib.pc98_fdc_get_drives_mask(win.machine), 0x3)
+            for drive in (1, 2):
+                res = win.mcp_call_tool("pc98_swap_media", {"drive": drive, "path": None})
+                self.assertTrue(res["ok"])
+                self.assertEqual(win.lib.pc98_fdc_get_drives_mask(win.machine), 0x3)
+        finally:
+            win.close()
 
     def test_create_hdd_menu_action(self):
         actions = {

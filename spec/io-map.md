@@ -176,7 +176,7 @@ disable (memory-switch specification, project note).
 | 82h | R/W | SASI control / status |
 | CC0h, CC2h, CC4h, CC6h | R/W | SCSI controller (WD33C93-class, expansion-bus board) |
 | 430h, 432h | R/W | IDE interface control (9821 on-board) |
-| 640h–64Fh | R/W | IDE register block (data at 640h; taskfile registers at 642h–64Eh) |
+| 640h–64Fh | R/W | IDE register block (data at 640h; taskfile registers at 642h–64Eh; 64Ch bit 4 selects the primary slave, with its own data phase and status) |
 
 The SASI device uses DMA channel 0 and IRQ 9 in the fork's
 model, with its option ROM window at D0000h (see memory-map.md).

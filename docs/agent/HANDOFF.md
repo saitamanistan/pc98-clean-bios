@@ -691,3 +691,11 @@ PC-9801 8色モデルで Xevious タイトルが縦2倍になる件を修正。A
 PC-98 システムビープ（PIT ch1 73h/77h + PPI port C bit3 ゲート）の合成をコアに追加し、48kHz PCM へ混合するようにした。コア ABI テストで約2kHzの矩形波とゲート開閉を確認。短いゲートパルスの取りこぼし対策は Issue #180 に残し、本 PR に含める。
 追記 2026-12-19 01:05:00 +09:00
 未コミット変更を branch feat/gdc-pitch-machine-model-beeper（commit a0b4e73）にまとめ、develop 向け PR #181 を作成。GDC ピッチ/AH=42h 200/400ライン、Machine Model 選択、ビープ合成、Windows UTF-8 パスと GUARD_CF 対応を含む。CI 結果は未確認。
+追記 2026-12-19 01:10:14 +09:00
+Issue #135 の HDD2（プライマリIDEスレーブ、ATA unit 1）を実装。コアをIDEドライブ単位の状態に分割し、64Ch bit4で選択、pc98_swap_media(4) でマウント/イジェクト。BIOSは INITIALIZE で master/slave 両方をIDENTIFYし、DISK_EQUIP bit9と05E6h/05E8h/05EAhのジオメトリを公開、AL low nibbleで unit 0/1 を SENSE/READ/WRITE/VERIFY/FORMAT に対応。GUIは --hdd2、HDD2ボタン、MCP swap drive 4 を追加。CORE-IDE-* 全件と CORE-IDE-UNIT1、GUI HDDテスト6件、コアABI 50件が通過。IPLブートとDOSからのドライブ認識は対象外。
+追記 2026-12-19 01:12:00 +09:00
+HDD2 実装を branch feat/issue-135-hdd2（commit d6a2590）にまとめ、develop 向け PR #182 を作成。CI 結果は未確認。
+追記 2026-12-19 01:13:58 +09:00
+ユーザーが実GUIで HDD2 をマウントし、DOS 6.20 の `dir d:` で HDD2 を参照できることを確認（B: は FDD2 のため対象外）。HDD2 の DOS ドライブ認識も動作。
+追記 2026-12-19 01:35:00 +09:00
+FDD のドライブ割当を修正。メディア未挿入の FDD1/FDD2 は接続済みとして扱う必要があるため、pc98_swap_media の FDD eject で drives_mask のビットを落とさないようにした。これにより DOS から常に A:/B: が FDD、C:/D: が HDD1/HDD2 になる（FDD が空でも HDD が A: に繰り上がらない）。FDD の unit map と eject の回帰テストを追加。
