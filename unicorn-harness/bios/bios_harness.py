@@ -2560,6 +2560,9 @@ def case_disp_clear(banks):
         return "fail", err
     m = Machine(banks, media=None)
     run_post(m)
+    switches = bytes((0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0))
+    for i, value in enumerate(switches):
+        m.uc.mem_write(0xA3FE2 + 4 * i, bytes([value]))
     seg, off = ivt(m, 0x18)
     m.invoke(seg, off, regs={UC_X86_REG_AX: 0x1600,
                              UC_X86_REG_DX: 0xE120})
@@ -2569,10 +2572,11 @@ def case_disp_clear(banks):
             return "fail", "char plane word %d is %02x%02x want 0020" \
                 % (i, raw[i * 2 + 1], raw[i * 2])
         aoff = 0x2000 + i * 2
-        if raw[aoff] != 0xE1 or raw[aoff + 1] != 0:
-            return "fail", "attribute plane word %d is %02x%02x want 00e1" \
-                % (i, raw[aoff + 1], raw[aoff])
-    return "pass", "AH=16h filled both planes (char 0020h, attribute 00e1h)"
+        expected = switches[(aoff - 0x3FE2) // 4] if 0x3FE2 <= aoff <= 0x3FFE and (aoff - 0x3FE2) % 4 == 0 else 0xE1
+        if raw[aoff] != expected or raw[aoff + 1] != 0:
+            return "fail", "attribute plane word %d is %02x%02x want 00%02x" \
+                % (i, raw[aoff + 1], raw[aoff], expected)
+    return "pass", "AH=16h filled both planes while preserving eight memory switches"
 
 
 def case_kbd_read(banks):
