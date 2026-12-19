@@ -558,10 +558,13 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
     }
     if (cmd == 0x07) {
         f->cyl[unit] = 0;
+        f->read_id_idx[unit] = 0;
         f->seek_done = 1;
         return;
     }
     if (cmd == 0x0F) {
+        if (f->cyl[unit] != p[1])
+            f->read_id_idx[unit] = 0;
         f->cyl[unit] = p[1];
         f->last_cyl[unit] = f->cyl[unit];
         f->seek_done = 1;
