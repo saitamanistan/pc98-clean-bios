@@ -1008,7 +1008,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
         self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "2"))
-        self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
+        self.cfg.ide_present = 1 if (getattr(args, "hdd1", None) or
+                                     getattr(args, "hdd2", None)) else 0
         self.cfg.fd_drives_mask = 0x3
         self.machine_model = 2
         self.cfg.machine_model = self.machine_model
@@ -1017,6 +1018,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._fdd1_path = args.fdd1
         self._fdd2_path = args.fdd2
         self._hdd1_path = getattr(args, "hdd1", None)
+        self._hdd2_path = getattr(args, "hdd2", None)
         self._load_initial_roms_and_media()
 
         self.running = False
@@ -1159,6 +1161,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.lib.pc98_swap_media(self.machine, 2, self._fdd2_path.encode("utf-8"))
         if self._hdd1_path and os.path.isfile(self._hdd1_path):
             self.lib.pc98_swap_media(self.machine, 3, self._hdd1_path.encode("utf-8"))
+        if self._hdd2_path and os.path.isfile(self._hdd2_path):
+            self.lib.pc98_swap_media(self.machine, 4, self._hdd2_path.encode("utf-8"))
         self.lib.pc98_reset_cpu(self.machine)
 
     def _build_toolbar(self):
@@ -1184,9 +1188,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
+        hdd2_label = os.path.basename(self._hdd2_path) if self._hdd2_path else "[None]"
+        self.btn_hdd2 = QtWidgets.QPushButton(f"HDD2: {hdd2_label}")
+        self.btn_hdd2.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_hdd2.clicked.connect(lambda: self._hdd_menu(4, self.btn_hdd2, "HDD2"))
         tb.addWidget(self.btn_fdd1)
         tb.addWidget(self.btn_fdd2)
         tb.addWidget(self.btn_hdd1)
+        tb.addWidget(self.btn_hdd2)
         self.btn_tb_boot = QtWidgets.QPushButton("BOOT")
         self.btn_tb_boot.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_tb_boot.setToolTip("Boot (起動)")
@@ -2009,6 +2018,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._fdd2_path = path
                     elif drive_id == 3:
                         self._hdd1_path = path
+                    elif drive_id == 4:
+                        self._hdd2_path = path
                     if drive_id in (1, 2):
                         self._update_fdd_btn_labels()
                     else:
@@ -2033,7 +2044,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             )
         elif chosen == act_eject:
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
-                self._hdd1_path = None
+                if drive_id == 3:
+                    self._hdd1_path = None
+                elif drive_id == 4:
+                    self._hdd2_path = None
                 btn.setText(f"{prefix}: [None]")
 
     HDD_BYTES_PER_CYLINDER = 512 * 17 * 8
@@ -4234,11 +4248,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         if name == "pc98_swap_media":
             drv = int(args["drive"])
-            if drv not in (1, 2, 3):
-                raise ValueError("drive must be 1, 2, or 3")
+            if drv not in (1, 2, 3, 4):
+                raise ValueError("drive must be 1, 2, 3, or 4")
             path = args.get("path") or None
-            btn = self.btn_fdd1 if drv == 1 else (self.btn_fdd2 if drv == 2 else self.btn_hdd1)
-            prefix = f"FDD{drv}" if drv in (1, 2) else "HDD1"
+            if drv == 1:
+                btn, prefix = self.btn_fdd1, "FDD1"
+            elif drv == 2:
+                btn, prefix = self.btn_fdd2, "FDD2"
+            elif drv == 3:
+                btn, prefix = self.btn_hdd1, "HDD1"
+            else:
+                btn, prefix = self.btn_hdd2, "HDD2"
             empty_label = "[Empty]" if drv in (1, 2) else "[None]"
             if path:
                 rc = self.lib.pc98_swap_media(self.machine, drv, str(path).encode("utf-8"))
@@ -4246,6 +4266,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     return {"ok": False, "rc": rc, "drive": drv, "path": path}
                 if drv == 1:
                     self._fdd1_path = path
+                elif drv == 4:
+                    self._hdd2_path = path
                 elif drv == 2:
                     self._fdd2_path = path
                 else:
@@ -4258,8 +4280,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self._fdd1_path = None
                 elif drv == 2:
                     self._fdd2_path = None
-                else:
+                elif drv == 3:
                     self._hdd1_path = None
+                else:
+                    self._hdd2_path = None
                 btn.setText(f"{prefix}: {empty_label}")
             self._refresh_disk_explorer()
             return {"ok": True, "drive": drv, "path": None}
@@ -4276,6 +4300,7 @@ def main():
     ap.add_argument("--fdd1", default=None, help="Path to FDD1 floppy image")
     ap.add_argument("--fdd2", default=None, help="Path to FDD2 floppy image")
     ap.add_argument("--hdd1", default=None, help="Path to HDD1 image (.hdi/.nhd/.hdd)")
+    ap.add_argument("--hdd2", default=None, help="Path to HDD2 (primary IDE slave) image")
     ap.add_argument("--no-opna", dest="opna", action="store_false",
                     help="Disable the YM2608 FM sound device")
     ap.add_argument("--mcp-port", type=int, default=9800,

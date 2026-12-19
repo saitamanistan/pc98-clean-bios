@@ -762,8 +762,10 @@ class IDEStub:
     descriptor.  Cases assert device presence and transfer completion only.
     """
 
-    def __init__(self, present=False):
+    def __init__(self, present=False, _is_slave=False):
         self.present = present
+        self.is_slave = _is_slave
+        self.slave = None if _is_slave else IDEStub(False, _is_slave=True)
         self.device = 0
         self.status = 0x40 if present else 0x00
         self.command = 0
@@ -788,15 +790,39 @@ class IDEStub:
         self.busy_data_command = False
         self.verifies = []
 
+    def attach_slave(self):
+        """Present a second drive on the same channel (ATA unit 1)."""
+        self.slave.present = True
+        self.slave.status = 0x40
+        self.slave.words[0] = 0x0040
+        self.slave.words[1] = 1505
+        self.slave.words[3] = 8
+        self.slave.words[6] = 17
+        return self.slave
+
+    def _target(self):
+        if self.slave is not None and (self.device & 0x10):
+            self.slave.device = self.device
+            return self.slave
+        return self
+
     def write_register(self, port, value):
         if port in self.regs:
             self.regs[port] = value & 0xFF
+            if self.slave is not None:
+                self.slave.regs[port] = value & 0xFF
         if port == 0x64C:
             self.device = value & 0xFF
-        elif port == 0x64E:
+            if self.slave is not None:
+                self.slave.device = self.device
+            return
+        if self.slave is not None and (self.device & 0x10):
+            return self.slave.write_register(port, value)
+        if port == 0x64E:
             self.command = value & 0xFF
             self.commands.append(self.command)
-            if self.command == 0xEC and self.present and self.device == 0xA0:
+            if (self.command == 0xEC and self.present and
+                    ((self.device >> 4) & 1) == (1 if self.is_slave else 0)):
                 self.pos = 0
                 self.status = 0x48  # DRDY | DRQ
             elif self.command == 0x40 and self.present:
@@ -843,6 +869,9 @@ class IDEStub:
                 self.status = 0x00
 
     def read_register(self, port):
+        t = self._target()
+        if t is not self:
+            return t.read_register(port)
         if port == 0x64E:
             if self.command in (0x20, 0x30) and self.busy_data_command:
                 return 0x80
@@ -850,6 +879,9 @@ class IDEStub:
         return 0x00 if self.present else 0xFF
 
     def read_data_word(self):
+        t = self._target()
+        if t is not self:
+            return t.read_data_word()
         if self.command == 0x20 and self.status & 0x08:
             data = self.sectors.get(self.transfer_lba, bytes(self.sector_size))
             off = self.transfer_pos * 2
@@ -868,6 +900,9 @@ class IDEStub:
         return value
 
     def write_data_word(self, value):
+        t = self._target()
+        if t is not self:
+            return t.write_data_word(value)
         if self.command != 0x30 or not self.transfer_write or not (self.status & 0x08):
             return
         self.transfer_words.append(value & 0xFFFF)
@@ -3524,6 +3559,58 @@ def case_ide_lba_read(banks):
             (1024, 0x1234, 0, 0x0100, 0x3000):
         return "fail", "LBA READ changed caller registers"
     return "pass", "two consecutive LBA sectors copied to ES:BP"
+
+
+def case_ide_unit1(banks):
+    """Primary IDE slave (ATA unit 1): POST publishes DISK_EQUIP bit 9
+    and the 05E6h cache, SENSE/extended SENSE address unit 1, and
+    class 00h/80h READ use the slave while unit 0 stays on the master."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
+    slave = m.ide.attach_slave()
+    slave.words[1] = 100
+    slave.words[3] = 4
+    slave.words[6] = 17
+    master_data = bytes((i * 7) & 0xFF for i in range(512))
+    slave_data = bytes((0xA5 - i) & 0xFF for i in range(512))
+    m.ide.sectors[0] = master_data
+    slave.sectors[0] = slave_data
+    run_post(m)
+    problems = []
+    equip = m.word(0x055C)
+    if not (equip & 0x0100):
+        problems.append("DISK_EQUIP lacks master bit 8")
+    if not (equip & 0x0200):
+        problems.append("DISK_EQUIP lacks slave bit 9")
+    if (m.word(0x05E6), m.word(0x05E8), m.word(0x05EA)) != (100, 4, 17):
+        problems.append("unit-1 cache=%04x/%04x/%04x, want 100/4/17" %
+                        (m.word(0x05E6), m.word(0x05E8), m.word(0x05EA)))
+    for al in (0x01, 0x81):
+        out, cf = _ide_service_call(m, 0x04, al=al)
+        if (out["AX"] >> 8, cf) != (0x0F, 0):
+            problems.append("SENSE AL=%02x: AH=%02x CF=%d, want 0f/0"
+                            % (al, out["AX"] >> 8, cf))
+    out, cf = _ide_service_call(m, 0x84, al=0x81)
+    got = (out["AX"] >> 8, out["BX"], out["CX"],
+           (out["DX"] >> 8) & 0xFF, out["DX"] & 0xFF, cf)
+    if got != (0x0F, 512, 100, 4, 17, 0):
+        problems.append("extended SENSE unit 1=%r" % (got,))
+    out, cf = _ide_service_call(m, 0x06, al=0x01, bx=512,
+                                cx=0, dx=0, bp=0x0200)
+    got = bytes(m.uc.mem_read(0x30000 + 0x0200, 512))
+    if (out["AX"] >> 8, cf) != (0, 0) or got != slave_data:
+        problems.append("unit-1 READ AH=%02x CF=%d data-match=%s"
+                        % (out["AX"] >> 8, cf, got == slave_data))
+    out, cf = _ide_service_call(m, 0x06, al=0x00, bx=512,
+                                cx=0, dx=0, bp=0x0400)
+    got = bytes(m.uc.mem_read(0x30000 + 0x0400, 512))
+    if (out["AX"] >> 8, cf) != (0, 0) or got != master_data:
+        problems.append("unit-0 READ after slave access failed")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "primary slave published; SENSE/READ address unit 1 while unit 0 stays on the master"
 
 
 def case_ide_chs_read(banks):
@@ -8802,6 +8889,7 @@ CASE_FUNCS = {
     "CORE-IDE-SENSE": case_ide_sense,
     "CORE-IDE-EXTSENSE": case_ide_extended_sense,
     "CORE-IDE-LBA-READ": case_ide_lba_read,
+    "CORE-IDE-UNIT1": case_ide_unit1,
     "CORE-IDE-CHS-READ": case_ide_chs_read,
     "CORE-IDE-WRITE-ERRORS": case_ide_write_and_errors,
     "CORE-IDE-ATA-ERRORS": case_ide_ata_errors,
