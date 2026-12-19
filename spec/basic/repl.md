@@ -9,6 +9,9 @@
   published at work-area byte `0060:0504h` before the command prompt starts;
   pressing bare Return stores the default count `2` (measured on the
   PC-9821 reference ROM).
+- When a resident `INT C6h` handler is registered and its start command
+  returns `AL = FFh` (no resident program), the files prompt path is taken
+  even if non-program system data occupies the program segment.
 - A cold start that has a resident program or a handed-over tokenized program
   skips the files prompt and continues through that program's path.
 - A message identifying the version follows, ending in the prompt `Ok`, which

@@ -223,6 +223,19 @@ static uint8_t read_file_count(void)
     return seen ? value : 2;
 }
 
+static void no_program_prompt(void)
+{
+    uint16_t prog_seg = WA16(0x1410);
+    g_prog_seg = prog_seg;
+    out_startup_block(prog_seg);
+    out_text(prompt);
+    WA8(0x0504) = read_file_count();
+    out_text(banner);
+    out_free_bytes();
+    core_repl();
+    mdl_halt();
+}
+
 void basic_cold_main(void)
 {
     uint8_t flags, switches, mask;
@@ -372,19 +385,18 @@ void basic_cold_continue(void)
             out_text(ok_text);
             mdl_halt();
         }
+        /* A registered disk service returning FFh means "no resident
+           program"; take the files-prompt path even if loaded system
+           data occupies the program segment (e.g. DISK-BASIC system
+           files loaded at 1600h). */
+        no_program_prompt();
     }
 
     prog_seg = WA16(0x1410);
     g_prog_seg = prog_seg;
     if (FAR_PTR(prog_seg, 0, const volatile uint16_t)[0] == 0) {
         if (prog_seg == 0x1000 || FAR_PTR(0x1000, 0, const volatile uint16_t)[0] == 0) {
-            out_startup_block(prog_seg);
-            out_text(prompt);
-            WA8(0x0504) = read_file_count();
-            out_text(banner);
-            out_free_bytes();
-            core_repl();
-            mdl_halt();
+            no_program_prompt();
         }
         g_prog_seg = 0x1000;
     }
