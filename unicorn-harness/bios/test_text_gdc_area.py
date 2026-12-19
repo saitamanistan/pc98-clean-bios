@@ -60,6 +60,43 @@ class TextGdcAreaTest(unittest.TestCase):
         self.assertEqual(bytes(rgb[48:54]), b"\xff" * 6)
         self.assertEqual(bytes(rgb[16 * 640 * 3:16 * 640 * 3 + 6]), b"\xff" * 6)
 
+    def test_graphic_attribute_bit4_renders_simple_graph_pattern(self):
+        lib = _load_lib()
+        lib.gfx_create.restype = ctypes.c_void_p
+        lib.gfx_destroy.argtypes = [ctypes.c_void_p]
+        lib.gfx_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+        lib.gfx_render_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        lib.gfx_render_rgb24.restype = ctypes.c_uint32
+        gfx = lib.gfx_create()
+        self.addCleanup(lib.gfx_destroy, gfx)
+        mem = (ctypes.c_uint8 * 0x100000)()
+        font = (ctypes.c_uint8 * 0x1800)()
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        # Make the glyph for 0x33 solid so rendering the font would be obvious.
+        for i in range(16):
+            font[0x800 + 0x33 * 16 + i] = 0xFF
+        # ATRSEL=1 (68h command 01h): attribute bit 4 selects simple graph.
+        lib.gfx_port_out(gfx, 0x68, 0x01)
+        mem[0xA0000] = 0x33
+        mem[0xA2000] = 0xF1
+        mem[0xA0000 + 2] = 0xCC
+        mem[0xA2000 + 2] = 0xF1
+
+        lib.gfx_render_rgb24(gfx, mem, font, len(font), rgb, len(rgb), 1)
+
+        white = b"\xff\xff\xff"
+        black = b"\x00\x00\x00"
+        # 0x33 lights rows 0-1 (top half of the 8x16 cell); 0xCC rows 2-3.
+        self.assertEqual(bytes(rgb[0:3]), white)
+        self.assertEqual(bytes(rgb[(4 * 640 + 4) * 3:(4 * 640 + 4) * 3 + 3]), white)
+        self.assertEqual(bytes(rgb[(8 * 640) * 3:(8 * 640) * 3 + 3]), black)
+        self.assertEqual(bytes(rgb[(0 * 640 + 8) * 3:(0 * 640 + 8) * 3 + 3]), black)
+        self.assertEqual(bytes(rgb[(8 * 640 + 8) * 3:(8 * 640 + 8) * 3 + 3]), white)
+        self.assertEqual(bytes(rgb[(15 * 640 + 15) * 3:(15 * 640 + 15) * 3 + 3]), white)
+
     def test_csrform_dc_controls_cursor_visibility(self):
         lib = _load_lib()
         lib.gfx_create.restype = ctypes.c_void_p

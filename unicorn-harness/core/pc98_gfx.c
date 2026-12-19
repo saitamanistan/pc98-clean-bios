@@ -1554,6 +1554,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                 uint8_t attr = tvram_a0000[0x2000u + cell * 2u];
                 int visible = (attr & 0x01u) != 0;
                 int reverse = (attr & 0x04u) != 0;
+                int simple_graph = g && (g->mode_68 & 0x01u) &&
+                                   (attr & 0x10u) && ch_hi == 0;
                 uint8_t grb = (uint8_t)((attr >> 5) & 0x07u);
                 uint8_t fg_r, fg_g, fg_b;
                 int cell_is_right = 0;
@@ -1597,7 +1599,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                     int cur_line = is_cursor && (
                         !g || !g->text_gdc_csrform_lines_set ||
                         (py >= g->text_gdc_cur_sc && py <= g->text_gdc_cur_ec));
-                    if (visible && (font || (g && g->gaiji))) {
+                    if (!simple_graph && visible && (font || (g && g->gaiji))) {
                         if (cell_lo7 != 0 || cell_hi7 != 0) {
                             uint8_t krow = (uint8_t)(cell_lo7 + 0x20u);
                             int half = (cell_lo7 == 0x09u || cell_lo7 == 0x0Au || cell_lo7 == 0x0Bu);
@@ -1625,7 +1627,20 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                         }
                     }
                     for (px = 0; px < 8u * text_scale; px++) {
-                        int on = visible ? ((bits & (0x80u >> (px / text_scale))) != 0) : 0;
+                        int on;
+                        if (simple_graph) {
+                            /* Graphic attribute (68h bit 0 = ATRSEL) with
+                             * attribute bit 4: the character-code low byte is
+                             * a 2-column x 4-row semi-graphic pattern,
+                             * expanded to the 8x16 cell.  Bits 0-3 are the
+                             * left column top-to-bottom, bits 4-7 the right. */
+                            unsigned left = px < 4u * text_scale;
+                            unsigned prow = py >> 2;
+                            unsigned pbit = prow + (left ? 0u : 4u);
+                            on = visible ? ((ch_lo & (1u << pbit)) != 0) : 0;
+                        } else {
+                            on = visible ? ((bits & (0x80u >> (px / text_scale))) != 0) : 0;
+                        }
                         if (visible && (on ^ reverse)) {
                             dst[px * 3u + 0u] = fg_r;
                             dst[px * 3u + 1u] = fg_g;
