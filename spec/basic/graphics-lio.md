@@ -168,6 +168,33 @@ behaviour is UNVERIFIED for each item.
   scaling (truncating division), plotted through the REPLACE
   plane operation (`lio.c:47-59, 127-150`).
 
+## F9900h entry table (implementation record, 2026-12-19)
+
+The clean ROM publishes the graph-LIO entry table at physical
+F9900h (`F990:0000`, bank-7 offset 1900h). The layout follows the
+genuine table: byte 0 is the entry count, bytes 1-3 are zero, and
+each record is two little-endian words (interrupt-vector ID, handler
+offset within segment F990h). The clean table advertises only the
+implemented services (9 records: A0h-A8h; count 09h); A9h-AFh and
+CEh are omitted because their implementations remain absent.
+
+The table and its F990-segment trampolines are assembled in
+`bios/src/bios/lio_table.asm`. Each trampoline is a far jump to the
+existing F800 entry point (`EA offset F800`), so the table reaches
+the same handlers POST installs. `build_ow_bios.py` pads the
+main-image code before `LIO_F990` so the table lands exactly at
+bank-7 offset 1900h; this requires splitting `graphics.obj`,
+`int1a.obj`, `int19.obj` and `fd.obj` into a `CODE_HI` class placed
+after the table so the main image remains under 4000h.
+
+DOS callers re-install graph-LIO vectors from this table after
+`IO.SYS` clears the high vectors: a program that reads the count
+and records and writes `vector -> F990:offset` into the IVT can then
+invoke the services without hitting the DOS `Int trap halt` vector.
+The BIOS-side A1h handler is the minimal measured GSCREEN form
+(`lio_gscreen_entry_`); the BASIC bank still installs its own A1h
+vector when it starts.
+
 ## Divergence note (reverse audit, 2026-12-06)
 
 This sheet (and `spec/bios/bios-functions.md`) describes the
@@ -183,10 +210,12 @@ Implemented in `src/bios/lio.c` (the whole module is linked
 into the CODE_LIO section; `src/bios/build_ow_bios.py` places
 it at bank-7 offset 6600h, in the slack after the BASIC cold
 image, and `src/pack.py` rejects a cold image that reaches
-it). POST pre-installs the vectors A0h, A2h-A8h next to A8h
-and publishes the GINIT defaults in the state cells — an
-extension of the divergence recorded below. A1h (GSCREEN)
-stays with the BASIC bank, whose handler installs it.
+it). POST pre-installs the vectors A0h, A1h, A2h-A8h and
+publishes the GINIT defaults in the state cells — an
+extension of the divergence recorded below. The BIOS-side
+A1h handler is the minimal measured GSCREEN form shared with
+the BASIC bank handler; when BASIC boots it installs its own
+A1h vector at 9000:xxxx.
 
 Parameter contracts are the ones this sheet's reference
 architecture names, evidenced by *PC-9800 Technical Data

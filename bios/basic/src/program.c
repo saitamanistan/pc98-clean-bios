@@ -256,18 +256,38 @@ static int disk_load_protected_program(const char *name)
     volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
     unsigned char __far *dst = (unsigned char __far *)basic_prog_base();
     unsigned int fcb = words[0x050A / 2], cap = basic_prog_cap();
-    unsigned int i, pos = 0;
+    unsigned int i, pos = 0, n = 0, k = 0;
+    unsigned char drive = 1;
     int protected_file;
     uint16_t result;
     if (!fcb || fcb > 0xFFD0u) return 0;
     wa[0x152A] = 0;
-    wa[0x152B] = 1;
-    for (i = 0; i < 9; i++) wa[0x152C + i] = ' ';
-    for (i = 0; name[i] && i < 9; i++) {
-        unsigned char ch = (unsigned char)name[i];
-        wa[0x152C + i] = (ch >= 'a' && ch <= 'z') ? ch - 'a' + 'A' : ch;
+    if (name[0] >= '1' && name[0] <= '9' && name[1] == ':') {
+        drive = (unsigned char)(name[0] - '0');
+        n = 2;
     }
-    if (name[i]) return 0;
+    wa[0x152B] = drive;
+    for (i = 0; i < 9; i++) wa[0x152C + i] = ' ';
+    /* Convert a 6+3 filename such as "DEMO .IPL" into the resident
+       service's 9-byte "DEMO  IPL" form. */
+    while (name[n] && name[n] != '.') {
+        unsigned char ch = (unsigned char)name[n++];
+        if (ch == ' ') continue;
+        ch = (ch >= 'a' && ch <= 'z') ? ch - 'a' + 'A' : ch;
+        if (k >= 6) return 0;
+        wa[0x152C + k++] = ch;
+    }
+    if (name[n] == '.') {
+        n++;
+        k = 6;
+        while (name[n]) {
+            unsigned char ch = (unsigned char)name[n++];
+            if (ch == ' ') continue;
+            ch = (ch >= 'a' && ch <= 'z') ? ch - 'a' + 'A' : ch;
+            if (k >= 9) return 0;
+            wa[0x152C + k++] = ch;
+        }
+    }
     words[0x1538 / 2] = (uint16_t)fcb;
     wa[fcb + 1] = 0x49;  /* input mode */
     wa[fcb + 0x14] = 0;

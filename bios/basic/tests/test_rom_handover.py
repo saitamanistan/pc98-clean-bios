@@ -33,6 +33,27 @@ class DiskBootHandoverTests(unittest.TestCase):
         self.assertEqual(bytes(uc.mem_read(0x7F00, 1)), b"\x01")
         self.assertEqual(bytes(uc.mem_read(0x0B05, 1)), b"\x01")
 
+    def test_resident_start_ff_prompts_despite_program_area_data(self):
+        with open(harness.BANK, "rb") as bank_file:
+            bank = bank_file.read()
+        cfg = {
+            "entry": 3,
+            "resident": True,
+            "resident_reserved": 0xFFFF,
+            # The real system disk's C6 start service returns FFh and the
+            # loader leaves system data (not a tokenized program) at 1600h.
+            "patches": [
+                (0x12100 + 37, bytes([0xB0, 0xFF])),
+                (0x16000, b"\x00BUNSET  SU \x00"),
+            ],
+            "keys": "\r",
+            "seg0": {"0500": 0x50, "0501": 4, "0B05": 1},
+        }
+        _, output = harness.run_cold(bank, harness.symbols(), cfg)
+        self.assertIn(b"How many files(0-15)?", output)
+        self.assertNotIn(b"Syntax error", output)
+        self.assertNotIn(b"20053", output)
+
 
 if __name__ == "__main__":
     unittest.main()

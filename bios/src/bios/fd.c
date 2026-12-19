@@ -66,6 +66,10 @@ void fd_jump_ipl_ow(void);
     "mov ds, ax" \
     "mov es, ax" \
     "mov bp, ax" \
+    "mov ax, 0030h" \
+    "mov ss, ax" \
+    "mov sp, 00DEh" \
+    "xor ax, ax" \
     "sti" \
     "db 0EAh, 00h, 00h, 0E0h, 1Fh" \
     aborts;
@@ -769,6 +773,10 @@ int fd_try_ipl(void)
         "mov %ax, %ds\n"
         "mov %ax, %es\n"
         "mov %ax, %bp\n"
+        "mov $0x0030, %ax\n"
+        "mov %ax, %ss\n"
+        "mov $0x00DE, %sp\n"
+        "xor %ax, %ax\n"
         "sti\n"
         "ljmp $0x1FE0, $0x0000\n");
 #endif
@@ -946,7 +954,7 @@ int fd_can_use_caller_stack(struct saved_regs __far *r)
     return end <= 0x100000UL &&
            (end <= frame - 0x400u || buf >= frame + 24u);
 }
-#pragma code_seg("_TEXT", "CODE")
+#pragma code_seg()
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg, uint16_t guard)
 #else
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg)

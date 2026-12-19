@@ -3102,6 +3102,9 @@ def case_ipl_handoff(banks):
         problems.append("512-byte load sentinel missing")
     if blk[0x1E] != 0:
         problems.append("load reached offset 1022; measured load is 512")
+    if (st["SS"], st["SP"]) != (0x0030, 0x00DE):
+        problems.append("SS:SP=%04x:%04x want 0030:00de"
+                        % (st["SS"], st["SP"]))
     desc = "CS=%04x DS=%04x [0584]=%02x" % (st["CS"], st["DS"], blk[0x1C])
     if problems:
         return "fail", "; ".join(problems) + " | " + desc
@@ -4927,6 +4930,9 @@ def case_ipl_handoff_n1(banks):
         problems.append("[0584]=%02x want 90" % blk[0x1C])
     if blk[0x1F] != 1:
         problems.append("512-byte load sentinel missing")
+    if (st["SS"], st["SP"]) != (0x0030, 0x00DE):
+        problems.append("SS:SP=%04x:%04x want 0030:00de"
+                        % (st["SS"], st["SP"]))
     desc = "CS=%04x DS=%04x [0584]=%02x" % (st["CS"], st["DS"], blk[0x1C])
     if problems:
         return "fail", "; ".join(problems) + " | " + desc
@@ -4990,7 +4996,12 @@ def case_fd_format_media(banks):
         for r in range(1, 17):
             out += struct.pack("<BBBBHBBB5sH", c, h, r, 1, 16,
                                0, 0, 0, b"\0" * 5, 256)
-            out += pat(c, h, r, 256)
+            if c == 0 and h == 0 and r in (1, 2):
+                # Keep the synthetic boot sector a harmless self-loop so
+                # POST's FD IPL probe does not execute filler bytes.
+                out += b"\xeb\xfe" * 128
+            else:
+                out += pat(c, h, r, 256)
         return bytes(out)
 
     tracks = {0: d88_track(0, 0), 159: d88_track(79, 1)}
@@ -8833,6 +8844,103 @@ def case_post_1284(banks):
     return "pass", "the bit-4 flip probe publishes both gate flags"
 
 
+def case_lio_f990_table(banks):
+    """spec/basic/graphics-lio.md (F9900h entry table,
+    2026-12-19): the ROM publishes the implemented graph-LIO
+    services at F990:0000 in the genuine table format.  After
+    a DOS-style IVT clear, installing the table records and
+    invoking the installed vectors reaches GINIT (A0h),
+    GSCREEN (A1h) and GPSET (A6h) without trapping."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, media=None)
+    run_post(m)
+    problems = []
+    if bytes(m.uc.mem_read(0xF9901, 3)) != b"\0\0\0":
+        problems.append("table header tail bytes are not zero")
+    count = m.byte(0xF9900)
+    if count != 9:
+        return "fail", "F9900 entry count %d, want 9" % count
+    entries = {}
+    for i in range(count):
+        vec = m.word(0xF9904 + i * 4)
+        off = m.word(0xF9906 + i * 4)
+        if vec in entries:
+            problems.append("duplicate vector %02xh in table" % vec)
+        entries[vec] = off
+    want = set(range(0xA0, 0xA9))
+    if set(entries) != want:
+        problems.append("table vectors %s, want %s"
+                        % (sorted(entries), sorted(want)))
+    table_phys = 0xF9900
+    for vec, off in sorted(entries.items()):
+        tramp = bytes(m.uc.mem_read(table_phys + off, 5))
+        if len(tramp) != 5 or tramp[0] != 0xEA or \
+                struct.unpack_from("<H", tramp, 3)[0] != 0xF800:
+            problems.append("vector %02xh offset %04xh is not "
+                            "an F800 trampoline: %s"
+                            % (vec, off, tramp.hex()))
+    # Simulate DOS clearing the high vectors, then installing the
+    # ROM table exactly as a caller does.
+    for vec in want:
+        m.uc.mem_write(vec * 4, struct.pack("<HH", 0x5D5A, 0x0060))
+    for vec, off in entries.items():
+        m.uc.mem_write(vec * 4, struct.pack("<HH", off, 0xF990))
+
+    del m.port_log[:]
+    ax_in = 0x12A5
+    out = _call_int(m, 0xA0, {UC_X86_REG_AX: ax_in})
+    if out["AX"] != 0x00A5:
+        problems.append("GINIT AX=%04x, want 00a5 (AH=00, AL kept)"
+                        % out["AX"])
+    if [m.byte(0x5D0 + i) for i in range(8)] != [7, 0, 0, 0, 0, 0, 0, 1]:
+        problems.append("GINIT state cells = %s"
+                        % [m.byte(0x5D0 + i) for i in range(8)])
+    if (m.word(0x5D8), m.word(0x5DA),
+            m.word(0x5DC), m.word(0x5DE)) != (0, 0, 639, 399):
+        problems.append("GINIT viewport %s"
+                        % ((m.word(0x5D8), m.word(0x5DA),
+                            m.word(0x5DC), m.word(0x5DE)),))
+    outs = _port_outs(m)
+    for pair in ((0x6A, 0), (0xA8, 0x37), (0xAA, 0x15),
+                 (0xAC, 0x26), (0xAE, 0x04), (0x6C, 0)):
+        if pair not in outs:
+            problems.append("GINIT missed out %02x=%02x" % pair)
+
+    # A1 GSCREEN minimal observed form (0,0): draw page 0 + START.
+    m.uc.mem_write(0x0800 * 16 + 0x0100, b"\0\0\0\0")
+    del m.port_log[:]
+    out = _call_int(m, 0xA1,
+                    {UC_X86_REG_AX: 0x1234,
+                     UC_X86_REG_BX: 0x0100,
+                     UC_X86_REG_DS: 0x0800})
+    outs = _port_outs(m)
+    if (0xA6, 0x00) not in outs or (0xA2, 0x0D) not in outs:
+        problems.append("GSCREEN (0,0) outs %s" % outs)
+    if out["AX"] != 0x1234:
+        problems.append("GSCREEN AX=%04x, want preserved 1234"
+                        % out["AX"])
+
+    # A6 GPSET via the installed F990 vector writes (0,0)=colour 1.
+    m.uc.mem_write(0x0800 * 16 + 0x0100,
+                   struct.pack("<HHB", 0, 0, 1) + b"\0")
+    out = _call_int(m, 0xA6,
+                    {UC_X86_REG_AX: 0x015A,
+                     UC_X86_REG_BX: 0x0100,
+                     UC_X86_REG_DS: 0x0800})
+    if out["AX"] != 0x005A:
+        problems.append("GPSET AX=%04x, want 005a" % out["AX"])
+    if (m.byte(0xA8000) & 0x80) == 0:
+        problems.append("GPSET did not set plane-0 bit at (0,0)")
+    if (m.byte(0xB0000) & 0x80) or (m.byte(0xB8000) & 0x80):
+        problems.append("GPSET set bits outside plane 0")
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", ("F990 table lists A0h-A8h; DOS-style reinstall "
+                    "reaches GINIT/GSCREEN/GPSET without trapping")
+
+
 CASE_FUNCS = {
     "CORE-SELFTEST": _case_selftest_entry,
     "CORE-POST-WA": case_post_wa,
@@ -8958,6 +9066,7 @@ CASE_FUNCS = {
     "CORE-GFX-ARC": case_gfx_arc,
     "CORE-GFX-TEXT": case_gfx_text,
     "CORE-GFX-MODE": case_gfx_mode,
+    "CORE-LIO-F990-TABLE": case_lio_f990_table,
     "CORE-CMT-OPEN": case_cmt_open,
     "CORE-CMT-RECV": case_cmt_recv,
     "CORE-CMT-XMIT": case_cmt_xmit,

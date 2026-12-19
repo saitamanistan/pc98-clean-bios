@@ -473,6 +473,7 @@ void post_main(uint16_t seg)
     ivt_set(0x19, 0xF800, (uint16_t)&int19_entry);
     ivt_set(0x1A, 0xF800, (uint16_t)&int1a_entry);
     ivt_set(0xA0, 0xF800, (uint16_t)&lio_init_entry);
+    ivt_set(0xA1, 0xF800, (uint16_t)&lio_gscreen_entry);
     ivt_set(0xA2, 0xF800, (uint16_t)&lio_view_entry);
     ivt_set(0xA3, 0xF800, (uint16_t)&lio_color1_entry);
     ivt_set(0xA4, 0xF800, (uint16_t)&lio_color2_entry);
