@@ -97,6 +97,12 @@ static const uint8_t keymap_hi[0x35] = {
     '}', 'Z', 'X', 'C', 'V', 'B', 'N', 'M',
     '<', '>', '?', '_', ' '
 };
+/* ASCII for PC-98 numeric keypad make codes 40h-50h. */
+static const uint8_t keymap_num[0x11] = {
+    '-', '/', '7', '8', '9', '*', '4', '5',
+    '6', '+', '1', '2', '3', '=', '0', ',',
+    '.'
+};
 
 /* ---- the ring buffer ---- */
 
@@ -219,6 +225,10 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg)
             if (make == 0x35) {
                 if (wa_rd8(WA_SHIFT_STS) & STS_CTRL)
                     kbd_enqueue(0x00, 0xB5);
+            } else if (make >= 0x40 && make <= 0x50) {
+                const uint8_t __far *num = IMG_PTR(seg, keymap_num,
+                                                   const uint8_t);
+                kbd_enqueue(num[make - 0x40], make);
             } else {
                 kbd_enqueue(0x00, make);
             }
