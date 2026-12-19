@@ -108,6 +108,18 @@ in the leftovers (ES = SI = 1FE0h, SS:SP = 0030:00DE,
 AX = 0090h, BX = 0200h, CX = 0300h, DX = 0001h,
 DI = 055Ch; `boot-sequence.md` II-A).
 
+**Clean BIOS hand-off stack (implementation record,
+2026-12-19).** `fd_jump_ipl_ow` now loads `SS:SP =
+0030:00DE` (physical `03DEh`) before its `STI`/far jump,
+matching the measured 2HD entry stack. POST still runs on
+its `0030:FFFE` stack until the hand-off; re-seating the
+stack here keeps the IPL's inherited stack out of segment
+`1000h` (`10000h`–`102FFh`), where boot loaders load code
+and issue `INT 1Bh` calls. Without this, the BIOS stack
+frame descended from `102ACh` and overwrote loaded loader
+bytes at `1028Ch`–`102ABh`, causing corrupted loaders to
+jump into garbage and hang in the BIOS keyboard wait.
+
 ## Boot-device publication
 
 - The boot-device byte is published at **0000:0584 before

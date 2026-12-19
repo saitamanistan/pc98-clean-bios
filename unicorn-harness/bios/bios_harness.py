@@ -3102,6 +3102,9 @@ def case_ipl_handoff(banks):
         problems.append("512-byte load sentinel missing")
     if blk[0x1E] != 0:
         problems.append("load reached offset 1022; measured load is 512")
+    if (st["SS"], st["SP"]) != (0x0030, 0x00DE):
+        problems.append("SS:SP=%04x:%04x want 0030:00de"
+                        % (st["SS"], st["SP"]))
     desc = "CS=%04x DS=%04x [0584]=%02x" % (st["CS"], st["DS"], blk[0x1C])
     if problems:
         return "fail", "; ".join(problems) + " | " + desc
@@ -4927,6 +4930,9 @@ def case_ipl_handoff_n1(banks):
         problems.append("[0584]=%02x want 90" % blk[0x1C])
     if blk[0x1F] != 1:
         problems.append("512-byte load sentinel missing")
+    if (st["SS"], st["SP"]) != (0x0030, 0x00DE):
+        problems.append("SS:SP=%04x:%04x want 0030:00de"
+                        % (st["SS"], st["SP"]))
     desc = "CS=%04x DS=%04x [0584]=%02x" % (st["CS"], st["DS"], blk[0x1C])
     if problems:
         return "fail", "; ".join(problems) + " | " + desc
@@ -4990,7 +4996,12 @@ def case_fd_format_media(banks):
         for r in range(1, 17):
             out += struct.pack("<BBBBHBBB5sH", c, h, r, 1, 16,
                                0, 0, 0, b"\0" * 5, 256)
-            out += pat(c, h, r, 256)
+            if c == 0 and h == 0 and r in (1, 2):
+                # Keep the synthetic boot sector a harmless self-loop so
+                # POST's FD IPL probe does not execute filler bytes.
+                out += b"\xeb\xfe" * 128
+            else:
+                out += pat(c, h, r, 256)
         return bytes(out)
 
     tracks = {0: d88_track(0, 0), 159: d88_track(79, 1)}
