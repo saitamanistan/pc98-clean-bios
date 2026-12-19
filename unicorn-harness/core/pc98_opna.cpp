@@ -174,15 +174,17 @@ struct Pcm86 {
     }
 
     void advance_frame(int32_t &out_l, int32_t &out_r, uint32_t pcm_hz) {
-        if ((fifoctrl & 0xC0u) != 0x80u)
-            return;
         const uint32_t rate = RATES[fifoctrl & 7u];
+        const bool playing = (fifoctrl & 0xC0u) == 0x80u;
         phase += rate;
         while (phase >= pcm_hz) {
             phase -= pcm_hz;
             clk_bit ^= 1u;
-            step_sample();
+            if (playing)
+                step_sample();
         }
+        if (!playing)
+            return;
         const int32_t scale = VOL_SCALE[vol & 0x0Fu];
         out_l += (static_cast<int32_t>(cur_l) * scale) >> 8;
         out_r += (static_cast<int32_t>(cur_r) * scale) >> 8;

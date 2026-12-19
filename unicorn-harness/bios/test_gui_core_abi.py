@@ -1591,6 +1591,25 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
         self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xA466, 1) & 0x40, 0)
 
+    def test_pcm86_clock_phase_toggles_without_playback(self):
+        import time
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+
+        # Keep the PCM stopped and FIFO empty: bit 0 of A466h must still
+        # reflect the free-running sample clock so AVSDRV can detect the
+        # 86 board and calibrate the sample rate.
+        self.lib.pc98_port_out(self.m, 0xA468, 0x08, 1)
+        seen = set()
+        deadline = time.monotonic() + 0.02
+        while time.monotonic() < deadline:
+            val = self.lib.pc98_port_in(self.m, 0xA466, 1)
+            self.assertNotEqual(val & 0x40, 0)
+            seen.add(val & 1)
+            time.sleep(0.0002)
+        self.assertEqual(seen, {0, 1})
+
     def test_pcm86_fifo_irq12_triggers_and_clears_via_a468(self):
         import time
         self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
