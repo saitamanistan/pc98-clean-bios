@@ -399,6 +399,66 @@ lio_line_entry_ proc near
     jmp short irq_common
 lio_line_entry_ endp
 
+; Minimal GSCREEN (INT A1h) handler shared with the BASIC bank's
+; observed disk-boot forms: (0,0) draw page 0 + START, (0,0,0,1)
+; full setup, and the two 400-line forms.
+public lio_gscreen_entry_
+lio_gscreen_entry_ proc near
+    push ax
+    cmp word ptr [bx], 3
+    je lio_gscreen_400
+    cmp word ptr [bx], 0
+    jne lio_gscreen_done
+    cmp word ptr [bx+2], 0
+    je lio_gscreen_enable
+    cmp word ptr [bx+2], 0100h
+    jne lio_gscreen_done
+    xor al, al
+    out 0A6h, al
+    mov al, 0Dh
+    out 0A2h, al
+    xor al, al
+    out 0A4h, al
+    mov al, 02h
+    out 68h, al
+    mov al, 09h
+    out 68h, al
+    mov al, 4Bh
+    out 0A2h, al
+    mov al, 01h
+    out 0A0h, al
+    mov al, 70h
+    out 0A2h, al
+    xor al, al
+    out 0A0h, al
+    out 0A0h, al
+    out 0A0h, al
+    mov al, 19h
+    out 0A0h, al
+    jmp short lio_gscreen_done
+lio_gscreen_400:
+    cmp word ptr [bx+2], 0
+    je lio_gscreen_enable
+    cmp word ptr [bx+2], 0100h
+    jne lio_gscreen_done
+    push cx
+    mov ax, 4200h
+    mov cx, 0C000h
+    int 18h
+    pop cx
+    xor al, al
+    out 6Ah, al             ; GSCREEN mode 3 uses the digital palette.
+    out 0A4h, al
+lio_gscreen_enable:
+    xor al, al
+    out 0A6h, al
+    mov al, 0Dh
+    out 0A2h, al
+lio_gscreen_done:
+    pop ax
+    iret
+lio_gscreen_entry_ endp
+
 public int1b_entry_
 int1b_entry_ proc near
     push ax

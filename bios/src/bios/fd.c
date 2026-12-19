@@ -946,7 +946,7 @@ int fd_can_use_caller_stack(struct saved_regs __far *r)
     return end <= 0x100000UL &&
            (end <= frame - 0x400u || buf >= frame + 24u);
 }
-#pragma code_seg("_TEXT", "CODE")
+#pragma code_seg()
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg, uint16_t guard)
 #else
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg)

@@ -245,6 +245,7 @@ void lio_color2_entry(void);
 void lio_cls_entry(void);
 void lio_pset_entry(void);
 void lio_line_entry(void);
+void lio_gscreen_entry(void);
 void lio_init_dispatch(struct saved_regs __far *r);
 void lio_view_dispatch(struct saved_regs __far *r);
 void lio_color1_dispatch(struct saved_regs __far *r);

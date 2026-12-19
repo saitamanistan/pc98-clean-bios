@@ -407,6 +407,16 @@
    "title": "INT 18h AH=4Ah drawing mode set: PRXDUPD bit 3 from CH bit 4, PRXCRT gate"
   },
   {
+   "id": "CORE-LIO-F990-TABLE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/basic/graphics-lio.md (F9900h entry table)",
+   "title": "Graph-LIO F9900h table: DOS-style IVT reinstall reaches GINIT/GSCREEN/GPSET without trapping"
+  },
+  {
    "id": "CORE-CMT-OPEN",
    "layers": {
     "core": {
