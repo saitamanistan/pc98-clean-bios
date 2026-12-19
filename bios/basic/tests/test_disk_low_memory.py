@@ -45,6 +45,34 @@ class DiskLowMemoryTests(unittest.TestCase):
             _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
         self.assertIn(b'\n 1234 \n', output)
 
+    def test_protected_filename_with_space_and_extension(self):
+        cfg = {
+            'entry': 3, 'resident': True,
+            'startup_command': 'RUN "DEMO .IPL"',
+            'disk_file_source': '10 PRINT 7\n20 END\n',
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            machine, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertTrue(output.startswith(b' 7 \n'), repr(output[:120]))
+        self.assertEqual(bytes(machine.mem_read(0x600 + 0x152C, 9)),
+                         b'DEMO  IPL')
+
+    def test_protected_filename_lowercase_drive_and_extension(self):
+        cfg = {
+            'entry': 3, 'resident': True,
+            'startup_command': 'RUN "2:demo.asc"',
+            'disk_plain_basic': True,
+            'disk_file_source': '10 PRINT 7\n20 END\n',
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            machine, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertTrue(output.startswith(b' 7 \n'), repr(output[:120]))
+        self.assertEqual(bytes(machine.mem_read(0x600 + 0x152C, 9)),
+                         b'DEMO  ASC')
+        self.assertEqual(bytes(machine.mem_read(0x600 + 0x152B, 1)), b'\x02')
+
     def test_plain_disk_basic_runs(self):
         cfg = {
             'entry': 3, 'resident': True, 'startup_command': 'RUN "TEST"',

@@ -19,6 +19,12 @@
   unrotated 1Ah end marker. Its resident file service returned those bytes
   after an experimental FCB state adjustment. Other file types and the
   general FCB contract remain UNVERIFIED.
+- In-tree disk file names are converted before the resident call to the
+  `INT C6h` 6+3 form: an optional `N:` drive prefix sets `0060:152Bh`,
+  spaces are skipped, letters are uppercased, and base/extension characters
+  are written space-padded to the nine bytes at `0060:152Ch..1534h`
+  (for example `"DEMO .IPL"` becomes `"DEMO  IPL"`). The resident service
+  does not receive the dot.
 - **On completion:** control returns to command level (compiled programs return
   to MS-DOS).
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `RUN` entry, printed
@@ -46,8 +52,10 @@
 No-argument `RUN` and `RUN <line>` for an existing stored line are implemented.
 Both clear numeric scalar variables, `DEF SEG`, and the in-tree RND state, and
 close COM1 if it is open. A missing line reports the subset's `?SN`; that error
-does not claim ROM compatibility. File-loading forms remain unimplemented.
-ROM-specific differential checks remain pending.
+does not claim ROM compatibility. `RUN "file"` loads through the resident
+`INT C6h` service for the observed plain (`80h`) and protected (`A0h`) BASIC
+record files, with the 6+3 filename conversion above. ROM-specific
+differential checks remain pending.
 # Disk file records (observed)
 
 The resident disk service identifies a BASIC file with type `80h` and returns
