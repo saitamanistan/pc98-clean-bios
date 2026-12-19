@@ -14,7 +14,7 @@
 
 static uint8_t *read_file_bytes(const char *path, uint32_t *out_len)
 {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = pc98_fopen_utf8(path, "rb");
     long sz;
     uint8_t *buf;
     if (!fp)

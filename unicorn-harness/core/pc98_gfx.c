@@ -9,6 +9,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 
 #include <unicorn/unicorn.h>
 #include <unicorn/x86.h>
@@ -60,6 +63,8 @@ typedef struct {
     uint8_t text_gdc_cur_sc;
     uint8_t text_gdc_cur_ec;
     uint32_t text_gdc_cur_addr;
+    uint8_t text_gdc_sync[8];
+    uint8_t text_gdc_pitch;
     const uint8_t *gaiji;
     uint32_t gaiji_len;
     uint8_t gdc_cmd;
@@ -71,10 +76,18 @@ typedef struct {
     uint16_t gdc_mask;
     uint8_t gdc_pitch;
     uint8_t gdc_clock;
+    int gdc_clock_override; /* -1: follow guest 6Ah writes; 0..3: forced */
+    int machine_model;      /* 0=PC-9801 8-color, 1=16-color, 2=256-color PEGC */
     uint8_t gdc_display_on;
     uint8_t gdc_display_zoom;
     uint8_t gdc_lr;
     uint8_t gdc_pram[16];
+    uint8_t gdc_write_zoom;
+    uint8_t gdc_sync[8];
+    uint8_t gdc_csrform[3];
+    uint8_t gdc_rdat[32];
+    uint8_t gdc_rdat_len;
+    uint8_t gdc_rdat_pos;
     int io_armed;
     int n_mem_hooks;
     uc_hook io_hooks[2];
@@ -477,10 +490,16 @@ static int16_t se14(uint16_t v)
     return (v & 0x2000u) ? (int16_t)(v | 0xC000u) : (int16_t)v;
 }
 
+static unsigned gdc_clock_eff(const gfx_dev *g)
+{
+    return g->gdc_clock_override >= 0 ? (unsigned)g->gdc_clock_override
+                                      : g->gdc_clock;
+}
+
 static unsigned gdc_row_stride(const gfx_dev *g)
 {
     unsigned pitch = g->gdc_pitch;
-    return g->gdc_clock == 3u ? pitch & ~1u : pitch * 2u;
+    return gdc_clock_eff(g) == 3u ? pitch & ~1u : pitch * 2u;
 }
 
 static void gdc_plot_xy(gfx_dev *g, int x, int y, int pat_bit)
@@ -496,6 +515,18 @@ static void gdc_plot_xy(gfx_dev *g, int x, int y, int pat_bit)
         grcg_write_byte(g, off, mask);
         return;
     }
+    /* uPD7220 mask register (Dec85 manual, section 3 RMW
+     * truth tables): a word bit whose mask bit is 0 is not
+     * modified.  The gate is keyed to the dot position inside
+     * its 16-dot word.  This model's CURS does not perform
+     * the manual's one-hot mask load (a side effect PC-98
+     * software does not depend on, since the mask is only
+     * consulted here, in GDC figure drawing), so the gate is
+     * inert at the FFFFh default and takes effect only after
+     * an explicit MASK command.  The GRCG path above is the
+     * PC-98 accelerator and is not gated by the GDC mask. */
+    if (!((g->gdc_mask >> (15 - (x & 15))) & 1u))
+        return;
     bank = g->draw_bank & 1u;
     {
         uint8_t ov = g->gvram[bank][0][off];
@@ -565,6 +596,38 @@ static void gdc_exec_figd(gfx_dev *g)
         }
     } else if (fig == 0x00u) {
         gdc_plot_xy(g, x, y, pat & 1);
+    } else if (fig & 0x40u) {
+        /* Rectangle (uPD7220 manual, "Rectangle Drawing"):
+         * four line segments from the cursor, turning 90
+         * degrees counterclockwise (DIR + 2) at each corner.
+         * FIGS roles: D = dots on the first side - 1,
+         * D2 = dots on the second side - 1, DM mirrors D.
+         * A side runs along the octant's pure step (main
+         * step for even DIR, diagonal step for odd DIR, the
+         * 45-degree-rotated form).  Corner dots are drawn
+         * once, as one continuous path, so the pattern phase
+         * advances exactly like the DDA's. */
+        int vx = (dir & 1u) ? dir_dx[dir] : dir_mx[dir];
+        int vy = (dir & 1u) ? dir_dy[dir] : dir_my[dir];
+        int side_dots[4];
+        uint32_t pi = 0;
+        int s;
+        side_dots[0] = side_dots[2] = (d > 0 ? (int)d : 0) + 1;
+        side_dots[1] = side_dots[3] = (d2 > 0 ? (int)d2 : 0) + 1;
+        for (s = 0; s < 4; s++) {
+            int k;
+            for (k = (s == 0) ? 0 : 1; k < side_dots[s]; k++) {
+                gdc_plot_xy(g, x + vx * k, y + vy * k,
+                            (pat >> (pi & 15)) & 1);
+                pi++;
+            }
+            x += vx * (side_dots[s] - 1);
+            y += vy * (side_dots[s] - 1);
+            {
+                int nvx = vy, nvy = -vx;
+                vx = nvx; vy = nvy;
+            }
+        }
     }
 
     if (x >= 0 && x < 640 && y >= 0 && y < 400) {
@@ -574,10 +637,96 @@ static void gdc_exec_figd(gfx_dev *g)
     }
 }
 
+/* Area fill / graphics character start (GCHRD, 5Ch;
+ * uPD7220 manual, "Patterns and Characters").  PRAM bytes
+ * 8..15 hold an 8x8 pattern, scanned from the LSB of byte
+ * 15 upward: the byte for pattern row p is PRAM[15 - p] and
+ * the bit for pattern column a is bit a of that byte (LSB
+ * first).  FIGS roles for the fill: D = dots along the
+ * initial direction, DC = dots along the perpendicular
+ * direction - 1.  The pattern repeats every 8 dots in both
+ * axes and each pattern bit is replicated over a
+ * (writing-zoom + 1) square of dots.  The perpendicular
+ * step is the counterclockwise rotation of the direction
+ * step, the same convention the manual's DIR = 6 example
+ * shows (byte 15 at the top, bits running from the
+ * top-right corner, rows stacking downward).  The slanted
+ * form (SL + GC) is drawn unslanted. */
+static void gdc_exec_gchrd(gfx_dev *g)
+{
+    static const int8_t dir_mx[8] = {  0,  1,  1,  0,  0, -1, -1,  0 };
+    static const int8_t dir_my[8] = {  1,  0,  0, -1, -1,  0,  0,  1 };
+    static const int8_t dir_dx[8] = {  1,  1,  1,  1, -1, -1, -1, -1 };
+    static const int8_t dir_dy[8] = {  1,  1, -1, -1, -1, -1,  1,  1 };
+    uint8_t dir = g->gdc_params[0] & 0x07u;
+    uint32_t dc = (uint32_t)(g->gdc_params[1] | (g->gdc_params[2] << 8));
+    int along = se14((uint16_t)(g->gdc_params[3] | (g->gdc_params[4] << 8)));
+    uint32_t word_off = g->gdc_ead & 0x3FFFu;
+    int pitch = (int)(gdc_row_stride(g) / 2u);
+    int vx, vy, px, py, wz, a, p;
+    int x, y;
+    if (pitch == 0 || along <= 0)
+        return;
+    x = (int)((word_off % (uint32_t)pitch) * 16u +
+              (uint32_t)(g->gdc_dad & 0x0Fu));
+    y = (int)(word_off / (uint32_t)pitch);
+    vx = (dir & 1u) ? dir_dx[dir] : dir_mx[dir];
+    vy = (dir & 1u) ? dir_dy[dir] : dir_my[dir];
+    px = vy; py = -vx;
+    wz = (int)g->gdc_write_zoom + 1;
+    for (p = 0; p <= (int)dc; p++) {
+        uint8_t rowpat = g->gdc_pram[15 - ((p / wz) & 7)];
+        for (a = 0; a < along; a++) {
+            int bit = (rowpat >> ((a / wz) & 7)) & 1;
+            gdc_plot_xy(g, x + vx * a + px * p,
+                        y + vy * a + py * p, bit);
+        }
+    }
+    x += vx * (along - 1) + px * (int)dc;
+    y += vy * (along - 1) + py * (int)dc;
+    if (x >= 0 && x < 640 && y >= 0 && y < 400) {
+        g->gdc_ead = (uint16_t)(0x4000u + (uint32_t)y * (uint32_t)pitch +
+                                (uint32_t)(x >> 4));
+        g->gdc_dad = (uint8_t)(x & 0x0Fu);
+    }
+}
+
+/* GDC status register (PC-9800 Technical Data Book, BIOS
+ * volume, ch. 4; uPD7220 manual): D7 light-pen detect,
+ * D6 horizontal blank, D5 vertical sync, D4 DMA execute,
+ * D3 drawing, D2 FIFO empty, D1 FIFO full, D0 data ready.
+ * This model executes every drawing command synchronously
+ * inside the command write, so at any instant the CPU can
+ * observe, the FIFO is empty, nothing is drawing and no
+ * DMA is active.  Data ready reports the RDAT queue; the
+ * RDAT producer itself is not implemented (the transfer
+ * command bytes' fixed-bit pattern could not be recovered
+ * from the manual's text -- see the final report), so the
+ * queue is always empty today.  VSYNC belongs to the
+ * core's timer/IRQ model and is not exposed to this
+ * device, so D5 reads 0. */
+static uint8_t gdc_status(const gfx_dev *g)
+{
+    uint8_t s = 0x04u;                      /* FIFO empty */
+    if (g->gdc_rdat_pos < g->gdc_rdat_len)
+        s |= 0x01u;                         /* data ready */
+    return s;
+}
+
 static void gdc_write_cmd(gfx_dev *g, uint8_t cmd)
 {
     g->gdc_cmd = cmd;
     g->gdc_param_cnt = 0;
+    /* Any command byte turns the FIFO around (uPD7220
+     * manual): pending RDAT read data is discarded.  For
+     * RESET (00h/01h) this is the manual's FIFO-emptying
+     * reset behaviour; RESET deliberately does NOT clear
+     * pitch / zoom / PRAM / mask here -- the documented
+     * init sequence re-issues those as separate commands
+     * after RESET, and gfx_reset() owns the device-wide
+     * power-on defaults. */
+    g->gdc_rdat_len = 0;
+    g->gdc_rdat_pos = 0;
     if (cmd <= 1u || cmd == 0x0Cu || cmd == 0x0Eu)
         g->gdc_display_on = 0;
     else if (cmd == 0x0Du || cmd == 0x6Bu || cmd == 0x0Fu)
@@ -586,6 +735,8 @@ static void gdc_write_cmd(gfx_dev *g, uint8_t cmd)
         g->gdc_mod = cmd & 3u;
     } else if (cmd == 0x6Cu) {
         gdc_exec_figd(g);
+    } else if (cmd == 0x5Cu) {
+        gdc_exec_gchrd(g);
     }
 }
 
@@ -596,7 +747,10 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
         g->gdc_params[idx] = val;
     g->gdc_param_cnt++;
     if (g->gdc_cmd == 0x46u && idx == 0) {
+        /* ZOOM: upper nibble = display zoom, lower nibble =
+         * writing zoom; both store factor - 1 (manual). */
         g->gdc_display_zoom = (uint8_t)(val >> 4);
+        g->gdc_write_zoom = (uint8_t)(val & 0x0Fu);
     } else if (g->gdc_cmd == 0x47u && idx == 0) {
         g->gdc_pitch = val;
     } else if (g->gdc_cmd == 0x49u) {
@@ -613,11 +767,31 @@ static void gdc_write_param(gfx_dev *g, uint8_t val)
         else if (idx == 1)
             g->gdc_mask = (uint16_t)((g->gdc_mask & 0x00FFu) |
                                      ((uint16_t)val << 8));
-    } else if (g->gdc_cmd == 0x4Bu && idx == 0) {
-        g->gdc_lr = val & 0x1Fu;
+    } else if (g->gdc_cmd == 0x4Bu) {
+        /* CSRFORM / CCHAR: byte 0 carries DC (bit 7) and LR
+         * (bits 4..0); bytes 1..2 carry the blink rate,
+         * steady-cursor bit and cursor top/bottom lines.
+         * All three are retained.  The graphics GDC cursor
+         * is the RMW address pointer, not a displayed
+         * character cursor (cursor display is a character-
+         * mode feature), so nothing is drawn from them. */
+        if (idx < 3u)
+            g->gdc_csrform[idx] = val;
+        if (idx == 0)
+            g->gdc_lr = val & 0x1Fu;
     } else if ((g->gdc_cmd & 0xF0u) == 0x70u) {
         g->gdc_pram[((g->gdc_cmd & 0x0Fu) + idx) & 0x0Fu] = val;
     }
+    /* Retain the SYNC parameter block: the parameters that
+     * follow a SYNC command (0Eh/0Fh) or a RESET (00h/01h,
+     * whose parameter block has the SYNC format) are the
+     * video-timing definition.  The renderer derives its
+     * geometry from the mode flip-flops and PRAM areas, so
+     * the block is retained for observability (see
+     * gfx_gdc_sync_params) and does not drive geometry. */
+    if ((g->gdc_cmd == 0x0Eu || g->gdc_cmd == 0x0Fu ||
+         g->gdc_cmd <= 1u) && idx < 8u)
+        g->gdc_sync[idx] = val;
 }
 
 static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
@@ -625,8 +799,11 @@ static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
     uint32_t value = 0xFFu;
     (void)uc;
     (void)user_data;
-    if (port == 0x60 || port == 0xA0) {
-        value = 0x04;
+    if (port == 0xA0) {
+        const gfx_dev *g = user_data;
+        value = g ? gdc_status(g) : 0x04u;
+    } else if (port == 0x60) {
+        value = 0x04;               /* text GDC: FIFO empty */
     } else if (port == 0x62 || port == 0xA2) {
         value = 0x00;
     }
@@ -645,6 +822,10 @@ static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
 void *gfx_create(void)
 {
     gfx_dev *g = calloc(1, sizeof(*g));
+    if (g) {
+        g->gdc_clock_override = -1;
+        g->machine_model = 2;
+    }
     if (!g)
         return NULL;
     g->gdc_ead = 0x4000;
@@ -654,12 +835,18 @@ void *gfx_create(void)
     g->egc.mask = 0xFFFFu;
     egc_begin(&g->egc);
     g->gdc_display_zoom = 0;
+    g->gdc_write_zoom = 0;
     g->text_gdc_display_on = 1;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
     g->pegc_bank[0] = 0;
     g->pegc_bank[1] = 1;
+#if defined(_WIN32)
+    g->pegc_vram = _aligned_malloc(PEGC_VRAM_SIZE, 4096);
+    if (g->pegc_vram)
+#else
     if (posix_memalign((void **)&g->pegc_vram, 4096, PEGC_VRAM_SIZE) == 0)
+#endif
         memset(g->pegc_vram, 0, PEGC_VRAM_SIZE);
     return g;
 }
@@ -667,8 +854,13 @@ void *gfx_create(void)
 void gfx_destroy(void *vg)
 {
     gfx_dev *g = vg;
-    if (g)
+    if (g) {
+#if defined(_WIN32)
+        _aligned_free(g->pegc_vram);
+#else
         free(g->pegc_vram);
+#endif
+    }
     free(vg);
 }
 
@@ -696,6 +888,8 @@ void gfx_reset(void *vg)
     const uint8_t *gaiji;
     uint32_t gaiji_len;
     uint8_t *pegc_vram;
+    int clock_override;
+    int machine_model;
     if (!g)
         return;
     if (g->uc && g->pegc_lfb_mapped) {
@@ -714,9 +908,13 @@ void gfx_reset(void *vg)
     gaiji = g->gaiji;
     gaiji_len = g->gaiji_len;
     pegc_vram = g->pegc_vram;
+    clock_override = g->gdc_clock_override;
+    machine_model = g->machine_model;
     memset(g, 0, sizeof(*g));
     g->uc = uc;
     g->io_armed = io_armed;
+    g->gdc_clock_override = clock_override;
+    g->machine_model = machine_model;
     g->io_hooks[0] = io_hooks[0];
     g->io_hooks[1] = io_hooks[1];
     g->gaiji = gaiji;
@@ -733,6 +931,7 @@ void gfx_reset(void *vg)
     g->egc.mask = 0xFFFFu;
     egc_begin(&g->egc);
     g->gdc_display_zoom = 0;
+    g->gdc_write_zoom = 0;
     g->text_gdc_display_on = 1;
     g->gdc_pram[8] = 0xFFu;
     g->gdc_pram[9] = 0xFFu;
@@ -770,8 +969,12 @@ void gfx_attach(void *vg, void *uc_engine_handle, int attach_io)
 int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
 {
     gfx_dev *g = vg;
-    if (port == 0x60 || port == 0xA0) {
-        *value = 0x04;
+    if (port == 0xA0) {
+        *value = gdc_status(g);
+        return 1;
+    }
+    if (port == 0x60) {
+        *value = 0x04;              /* text GDC: FIFO empty */
         return 1;
     }
     if (port == 0x62 || port == 0xA2) {
@@ -786,8 +989,10 @@ int gfx_port_in(void *vg, uint32_t port, uint32_t *value)
             bit = (g->mode_6a >> 2) & 1u;
         else if (g->reg_9a0 == 0x04u)
             bit = g->pegc_256 ? 1u : 0u;
-        else if (g->reg_9a0 == 0x09u || g->reg_9a0 == 0x0Au)
+        else if (g->reg_9a0 == 0x09u)
             bit = 1u;
+        else if (g->reg_9a0 == 0x0Au)
+            bit = (g->machine_model == 2) ? 1u : 0u; /* PEGC presence */
         *value = (uint32_t)(bit | 0x02u);
         return 1;
     }
@@ -856,6 +1061,19 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
             g->text_gdc_display_on = 1u;
         return 1;
     case 0x60:
+        /* Retain the text GDC SYNC parameter block and the
+         * PITCH value (uPD7220).  The text renderer derives
+         * its geometry from mode register 1 and the PRAM
+         * areas; the retained values never contradict it
+         * (PITCH 80 at 80 columns, 40 at 40 columns, the
+         * latter matching the 2x text scale), so this is
+         * retention for observability only. */
+        if ((g->text_gdc_cmd == 0x0Eu || g->text_gdc_cmd == 0x0Fu) &&
+            g->text_gdc_param_cnt < 8u)
+            g->text_gdc_sync[g->text_gdc_param_cnt] = b;
+        else if (g->text_gdc_cmd == 0x47u &&
+                 g->text_gdc_param_cnt == 0u)
+            g->text_gdc_pitch = b;
         if (g->text_gdc_cmd == 0x4Bu) {
             if (g->text_gdc_param_cnt == 0u) {
                 g->text_gdc_cur_on = (b >> 7) & 1u;
@@ -880,6 +1098,15 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
             g->text_gdc_pram[((g->text_gdc_cmd & 0x0fu) + g->text_gdc_param_cnt) & 0x0fu] = b;
             g->text_gdc_param_cnt++;
             g->text_gdc_pram_set = 1;
+        } else {
+            /* Commands without a dedicated branch (SYNC,
+             * PITCH, ...): the counter still advances so
+             * the retained parameter blocks above index
+             * correctly.  The counter is only read by the
+             * branches keyed on the current command, and the
+             * command write resets it, so this is inert for
+             * them. */
+            g->text_gdc_param_cnt++;
         }
         return 1;
     case 0x68: mode_ff_write(&g->mode_68, b); return 1;
@@ -888,12 +1115,12 @@ int gfx_port_out(void *vg, uint32_t port, uint32_t value)
         if (b >= 0x82u && b <= 0x85u) {
             mode_ff_write(&g->gdc_clock, (uint8_t)(b - 0x82u));
         } else if ((b & 0xFEu) == 0x20u) {
-            if (g->mode_6a & 0x08u) {
+            if ((g->mode_6a & 0x08u) && g->machine_model == 2) {
                 g->pegc_256 = (uint8_t)(b & 1u);
                 arm_vram_hooks(g, (g->grcg_mode & 0x80u) != 0 || g->pegc_256 != 0);
             }
         } else if ((b & 0xFEu) == 0x68u) {
-            if (g->mode_6a & 0x08u) {
+            if ((g->mode_6a & 0x08u) && g->machine_model == 2) {
                 g->pegc_lfb = (uint8_t)(b & 1u);
                 pegc_sync_lfb(g);
             }
@@ -1010,6 +1237,39 @@ int gfx_disp_bank(void *vg) { return ((gfx_dev *)vg)->disp_bank; }
 int gfx_draw_bank(void *vg) { return ((gfx_dev *)vg)->draw_bank; }
 int gfx_grcg_mode(void *vg) { return ((gfx_dev *)vg)->grcg_mode; }
 int gfx_mode_68(void *vg) { return ((gfx_dev *)vg)->mode_68; }
+void gfx_set_clock_override(void *vg, int v)
+{
+    gfx_dev *g = vg;
+    if (g) g->gdc_clock_override = v < 0 ? -1 : (v & 3);
+}
+void gfx_set_machine_model(void *vg, int model)
+{
+    gfx_dev *g = vg;
+    if (!g)
+        return;
+    if (model < 0 || model > 2)
+        model = 2;
+    g->machine_model = model;
+    if (model != 2 && g->pegc_256) {
+        g->pegc_256 = 0;
+        g->pegc_lfb = 0;
+        pegc_sync_lfb(g);
+        arm_vram_hooks(g, (g->grcg_mode & 0x80u) != 0);
+    }
+    pegc_sync_lfb(g);
+}
+int gfx_machine_model(const void *vg)
+{
+    return vg ? ((const gfx_dev *)vg)->machine_model : 2;
+}
+int gfx_clock_override(const void *vg)
+{
+    return vg ? ((const gfx_dev *)vg)->gdc_clock_override : -1;
+}
+int gfx_clock_effective(const void *vg)
+{
+    return vg ? (int)gdc_clock_eff((const gfx_dev *)vg) : 0;
+}
 int gfx_mode_6a(void *vg) { return ((gfx_dev *)vg)->mode_6a; }
 static unsigned pram_start(const uint8_t *area)
 {
@@ -1023,17 +1283,30 @@ static unsigned pram_lines(const uint8_t *area)
 
 static int graphics_row_offset(const gfx_dev *g, unsigned row)
 {
-    unsigned stride = gdc_row_stride(g);
     unsigned remaining = row;
     for (unsigned slot = 0; slot < 4u; slot++) {
         const uint8_t *area = g->gdc_pram + slot * 4u;
         unsigned lines = pram_lines(area);
-        if (remaining < lines)
+        if (remaining < lines) {
+            /* PRAM area byte 3 bit 6 (IM) selects the 5 MHz byte-pitch
+             * unit (bit 6 set) versus the 2.5 MHz word-pitch unit
+             * (bit 6 clear, PITCH advances two bytes per unit).  This
+             * is the display-side rule NP21W's makegrph.c uses
+             * (`remain & (1 << 14)`) and matches the BIOS AH=42h
+             * programming, which writes 80 + IM=1 for 400-line areas
+             * and 40 + IM=0 for 200-line areas. */
+            unsigned stride = (area[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
+            stride &= ~1u;
             return (int)((pram_start(area) * 2u + remaining * stride) & 0x7FFFu);
+        }
         remaining -= lines;
     }
-    if (row == remaining)
+    if (row == remaining) {
+        unsigned stride = (g->gdc_pram[3] & 0x40u) ? g->gdc_pitch
+                                                   : g->gdc_pitch * 2u;
+        stride &= ~1u;
         return (int)((pram_start(g->gdc_pram) * 2u + row * stride) & 0x7FFFu);
+    }
     return -1;
 }
 
@@ -1071,6 +1344,39 @@ void gfx_debug_state(const void *vg, uint8_t out[72])
     memcpy(out + 4, g->gdc_pram, sizeof(g->gdc_pram));
     memcpy(out + 20, g->palette, sizeof(g->palette));
     memcpy(out + 24, g->analog_pal, sizeof(g->analog_pal));
+}
+
+int gfx_pegc_state(const void *vg, uint8_t pal_out[768])
+{
+    const gfx_dev *g = vg;
+    if (pal_out)
+        memset(pal_out, 0, 768);
+    if (!g)
+        return 0;
+    if (pal_out)
+        memcpy(pal_out, g->pegc_pal, sizeof(g->pegc_pal));
+    return g->pegc_256 ? 1 : 0;
+}
+
+
+/* Retained SYNC parameter blocks of both GDCs (the
+ * graphics GDC's at A0h/A2h, the text GDC's at 60h/62h). */
+void gfx_gdc_sync_params(const void *vg, uint8_t gfx_out[8],
+                         uint8_t text_out[8])
+{
+    const gfx_dev *g = vg;
+    if (gfx_out) {
+        if (g)
+            memcpy(gfx_out, g->gdc_sync, 8);
+        else
+            memset(gfx_out, 0, 8);
+    }
+    if (text_out) {
+        if (g)
+            memcpy(text_out, g->text_gdc_sync, 8);
+        else
+            memset(text_out, 0, 8);
+    }
 }
 
 void gfx_palette(void *vg, uint8_t *out)
@@ -1160,6 +1466,13 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
         } else {
         int analog16 = (g->mode_6a & 0x01u) != 0;
         unsigned repeat = gfx_vertical_repeat(g);
+        /* Display zoom magnifies both axes (uPD7220 ZOOM):
+         * gfx_vertical_repeat already returns the zoom
+         * factor vertically; horizontally each source dot
+         * covers hzoom output dots.  hzoom is 1 whenever
+         * the zoom factor is 1, so unzoomed rendering is
+         * unchanged. */
+        unsigned hzoom = (unsigned)g->gdc_display_zoom + 1u;
         for (p = 0; p < N_PLANES; p++)
             gfx_plane_read(g, p, -1, planes[p], PLANE_SIZE);
 
@@ -1171,8 +1484,9 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                 continue;
             uint8_t *dst = out_rgb24 + y * 640u * 3u;
             for (x = 0; x < 640u; x++) {
-                uint32_t boff = ((uint32_t)row_off + (x >> 3)) & 0x7FFFu;
-                uint8_t mask = (uint8_t)(0x80u >> (x & 7u));
+                uint32_t sx = x / hzoom;
+                uint32_t boff = ((uint32_t)row_off + (sx >> 3)) & 0x7FFFu;
+                uint8_t mask = (uint8_t)(0x80u >> (sx & 7u));
                 uint8_t idx = 0;
                 uint8_t cr, cg, cb;
                 if (planes[0][boff] & mask) idx |= 1u;

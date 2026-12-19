@@ -161,6 +161,12 @@ until measured otherwise:
 
 ## Transfers (READ 6h, WRITE 5h, diagnostic READ 2h, VERIFY 1h)
 
+- An INT 1Bh request from the BASIC public stack (`0060h`, with its
+  stack pointer at or above `F400h` on class entry) with a transfer
+  buffer disjoint from that stack does not use text VRAM as firmware
+  workspace. The existing shallow-stack and overlapping-buffer paths
+  retain their separate compatibility handling.
+
 - The transfer starts at (CL, DH, DL) and runs BX bytes,
   advancing sector, then head, then cylinder, by the medium's
   geometry (see § Geometry).
@@ -367,8 +373,9 @@ Verified under NP21W with HLE BIOS disabled:
 - **Parameter scope**: `N > 3` validation applies only to transfer/format
   commands (`01h`/`02h`/`05h`/`06h`/`0Dh`), not to `SENSE (04h)` or
   `INITIALIZE (03h)`.
-- **INT 1Bh internal stack**: uses `0030:00FE` (the reserved BIOS stack area)
-  rather than `0030:FFFE` (which overlaps DOS user buffers around `10000h`).
+- **INT 1Bh internal stack**: the FD entry switches to the shared BIOS stack
+  at `0A1C0:0400` (`A1C00h`-`A1FFFh`) when not already on it, rather than
+  using an IVT-page stack or overlapping DOS buffers.
 ## Code-derived records (reverse audit, 2026-12-06)
 
 Recorded from the implementation at main `d54ca4b` (`src/bios/fd.c`).

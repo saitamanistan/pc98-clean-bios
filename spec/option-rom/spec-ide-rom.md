@@ -189,14 +189,15 @@ every call (the main BIOS's work-area segment).
 
 ### Initialise (+0Fh)
 
-- **Probes the primary master** (the enumeration of
+- **Probes both primary-channel units** (the enumeration of
   `../bios/spec-1b-ide.md`: channel select via 0432h,
-  IDENTIFY DEVICE, bounded waits).
-- **Publishes the geometry cache** at **0000:05F0h**
-  (cylinders), **05F2h** (heads), **05F4h** (sectors) from
-  the probe's IDENTIFY data; when no disk answers, it
-  writes zeros. The cache is this ROM's own publication
-  and is refreshed regardless of class ownership.
+  device/head unit bit 4, IDENTIFY DEVICE, bounded waits).
+- **Publishes the geometry caches** at **0000:05F0h**
+  (cylinders), **05F2h** (heads), **05F4h** (sectors) for
+  unit 0 and **05E6h/05E8h/05EAh** for unit 1 from each
+  probe's IDENTIFY data; when no disk answers, it writes
+  zeros. The caches are this ROM's own publication and are
+  refreshed regardless of class ownership.
 - **Publishes DISK_EQUIP bit 8** (the word at 055Ch; bit 0
   of the dense fixed-disk bitmap at 055Dh,
   `../bios/spec-1b-ide.md`) **only while this ROM owns

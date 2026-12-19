@@ -466,3 +466,119 @@ basic_cold_editor_edit(struct BasicColdEditorEdit *req)
     if (req->cx < 79) req->cx++;
     else if (req->cy < 23) { req->cx = 0; req->cy++; }
 }
+
+/* Array-access helper moved out of the resident bank so the INT C4h
+   dispatcher fits.  The resident wrapper F800:4030h passes a
+   BasicArrayRefReq on the resident stack; DS=SS=resident data
+   segment, so all request fields are directly addressable. */
+#define ARRAY_SLOTS 24
+#define ARRAY_DIMS 64
+struct BasicArrayMeta {
+    char n0, n1, type;
+    uint16_t name_hash;
+    uint16_t base_seg;
+    uint16_t para_count;
+    uint32_t count;
+    unsigned int rank;
+    uint32_t dims[ARRAY_DIMS];
+};
+
+static int array_slot(char a, char b, uint16_t name_hash, char type,
+                      unsigned char __far *raw)
+{
+    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
+    unsigned int i;
+    for (i = 0; i < ARRAY_SLOTS; i++)
+        if (m[i].n0 == a && m[i].n1 == b &&
+            m[i].name_hash == name_hash && m[i].type == type)
+            return (int)i;
+    return -1;
+}
+
+static int array_free_slot(unsigned char __far *raw)
+{
+    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
+    unsigned int i;
+    for (i = 0; i < ARRAY_SLOTS; i++) if (!m[i].n0) return (int)i;
+    return -1;
+}
+
+static mbf32_t __far *array_elem_far(uint16_t base_seg, uint32_t elem_idx,
+                                     unsigned int stride)
+{
+    uint32_t byte_off = elem_idx * (uint32_t)(stride * 4U);
+    uint16_t seg = (uint16_t)(base_seg + (uint16_t)(byte_off >> 4));
+    uint16_t off = (uint16_t)(byte_off & 0x0FU);
+    return (mbf32_t __far *)(((uint32_t)seg << 16) | off);
+}
+
+static uint16_t array_alloc_paras(uint16_t __far *heap_cur, uint16_t heap_end,
+                                  uint32_t count, unsigned int stride)
+{
+    uint32_t cells_needed, paras;
+    uint16_t seg, p;
+    if (!count || count > (0xFFFFFFFFUL - 3UL) / stride) return 0;
+    cells_needed = count * (uint32_t)stride;
+    paras = (cells_needed + 3UL) >> 2;
+    if (heap_end <= *heap_cur || paras > (uint32_t)(heap_end - *heap_cur)) return 0;
+    seg = *heap_cur;
+    *heap_cur = (uint16_t)(seg + (uint16_t)paras);
+    for (p = 0; p < (uint16_t)paras; p++) {
+        uint32_t __far *q = (uint32_t __far *)((uint32_t)(seg + p) << 16);
+        q[0] = 0; q[1] = 0; q[2] = 0; q[3] = 0;
+    }
+    return seg;
+}
+
+void basic_cold_array_ref(struct BasicArrayRefReq *req)
+{
+    char a = req->a, b = req->b, type = req->type;
+    uint16_t name_hash = req->name_hash;
+    uint32_t __far *indices = req->indices;
+    unsigned char __far *raw = req->raw;
+    uint16_t __far *heap_cur = req->heap_cur;
+    int implicit_size = req->implicit_size;
+    struct BasicArrayMeta __far *m = (struct BasicArrayMeta __far *)raw;
+    unsigned int i, n, rank = req->rank;
+    uint32_t offset = 0;
+    unsigned int stride = (type == '#') ? 2U : 1U;
+    int slot = array_slot(a, b, name_hash, type, raw);
+    req->result = 0;
+    if (implicit_size < 0) {
+        uint32_t count = 1;
+        uint16_t seg;
+        if (slot >= 0 || rank == 0 || (slot = array_free_slot(raw)) < 0) return;
+        for (i = 0; i < rank; i++) {
+            if (!indices[i] || count > 0xFFFFFFFFUL / indices[i]) return;
+            count *= indices[i];
+        }
+        seg = array_alloc_paras(heap_cur, req->heap_end, count, stride);
+        if (!seg) return;
+        i = (unsigned int)slot;
+        m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].name_hash = name_hash;
+        m[i].base_seg = seg;
+        m[i].para_count = (uint16_t)(*heap_cur - seg);
+        m[i].count = count; m[i].rank = rank;
+        for (n = 0; n < rank; n++) m[i].dims[n] = indices[n];
+        req->result = array_elem_far(seg, 0, stride);
+        return;
+    }
+    if (slot < 0) {
+        uint16_t seg;
+        if (!implicit_size || rank != 1 || (slot = array_free_slot(raw)) < 0) return;
+        seg = array_alloc_paras(heap_cur, req->heap_end, (uint32_t)implicit_size, stride);
+        if (!seg) return;
+        i = (unsigned int)slot;
+        m[i].n0 = a; m[i].n1 = b; m[i].type = type; m[i].name_hash = name_hash;
+        m[i].base_seg = seg;
+        m[i].para_count = (uint16_t)(*heap_cur - seg);
+        m[i].count = (uint32_t)implicit_size; m[i].rank = 1; m[i].dims[0] = (uint32_t)implicit_size;
+    }
+    i = (unsigned int)slot;
+    if (rank != m[i].rank) return;
+    for (n = 0; n < rank; n++) {
+        if (indices[n] >= m[i].dims[n]) return;
+        offset = offset * m[i].dims[n] + indices[n];
+    }
+    req->result = array_elem_far(m[i].base_seg, offset, stride);
+}

@@ -6,6 +6,7 @@ OPTION MAP=basic_cold.map
 NAME basic_cold_head.bin
 FILE src/cold_entry.obj
 FILE src/cold.obj
+FILE src/cold_tokenizer.obj
 FILE src/rt_all.obj
 ORDER
   CLNAME CODE

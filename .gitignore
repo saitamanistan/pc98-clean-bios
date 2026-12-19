@@ -2,6 +2,7 @@
 *.img
 *.bin
 build/
+/docs/agent/
 dist/
 .tools/
 .venv/

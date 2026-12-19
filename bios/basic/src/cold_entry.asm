@@ -5,6 +5,8 @@ extrn basic_cold_statement_end_ : near
 extrn basic_cold_error_text_    : near
 extrn basic_cold_gfx_draw_      : near
 extrn basic_cold_editor_edit_   : near
+extrn basic_cold_tokenize_      : near
+extrn basic_cold_array_ref_     : near
 
 CODE_GATE segment byte public 'CODE'
 assume cs:CODE_GATE
@@ -26,6 +28,45 @@ cold_base:
     db (28h - ($ - cold_base)) dup (90h)
 
 ; +28h (4028h): basic_cold_editor_edit_entry
+    jmp stub_editor_edit
+    db (2Ch - ($ - cold_base)) dup (90h)
+
+; +2Ch (402Ch): cold tokenizer entry (request in AX)
+    jmp stub_tokenize
+    db (30h - ($ - cold_base)) dup (90h)
+
+; +30h (4030h): cold array-access entry (request in AX)
+    jmp stub_array_ref
+    db (34h - ($ - cold_base)) dup (90h)
+
+stub_tokenize:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    push ds
+    push es
+    mov bx, ss
+    mov ds, bx
+    call basic_cold_tokenize_
+    jmp short stub_ret
+
+stub_array_ref:
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    push ds
+    push es
+    mov bx, ss
+    mov ds, bx
+    call basic_cold_array_ref_
+    jmp short stub_ret
+
 stub_editor_edit:
     push bx
     push cx

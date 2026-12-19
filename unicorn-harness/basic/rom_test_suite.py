@@ -136,7 +136,7 @@ def check_run(case, banks, output_dir):
                           done=_run_done(case, expected), min_slices=2)
     actual = _serial_text(machine, case)
     path = os.path.join(output_dir, case["name"] + "-run.txt")
-    with open(path, "w", encoding="ascii", newline="") as f:
+    with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(actual)
     screen = machine.screen_text()
     ports_ok = all(pair in set(machine.port_log) for pair in _port_pairs(case))
@@ -221,7 +221,7 @@ def check_list(case, banks, output_dir):
         screen = machine.screen_text()
         found = _list_found(screen, expected_rows)
     path = os.path.join(output_dir, case["name"] + "-list.txt")
-    with open(path, "w", encoding="ascii", newline="") as f:
+    with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(screen)
     _close(machine)
     label = "%s %s/list" % ("PASS" if found else "FAIL", case["name"])

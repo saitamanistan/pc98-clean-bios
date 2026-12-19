@@ -118,10 +118,15 @@ int1f_trampoline_ proc near
     cmp ax, 2
     jae i1f_depth_fail
     inc word ptr ds:[05FCh]
-    test ax, ax
+    ; The FD/IDE/SASI entries share this 0A1C0 stack.  If already on
+    ; it, keep the live SP so the caller's frames are not overwritten.
+    mov ax, ss
+    cmp ax, 0A1C0h
+    je short i1f_already_shared
     mov ax, 0400h
-    jz i1f_lvl0
-    sub ax, 0100h
+    cmp word ptr ds:[05FCh], 1
+    je short i1f_lvl0
+    mov ax, 0300h
 i1f_lvl0:
     push ax
     mov ax, ss
@@ -129,6 +134,11 @@ i1f_lvl0:
     mov ax, 0A1C0h
     mov ss, ax
     mov sp, word ptr ds:[bp-2]
+    jmp short i1f_common
+i1f_already_shared:
+    mov ax, ss
+    mov ds, ax
+i1f_common:
     push ds
     lea ax, [bp+6]
     push ax

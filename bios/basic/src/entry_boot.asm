@@ -5,6 +5,7 @@ include rom_syms.inc
 
 extrn basic_cold_main_     : near
 extrn basic_cold_continue_ : near
+extrn basic_c4_dispatch_   : near
 extrn mdl_halt_            : near
 
 _TEXT segment byte public 'CODE'
@@ -66,7 +67,24 @@ ram_entry:
     mov dx, 043Dh
     mov al, 02h
     out dx, al
+    ; Use the interpreter's existing 64 KiB symbol/string reservation,
+    ; immediately after the program segment, for small-model data/stack.
+    ; The public firmware work area remains at 0060h.
+    xor ax, ax
+    mov es, ax
+    mov al, es:[0501h]
+    and ax, 7
+    jnz short reserve_internal_segment
+    ; The 128 KiB configuration cannot fit a separate 64 KiB segment
+    ; alongside the existing BASIC program area.
     mov ax, 0060h
+    jmp short memory_segment_ready
+reserve_internal_segment:
+    mov ax, 2000h
+    test byte ptr es:[0500h], 40h
+    jz short memory_segment_ready
+    mov ax, 2600h
+memory_segment_ready:
     mov ds, ax
     mov ss, ax
     mov es, ax
@@ -82,8 +100,6 @@ ram_entry:
     sub cx, RODATA_VMA
     push es
     push ds
-    mov ax, 0060h
-    mov es, ax
     rep movsb
     pop ds
     pop es
@@ -100,16 +116,297 @@ halt_loop:
 
 public cold_restack_
 cold_restack_:
-    mov sp, word ptr ds:[06AAh]
+    mov ax, 0060h
+    mov es, ax
+    mov sp, word ptr es:[06AAh]
     jmp basic_cold_continue_
+
+public c4_default_
+c4_default_:
+    push ds
+    push es
+    push bp
+    push di
+    push si
+    push dx
+    push cx
+    push bx
+    push ax
+    mov ax, ss
+    mov ds, ax
+    mov ax, sp
+    mov word ptr ds:[1790h], ax
+    xor ax, ax
+    mov es, ax
+    mov al, es:[0501h]
+    and al, 7
+    jz short c4_no_extra
+    mov ax, 2000h
+    test byte ptr es:[0500h], 40h
+    jz short c4_seg_ready
+    mov ax, 2600h
+    jmp short c4_seg_ready
+c4_no_extra:
+    mov ax, 0060h
+c4_seg_ready:
+    cli
+    mov ss, ax
+    mov sp, 0A000h
+    mov ds, ax
+    mov es, ax
+    cld
+    sti
+    call basic_c4_dispatch_
+    cli
+    mov ax, 0060h
+    mov ss, ax
+    mov ds, ax
+    mov es, ax
+    mov sp, word ptr ds:[1790h]
+    pop ax
+    pop bx
+    pop cx
+    pop dx
+    pop si
+    pop di
+    pop bp
+    pop es
+    pop ds
+    iret
 
 public c6_default_
 c6_default_:
     mov al, 0FFh
     iret
 
+; Resident DISK BASIC expects its public data and stack in 0060h.
+; The interpreter's own near pointers use the relocated DS=SS segment.
+public basic_disk_c6_
+basic_disk_c6_:
+    push bp
+    push ds
+    push es
+    push si
+    push dx
+    pushf
+    push ax
+    mov si, sp
+    mov ax, ss
+    mov es, ax
+    mov ax, 0060h
+    mov dx, es
+    cmp dx, ax
+    je short c6_same_stack
+    cli
+    mov ss, ax
+    mov sp, 0F7FEh
+    push es
+    push si
+    push word ptr es:[si+2]
+    popf
+    mov dx, es:[si+4]
+    mov ax, es:[si]
+    push ax
+    mov ax, 0060h
+    mov ds, ax
+    mov es, ax
+    pop ax
+    xor bp, bp
+    int 0C6h
+    pop si
+    pop es
+    mov dx, es
+    cli
+    mov ss, dx
+    mov sp, si
+    add sp, 2
+    popf
+    pop dx
+    pop si
+    pop es
+    pop ds
+    pop bp
+    ret
+c6_same_stack:
+    pop ax
+    popf
+    pop dx
+    push ax
+    mov ax, 0060h
+    mov ds, ax
+    mov es, ax
+    pop ax
+    xor bp, bp
+    int 0C6h
+    pop si
+    pop es
+    pop ds
+    pop bp
+    ret
+
+; Far transfer to a user routine, which returns through IRET.
+; AX = segment, DX = offset, CX = argument count, BX = pointer table.
+public basic_machine_call_
+basic_machine_call_:
+    push bp
+    push bx
+    push si
+    push di
+    push ds
+    push es
+    push cx
+    pushf
+    push ax
+    mov si, sp
+    mov ax, ss
+    mov es, ax
+    cmp ax, 0060h
+    je short machine_same_stack
+    mov ax, 0060h
+    cli
+    mov ss, ax
+    mov sp, 0F7FEh
+    push es
+    push si
+    push word ptr es:[si+2]
+    popf
+    mov ax, es:[si]
+    mov si, cx
+    push ax
+    mov ax, 0060h
+    mov ds, ax
+    mov es, ax
+    pop ax
+    pushf
+    push cs
+    mov cx, offset machine_public_return
+    push cx
+    push ax
+    push dx
+    mov ax, si
+    retf
+machine_public_return:
+    pop si
+    pop es
+    mov dx, es
+    cli
+    mov ss, dx
+    mov sp, si
+    add sp, 2
+    popf
+    jmp short machine_call_return
+machine_same_stack:
+    pop ax
+    popf
+    mov si, cx
+    ; CALL argument descriptors are copied to public memory by the caller;
+    ; USR also exposes its accumulator in the public BASIC work area.
+    push ax
+    mov ax, 0060h
+    mov ds, ax
+    pop ax
+    pushf
+    push cs
+    mov cx, offset machine_call_return
+    push cx
+    push ax
+    push dx
+    mov ax, si
+    retf
+machine_call_return:
+    pop cx
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop bx
+    pop bp
+    ret
+
 public int_default_
 int_default_:
+    iret
+
+; INT 98h: observed default-console text clear.  Preserve the attribute
+; plane and the function-key rows; the general CONSOLE contract is open.
+public basic_text_clear_
+basic_text_clear_:
+    push ax
+    push cx
+    push di
+    push es
+    mov ax, 0A000h
+    mov es, ax
+    xor di, di
+    mov ax, 0020h
+    mov cx, 1600
+    cld
+    rep stosw
+    mov ax, 0060h
+    mov es, ax
+    mov word ptr es:[1F00h], 0
+    mov word ptr es:[1F02h], 0
+    pop es
+    pop di
+    pop cx
+    pop ax
+    iret
+
+; Minimal GSCREEN forms observed for the disk boot program.
+public basic_gscreen_
+basic_gscreen_:
+    push ax
+    cmp word ptr [bx], 3
+    je gscreen_400
+    cmp word ptr [bx], 0
+    jne gscreen_done
+    cmp word ptr [bx+2], 0
+    je gscreen_enable
+    cmp word ptr [bx+2], 0100h
+    jne gscreen_done
+    xor al, al
+    out 0A6h, al
+    mov al, 0Dh
+    out 0A2h, al
+    xor al, al
+    out 0A4h, al
+    mov al, 02h
+    out 68h, al
+    mov al, 09h
+    out 68h, al
+    mov al, 4Bh
+    out 0A2h, al
+    mov al, 01h
+    out 0A0h, al
+    mov al, 70h
+    out 0A2h, al
+    xor al, al
+    out 0A0h, al
+    out 0A0h, al
+    out 0A0h, al
+    mov al, 19h
+    out 0A0h, al
+    jmp short gscreen_done
+gscreen_400:
+    cmp word ptr [bx+2], 0
+    je gscreen_enable
+    cmp word ptr [bx+2], 0100h
+    jne gscreen_done
+    push cx
+    mov ax, 4200h
+    mov cx, 0C000h
+    int 18h
+    pop cx
+    xor al, al
+    out 6Ah, al             ; GSCREEN mode 3 uses the digital palette.
+    out 0A4h, al
+gscreen_enable:
+    xor al, al
+    out 0A6h, al
+    mov al, 0Dh
+    out 0A2h, al
+gscreen_done:
+    pop ax
     iret
 
 _TEXT ends
