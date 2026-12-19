@@ -63,11 +63,12 @@
 #define BMDMA_CMD_READ      0x08    /* direction: device -> memory */
 #define BMDMA_ST_INT        0x04
 
-/* PRD table scratch at phys 9E800h: clear of the FD bounce buffer
- * (9E000h) and the FD guard block (9E400h).  8 entries of 8 bytes;
- * a maximal transfer (127 sectors) needs at most 2. */
-#define IDE_PRD_SEG         0xA1C0
-#define IDE_PRD_PHYS        0xA1C00UL
+/* PRD table scratch at phys A1800h: clear of the shared BIOS stack
+ * (A1C00h-A1FFFh), the FD bounce buffer (A1000h) and the FD guard
+ * block (A1400h-A173Fh).  8 entries of 8 bytes; a maximal transfer
+ * (127 sectors) needs at most 2. */
+#define IDE_PRD_SEG         0xA180
+#define IDE_PRD_PHYS        0xA1800UL
 #define IDE_PRD_MAX         8
 #define IDE_STATUS_BSY      0x80
 #define IDE_STATUS_DRQ      0x08
@@ -77,16 +78,17 @@
  * attached device never completes a command. */
 #define IDE_SPIN 0xFFFFu
 
-static int ide_identify(uint16_t *cylinders, uint16_t *heads,
+static int ide_identify(uint8_t unit, uint16_t *cylinders, uint16_t *heads,
                         uint16_t *sectors)
 {
     uint16_t i;
     uint8_t status = 0;
 
     /* The 432h bank selector chooses the primary channel (bank 0).
-     * Select the master before checking its task-file status. */
+     * Select master (unit 0) or slave (unit 1) before checking the
+     * task-file status. */
     outb(IDE_CHANNEL_SELECT, 0x00);
-    outb(IDE_DEVICE, 0xA0);
+    outb(IDE_DEVICE, (uint8_t)(0xA0 | ((unit & 1u) << 4)));
 
     status = inb(IDE_STATUS);
     if (status == 0x00 || status == 0xFF)
@@ -146,28 +148,42 @@ static int ide_identify(uint16_t *cylinders, uint16_t *heads,
  * probe found the disk -- a read-modify-write that
  * touches no other bit, so a co-resident provider's
  * publication is never erased. */
-static void ide_publish(int found, uint16_t cylinders,
+static void ide_publish(uint8_t unit, int found, uint16_t cylinders,
                         uint16_t heads, uint16_t sectors)
 {
-    wa_wr16(WA_IDE_GEOM_C, found ? cylinders : 0);
-    wa_wr16(WA_IDE_GEOM_H, found ? heads : 0);
-    wa_wr16(WA_IDE_GEOM_S, found ? sectors : 0);
+    /* Unit 0 keeps the 05F0h project cache; unit 1 uses the free
+     * work-area cells 05E6h/05E8h/05EAh (memory-map.md). */
+    uint16_t c = unit ? 0x05E6 : WA_IDE_GEOM_C;
+    uint16_t h = unit ? 0x05E8 : WA_IDE_GEOM_H;
+    uint16_t s = unit ? 0x05EA : WA_IDE_GEOM_S;
+    uint16_t bit = (uint16_t)(0x0100u << (unit & 1u));
+    wa_wr16(c, found ? cylinders : 0);
+    wa_wr16(h, found ? heads : 0);
+    wa_wr16(s, found ? sectors : 0);
     if (wa_rd16(WA_CLASS0_SEG) == IDE_ROM_SEG) {
         uint16_t equip = wa_rd16(WA_DISK_EQUIP);
-        equip &= (uint16_t)~0x0100;
+        equip &= (uint16_t)~bit;
         if (found)
-            equip |= 0x0100;
+            equip |= bit;
         wa_wr16(WA_DISK_EQUIP, equip);
     }
 }
 
-/* The initialise entry body (+0Fh): probe the primary
- * master and publish the result. */
+static void ide_publish_units(void)
+{
+    uint8_t unit;
+    for (unit = 0; unit < 2; unit++) {
+        uint16_t cylinders = 0, heads = 0, sectors = 0;
+        int found = ide_identify(unit, &cylinders, &heads, &sectors);
+        ide_publish(unit, found, cylinders, heads, sectors);
+    }
+}
+
+/* The initialise entry body (+0Fh): probe both primary-channel
+ * units and publish the results. */
 void ide_initialise_body(void)
 {
-    uint16_t cylinders = 0, heads = 0, sectors = 0;
-    int found = ide_identify(&cylinders, &heads, &sectors);
-    ide_publish(found, cylinders, heads, sectors);
+    ide_publish_units();
 }
 
 static void ide_result(struct saved_regs __far *r, uint8_t status)
@@ -281,7 +297,7 @@ static uint16_t ide_read_msw(void)
 }
 #endif
 
-static int ide_try_dma(struct saved_regs __far *r, uint8_t al,
+static int ide_try_dma(struct saved_regs __far *r, uint8_t al, uint8_t unit,
                        uint8_t command, uint16_t heads, uint16_t sectors,
                        uint32_t first, uint16_t count, uint8_t *result)
 {
@@ -299,13 +315,14 @@ static int ide_try_dma(struct saved_regs __far *r, uint8_t al,
         uint16_t cylinder = (uint16_t)(track / heads);
         uint8_t head = (uint8_t)(track - (track / heads) * heads);
         uint8_t sector = (uint8_t)(first - (first / sectors) * sectors);
-        outb(IDE_DEVICE, (uint8_t)(0xA0 | head));
+        outb(IDE_DEVICE, (uint8_t)(0xA0 | ((unit & 1u) << 4) | head));
         outb(0x0644, (uint8_t)count);
         outb(0x0646, (uint8_t)(sector + 1));
         outb(0x0648, (uint8_t)cylinder);
         outb(0x064A, (uint8_t)(cylinder >> 8));
     } else {
-        outb(IDE_DEVICE, (uint8_t)(0xE0 | ((first >> 24) & 0x0F)));
+        outb(IDE_DEVICE, (uint8_t)(0xE0 | ((unit & 1u) << 4) |
+                                   ((first >> 24) & 0x0F)));
         outb(0x0644, (uint8_t)count);
         outb(0x0646, (uint8_t)first);
         outb(0x0648, (uint8_t)(first >> 8));
@@ -342,12 +359,13 @@ static uint8_t ide_transfer(struct saved_regs __far *r, uint8_t al,
     uint16_t count, i, j;
     uint32_t capacity, lba, first;
     uint16_t cylinder;
+    uint8_t unit = (uint8_t)(al & 0x0Fu);
     uint8_t head, sector;
     uint8_t __far *buffer;
 
     if (!r->bx || (r->bx & 0x01FFu) || r->bx > 0xFE00u)
         return 0x20;
-    if (!ide_identify(&cylinders, &heads, &sectors) ||
+    if (unit > 1 || !ide_identify(unit, &cylinders, &heads, &sectors) ||
         !cylinders || !heads || heads > 0xFF ||
         !sectors || sectors > 0xFF)
         return 0xD0;
@@ -370,7 +388,7 @@ static uint8_t ide_transfer(struct saved_regs __far *r, uint8_t al,
     buffer = (uint8_t __far *)(((uint32_t)r->es << 16) | r->bp);
     if (ide_dma_present()) {
         uint8_t dma_result;
-        if (ide_try_dma(r, al, command, heads, sectors, first, count,
+        if (ide_try_dma(r, al, unit, command, heads, sectors, first, count,
                         &dma_result))
             return dma_result;
     }
@@ -383,14 +401,15 @@ static uint8_t ide_transfer(struct saved_regs __far *r, uint8_t al,
             cylinder = (uint16_t)(track / heads);
             head = (uint8_t)(track - (track / heads) * heads);
             sector = (uint8_t)(lba - (lba / sectors) * sectors);
-            device = (uint8_t)(0xA0 | head);
+            device = (uint8_t)(0xA0 | ((unit & 1u) << 4) | head);
             outb(IDE_DEVICE, device);
             outb(0x0644, 1);
             outb(0x0646, (uint8_t)(sector + 1));
             outb(0x0648, (uint8_t)cylinder);
             outb(0x064A, (uint8_t)(cylinder >> 8));
         } else {
-            device = (uint8_t)(0xE0 | ((lba >> 24) & 0x0F));
+            device = (uint8_t)(0xE0 | ((unit & 1u) << 4) |
+                               ((lba >> 24) & 0x0F));
             outb(IDE_DEVICE, device);
             outb(0x0644, 1);
             outb(0x0646, (uint8_t)lba);
@@ -439,12 +458,13 @@ static uint8_t ide_format(struct saved_regs __far *r, uint8_t ah)
     uint32_t capacity, first, lba;
     uint16_t i, j;
     uint8_t al = (uint8_t)r->ax;
+    uint8_t unit = (uint8_t)(al & 0x0Fu);
 
     if (ah & 0x80)
         return 0xD0;
     if (!(al & 0x80) && (uint8_t)r->dx)
         return 0x30;
-    if (!ide_identify(&cylinders, &heads, &sectors) ||
+    if (unit > 1 || !ide_identify(unit, &cylinders, &heads, &sectors) ||
         !cylinders || !heads || heads > 0xFF ||
         !sectors || sectors > 0xFF)
         return 0x60;
@@ -471,7 +491,8 @@ static uint8_t ide_format(struct saved_regs __far *r, uint8_t ah)
     for (i = 0; i < sectors; i++) {
         uint32_t at = first + i;
         outb(IDE_CHANNEL_SELECT, 0x00);
-        outb(IDE_DEVICE, (uint8_t)(0xE0 | ((at >> 24) & 0x0F)));
+        outb(IDE_DEVICE, (uint8_t)(0xE0 | ((unit & 1u) << 4) |
+                                   ((at >> 24) & 0x0F)));
         outb(0x0644, 1);
         outb(0x0646, (uint8_t)at);
         outb(0x0648, (uint8_t)(at >> 8));
@@ -503,8 +524,9 @@ static uint8_t ide_verify(struct saved_regs __far *r)
 {
     uint16_t cylinders = 0, heads = 0, sectors = 0;
     uint32_t capacity, first, lba;
+    uint8_t unit = (uint8_t)((uint8_t)r->ax & 0x0Fu);
 
-    if (!ide_identify(&cylinders, &heads, &sectors) ||
+    if (unit > 1 || !ide_identify(unit, &cylinders, &heads, &sectors) ||
         !cylinders || !heads || heads > 0xFF ||
         !sectors || sectors > 0xFF)
         return 0x60;
@@ -529,7 +551,8 @@ static uint8_t ide_verify(struct saved_regs __far *r)
     }
 
     outb(IDE_CHANNEL_SELECT, 0x00);
-    outb(IDE_DEVICE, (uint8_t)(0xE0 | ((first >> 24) & 0x0F)));
+    outb(IDE_DEVICE, (uint8_t)(0xE0 | ((unit & 1u) << 4) |
+                               ((first >> 24) & 0x0F)));
     outb(0x0644, (uint8_t)sectors);
     outb(0x0646, (uint8_t)first);
     outb(0x0648, (uint8_t)(first >> 8));
@@ -545,22 +568,20 @@ void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
     uint8_t ah = (uint8_t)(r->ax >> 8);
     uint8_t al = (uint8_t)r->ax;
     uint8_t command = (uint8_t)(ah & 0x0F);
+    uint8_t unit = (uint8_t)(al & 0x0Fu);
     (void)seg;
 
-    /* INITIALIZE is class-wide in the reference service. This
-     * project currently probes and publishes primary master only:
-     * the probe refreshes the geometry cache and, while this ROM
-     * owns the classes, the DISK_EQUIP unit bit. */
+    /* INITIALIZE is class-wide in the reference service: probe both
+     * primary-channel units, refresh their geometry caches and, while
+     * this ROM owns the classes, the DISK_EQUIP unit bits. */
     if (command == 0x03) {
-        uint16_t cylinders = 0, heads = 0, sectors = 0;
-        int found = ide_identify(&cylinders, &heads, &sectors);
-        ide_publish(found, cylinders, heads, sectors);
+        ide_publish_units();
         ide_result(r, 0x00);
         return;
     }
 
-    if ((al & 0x0F) != 0 ||
-        !(wa_rd16(WA_DISK_EQUIP) & 0x0100)) {
+    if (unit > 1 ||
+        !(wa_rd16(WA_DISK_EQUIP) & (uint16_t)(0x0100u << unit))) {
         ide_result(r, 0x60);
         return;
     }
@@ -574,7 +595,7 @@ void ide_dispatch(struct saved_regs __far *r, uint16_t seg)
         uint16_t cylinders = 0;
         uint16_t heads = 0;
         uint16_t sectors = 0;
-        if (!ide_identify(&cylinders, &heads, &sectors) ||
+        if (!ide_identify(unit, &cylinders, &heads, &sectors) ||
             cylinders == 0 || heads == 0 || heads > 0xFF ||
             sectors == 0 || sectors > 0xFF) {
             ide_result(r, 0x60);

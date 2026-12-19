@@ -10,9 +10,12 @@
  * B8000h), the guest-visible model the reference HLE
  * handler implements: the contract is the VRAM contents,
  * the work area and the registers, not the GDC command
- * stream (spec/bios/minimal-boot.md section 11).  AH=4Dh
- * is a PC-9821-generation function and is not implemented
- * (spec-18-4d.md).
+ * stream (spec/bios/minimal-boot.md section 11).  AH=4Dh,
+ * the PC-9821-generation PEGC 256-colour switch, IS
+ * implemented in the dispatch below (spec-18-4d.md); the
+ * codes outside the genuine provided set {40h-4Ah, 4Dh}
+ * (4Bh / 4Ch / 4Eh and up) fall through unclaimed, matching
+ * the genuine bare-return behaviour (spec-18-4a.md).
  *
  * Every handler preserves all registers (the documented
  * return convention for the set): handlers read the saved
@@ -562,12 +565,17 @@ static const uint8_t gfx_sync400[8] = {
 };
 static const uint8_t gfx_scroll_up[4] = { 0x40, 0x1F, 0x80, 0x0C };
 static const uint8_t gfx_scroll_lo[4] = { 0x00, 0x00, 0x80, 0x0C };
+/* Old 2.5 MHz 8-color machine: 400 lines with word-unit PITCH 40
+ * (IM clear, 80 bytes per row in the renderer's doubled-word unit). */
+static const uint8_t gfx_scroll_old_all[4] = { 0x00, 0x00, 0x00, 0x19 };
 
 static void gfx_area(struct saved_regs __far *r, uint16_t seg, uint8_t ch)
 {
     uint8_t area = (uint8_t)(ch & 0xC0);
     uint8_t amap = ((ch & 0xC0) == 0xC0) ? 2
                  : ((ch & 0xC0) == 0x40) ? 1 : 0;
+    uint8_t u = wa_rd8(WA_PRXDUPD);
+    int is_400 = (area == 0xC0) && ((u & 0x24u) != 0);
     int i;
 
     outb(P_G_BANK, (uint8_t)((ch >> 4) & 1));
@@ -578,7 +586,7 @@ static void gfx_area(struct saved_regs __far *r, uint16_t seg, uint8_t ch)
         outb(P_MODE1, 0x02);
         outb(P_MODE2, 0x04);
     }
-    if (area == 0xC0) {
+    if (is_400) {
         /* The 400-line (ALL) transition. */
         outb(P_G_CMD, 0x05);
         outb(P_G_CMD, 0x0E);
@@ -597,12 +605,9 @@ static void gfx_area(struct saved_regs __far *r, uint16_t seg, uint8_t ch)
         outb(P_MODE1, 0x08);
         outb(P_G_CMD, 0x4B);
         outb(P_G_PARAM, 0x00);
-        {
-            uint8_t u = wa_rd8(WA_PRXDUPD);
-            if ((u & 0x24) == 0x20)
-                u = (uint8_t)(u ^ 0x04);
-            wa_wr8(WA_PRXDUPD, (uint8_t)(u | 0x08));
-        }
+        if ((u & 0x24u) == 0x20u)
+            u = (uint8_t)(u ^ 0x04u);
+        wa_wr8(WA_PRXDUPD, (uint8_t)(u | 0x08u));
         outb(P_G_CMD, 0x70);
         outb(P_G_PARAM, 0x00);
         outb(P_G_PARAM, 0x00);
@@ -618,16 +623,43 @@ static void gfx_area(struct saved_regs __far *r, uint16_t seg, uint8_t ch)
         outb(P_G_PARAM, 0x02);
         outb(P_MODE2, 0x01);
     } else {
-        const uint8_t __far *sc = (area == 0x40)
+        const uint8_t __far *sc = (area == 0xC0)
+            ? IMG_PTR(seg, gfx_scroll_old_all, uint8_t)
+            : (area == 0x40)
             ? IMG_PTR(seg, gfx_scroll_up, uint8_t)
             : IMG_PTR(seg, gfx_scroll_lo, uint8_t);
+        /* Non-5 MHz display areas: select the 2.5 MHz clock (82h/84h
+         * clear both clock flip-flops) and PITCH 40 (word units, 80
+         * bytes per row with IM clear).  The old code left the
+         * clock/pitch from a previous 400-line ALL call in place,
+         * which made the display address stride twice as large as
+         * intended for games that switch to 200-line areas.  The old
+         * 8-color machine (PRXDUPD bit 5 clear) takes this branch for
+         * ALL as a 400-line screen with PITCH 40 (word units), not a
+         * doubled 200-line screen. */
+        if ((u & 0x24u) == 0x24u) {
+            u = (uint8_t)(u ^ 0x04u);
+            u = (uint8_t)(u | 0x08u);
+            wa_wr8(WA_PRXDUPD, u);
+        }
+        outb(P_MODE2, 0x82);
+        outb(P_MODE2, 0x84);
+        outb(P_G_CMD, 0x47);
+        outb(P_G_PARAM, 40);
+        if (area == 0xC0) {
+            /* Clear the 200LINE flip-flop for the old 400-line ALL mode
+             * (same effect as the 400-line branch's 08h to port 68h). */
+            outb(P_MODE1, 0x08);
+            outb(P_G_CMD, 0x46);
+            outb(P_G_PARAM, 0x00);
+        }
         outb(P_G_CMD, 0x70);
         for (i = 0; i < 4; i++)
             outb(P_G_PARAM, sc[i]);
     }
     /* CRT_BIOS [0597h] bits 1:0 publish the area class. */
     wa_wr8(0x0597, (uint8_t)((wa_rd8(0x0597) & 0xFC) | amap));
-    if (area != 0xC0) {
+    if (!is_400) {
         outb(P_G_CMD, 0x4B);
         outb(P_G_PARAM, 0x00);
         outb(P_G_PARAM, 0x00);
@@ -653,6 +685,13 @@ int graphics_dispatch(struct saved_regs __far *r, uint16_t seg)
         r->bx = (uint16_t)((r->bx & 0x00FFu) | 0x0100u);
         return 1;
     case 0x4D:  /* PC-9821 256-color PEGC mode set (CH=1 on, CH=0 off) */
+        /* Only PEGC-capable machines (port 9A0h selector 0Ah) have
+         * the 256-color extension; 16-color/old models ignore it. */
+        outb(0x9A0, 0x0A);
+        if (!(inb(0x9A0) & 0x01u)) {
+            r->ax = (uint16_t)(r->ax & 0x00FFu);
+            return 1;
+        }
         outb(P_MODE2, 0x07);
         outb(P_MODE2, (ch & 1u) ? 0x21 : 0x20);
         r->ax = (uint16_t)(r->ax & 0x00FFu);

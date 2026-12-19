@@ -38,8 +38,19 @@ import unicorn  # noqa: F401
 import tvram_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.so")
+if getattr(sys, "frozen", False):
+    # PyInstaller bundle: the spec collects dist/roms and the core
+    # library at the bundle root (sys._MEIPASS).
+    ROOT = sys._MEIPASS
+else:
+    ROOT = os.path.dirname(os.path.dirname(HERE))
+_CORE_LIB_NAME = ("libunicorn_pc98.dll" if sys.platform == "win32"
+                  else "libunicorn_pc98.so")
+CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", _CORE_LIB_NAME)
+# Project-defined BIOS work-area cell published by the clean-room BASIC
+# editor for the INS lamp.  Do not confuse this with 0060:0505h (the genuine
+# N88-BASIC SRV-type work area written by disk boot sectors).
+INS_MODE_PHYS_ADDR = 0x05E0
 
 PC98_IO_PORT_NAMES = {
     0x00: "PIC Master Cmd / ISR",
@@ -139,6 +150,7 @@ class Pc98Config(ctypes.Structure):
         ("gfx_enabled", ctypes.c_int),
         ("log_ports", ctypes.c_int),
         ("fd_drives_mask", ctypes.c_uint32),
+        ("machine_model", ctypes.c_int),
     ]
 
 
@@ -316,6 +328,10 @@ class _FrameWorker(threading.Thread):
         window.lib.pc98_get_crt_info(machine, ctypes.byref(crt))
         gdc = (ctypes.c_uint8 * 72)()
         window.lib.pc98_get_gdc_debug(machine, gdc)
+        pegc = (ctypes.c_uint8 * 768)()
+        pegc_on = 0
+        if hasattr(window.lib, "pc98_get_pegc_state"):
+            pegc_on = window.lib.pc98_get_pegc_state(machine, pegc)
         opna = (ctypes.c_uint8 * 24)()
         ssg = (ctypes.c_uint8 * 14)()
         adpcm = (ctypes.c_uint8 * 8)()
@@ -328,7 +344,7 @@ class _FrameWorker(threading.Thread):
         window.lib.pc98_get_opna_pcm86_debug(machine, pcm86)
         window.lib.pc98_kbd_get_state(machine, ctypes.byref(rep), ctypes.byref(leds))
         window.lib.pc98_mem_read(machine, 0x053A, key_flags, 1)
-        window.lib.pc98_mem_read(machine, 0x0B05, ins_state, 1)
+        window.lib.pc98_mem_read(machine, INS_MODE_PHYS_ADDR, ins_state, 1)
         window.lib.pc98_heatmap_diff(machine, window._heat_shadow, heat_dirty)
         window.lib.pc98_io_map_drain(machine, io_rw, io_values)
         return {
@@ -337,6 +353,7 @@ class _FrameWorker(threading.Thread):
                               for name, _ in Pc98AccessCounters._fields_),
             "crt": tuple(getattr(crt, name) for name, _ in Pc98CrtInfo._fields_),
             "gdc": bytes(gdc),
+            "pegc": (int(pegc_on), bytes(pegc)),
             "opna": bytes(opna),
             "ssg": bytes(ssg),
             "adpcm": tuple(adpcm),
@@ -438,9 +455,20 @@ class _FrameWorker(threading.Thread):
 
 def load_core():
     uc_lib_dir = os.path.join(os.path.dirname(unicorn.__file__), "lib")
-    for so in glob.glob(os.path.join(uc_lib_dir, "libunicorn.so*")):
-        ctypes.CDLL(so, mode=ctypes.RTLD_GLOBAL)
-        break
+    # Preload the Unicorn engine library so the core library can bind
+    # its uc_* imports: RTLD_GLOBAL on POSIX; on Windows an already
+    # loaded module satisfies the core DLL's import by name.
+    if sys.platform == "win32":
+        uc_patterns = ("unicorn.dll", "libunicorn.dll")
+    else:
+        uc_patterns = ("libunicorn.so*", "libunicorn.dylib*")
+    uc_candidates = []
+    for pattern in uc_patterns:
+        uc_candidates.extend(
+            sorted(glob.glob(os.path.join(uc_lib_dir, pattern))))
+    if uc_candidates:
+        ctypes.CDLL(uc_candidates[0],
+                    mode=getattr(ctypes, "RTLD_GLOBAL", 0))
     # DrvFS can return stale executable mappings for rebuilt libraries.
     core_path = os.path.realpath(CORE_LIB)
     if sys.platform == "linux" and core_path.startswith("/mnt/"):
@@ -540,6 +568,18 @@ def load_core():
     lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
     lib.pc98_set_opna_mix.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     lib.pc98_set_opna_mix.restype = None
+    if hasattr(lib, "pc98_set_gdc_clock_override"):
+        lib.pc98_set_gdc_clock_override.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_gdc_clock_override.restype = None
+        lib.pc98_get_gdc_clock_override.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_gdc_clock_override.restype = ctypes.c_int
+        lib.pc98_get_gdc_clock.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_gdc_clock.restype = ctypes.c_int
+    if hasattr(lib, "pc98_set_machine_model"):
+        lib.pc98_set_machine_model.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_machine_model.restype = None
+        lib.pc98_get_machine_model.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_machine_model.restype = ctypes.c_int
     lib.pc98_load_opna_rhythm_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_load_opna_rhythm_rom.restype = ctypes.c_int
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -554,6 +594,9 @@ def load_core():
     lib.pc98_get_opna_debug.restype = None
     lib.pc98_get_gdc_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
     lib.pc98_get_gdc_debug.restype = None
+    if hasattr(lib, "pc98_get_pegc_state"):
+        lib.pc98_get_pegc_state.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_get_pegc_state.restype = ctypes.c_int
     lib.pc98_get_crt_info.argtypes = [ctypes.c_void_p, ctypes.POINTER(Pc98CrtInfo)]
     lib.pc98_heatmap_diff.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     lib.pc98_heatmap_diff.restype = ctypes.c_uint32
@@ -918,7 +961,7 @@ class FmKeyboard(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         self.note = None
-        self.setMinimumHeight(24)
+        self.setFixedHeight(24)
 
     def set_note(self, note):
         if note != self.note:
@@ -965,18 +1008,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
         self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "2"))
-        self.cfg.ide_present = 1 if getattr(args, "hdd1", None) else 0
+        self.cfg.ide_present = 1 if (getattr(args, "hdd1", None) or
+                                     getattr(args, "hdd2", None)) else 0
         self.cfg.fd_drives_mask = 0x3
+        self.machine_model = 2
+        self.cfg.machine_model = self.machine_model
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.lib.set_machine(self.machine)
         self._fdd1_path = args.fdd1
         self._fdd2_path = args.fdd2
         self._hdd1_path = getattr(args, "hdd1", None)
+        self._hdd2_path = getattr(args, "hdd2", None)
         self._load_initial_roms_and_media()
 
         self.running = False
         self.cpu_ips_limit = 0
         self.opna_buffer_ms = 80
+        self.gdc_clock_override = -1
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.scanlines_200 = False
         self.aspect_4_3 = False
@@ -1108,11 +1156,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             sbuf = (ctypes.c_uint8 * len(sdata))(*sdata)
             self.lib.pc98_load_sasi_rom(self.machine, sbuf, len(sdata))
         if self._fdd1_path and os.path.isfile(self._fdd1_path):
-            self.lib.pc98_swap_media(self.machine, 1, self._fdd1_path.encode())
+            self.lib.pc98_swap_media(self.machine, 1, self._fdd1_path.encode("utf-8"))
         if self._fdd2_path and os.path.isfile(self._fdd2_path):
-            self.lib.pc98_swap_media(self.machine, 2, self._fdd2_path.encode())
+            self.lib.pc98_swap_media(self.machine, 2, self._fdd2_path.encode("utf-8"))
         if self._hdd1_path and os.path.isfile(self._hdd1_path):
-            self.lib.pc98_swap_media(self.machine, 3, self._hdd1_path.encode())
+            self.lib.pc98_swap_media(self.machine, 3, self._hdd1_path.encode("utf-8"))
+        if self._hdd2_path and os.path.isfile(self._hdd2_path):
+            self.lib.pc98_swap_media(self.machine, 4, self._hdd2_path.encode("utf-8"))
         self.lib.pc98_reset_cpu(self.machine)
 
     def _build_toolbar(self):
@@ -1120,6 +1170,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.setMovable(False)
         tb.setObjectName("ControlsToolBar")
         self.addToolBar(tb)
+
+        # Add the MCP lamp with the other access indicators below.
+        self.lamps = {"mcp": ActivityLamp("MCP", "#4ea1ff")}
 
         self.btn_fdd1 = QtWidgets.QPushButton()
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -1135,9 +1188,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
+        hdd2_label = os.path.basename(self._hdd2_path) if self._hdd2_path else "[None]"
+        self.btn_hdd2 = QtWidgets.QPushButton(f"HDD2: {hdd2_label}")
+        self.btn_hdd2.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_hdd2.clicked.connect(lambda: self._hdd_menu(4, self.btn_hdd2, "HDD2"))
         tb.addWidget(self.btn_fdd1)
         tb.addWidget(self.btn_fdd2)
         tb.addWidget(self.btn_hdd1)
+        tb.addWidget(self.btn_hdd2)
+        self.btn_tb_boot = QtWidgets.QPushButton("BOOT")
+        self.btn_tb_boot.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_tb_boot.setToolTip("Boot (起動)")
+        self.btn_tb_boot.clicked.connect(self.on_boot)
+        tb.addWidget(self.btn_tb_boot)
         self.btn_tb_reset = QtWidgets.QPushButton("RESET")
         self.btn_tb_reset.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_tb_reset.setToolTip("Cold Reset (PC-98再起動)")
@@ -1145,7 +1208,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addWidget(self.btn_tb_reset)
         tb.addSeparator()
 
-        self.lamps = {
+        self.lamps.update({
             "fdd1": ActivityLamp("FDD1", "#38d96c"),
             "fdd2": ActivityLamp("FDD2", "#38d96c"),
             "hdd": ActivityLamp("HDD", "#f5a623"),
@@ -1153,7 +1216,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             "com": ActivityLamp("COM1 TX/RX", "#3dc2ff"),
             "fm_opna": ActivityLamp("FM OPNA", "#e056fd"),
             "kbd": ActivityLamp("KBD", "#7bed9f"),
-        }
+        })
         for lamp in self.lamps.values():
             tb.addWidget(lamp)
 
@@ -1165,9 +1228,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lbl_status.setStyleSheet("color: #9aa5b4; padding-right: 8px;")
         tb.addWidget(self.lbl_status)
 
-        # Access lamp at the far upper-right: pulses on every MCP request.
-        self.lamps["mcp"] = ActivityLamp("MCP", "#4ea1ff")
-        tb.addWidget(self.lamps["mcp"])
 
     def _build_central_screen(self):
         central = QtWidgets.QWidget()
@@ -1950,7 +2010,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if files:
                 path = files[0]
                 self._last_media_dir = os.path.dirname(path) or self._last_media_dir
-                rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode())
+                rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode("utf-8"))
                 if rc == 0:
                     if drive_id == 1:
                         self._fdd1_path = path
@@ -1958,6 +2018,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         self._fdd2_path = path
                     elif drive_id == 3:
                         self._hdd1_path = path
+                    elif drive_id == 4:
+                        self._hdd2_path = path
                     if drive_id in (1, 2):
                         self._update_fdd_btn_labels()
                     else:
@@ -1982,7 +2044,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             )
         elif chosen == act_eject:
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
-                self._hdd1_path = None
+                if drive_id == 3:
+                    self._hdd1_path = None
+                elif drive_id == 4:
+                    self._hdd2_path = None
                 btn.setText(f"{prefix}: [None]")
 
     HDD_BYTES_PER_CYLINDER = 512 * 17 * 8
@@ -2249,6 +2314,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_emu.addAction("Step Over", self.on_step_over)
 
         m_hw = mb.addMenu("&Hardware")
+        m_model = m_hw.addMenu("Machine Model")
+        self._machine_model_menu = m_model
+        model_grp = QtGui.QActionGroup(self)
+        self._machine_model_actions = {}
+        for label, mm in (
+            ("PC-9801 (8-color)", 0),
+            ("PC-9821 (16-color)", 1),
+            ("PC-9821 (256-color PEGC)", 2),
+        ):
+            act_model = m_model.addAction(label)
+            act_model.setCheckable(True)
+            act_model.setChecked(mm == self.machine_model)
+            act_model.triggered.connect(
+                lambda checked=False, val=mm: self._set_machine_model(val))
+            model_grp.addAction(act_model)
+            self._machine_model_actions[mm] = act_model
         m_cpu = m_hw.addMenu("CPU Speed")
         cpu_grp = QtGui.QActionGroup(self)
         for label, ips in (
@@ -2280,6 +2361,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             act_buf.triggered.connect(lambda checked=False, v=ms: self._set_opna_buffer_ms(v))
             buf_grp.addAction(act_buf)
             self._opna_buffer_actions[ms] = act_buf
+
+        m_gdc_clock = m_hw.addMenu("GDC Clock")
+        self._gdc_clock_menu = m_gdc_clock
+        gdc_clock_grp = QtGui.QActionGroup(self)
+        self._gdc_clock_actions = {}
+        for label, v in (
+            ("Auto (Guest)", -1),
+            ("Force 0", 0),
+            ("Force 1", 1),
+            ("Force 2", 2),
+            ("Force 3", 3),
+        ):
+            act_clk = m_gdc_clock.addAction(label)
+            act_clk.setCheckable(True)
+            act_clk.setChecked(v == self.gdc_clock_override)
+            act_clk.triggered.connect(
+                lambda checked=False, val=v: self._set_gdc_clock_override(val))
+            gdc_clock_grp.addAction(act_clk)
+            self._gdc_clock_actions[v] = act_clk
+        self._refresh_gdc_clock_title()
 
         m_view = mb.addMenu("&View")
         m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
@@ -2520,6 +2621,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_mute.setCheckable(True)
         output_row.addWidget(self.opna_mute)
         opna_layout.addLayout(output_row)
+        # Cross-platform monospace: Courier New (native on Windows) and
+        # Liberation Mono (metric-compatible, common on Linux) keep the
+        # same advances and nearly the same look on both platforms.
+        fixed_font = QtGui.QFont()
+        _fixed_families = QtGui.QFontDatabase.families()
+        for _family in ("Courier New", "Liberation Mono",
+                        "DejaVu Sans Mono", "Consolas", "Monospace"):
+            if _family in _fixed_families:
+                fixed_font.setFamily(_family)
+                break
+        else:
+            fixed_font = QtGui.QFontDatabase.systemFont(
+                QtGui.QFontDatabase.FixedFont)
+        fixed_font.setPixelSize(12)
+        fixed_font.setFixedPitch(True)
+        fixed_fm = QtGui.QFontMetrics(fixed_font)
+
+        def pin_label(label, lines=1):
+            label.setFont(fixed_font)
+            label.setFixedHeight(fixed_fm.lineSpacing() * lines + 4)
+            return label
+
         def add_slider_row(title, maximum=150, default=100, tick=50):
             row = QtWidgets.QHBoxLayout()
             lbl_title = QtWidgets.QLabel(title)
@@ -2529,7 +2652,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             slider.setRange(0, maximum)
             slider.setValue(default)
             slider.setTickInterval(tick)
-            lbl_val = QtWidgets.QLabel(f"{default}%")
+            lbl_val = pin_label(QtWidgets.QLabel(f"{default:>3}%"))
             lbl_val.setMinimumWidth(40)
             row.addWidget(slider, 1)
             row.addWidget(lbl_val)
@@ -2540,25 +2663,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_fm_volume, self.opna_fm_volume_label = add_slider_row("FM")
         self.opna_ssg_volume, self.opna_ssg_volume_label = add_slider_row("SSG")
         self.opna_view = QtWidgets.QLabel()
-        self.opna_view.setWordWrap(True)
+        self.opna_view.setWordWrap(False)
+        pin_label(self.opna_view, 3)
+        self.opna_view.setSizePolicy(
+            QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         opna_layout.addWidget(self.opna_view)
         self.opna_channels = []
         for channel in range(1, 7):
-            label = QtWidgets.QLabel(f"FM {channel}")
+            label = pin_label(QtWidgets.QLabel(f"FM {channel}"))
             keyboard = FmKeyboard()
             opna_layout.addWidget(label)
             opna_layout.addWidget(keyboard)
             self.opna_channels.append((label, keyboard))
         self.opna_ssg = []
         for channel in ("A", "B", "C"):
-            label = QtWidgets.QLabel(f"SSG {channel} · —")
+            label = pin_label(QtWidgets.QLabel(f"SSG {channel} · —"))
             keyboard = FmKeyboard()
             opna_layout.addWidget(label)
             opna_layout.addWidget(keyboard)
             self.opna_ssg.append((label, keyboard))
-        self.opna_adpcm_label = QtWidgets.QLabel("ADPCM · STOP")
+        self.opna_adpcm_label = pin_label(QtWidgets.QLabel("ADPCM · STOP"))
         opna_layout.addWidget(self.opna_adpcm_label)
-        self.opna_rhythm_label = QtWidgets.QLabel("Rhythm")
+        self.opna_rhythm_label = pin_label(QtWidgets.QLabel("Rhythm"))
         opna_layout.addWidget(self.opna_rhythm_label)
         rhythm_row = QtWidgets.QHBoxLayout()
         rhythm_row.setSpacing(4)
@@ -2567,7 +2693,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         for name in ("BD", "SD", "TOP", "HH", "TOM", "RIM"):
             box = QtWidgets.QLabel(name)
             box.setAlignment(QtCore.Qt.AlignCenter)
-            box.setMinimumHeight(22)
+            box.setFont(fixed_font)
+            box.setFixedHeight(22)
             box.setStyleSheet(self._rhythm_box_style(0.0))
             rhythm_row.addWidget(box, 1)
             self.opna_rhythm_boxes[name] = box
@@ -2580,7 +2707,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         rhythm_row.addSpacing(4)
         self.opna_pcm86_box = QtWidgets.QLabel("86PCM")
         self.opna_pcm86_box.setAlignment(QtCore.Qt.AlignCenter)
-        self.opna_pcm86_box.setMinimumHeight(22)
+        self.opna_pcm86_box.setFont(fixed_font)
+        self.opna_pcm86_box.setFixedHeight(22)
         self.opna_pcm86_box.setStyleSheet(self._rhythm_box_style(0.0))
         rhythm_row.addWidget(self.opna_pcm86_box, 1)
         opna_layout.addLayout(rhythm_row)
@@ -2607,6 +2735,36 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             act.setChecked(True)
         if hasattr(self, "opna_media_devices"):
             self._select_opna_output()
+
+    def _refresh_gdc_clock_title(self):
+        v = self.gdc_clock_override
+        label = "Auto (Guest)" if v < 0 else f"Force {v}"
+        self._gdc_clock_menu.setTitle(f"GDC Clock: {label}")
+
+    def _set_machine_model(self, model, reboot=True):
+        model = max(0, min(2, int(model)))
+        changed = model != getattr(self, "machine_model", 2)
+        self.machine_model = model
+        self.cfg.machine_model = model
+        act = getattr(self, "_machine_model_actions", {}).get(model)
+        if act is not None and not act.isChecked():
+            act.setChecked(True)
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_machine_model"):
+            self.lib.pc98_set_machine_model(self.machine, model)
+        if hasattr(self, "_settings"):
+            self._settings.setValue("hardware/machine_model", model)
+        if reboot and changed and getattr(self, "machine", None) and hasattr(self, "frame_worker"):
+            self.on_reset()
+
+    def _set_gdc_clock_override(self, v):
+        self.gdc_clock_override = -1 if v < 0 else (int(v) & 3)
+        act = self._gdc_clock_actions.get(self.gdc_clock_override)
+        if act is not None:
+            act.setChecked(True)
+        if self.machine and hasattr(self.lib, "pc98_set_gdc_clock_override"):
+            self.lib.pc98_set_gdc_clock_override(
+                self.machine, self.gdc_clock_override)
+        self._refresh_gdc_clock_title()
 
     def _all_docks(self):
         return (
@@ -2639,9 +2797,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not snapshot:
             return
         state = snapshot["gdc"]
-        if state == self._last_gdc_debug:
+        pegc_on, pegc_pal = snapshot.get("pegc", (0, b""))
+        key = (state, pegc_on, pegc_pal if pegc_on else b"")
+        if key == self._last_gdc_debug:
             return
-        self._last_gdc_debug = state
+        self._last_gdc_debug = key
         cmd, pitch, zoom, mode = state[:4]
         pram = state[4:20]
         digital = state[20:24]
@@ -2667,6 +2827,25 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 + "".join(rows) + "</table>"
             )
 
+        def pegc_table(pal):
+            groups = 4
+            per = 256 // groups
+            rows = []
+            for row in range(per):
+                cells = []
+                for grp in range(groups):
+                    index = grp * per + row
+                    r, g, b = pal[3 * index:3 * index + 3]
+                    cells.append(
+                        f'<td>{index:02X}</td><td bgcolor="#{r:02X}{g:02X}{b:02X}">'
+                        f'&nbsp;&nbsp;&nbsp;</td><td>{r:02X} {g:02X} {b:02X}</td>'
+                    )
+                rows.append("<tr>" + "".join(cells) + "</tr>")
+            head = "".join("<th>Index</th><th>Color</th><th>RGB</th>"
+                           for _ in range(groups))
+            return ("<h4>PEGC 256</h4><table><tr>" + head + "</tr>"
+                    + "".join(rows) + "</table>")
+
         sad = pram[0] | ((pram[1] & 0x3F) << 8)
         lines = ((pram[3] & 0x3F) << 4) | (pram[2] >> 4)
         self.gdc_view.setHtml(
@@ -2675,7 +2854,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             f"PRAM: {pram.hex(' ').upper()}</p>"
             f"<p>6Ah = {mode:02X}h<br>"
             f"Digital registers A8 / AA / AC / AE: {digital.hex(' ').upper()}</p>"
-            + palette_table(analog)
+            + (pegc_table(pegc_pal) if pegc_on else palette_table(analog))
         )
 
     def _setup_opna_audio(self):
@@ -2750,14 +2929,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_opna_view()
 
     def _set_opna_volume(self, percent):
-        self.opna_volume_label.setText(f"{percent}%")
+        self.opna_volume_label.setText(f"{percent:>3}%")
         self.opna_output_gain.emit(percent / 100.0)
 
     def _set_opna_mix(self, _value=0):
         fm = self.opna_fm_volume.value()
         ssg = self.opna_ssg_volume.value()
-        self.opna_fm_volume_label.setText(f"{fm}%")
-        self.opna_ssg_volume_label.setText(f"{ssg}%")
+        self.opna_fm_volume_label.setText(f"{fm:>3}%")
+        self.opna_ssg_volume_label.setText(f"{ssg:>3}%")
         if self.machine:
             self.lib.pc98_set_opna_mix(self.machine, fm, ssg)
 
@@ -2822,7 +3001,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 hz = fnum * (2.0 ** (block - 1)) * 7987200 / (144 * 2**20)
                 midi = round(69 + 12 * math.log2(hz / 440))
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
-            label.setText(f"FM {index + 1}   {note}   ·   Key-on {key:X}")
+            label.setText(f"FM {index + 1}   {note:<3}   ·   Key-on {key:02X}")
             keyboard.set_note(midi)
         for index, (label, keyboard) in enumerate(self.opna_ssg):
             tone = not bool(ssg[7] & (1 << index))
@@ -2836,9 +3015,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 hz = 7987200 / (64 * max(1, period))
                 midi = round(69 + 12 * math.log2(hz / 440))
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
-            label.setText(f"SSG {'ABC'[index]}   {note}   ·   "
-                          f"Tone {'on' if tone else 'off'}   ·   "
-                          f"Noise {'on' if noise else 'off'}   ·   Vol {volume}")
+            label.setText(f"SSG {'ABC'[index]}   {note:<3}   ·   "
+                          f"Tone {'on ' if tone else 'off'}   ·   "
+                          f"Noise {'on ' if noise else 'off'}   ·   Vol {volume:>3}")
             keyboard.set_note(midi)
         adpcm = snapshot.get("adpcm") or (0,) * 8
         ctrl1, ctrl2 = adpcm[0], adpcm[1]
@@ -2850,11 +3029,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         pan = ("L" if (ctrl2 & 0x80) else "") + ("R" if (ctrl2 & 0x40) else "") or "--"
         rate_hz = round(delta_n * 55467 / 65536) if delta_n else 0
         self.opna_adpcm_label.setText(
-            f"ADPCM · {state} · {pan} · {rate_hz} Hz · Lvl {adpcm_lvl}"
+            f"ADPCM · {state:<8} · {pan:<2} · {rate_hz:>5} Hz · Lvl {adpcm_lvl:>3}"
         )
         rhythm = snapshot.get("rhythm") or (0,) * 8
         r_mask, r_tl = rhythm[0] & 0x3F, rhythm[1] & 0x3F
-        self.opna_rhythm_label.setText(f"Rhythm · TL {r_tl}")
+        self.opna_rhythm_label.setText(f"Rhythm · TL {r_tl:>2}")
         for bit, name in enumerate(("BD", "SD", "TOP", "HH", "TOM", "RIM")):
             if r_mask & (1 << bit):
                 ch_lvl = rhythm[2 + bit] & 0x1F
@@ -2885,10 +3064,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_pcm86_box.setStyleSheet(self._rhythm_box_style(p_norm))
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
         self.opna_view.setText(
-            f"YM2608 · {self.opna_audio_label}{' · Muted' if muted else ''}\n"
-            f"IRQ12: {'on' if data[1] else 'off'} · Timers: {timers or 'off'} · "
-            f"Busy: {'yes' if data[3] else 'no'}\n"
-            f"Address: {data[4]:02X}h / {data[5]:02X}h · I/O: {count}"
+            f"YM2608 · {self.opna_audio_label} · {'Muted' if muted else '     '}\n"
+            f"IRQ12: {'on ' if data[1] else 'off'} · Timers: {(timers or 'off'):<4} · "
+            f"Busy: {'yes' if data[3] else 'no '}\n"
+            f"Address: {data[4]:02X}h / {data[5]:02X}h · I/O: {count:>10}"
         )
 
     def _jump_hex_addr(self):
@@ -3651,6 +3830,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("opna/ssg_volume", self.opna_ssg_volume.value())
         s.setValue("opna/mute", self.opna_mute.isChecked())
         s.setValue("opna/buffer_ms", self.opna_buffer_ms)
+        s.setValue("hardware/machine_model", getattr(self, "machine_model", 2))
         s.sync()
 
     def _restore_ui_settings(self):
@@ -3675,6 +3855,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_ssg_volume.setValue(max(0, min(150, int(s.value("opna/ssg_volume", 100, type=int)))))
         self.opna_mute.setChecked(bool(s.value("opna/mute", False, type=bool)))
         self._set_opna_buffer_ms(int(s.value("opna/buffer_ms", 80, type=int)))
+        mm = int(s.value("hardware/machine_model", 2, type=int))
+        self._set_machine_model(mm, reboot=False)
 
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
@@ -3992,6 +4174,40 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         sent += 1
             return {"ok": True, "sent": sent}
 
+        if name == "pc98_get_gdc_state":
+            state = (ctypes.c_uint8 * 72)()
+            with self.lib.lock:
+                self.lib.pc98_emu_lock(self.machine)
+                try:
+                    core = self.lib._lib
+                    core.pc98_get_gdc_debug(self.machine, state)
+                    if hasattr(core, "pc98_get_gdc_clock"):
+                        clock = core.pc98_get_gdc_clock(self.machine)
+                        override = core.pc98_get_gdc_clock_override(self.machine)
+                    else:
+                        clock = override = None
+                finally:
+                    self.lib.pc98_emu_unlock(self.machine)
+            pram = list(state[4:20])
+            areas = []
+            for index in range(4):
+                data = pram[index * 4:index * 4 + 4]
+                areas.append({
+                    "start_word": data[0] | ((data[1] & 0x3f) << 8),
+                    "lines": ((data[3] & 0x3f) << 4) | (data[2] >> 4),
+                })
+            return {
+                "command": state[0],
+                "pitch": state[1],
+                "vertical_repeat": state[2],
+                "mode_6a": state[3],
+                "pram": pram,
+                "display_areas": areas,
+                "clock_effective": clock,
+                "clock_override": override,
+                "machine_model": self.machine_model,
+            }
+
         if name == "pc98_get_crt_info":
             crt = Pc98CrtInfo()
             self.lib.pc98_get_crt_info(self.machine, ctypes.byref(crt))
@@ -4032,18 +4248,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         if name == "pc98_swap_media":
             drv = int(args["drive"])
-            if drv not in (1, 2, 3):
-                raise ValueError("drive must be 1, 2, or 3")
+            if drv not in (1, 2, 3, 4):
+                raise ValueError("drive must be 1, 2, 3, or 4")
             path = args.get("path") or None
-            btn = self.btn_fdd1 if drv == 1 else (self.btn_fdd2 if drv == 2 else self.btn_hdd1)
-            prefix = f"FDD{drv}" if drv in (1, 2) else "HDD1"
+            if drv == 1:
+                btn, prefix = self.btn_fdd1, "FDD1"
+            elif drv == 2:
+                btn, prefix = self.btn_fdd2, "FDD2"
+            elif drv == 3:
+                btn, prefix = self.btn_hdd1, "HDD1"
+            else:
+                btn, prefix = self.btn_hdd2, "HDD2"
             empty_label = "[Empty]" if drv in (1, 2) else "[None]"
             if path:
-                rc = self.lib.pc98_swap_media(self.machine, drv, str(path).encode())
+                rc = self.lib.pc98_swap_media(self.machine, drv, str(path).encode("utf-8"))
                 if rc != 0:
                     return {"ok": False, "rc": rc, "drive": drv, "path": path}
                 if drv == 1:
                     self._fdd1_path = path
+                elif drv == 4:
+                    self._hdd2_path = path
                 elif drv == 2:
                     self._fdd2_path = path
                 else:
@@ -4056,8 +4280,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self._fdd1_path = None
                 elif drv == 2:
                     self._fdd2_path = None
-                else:
+                elif drv == 3:
                     self._hdd1_path = None
+                else:
+                    self._hdd2_path = None
                 btn.setText(f"{prefix}: {empty_label}")
             self._refresh_disk_explorer()
             return {"ok": True, "drive": drv, "path": None}
@@ -4074,6 +4300,7 @@ def main():
     ap.add_argument("--fdd1", default=None, help="Path to FDD1 floppy image")
     ap.add_argument("--fdd2", default=None, help="Path to FDD2 floppy image")
     ap.add_argument("--hdd1", default=None, help="Path to HDD1 image (.hdi/.nhd/.hdd)")
+    ap.add_argument("--hdd2", default=None, help="Path to HDD2 (primary IDE slave) image")
     ap.add_argument("--no-opna", dest="opna", action="store_false",
                     help="Disable the YM2608 FM sound device")
     ap.add_argument("--mcp-port", type=int, default=9800,

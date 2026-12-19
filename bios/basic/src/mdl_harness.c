@@ -3,6 +3,8 @@
 /* Memory-injected MDL for the Unicorn test harness. */
 #include <stdint.h>
 #include "mdl.h"
+#include "basic_internal.h"
+#include "cold_using.h"
 
 #define PAINT_TABLE_OFF 0x2d00
 static uint8_t resident_available;
@@ -61,12 +63,10 @@ int mdl_gfx_paint_fill(int sx, int sy, int fill, int border,
     request.fill = (uint16_t)fill; request.border = (uint16_t)border;
     request.left = (int16_t)left; request.right = (int16_t)right;
     request.top = (int16_t)top; request.bottom = (int16_t)bottom;
-    request.workspace = (uint16_t __far *)(((uint32_t)0x0060 << 16) |
-        (uint16_t)(unsigned long)&__paint_workspace);
+    request.workspace = (uint16_t __far *)basic_near_far(&__paint_workspace);
     request.read_pixel = (mdl_paint_read_fn)(((uint32_t)cs << 16) | read_off);
     request.write_pixel = (mdl_paint_write_fn)(((uint32_t)cs << 16) | write_off);
-    return mdl_paint_fill_ext((struct mdl_paint_request __far *)(((uint32_t)0x0060 << 16) |
-        (uint16_t)(unsigned long)&request));
+    return mdl_paint_fill_ext((struct mdl_paint_request __far *)basic_near_far(&request));
 }
 
 /* ---- console display assembly (spec/basic/kanji-display.md) ----
@@ -186,8 +186,6 @@ void mdl_set_cursor(int x, int y)
 #ifdef __WATCOMC__
 void h_outb(uint16_t port, uint8_t val);
 #pragma aux h_outb = "out dx, al" parm [dx] [al] modify exact [];
-int ow_gate_0000(int service, void __far *req);
-#pragma aux ow_gate_0000 = "db 9Ah, 00h, 00h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
 #else
 static inline void h_outb(uint16_t port, uint8_t val)
 {
@@ -229,8 +227,7 @@ int mdl_gfx_clear_rect(int x1, int y1, int x2, int y2, int inset_border)
     request.x1 = (int16_t)x1; request.y1 = (int16_t)y1;
     request.x2 = (int16_t)x2; request.y2 = (int16_t)y2;
     request.inset_border = (uint16_t)inset_border;
-    return mdl_clear_rect_ext((struct mdl_clear_request __far *)
-        (((uint32_t)0x0060 << 16) | (uint16_t)(unsigned long)&request));
+    return mdl_clear_rect_ext((struct mdl_clear_request __far *)basic_near_far(&request));
 }
 
 void mdl_gfx_set_mode(int mode, int display_switch)
@@ -249,6 +246,11 @@ void mdl_gfx_set_foreground(int colour)
 void mdl_gfx_set_border(int colour)
 {
     (void)colour;
+}
+
+void mdl_gfx_set_palette(int index, int colour)
+{
+    (void)index; (void)colour;
 }
 
 void mdl_gfx_draw(int x1, int y1, int x2, int y2, int colour,
@@ -282,8 +284,7 @@ static int gfx_fill_call(int (*service)(struct mdl_fill_request __far *),
     request.clip_bottom = (int16_t)clip_y2;
     request.write_pixel = (mdl_paint_write_fn)(((uint32_t)cs << 16) |
                                                write_off);
-    return service((struct mdl_fill_request __far *)
-        (((uint32_t)0x0060 << 16) | (uint16_t)(unsigned long)&request));
+    return service((struct mdl_fill_request __far *)basic_near_far(&request));
 }
 
 int mdl_gfx_fill_rect(int x1, int y1, int x2, int y2, int colour,
@@ -306,6 +307,30 @@ int mdl_getkey(void)
     if (!c) return 0x0d;
     *(volatile uint16_t __far *)mem = n + 1;
     return c;
+}
+
+int mdl_inkey(void)
+{
+    volatile uint8_t __far *mem = at(0xc800, 0);
+    uint16_t n = *(volatile uint16_t __far *)mem;
+    uint8_t c = mem[0x10 + n];
+    if (!c || c == 3) return -1;
+    *(volatile uint16_t __far *)mem = n + 1;
+    return c;
+}
+
+void mdl_text_mode(int columns, int rows)
+{
+    (void)columns;
+    (void)rows;
+}
+
+void mdl_gfx_show_existing(void) { }
+void mdl_show_function_keys(int show) { (void)show; }
+void mdl_port_write(uint16_t port, uint8_t value)
+{
+    (void)port;
+    (void)value;
 }
 
 int mdl_check_break(void)

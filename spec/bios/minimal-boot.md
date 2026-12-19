@@ -615,7 +615,10 @@ UNVERIFIED for each item unless a measurement is cited.
 - **AH=16h fill semantics.** Both planes are filled with 4096 words
   each (character plane at A0000h, attribute plane at A2000h): the
   character word is DL zero-extended (high byte 00h), the attribute
-  word is DH zero-extended. Section 4 lists AH=16h by name only.
+  word is DH zero-extended, except that the eight published memory-switch
+  bytes at A3FE2h + 4n are preserved. This compatibility behavior avoids
+  corrupting the switches used by DOS after a boot selection; its exact
+  behavior on genuine hardware is UNVERIFIED. Section 4 lists AH=16h by name only.
   (`src/bios/display.c:190-201`)
 
 ### Keyboard (INT 18h, keyboard.c)

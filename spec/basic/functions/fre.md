@@ -13,7 +13,9 @@
   compiler form does not apply to this tree.
 - **Evidence:** NEC *N88-BASIC(86) Reference Manual*, `FRE` entry, printed
   p. 111.
-- **ROM applicability:** manual contract; ROM measurement pending.
+- **ROM applicability:** local genuine-ROM Unicorn measurements after several
+  `CLEAR` values are recorded in `statements/clear.md`. General behaviour
+  across memory and DISK BASIC configurations remains UNVERIFIED.
 
 ## Tests
 

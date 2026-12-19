@@ -23,6 +23,76 @@
 #define BASIC_NUM_SVC_DECODE       1
 #define BASIC_NUM_SVC_ENCODE       2
 #define BASIC_NUM_SVC_SINGLE_PRINT 3
+#define BASIC_NUM_SVC_RADIX        4
+#define BASIC_NUM_SVC_INPUT_PARSE  5
+#define BASIC_NUM_SVC_CONTROL_SCAN 6
+
+/* Arithmetic services take a BasicMbfRequest on the caller's stack.
+   The operation replaces left with its result and reports overflow. */
+enum BasicMbfService {
+    BASIC_NUM_SVC_MBF32_ADD = 7,
+    BASIC_NUM_SVC_MBF32_SUB,
+    BASIC_NUM_SVC_MBF32_MUL,
+    BASIC_NUM_SVC_MBF32_DIV,
+    BASIC_NUM_SVC_MBF32_CMP,
+    BASIC_NUM_SVC_MBF32_FROM_I32,
+    BASIC_NUM_SVC_MBF32_FROM_U32,
+    BASIC_NUM_SVC_MBF32_TO_I32,
+    BASIC_NUM_SVC_MBF32_TO_U32,
+    BASIC_NUM_SVC_MBF64_ADD,
+    BASIC_NUM_SVC_MBF64_SUB,
+    BASIC_NUM_SVC_MBF64_MUL,
+    BASIC_NUM_SVC_MBF64_DIV,
+    BASIC_NUM_SVC_MBF64_CMP,
+    BASIC_NUM_SVC_MBF64_FROM_MBF32,
+    BASIC_NUM_SVC_MBF64_TO_MBF32,
+    BASIC_NUM_SVC_MBF64_FROM_I32,
+    BASIC_NUM_SVC_MBF64_FROM_U32,
+    BASIC_NUM_SVC_MBF64_TO_I32,
+    BASIC_NUM_SVC_MBF64_TO_U32
+};
+
+union BasicMbfValue {
+    int comparison;
+    int32_t signed32;
+    uint32_t narrow;
+    mbf64_t wide;
+};
+
+struct BasicMbfRequest {
+    union BasicMbfValue left;
+    union BasicMbfValue right;
+    uint8_t overflow;
+};
+
+#ifdef __WATCOMC__
+/* The caller must already have mapped bank 2 at F800h. */
+int ow_gate_0000(int service, void __far *req);
+#pragma aux ow_gate_0000 = "db 9Ah, 00h, 00h, 00h, 0F8h" parm [ax] [cx dx] value [ax] modify [bx cx dx];
+#endif
+
+struct BasicRadixReq {
+    int is_hex;
+    mbf32_t x;
+    unsigned char __far *out;
+    unsigned int result;
+};
+
+struct BasicInputParseReq {
+    const unsigned char __far *input_text;
+    unsigned int length;
+    mbf32_t __far *values;
+    unsigned int count;
+    int result;
+};
+
+struct BasicControlScanReq {
+    const unsigned char __far *rec;
+    unsigned char __far *from;
+    const unsigned char __far **end_rec;
+    int for_loop;
+    unsigned char __far *result;
+};
 
 struct UsingNum {
     unsigned char int_digits;

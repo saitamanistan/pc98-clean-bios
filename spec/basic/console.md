@@ -8,6 +8,9 @@
   (40 columns); the argument is required but ignored.
 - `CSRLIN` returns the vertical position, 0–24 (25 lines) or 0–19 (20 lines).
 - `LOCATE` moves the cursor and sets its visibility (0 hidden, 1 shown).
+- The cursor is normally hidden during execution. Blocking keyboard
+  input displays it while waiting and then restores its prior state.
+  Polling with `INKEY$` does not change its visibility.
 - `CLS` clears the scroll window and homes the cursor to the upper-left cell.
 - `CONSOLE` defines the scroll window (start row and height), shows or hides
   the function-key row (1 shown, 0 hidden), and selects colour/monochrome and

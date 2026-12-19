@@ -248,11 +248,14 @@ with no contradictory ROM evidence).
 
 ### Stack contract
 
-The service runs entirely on the **caller's stack**, like the
+The INT 1Bh router runs on the **caller's stack**, like the
 reference firmware (whose handler works in a shallow
 hand-written frame on the caller's stack; its internal stack
-use beyond that is **UNVERIFIED**). There is no BIOS-owned
-runtime stack for INT 1Bh.
+use beyond that is **UNVERIFIED**).  The FD/IDE/SASI class
+entries switch `SS:SP` to the shared BIOS stack at
+`0A1C0:0400h` (physical `A1C00h..A1FFFh`) when the caller is
+not already on it, leaving only their entry frame on the
+caller's stack; no BIOS stack lives in the IVT page.
 
 Two measured caller geometries bind the design:
 
@@ -278,11 +281,10 @@ vector its keyboard path hooks. To prevent C handler frame
 growth from overflowing shallow caller stacks (such as
 `SS:SP = 0000:028Ah` during multi-sector IPL reads) while
 keeping `0300h-03FFh` untouched, `fd_entry` switches
-`SS:SP` to a dedicated BIOS stack at `9E80:0400h`
-(`0x9E800..0x9EBFF`, outside the IVT page and above the
-`9E000h/9E400h` FD scratch area) when not already on it,
-leaving only the 30-byte entry/far-call frame on the
-caller's stack.
+`SS:SP` to the shared BIOS stack at `0A1C0:0400h`
+(`0xA1C00..0xA1FFF`, outside the IVT page; shared by FD,
+IDE, SASI and INT 1Fh) when not already on it, leaving only
+the 30-byte entry/far-call frame on the caller's stack.
 
 This implementation's measured footprints (harness,
 SS:SP = 0000:0400, bytes below the entry SP including the

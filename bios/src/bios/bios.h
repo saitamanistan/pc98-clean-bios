@@ -22,7 +22,7 @@
  * This macro is the single place to bump when the
  * version changes; the harness case CORE-POST-BANNER
  * pins the banner text built from it. */
-#define BIOS_VERSION "0.1.14"
+#define BIOS_VERSION "0.1.15"
 
 /* Saved-register frame built by the interrupt entry stubs:
  * ES lowest, AX highest (push order AX..ES).  Handlers return
@@ -181,6 +181,24 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 #define WA_DEV_FLAG1  0x0458  /* device-present flag: bit 1 (INT 1Ah bank) */
 #define WA_DEV_FLAG2  0x05B3  /* device-present flag: bit 7 (INT 1Ah bank) */
 
+/* ---- graph-LIO state cells (project-defined, work-area slack
+ * at 05D0h; spec/basic/graphics-lio.md).  The graph-LIO
+ * services (INT A0h-A8h, lio.c) keep their session state here:
+ * GINIT resets the block to the documented defaults and POST
+ * publishes the same defaults before any LIO call. ---- */
+#define WA_LIO_FG     0x05D0  /* foreground palette number (def 7) */
+#define WA_LIO_BG     0x05D1  /* background palette number (def 0) */
+#define WA_LIO_BORDER 0x05D2  /* border display colour code (def 0) */
+#define WA_LIO_PALMODE 0x05D3 /* palette mode 0/1/2 (def 0) */
+#define WA_LIO_MODE   0x05D4  /* GSCREEN screen mode (def 0) */
+#define WA_LIO_SWITCH 0x05D5  /* GSCREEN screen switch (def 0) */
+#define WA_LIO_ACTIVE 0x05D6  /* GSCREEN active page (def 0) */
+#define WA_LIO_DISPLAY 0x05D7 /* GSCREEN display page (def 1) */
+#define WA_LIO_VX1    0x05D8  /* viewport left (def 0) */
+#define WA_LIO_VY1    0x05DA  /* viewport top (def 0) */
+#define WA_LIO_VX2    0x05DC  /* viewport right (def 639) */
+#define WA_LIO_VY2    0x05DE  /* viewport bottom (def 399) */
+
 /* ---- entry points (inline-asm stubs) ---- */
 extern void bios_entry(void);    /* E800:0000, the POST entry */
 extern void int18_entry(void);   /* INT 18h */
@@ -219,6 +237,21 @@ int  graphics_dispatch(struct saved_regs __far *r, uint16_t seg);
 void graphics_lio_pixel(int x, int y, uint8_t colour);
 void lio_circle_entry(void);
 void lio_circle_dispatch(struct saved_regs __far *r);
+void lio_init_state(void);
+void lio_init_entry(void);
+void lio_view_entry(void);
+void lio_color1_entry(void);
+void lio_color2_entry(void);
+void lio_cls_entry(void);
+void lio_pset_entry(void);
+void lio_line_entry(void);
+void lio_init_dispatch(struct saved_regs __far *r);
+void lio_view_dispatch(struct saved_regs __far *r);
+void lio_color1_dispatch(struct saved_regs __far *r);
+void lio_color2_dispatch(struct saved_regs __far *r);
+void lio_cls_dispatch(struct saved_regs __far *r);
+void lio_pset_dispatch(struct saved_regs __far *r);
+void lio_line_dispatch(struct saved_regs __far *r);
 
 /* ---- keyboard module (keyboard.c) ---- */
 int  kbd_dispatch(struct saved_regs __far *r, uint16_t seg);
@@ -235,7 +268,11 @@ uint16_t int1f_dispatch(struct saved_regs __far *r, uint16_t seg);
 /* ---- FD class (fd.c) ---- */
 int  fd_try_ipl(void);
 void fd_probe_units(void);
+#ifdef __WATCOMC__
+void fd_dispatch(struct saved_regs __far *r, uint16_t seg, uint16_t guard);
+#else
 void fd_dispatch(struct saved_regs __far *r, uint16_t seg);
+#endif
 void fd_entry(void);
 
 /* ---- POST screen printing (post_verbose.c) ---- */

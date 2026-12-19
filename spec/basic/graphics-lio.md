@@ -58,6 +58,21 @@ reproduced here.
 
 ## Contract still being established
 
+### GSCREEN probe used by a disk program
+
+With a local genuine ROM after BASIC boot, `INT A1h` with DS:BX pointing
+to words `0000h,0000h` wrote A6=00h and A2=0Dh. With words
+`0000h,0100h`, it additionally wrote A4=00h, 68=02h then 09h,
+A2=4Bh, A0=01h, A2=70h, and A0=00h,00h,00h,19h. These are
+specific observed inputs; the general parameter and error contracts
+remain UNVERIFIED.
+
+On the dedicated 400-line path, the title program requests words
+`0003h,0100h`. The genuine title state displays 400 lines from
+address 0 on graphics page 0 with a one-line character raster.
+The clean handler configures the existing BIOS 400-line area for this
+request, while `0003h,0000h` uses the page-0 display-enable path.
+
 The following details remain **UNVERIFIED** pending the ongoing routine
 analysis:
 
@@ -161,3 +176,95 @@ the F9900h table. The implementation's POST instead pre-installs
 the A8h vector unconditionally (`src/bios/post.c:178` sets
 IVT[A8h] = the GCIRCLE entry). Recorded as a divergence between
 the sheets and the code; neither side has been changed.
+
+## Session services (implementation record, 2026-12-18)
+
+Implemented in `src/bios/lio.c` (the whole module is linked
+into the CODE_LIO section; `src/bios/build_ow_bios.py` places
+it at bank-7 offset 6600h, in the slack after the BASIC cold
+image, and `src/pack.py` rejects a cold image that reaches
+it). POST pre-installs the vectors A0h, A2h-A8h next to A8h
+and publishes the GINIT defaults in the state cells — an
+extension of the divergence recorded below. A1h (GSCREEN)
+stays with the BASIC bank, whose handler installs it.
+
+Parameter contracts are the ones this sheet's reference
+architecture names, evidenced by *PC-9800 Technical Data
+Book BIOS* (1992) ch. 6 and *PC-Techknow 9800* (1983) 4-6
+(both via Internet Archive). Where the two books differ or
+the OCR is ambiguous, the choice taken is recorded inline.
+
+- **State cells** (work area, project-defined at 05D0h;
+  `spec/memory-map.md`): foreground palette (def 7),
+  background palette (def 0), border colour code (def 0),
+  palette mode (def 0), GSCREEN mode / switch / active page
+  (def 0/0/0), display page (def 1), viewport X1/Y1/X2/Y2
+  (def 0/0/639/399). All drawing services clip to the
+  viewport; GCIRCLE's plots are clipped by it too.
+- **GINIT (A0h)**: no parameter list. Resets the state cells
+  to the defaults, programs the digital identity palette map
+  (ports A8h/AAh/ACh/AEh = 37h/15h/26h/04h), border code 0,
+  and clears the screen planes with the background palette.
+- **GVIEW (A2h)**: +0/+2/+4/+6 X1/Y1/X2/Y2 signed words,
+  +8 fill palette (FFh none), +9 frame palette (FFh none).
+  An invalid rectangle (outside the screen, or X1>=X2 /
+  Y1>=Y2) returns AH=05h and changes nothing.
+- **GCOLOR1 (A3h)**: +1 background, +2 border, +3 foreground
+  (FFh keeps), +5 palette mode (the TDB offset; the byte at
+  +4 is unused). Palette mode 1/2 also sets the analog
+  palette bit of port 6Ah.
+- **GCOLOR2 (A4h)**: palette mode 0 takes the original
+  layout (+0 number, +1 colour code byte) and rewrites the
+  matching digital palette register nibble (AE: 0/4,
+  AA: 1/5, AC: 2/6, A8: 3/7; the lower number of a pair
+  takes the high nibble). Modes 1/2 take the TDB layout
+  (+0 number, +2 colour code word 0x0GRB) and program the
+  analog registers (A8h index; ACh R, AAh G, AEh B).
+- **GCLS (A5h)**: no parameter list; fills the viewport
+  with the background palette.
+- **GPSET (A6h)**: entry AH selects the omitted-colour
+  default (1 foreground / 2 background); +0 X, +2 Y signed
+  words, +4 palette (FFh = the AH default).
+- **GLINE (A7h)**: +0..+6 endpoints, +8 palette (FFh =
+  foreground), +9 draw code (0 line / 1 box outline /
+  2 box fill; other values return AH=05h), +0A style switch,
+  +0B/+0C style Lo/Hi (the pattern's first dot is the MSB of
+  the 16-bit pattern). Box-fill is clipped to the viewport.
+- **GCIRCLE (A8h)**: the FFh colour now resolves to the
+  saved foreground palette (the 2026-12-06 record above
+  described the earlier fixed 7).
+
+Verified 2026-12-18 by a Unicorn probe over the built banks
+(POST IVT registration, state defaults, GCOLOR1/GPSET/GLINE/
+GVIEW/GCLS/GINIT behaviour and the GCIRCLE FFh resolution
+all pass). GCOLOR2's register writes are code-reviewed only.
+GPAINT1/2, GGET, GPUT1/2, GROLL, GPOINT2, GCOPY remain
+unimplemented: their parameter contracts are UNVERIFIED in
+this sheet.
+
+## GSCREEN generalisation (implementation record, 2026-12-18)
+
+The BASIC bank's INT A1h handler (bios/basic/src/
+entry_boot.asm) now parses the four parameter bytes
+(mode / switch / active page / display page) with FFh =
+keep, resolved against the graph-LIO state cells above.
+The two genuine-observed port sequences are preserved byte
+for byte: the all-zero state takes the short form (draw
+page 0 + START), and (0,0,0,1) takes the full form recorded
+in the probe section. Generalised from the TDB contract:
+switch 2/3 (hide) issues STOP instead of START, the active
+page drives the draw bank (A6h, value AND 1), colour modes
+(0/3) write the 68h pair, mono modes (1/2) skip it, the
+400-line modes take the CSRFORM/SCROLL parameters of the
+BIOS's INT 18h AH=42h 400-line route, and a mode byte above
+3 returns AH=05h with no processing. The display page is
+recorded in its state cell only: the observed full form
+writes display bank 0 for page 1, and how the genuine
+handler applies the page beyond that is UNVERIFIED.
+Verified 2026-12-18 by a Unicorn probe over the built banks
+(both observed sequences reproduced exactly; keep / hide /
+active / invalid / 400-line cases pass). BASIC's COLOR
+statement now also reaches the LIO foreground cell: the
+ROM backend mdl_gfx_set_foreground calls GCOLOR1 with
+only the foreground field set (probe-verified through
+COLOR ,,,n).

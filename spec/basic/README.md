@@ -21,6 +21,7 @@ DRAW rotation reference: *N88-BASIC(86) DRAW命令*,
 
 - [`rom-vs-disk.md`](rom-vs-disk.md) — ROM mode v. DISK mode, and the scope of this tree.
 - [`rom-boundary.md`](rom-boundary.md) — what stays in the ROM bank, what the DISK overlay owns, and the shared-services contract.
+- [`int-c4.md`](int-c4.md) — the resident `INT C4h` callback dispatcher contract, work-area cells, implemented DI commands, and explicit limitations.
 - [`product-family.md`](product-family.md) — the N88-BASIC product genealogy and which member this tree specifies.
 
 - [`language.md`](language.md) — target/evidence rules, current language subset, program flow, LIST, REPL and references.

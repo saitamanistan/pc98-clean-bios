@@ -2,6 +2,22 @@
 
 Summary sheet for the in-tree ROM BASIC interpreter (reflecting `merge/origin-main` `15dc453`, 2026-12-11). See `../spec/basic/README.md` and `../spec/basic/coverage.md` for current contracts, and `../docs/HANDOFF.md` / `../docs/basic-compatibility.md` for detailed handoff and compatibility notes.
 
+## MBF bank-2 consolidation (2026-12-18)
+
+The resident interpreter calls the shared MBF32/MBF64 library through the
+bank-2 gate at `F800:0000`. It passes operands on its stack and receives
+the result and overflow status in the same request. The numeric module calls
+the library locally, and the kanji/DATA module calls the gate with bank 2
+already mapped. Resident arithmetic now pays the bank-switch cost.
+
+| Region | Used before | Used after | Free after |
+| --- | ---: | ---: | ---: |
+| Resident BASIC, before padding to 64 KiB | 65,319 B | 60,233 B | 5,303 B |
+| CPU harness BASIC, before padding to 64 KiB | 64,573 B | 59,487 B | 6,049 B |
+| Bank 2 numeric module, `0000h–2FFFh` | 11,649 B | 12,131 B | 157 B |
+| Bank 2 kanji/DATA module, `3000h–3FFFh` | 2,943 B | 2,647 B | 1,449 B |
+| Bank 7 BASIC cold code including the DOS entry, `4000h–65FFh` | 8,498 B | 8,498 B | 1,230 B |
+
 ## FFT verification (2026-12-13)
 
 All nine [FFT demos](../../README.md#fft--spectrum-demo-comparison-clean-rom-vs-genuine-rom)

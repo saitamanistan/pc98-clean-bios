@@ -83,9 +83,27 @@ UNVERIFIED extras.
 ## The shared interface
 
 The overlay needs ROM routines for output, input, error reporting and the
-language core. The exact entry vectors, calling convention and work-area
-layout belong to the ROM contract once measured; until then they are
-UNVERIFIED and no sheet defines them.
+language core. The resident callback surface provided by `INT C4h` is
+specified in [`int-c4.md`](int-c4.md), including its entry convention,
+work-area cells and the currently implemented subset. Other handover vectors
+remain UNVERIFIED until measured.
+
+## Disk-boot handover at 1600:0000
+
+FD-booted N88-BASIC applications may load the resident DISK-BASIC overlay at
+`1000:0000` (with its registration table at `1200:0000`) and a
+machine-language loader at `1600:0000`. The boot sector commonly sets
+`0000:0500h` bit 4 (`0x10`) and writes `0060:0505h = 1` (SRV type,
+1 = N88-BASIC(86)), then jumps to `E800:0002`.
+
+The handover to `1600:0000` is performed by the disk-resident DISK-BASIC code,
+not by a ROM check of `0060:0505h`. In the observed resident code, a caller
+tests bit 4 of `0000:0500h`, executes a far call to `1600:0000`, and clears
+the bit. The ROM's role is to install the resident registration table
+(including the `reserved = 0xFFFF` form) and dispatch the resident `INT C6h`
+and `INT B4h` services. A ROM-side `0060:0505h` call is not part of this
+contract: `0505h` is the SRV-type cell and boot sectors without a
+`1600:0000` loader also write `1` to it.
 
 ## Tests
 

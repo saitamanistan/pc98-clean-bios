@@ -1,4 +1,8 @@
+capstone>=5.0.9
 numpy>=1.24
 pygame>=2.5
-pygobject>=3.50
+pyside6>=6.12.1
 unicorn==2.1.4
+
+[:sys_platform == "linux"]
+pygobject>=3.50
