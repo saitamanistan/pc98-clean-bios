@@ -266,6 +266,7 @@ typedef struct {
     int res_pos;
     uint8_t cyl[4];
     uint8_t last_cyl[4];
+    uint16_t read_id_idx[4];
     uint8_t last_unit;
     int seek_done;
 } fdc_t;
@@ -578,23 +579,53 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         cur_c = f->cyl[unit];
         {
             uint8_t pt = (uint8_t)(cur_c * 2u + head);
+            size_t count = 0, target = 0, seen = 0;
             for (i = 0; i < m->n_sectors; i++) {
-                if (m->sectors[i].phys_track == pt) {
-                    uint8_t res[7] = {0, 0, 0, m->sectors[i].c, m->sectors[i].h,
-                                      m->sectors[i].r,
-                                      sector_n_from_len(m->sectors[i].len)};
-                    fdc_set_result(f, res, 7);
-                    return;
+                if (m->sectors[i].phys_track == pt)
+                    count++;
+            }
+            if (count > 0) {
+                target = (size_t)(f->read_id_idx[unit] % count);
+                f->read_id_idx[unit] =
+                    (uint16_t)((target + 1u) % count);
+                for (i = 0; i < m->n_sectors; i++) {
+                    if (m->sectors[i].phys_track == pt) {
+                        if (seen == target) {
+                            uint8_t res[7] = {
+                                0, 0, 0, m->sectors[i].c, m->sectors[i].h,
+                                m->sectors[i].r,
+                                sector_n_from_len(m->sectors[i].len)};
+                            fdc_set_result(f, res, 7);
+                            return;
+                        }
+                        seen++;
+                    }
                 }
             }
         }
-        for (i = 0; i < m->n_sectors; i++) {
-            if (m->sectors[i].c == cur_c && m->sectors[i].h == head) {
-                uint8_t res[7] = {0, 0, 0, m->sectors[i].c, m->sectors[i].h,
-                                  m->sectors[i].r,
-                                  sector_n_from_len(m->sectors[i].len)};
-                fdc_set_result(f, res, 7);
-                return;
+        {
+            size_t count = 0, target = 0, seen = 0;
+            for (i = 0; i < m->n_sectors; i++) {
+                if (m->sectors[i].c == cur_c && m->sectors[i].h == head)
+                    count++;
+            }
+            if (count > 0) {
+                target = (size_t)(f->read_id_idx[unit] % count);
+                f->read_id_idx[unit] =
+                    (uint16_t)((target + 1u) % count);
+                for (i = 0; i < m->n_sectors; i++) {
+                    if (m->sectors[i].c == cur_c && m->sectors[i].h == head) {
+                        if (seen == target) {
+                            uint8_t res[7] = {
+                                0, 0, 0, m->sectors[i].c, m->sectors[i].h,
+                                m->sectors[i].r,
+                                sector_n_from_len(m->sectors[i].len)};
+                            fdc_set_result(f, res, 7);
+                            return;
+                        }
+                        seen++;
+                    }
+                }
             }
         }
         {
