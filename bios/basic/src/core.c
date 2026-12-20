@@ -791,6 +791,12 @@ static int disk_req_call(uint8_t op)
 #endif
 }
 
+static int disk_req_fname(uint8_t op, const char *fn)
+{
+    disk_req.fname = (const char __far *)basic_near_far((void *)fn);
+    return disk_req_call(op);
+}
+
 static int disk_io_call(int ch, uint8_t op, int is_string, unsigned int *len_out)
 {
 #ifdef __WATCOMC__
@@ -3097,8 +3103,7 @@ static int st_open(void) {
         if (disk_file_mode[fileno]) return raise_err(54);
         disk_req.mode = (uint8_t)mode;
         disk_req.fileno = (uint8_t)fileno;
-        disk_req.fname = (const char __far *)basic_near_far(fname);
-        if (!disk_req_call(4)) return 1;
+        if (!disk_req_fname(4, fname)) return 1;
         disk_file_mode[fileno] = (uint8_t)mode;
         disk_file_fcb[fileno] = disk_req.fcb;
         disk_file_eof[fileno] = 0;
@@ -4766,8 +4771,7 @@ static int st_locate(void)
 
 static int disk_select_name(const char *name, uint16_t *fcb_out) {
 #ifdef __WATCOMC__
-    disk_req.fname = (const char __far *)basic_near_far((void *)name);
-    if (!disk_req_call(7)) return 0;
+    if (!disk_req_fname(7, name)) return 0;
     if (fcb_out) *fcb_out = disk_req.fcb;
     return 1;
 #else
@@ -4798,11 +4802,10 @@ static int st_save(void) {
 #ifdef __WATCOMC__
         unsigned int used = basic_prog_used();
         if (used >= 2) used -= 2;
-        disk_req.fname = (const char __far *)basic_near_far(name);
         disk_req.mode = ascii_mode ? 0x00 : 0x80;
         disk_req.len = (uint16_t)used;
         disk_req.buf = (unsigned char __far *)basic_prog_base();
-        if (!disk_req_call(10)) return 1;
+        if (!disk_req_fname(10, name)) return 1;
         if (ascii_mode) {
             disk_save_fcb = disk_req.fcb;
             disk_save_err = 0;
@@ -5283,8 +5286,7 @@ static int st_files(void) {
     {
         volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
         uint16_t i;
-        disk_req.fname = (const char __far *)basic_near_far(pat);
-        if (!disk_req_call(8)) return 1;
+        if (!disk_req_fname(8, pat)) return 1;
         for (i = 0x3D00; wa[i]; i++) print_putc((char)wa[i]);
     }
 #endif
@@ -5295,8 +5297,7 @@ static int st_kill(void) {
     char name[40];
     if (!copy_str40(name)) return 1;
 #ifdef __WATCOMC__
-    disk_req.fname = (const char __far *)basic_near_far(name);
-    return disk_req_call(5) ? 0 : 1;
+    return disk_req_fname(5, name) ? 0 : 1;
 #else
     (void)name;
     return raise_err(2);
@@ -5318,9 +5319,8 @@ static int st_name(void) {
     while (rd() && rd() != '"' && !is_string_function_token() && !is_string_variable_token()) adv();
     if (!copy_str40(new_name)) return 1;
 #ifdef __WATCOMC__
-    disk_req.fname = (const char __far *)basic_near_far(old_name);
     disk_req.fname2 = (const char __far *)basic_near_far(new_name);
-    return disk_req_call(6) ? 0 : 1;
+    return disk_req_fname(6, old_name) ? 0 : 1;
 #else
     (void)old_name;
     (void)new_name;
@@ -5335,8 +5335,7 @@ static int st_merge(void) {
     {
         volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
         uint16_t total, off;
-        disk_req.fname = (const char __far *)basic_near_far(name);
-        if (!disk_req_call(9)) return 1;
+        if (!disk_req_fname(9, name)) return 1;
         total = disk_req.len;
         for (off = 0; off + 4 < total; ) {
             unsigned char rec[256];
@@ -5397,8 +5396,7 @@ static int st_bload_bsave(int is_load) {
         disk_req.len = def_segment;
         disk_req.cap = off;
         disk_req.fcb = len;
-        disk_req.fname = (const char __far *)basic_near_far(fname);
-        if (!disk_req_call(is_load ? 15 : 16)) return 1;
+        if (!disk_req_fname(is_load ? 15 : 16, fname)) return 1;
         if (is_load && run_after) {
             void (__far *entry)(void) =
                 (void (__far *)(void))(((uint32_t)disk_req.len << 16) | disk_req.cap);
