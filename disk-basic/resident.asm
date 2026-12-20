@@ -437,6 +437,13 @@ open_n1_done:
     cmp dl, 1
     je open_not_found
     mov byte ptr ds:[3807h], 1      ; N=1 (genuine d88): 1Ah can appear in line numbers/tokens
+    mov al, byte ptr ds:[3805h]
+    mov ah, al
+    shr ah, 1
+    mov byte ptr ds:[380Ah], ah     ; stream C = cluster / 2
+    and al, 1
+    mov byte ptr ds:[380Bh], al     ; stream H = cluster % 2
+    mov byte ptr ds:[3809h], 17     ; next stream R = 17
 open_read_ok:
     mov word ptr ds:[3800h], 0000h  ; read offset = 0
     mov word ptr ds:[3802h], 1000h  ; buffer size = 4096
@@ -561,6 +568,54 @@ read_not_eof:
     jmp c6_done
 read_eof_byte:
 read_eof:
+    ; If streaming genuine N=1 file, fetch next 256B sector into 0060:2800h
+    cmp byte ptr ds:[3807h], 1
+    jne short read_eof_real
+    push bx
+    push cx
+    push dx
+    push bp
+    mov cl, byte ptr ds:[380Ah]     ; C
+    mov dh, byte ptr ds:[380Bh]     ; H
+    mov dl, byte ptr ds:[3809h]     ; R
+    cmp dl, 26
+    jbe short rn1_read
+    mov dl, 1
+    xor dh, 1
+    jnz short rn1_save_ch
+    inc cl
+rn1_save_ch:
+    mov byte ptr ds:[380Ah], cl
+    mov byte ptr ds:[380Bh], dh
+rn1_read:
+    cmp cl, 77
+    jae short rn1_fail
+    mov al, dl
+    inc al
+    mov byte ptr ds:[3809h], al
+    mov ch, 01h                     ; N=1 (256B)
+    mov bx, 256
+    mov bp, 2800h
+    call get_dev
+    mov ah, 56h
+    int 1Bh
+    jc short rn1_fail
+    mov word ptr ds:[3800h], 0001h  ; return byte 0 right now
+    mov word ptr ds:[3802h], 0100h  ; 256B loaded
+    xor ah, ah
+    mov al, byte ptr ds:[2800h]
+    pop bp
+    pop dx
+    pop cx
+    pop bx
+    pop si
+    jmp c6_done
+rn1_fail:
+    pop bp
+    pop dx
+    pop cx
+    pop bx
+read_eof_real:
     mov ax, 371Ah                   ; EOF sentinel expected by program.c
     pop si
     jmp c6_done
