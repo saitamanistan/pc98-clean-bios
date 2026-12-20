@@ -194,6 +194,12 @@ struct BasicListRequest {
     const unsigned char __far *functab;
 };
 
+struct BasicDblMathRequest {
+    uint8_t fn;             /* 0xbb=SIN, 0x9b=COS, 0xbf=TAN, 0x91=ATN, 0xa0=EXP, 0xaa=LOG, 0xba=SQR */
+    int8_t err;             /* in: is_dbl, out: 0 ok, -1 fallback, -3 OV, -4 FC */
+    mbf64_t __far *val;
+};
+
 const unsigned char __far *basic_prog_base(void);
 unsigned int basic_prog_cap(void);
 unsigned int basic_prog_used(void);

@@ -1131,6 +1131,27 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
         if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
         return 1;
     }
+    if (r->op == 17) {
+        unsigned int li = 0;
+        for (;;) {
+            uint16_t rc = r->c6_fn(0, r->fcb, 0, 0x0006);
+            uint8_t ch = (uint8_t)rc;
+            if ((ch == 0x1A && (rc >> 8) == 0x37) || (rc & 0xFF00u)) {
+                r->buf[li] = 0;
+                r->len = (uint16_t)li;
+                r->mode = li ? 2 : 0;
+                return 1;
+            }
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+                r->buf[li] = 0;
+                r->len = (uint16_t)li;
+                r->mode = 1;
+                return 1;
+            }
+            if (li < 254) r->buf[li++] = ch;
+        }
+    }
     r->err = 2;
     return 0;
 }
@@ -1272,6 +1293,212 @@ static int list_service(struct BasicListRequest __far *r)
     return 1;
 }
 
+static mbf64_t k64_bin(int svc, mbf64_t a, mbf64_t b, uint8_t *ovf)
+{
+    struct BasicMbfRequest req;
+    req.left.wide = a;
+    req.right.wide = b;
+    req.overflow = 0;
+    ow_gate_0000(svc, (void __far *)&req);
+    if (ovf && req.overflow) *ovf = 1;
+    return req.left.wide;
+}
+
+static mbf64_t k64_add(mbf64_t a, mbf64_t b) { return k64_bin(BASIC_NUM_SVC_MBF64_ADD, a, b, 0); }
+static mbf64_t k64_sub(mbf64_t a, mbf64_t b) { return k64_bin(BASIC_NUM_SVC_MBF64_SUB, a, b, 0); }
+static mbf64_t k64_mul(mbf64_t a, mbf64_t b) { return k64_bin(BASIC_NUM_SVC_MBF64_MUL, a, b, 0); }
+static mbf64_t k64_div(mbf64_t a, mbf64_t b) { return k64_bin(BASIC_NUM_SVC_MBF64_DIV, a, b, 0); }
+
+static int k64_cmp(mbf64_t a, mbf64_t b)
+{
+    struct BasicMbfRequest req;
+    req.left.wide = a;
+    req.right.wide = b;
+    ow_gate_0000(BASIC_NUM_SVC_MBF64_CMP, (void __far *)&req);
+    return req.left.comparison;
+}
+
+static mbf64_t k64_from_i32(int32_t v)
+{
+    struct BasicMbfRequest req;
+    req.left.signed32 = v;
+    ow_gate_0000(BASIC_NUM_SVC_MBF64_FROM_I32, (void __far *)&req);
+    return req.left.wide;
+}
+
+static int32_t k64_to_i32(mbf64_t v)
+{
+    struct BasicMbfRequest req;
+    req.left.wide = v;
+    ow_gate_0000(BASIC_NUM_SVC_MBF64_TO_I32, (void __far *)&req);
+    return req.left.signed32;
+}
+
+static mbf64_t k64_scale_exp(mbf64_t v, int delta, uint8_t *err)
+{
+    int e;
+    if (mbf64_is_zero(v)) return MBF64_ZERO;
+    e = (int)(v >> 56) + delta;
+    if (e <= 0) return MBF64_ZERO;
+    if (e > 255) { if (err) *err = 6; return MBF64_ZERO; }
+    return (v & 0x00FFFFFFFFFFFFFFULL) | ((uint64_t)(uint8_t)e << 56);
+}
+
+static mbf64_t k64_sqr(mbf64_t x, uint8_t *err)
+{
+    int e, half_e, i;
+    mbf64_t m, y;
+    if (mbf64_is_neg(x)) { *err = 5; return MBF64_ZERO; }
+    if (mbf64_is_zero(x)) return MBF64_ZERO;
+    e = (int)(x >> 56) - 129;
+    half_e = (e >= 0) ? (e / 2) : ((e - 1) / 2);
+    m = k64_scale_exp(x, -2 * half_e, 0);
+    y = k64_mul(k64_add(m, MBF64_ONE), MBF64_HALF);
+    for (i = 0; i < 6; i++)
+        y = k64_mul(k64_add(y, k64_div(m, y)), MBF64_HALF);
+    return k64_scale_exp(y, half_e, err);
+}
+
+static mbf64_t k64_exp(mbf64_t x, uint8_t *err)
+{
+    /* ln(2) = 0x80317217F7D1CF7AULL, 1/ln(2) = 0x8138AA3B295C17F0ULL */
+    const mbf64_t ln2 = 0x80317217F7D1CF7AULL;
+    const mbf64_t inv_ln2 = 0x8138AA3B295C17F0ULL;
+    const mbf64_t max_x = 0x87300A23E3B6C000ULL; /* ~88.029 */
+    const mbf64_t min_x = 0x87B2666666666666ULL; /* ~-89.2 */
+    int32_t k;
+    mbf64_t r, term, sum, kf;
+    int i;
+    if (k64_cmp(x, max_x) > 0) { *err = 6; return MBF64_ZERO; }
+    if (k64_cmp(x, min_x) < 0) return MBF64_ZERO;
+    kf = k64_mul(x, inv_ln2);
+    kf = k64_add(kf, mbf64_is_neg(kf) ? mbf64_neg(MBF64_HALF) : MBF64_HALF);
+    k = k64_to_i32(kf);
+    r = k64_sub(x, k64_mul(k64_from_i32(k), ln2));
+    sum = MBF64_ONE;
+    term = MBF64_ONE;
+    for (i = 1; i <= 18; i++) {
+        term = k64_div(k64_mul(term, r), k64_from_i32(i));
+        sum = k64_add(sum, term);
+    }
+    return k64_scale_exp(sum, (int)k, err);
+}
+
+static mbf64_t k64_log(mbf64_t x, uint8_t *err)
+{
+    const mbf64_t ln2 = 0x80317217F7D1CF7AULL;
+    const mbf64_t sqrt2 = 0x813504F333F9DE65ULL;
+    int k, i;
+    mbf64_t m, u, u2, term, sum;
+    if (mbf64_is_zero(x) || mbf64_is_neg(x)) { *err = 5; return MBF64_ZERO; }
+    k = (int)(x >> 56) - 129;
+    m = (x & 0x00FFFFFFFFFFFFFFULL) | (129ULL << 56);
+    if (k64_cmp(m, sqrt2) > 0) {
+        m = k64_scale_exp(m, -1, 0);
+        k++;
+    }
+    u = k64_div(k64_sub(m, MBF64_ONE), k64_add(m, MBF64_ONE));
+    u2 = k64_mul(u, u);
+    sum = MBF64_ZERO;
+    term = u;
+    for (i = 1; i <= 23; i += 2) {
+        sum = k64_add(sum, k64_div(term, k64_from_i32(i)));
+        term = k64_mul(term, u2);
+    }
+    sum = k64_scale_exp(sum, 1, 0);
+    if (k != 0) sum = k64_add(sum, k64_mul(k64_from_i32(k), ln2));
+    return sum;
+}
+
+static mbf64_t k64_sin_cos(mbf64_t x, int is_cos)
+{
+    const mbf64_t pi2 = 0x81490FDAA22168C2ULL;
+    const mbf64_t inv_pi2 = 0x8022F9836E4E4418ULL;
+    mbf64_t kf, r, r2, term, sum;
+    int32_t k;
+    int q, i, use_cos;
+    kf = k64_mul(x, inv_pi2);
+    kf = k64_add(kf, mbf64_is_neg(kf) ? mbf64_neg(MBF64_HALF) : MBF64_HALF);
+    k = k64_to_i32(kf);
+    r = k64_sub(x, k64_mul(k64_from_i32(k), pi2));
+    if (is_cos) k++;
+    q = (int)(k & 3);
+    use_cos = (q & 1);
+    r2 = k64_mul(r, r);
+    if (use_cos) {
+        sum = MBF64_ONE;
+        term = MBF64_ONE;
+        for (i = 1; i <= 10; i++) {
+            term = mbf64_neg(k64_div(k64_mul(term, r2), k64_from_i32((2 * i - 1) * (2 * i))));
+            sum = k64_add(sum, term);
+        }
+    } else {
+        sum = r;
+        term = r;
+        for (i = 1; i <= 10; i++) {
+            term = mbf64_neg(k64_div(k64_mul(term, r2), k64_from_i32((2 * i) * (2 * i + 1))));
+            sum = k64_add(sum, term);
+        }
+    }
+    return (q >= 2) ? mbf64_neg(sum) : sum;
+}
+
+static mbf64_t k64_atn(mbf64_t x)
+{
+    const mbf64_t pi2 = 0x81490FDAA22168C2ULL;
+    const mbf64_t pi6 = 0x80060A91C16B9B2CULL;
+    const mbf64_t sqrt3 = 0x815DB3D742C26554ULL;
+    const mbf64_t tan_pi12 = 0x7F0930A2F4F66AB2ULL;
+    int neg = mbf64_is_neg(x), recip = 0, hi = 0, i;
+    mbf64_t x2, term, sum;
+    x = mbf64_abs(x);
+    if (k64_cmp(x, MBF64_ONE) > 0) {
+        x = k64_div(MBF64_ONE, x);
+        recip = 1;
+    }
+    if (k64_cmp(x, tan_pi12) > 0) {
+        x = k64_div(k64_sub(k64_mul(x, sqrt3), MBF64_ONE), k64_add(x, sqrt3));
+        hi = 1;
+    }
+    x2 = k64_mul(x, x);
+    sum = MBF64_ZERO;
+    term = x;
+    for (i = 1; i <= 31; i += 2) {
+        mbf64_t add = k64_div(term, k64_from_i32(i));
+        sum = ((i & 2) != 0) ? k64_sub(sum, add) : k64_add(sum, add);
+        term = k64_mul(term, x2);
+    }
+    if (hi) sum = k64_add(pi6, sum);
+    if (recip) sum = k64_sub(pi2, sum);
+    return neg ? mbf64_neg(sum) : sum;
+}
+
+static int dbl_math_service(struct BasicDblMathRequest __far *r)
+{
+    volatile uint16_t __far *ivt = (volatile uint16_t __far *)0x00000318UL;
+    uint8_t err = 0;
+    mbf64_t arg = *r->val, res = MBF64_ZERO;
+    if (ivt[1] == 0 || ivt[1] == 0x9000 || !r->err) { r->err = -1; return 1; }
+    switch (r->fn) {
+    case 0xBA: res = k64_sqr(arg, &err); break;
+    case 0xA0: res = k64_exp(arg, &err); break;
+    case 0xAA: res = k64_log(arg, &err); break;
+    case 0xBB: res = k64_sin_cos(arg, 0); break;
+    case 0x9B: res = k64_sin_cos(arg, 1); break;
+    case 0xBF: {
+        mbf64_t c = k64_sin_cos(arg, 1);
+        if (mbf64_is_zero(c)) { err = 6; break; }
+        res = k64_div(k64_sin_cos(arg, 0), c);
+        break;
+    }
+    case 0x91: res = k64_atn(arg); break;
+    default: err = 5; break;
+    }
+    r->err = (err == 6) ? -3 : (err == 5) ? -4 : 0;
+    *r->val = res;
+    return err ? 1 : 0;
+}
+
 /* Called by the far entry at F800:3000. */
 int basic_kanji_data_gate(int service, void __far *request)
 {
@@ -1287,6 +1514,8 @@ int basic_kanji_data_gate(int service, void __far *request)
         return rnd_service((struct BasicRndRequest __far *)request);
     if (service == 5)
         return disk_io_service((struct BasicDiskIoRequest __far *)request);
+    if (service == 7)
+        return dbl_math_service((struct BasicDblMathRequest __far *)request);
     if (service == 8)
         return list_service((struct BasicListRequest __far *)request);
     return -1;

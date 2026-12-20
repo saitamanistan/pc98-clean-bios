@@ -552,6 +552,8 @@ static int DOUBLE_EVAL numeric_skip_cvd_argument(struct NumericParser *parser)
 mbf64_t mdl_val_double_ext(const unsigned char __far *data, unsigned int len,
                            int __far *is_double, int __far *overflow);
 
+int basic_kanji_data_ext(int service, void __far *request);
+
 static mbf64_t DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
 {
     unsigned char token;
@@ -608,18 +610,30 @@ static mbf64_t DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
             parser->error = -1;
             return value;
         }
-        if (fn == 0xbb || fn == 0x9b || fn == 0xbf || fn == 0x91) {
+        if (fn == 0xbb || fn == 0x9b || fn == 0xbf || fn == 0x91 ||
+            fn == 0xa0 || fn == 0xaa || fn == 0xba) {
             mbf32_t sarg, sres;
-            int saved_double = parser->found_double;
+            uint8_t saved_double = (uint8_t)parser->found_double;
             parser->p += 2;
             numeric_skip_space(parser);
             if (*parser->p != '(') { parser->error = -1; return value; }
             parser->p++;
+            parser->found_double = 0;
             value = numeric_expression(parser);
             if (parser->error) return value;
             numeric_skip_space(parser);
             if (*parser->p == ')') parser->p++;
             else { parser->error = 1; return value; }
+            if (parser->found_double || !(fn & 1)) {
+                struct BasicDblMathRequest req;
+                if (parser->saw_cvd && !parser->evaluate_cvd) return value;
+                req.fn = fn;
+                req.err = (int8_t)parser->found_double;
+                req.val = (mbf64_t __far *)&value;
+                if (basic_kanji_data_ext(7, (void __far *)&req))
+                    parser->error = req.err;
+                return value;
+            }
             sarg = mbf64_to_mbf32(value);
             if (fn == 0xbb) sres = numeric_sinf(sarg);
             else if (fn == 0x9b) sres = numeric_sinf(mbf32_add(sarg, MBF32_HALF_PI));
@@ -696,7 +710,7 @@ static mbf64_t DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
             uint32_t indices[ARRAY_DIMS];
             unsigned int rank = 0;
             mbf32_t __far *cell;
-            if (type == '$' || !parser->arrays) { parser->error = -1; return MBF64_ZERO; }
+            if (type == '$' || !parser->arrays) { parser->error = -1; return value; }
             parser->p++;
             for (;;) {
                 mbf64_t sub;

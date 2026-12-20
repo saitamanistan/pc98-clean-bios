@@ -2714,8 +2714,8 @@ mbf32_t expr(void)
                       (uint16_t __far *)basic_near_far(&array_heap_cur),
                       basic_ram_end_seg(), array_base);
     last_expr_is_double = 0;
-    if (result == -3) {
-        err = ERR_OVERFLOW;
+    if (result <= -3) {
+        err = (result == -3) ? ERR_OVERFLOW : ERR_ILLEGAL_FUNCTION;
         return MBF32_ZERO;
     }
     if (result == -2) {
@@ -4951,6 +4951,14 @@ static int st_chain(void);
 static void delete_line_range(unsigned int lo, unsigned int hi);
 static uint8_t tron_flag;
 
+static void clear_run_state(void)
+{
+    for_sp = gosub_sp = while_sp = 0;
+    stop_trap_record = 0; stop_trap_enabled = 0; stop_trap_pending = 0;
+    help_trap_record = 0; help_trap_enabled = 0; help_trap_pending = 0;
+    data_rec = basic_prog_base(); data_pos = 0;
+}
+
 static int exec_line(void) {
     for (;;) {
         unsigned char c = *txt;
@@ -5098,10 +5106,7 @@ static int exec_line(void) {
             run_after = c == 0xC8 ? basic_run_file(run_file_buffer) : basic_load(run_file_buffer);
             if (!basic_last_load_ok) return 1;
             if (!run_after) { txt = p; continue; }
-            for_sp = gosub_sp = while_sp = 0;
-            stop_trap_record = 0; stop_trap_enabled = 0; stop_trap_pending = 0;
-            help_trap_record = 0; help_trap_enabled = 0; help_trap_pending = 0;
-            data_rec = basic_prog_base(); data_pos = 0;
+            clear_run_state();
             jump_rec = basic_prog_base(); jump_txt = 0;
             return 0;
         }
@@ -5452,10 +5457,7 @@ static int st_chain(void) {
     basic_preserve_vars = 0;
     if (err) return 1;
     common_count = 0;
-    for_sp = gosub_sp = while_sp = 0;
-    stop_trap_record = 0; stop_trap_enabled = 0; stop_trap_pending = 0;
-    help_trap_record = 0; help_trap_enabled = 0; help_trap_pending = 0;
-    data_rec = basic_prog_base(); data_pos = 0;
+    clear_run_state();
     target = start_line ? find_line(start_line) : basic_prog_base();
     if (start_line && !target) return raise_err(8);
     jump_rec = target;
@@ -5611,11 +5613,8 @@ int core_run_from(unsigned int line)
     const unsigned char __far *p = basic_prog_base();
     close_all_files();
     basic_clear_vars();
-    for_sp = 0; gosub_sp = 0; while_sp = 0;
-    stop_trap_record = 0; stop_trap_enabled = 0; stop_trap_pending = 0;
-    help_trap_record = 0; help_trap_enabled = 0; help_trap_pending = 0;
+    clear_run_state();
     common_count = 0;
-    data_rec = basic_prog_base(); data_pos = 0;
     trapped_record = 0;
     if (line && !(p = find_line(line))) {
         err = RAISED_ERROR | 8;   /* Undefined line number */
