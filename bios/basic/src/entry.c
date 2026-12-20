@@ -39,14 +39,14 @@ static void segment_write16(uint16_t seg, uint16_t off, uint16_t value)
 
 static const char prompt[] = "How many files(0-15)? ";
 static const char banner[] =
-    "M26-BASIC (Misato-city standard basic) v0.1.17\n"
+    "M26-BASIC (Misato standard basic) v0.1.17\n"
     "Copyright (C) 2026 @saitamanistan\n";
 static const char free_suffix[] = " Bytes free\n";
 static const char ok_text[] = "Ok\n";
 static const char frontend_block[] =
     "Disk version\n\0"
     "How many files(0-15)? \0"
-    "M26-BASIC (Misato-city standard basic) v0.1.17\n"
+    "M26-BASIC (Misato standard basic) v0.1.17\n"
     "Copyright (C) 2026 @saitamanistan\n\0"
     "Bytes free\n\0"
     "Ok\n";
@@ -231,7 +231,7 @@ static void no_program_prompt(void)
         resident_b4();
     if (IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000) {
         mdl_set_text_color(5); /* cyan */
-        out_text("M26 DISK-BASIC Ver 0.1.0 (Misato-city standard basic)\n");
+        out_text("M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)\n");
         mdl_set_text_color(7); /* white */
         out_text("Copyright (C) 2026 @saitamanistan\n");
     } else {

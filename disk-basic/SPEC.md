@@ -1,6 +1,6 @@
 # Clean-Room M26 DISK-BASIC Specification
 
-`M26-BASIC` stands for **Misato-city standard basic** (created in Misato-city, Saitama, Japan).
+`M26-BASIC` stands for **Misato standard basic** (created in Misato, Saitama, Japan).
 
 ## Scope
 Standalone PC-98 2HD (1.25 MiB) Anex86 `.fdi` image providing a clean-room
