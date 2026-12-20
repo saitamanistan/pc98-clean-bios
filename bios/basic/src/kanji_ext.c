@@ -258,7 +258,7 @@ data_service(struct BasicDataRequest __far *r)
             q = pos;
             while (*q == ' ' || *q == '\t' || (*q >= 1 && *q <= 0x0A)) q++;
             if (*q && *q != ':') { pos = q; break; }
-            if (orig[-1] == ',') {
+            if (orig[-1] == ',' || orig[-1] == 0x91) {
                 r->is_string = 1; r->text = q; r->len = 0;
                 r->rec = rec; r->pos = 0; r->status = 1;
                 return 0;
@@ -295,7 +295,7 @@ data_service(struct BasicDataRequest __far *r)
         while (*q == ' ' || *q == '\t' || (*q >= 1 && *q <= 0x0A)) q++;
         if (*q == ',') q++;
         else if (*q != 0 && *q != ':') { r->status = -1; return 0; }
-        r->rec = rec; r->pos = (*q == ':') ? 0 : q; r->status = 1;
+        r->rec = rec; r->pos = q; r->status = 1;
         return 0;
     }
     {
