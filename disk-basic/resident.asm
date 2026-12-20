@@ -13,6 +13,7 @@
 ;   05h: Select drive (returns AX=0, BX=0060:[0508h]+(AL-1)*14h)
 ;   06h: Read next byte from open file (AL=byte, or AX=371Ah at EOF)
 ;   07h: Write byte AL to open output file (returns AX=0)
+;   08h: Rename file (old 9B at 0060:152Ch, new 9B at 0060:154Ch)
 ;   0Eh: Read 256-byte/logical sector via INT 1Bh into 0060:[0506h]
 ;        CX = cylinder, DX = (head << 8) | sector
 ;   2Dh: Resident start query (returns AL=0FFh -> normal prompt)
@@ -67,6 +68,8 @@ int_c6_entry:
     je fn_read_byte_jmp
     cmp di, 0007h
     je fn_write_byte_jmp
+    cmp di, 0008h
+    je fn_rename_jmp
     cmp di, 000Eh
     je fn_read_sector_jmp
     cmp di, 002Dh
@@ -96,6 +99,8 @@ fn_read_byte_jmp:
     jmp fn_read_byte
 fn_write_byte_jmp:
     jmp fn_write_byte
+fn_rename_jmp:
+    jmp fn_rename
 
 ; Helper: return INT 1Bh device code (90h + drive-1) in AL
 get_dev:
@@ -415,25 +420,95 @@ bad_drive:
     mov ax, 3500h           ; Bad drive / file error
     jmp c6_done
 
+fn_rename:
+    push bx
+    push cx
+    push dx
+    push di
+    mov bp, 2400h
+    call get_dev
+    mov ah, 56h
+    mov bx, 1024
+    mov cx, 0323h                   ; C=35, N=3
+    mov dx, 0001h                   ; H=0, R=1
+    int 1Bh
+    jc short ren_nf
+    mov si, 2400h
+    mov cx, 16
+ren_scan:
+    push cx
+    push si
+    mov di, 152Ch
+    mov cx, 9
+    cld
+    repe cmpsb
+    pop si
+    pop cx
+    je short ren_found
+    add si, 16
+    loop ren_scan
+ren_nf:
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    mov ax, 3500h
+    jmp c6_done
+ren_found:
+    push si
+    push di
+    mov di, si
+    mov si, 154Ch                   ; new 9-byte filename
+    mov cx, 9
+    cld
+    rep movsb
+    pop di
+    pop si
+    mov bp, 2400h
+    call get_dev
+    mov ah, 55h
+    mov bx, 1024
+    mov cx, 0323h
+    mov dx, 0001h
+    int 1Bh
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    jc short ren_wr_err
+    xor ax, ax
+    jmp c6_done
+ren_wr_err:
+    mov ah, 36h
+    jmp c6_done
+
 fn_read_sector:
-    ; Read a 2HD 1024-byte sector into scratch 0060:2400h and copy the
-    ; requested 256-byte logical slice into 0060:[0506h].
-    ; On entry: CX = cylinder, DH = head, DL = sector (1-based).
+    ; Try 2HD 1024B sector (N=3) first, then fall back to 256B (N=1) for
+    ; genuine N88-BASIC disks mounted in FDD2.
     push cx
     push dx
     push si
     push di
     cmp dl, 1
-    jb short read_err
-    cmp dl, 8
-    ja short read_err
-    mov bp, 2400h                   ; ES:BP = 0060:2400h (1024B scratch)
+    jb short read_err_pop
+    cmp dl, 16
+    ja short read_err_pop
+    mov bp, 2400h                   ; ES:BP = 0060:2400h (scratch)
     call get_dev
-    mov ah, 56h                     ; INT 1Bh READ DATA (MFM + SEEK)
-    mov bx, 1024                    ; 1024-byte 2HD sector
-    mov ch, 03h                     ; N=3 (1024B), CL=cylinder
+    mov ah, 56h
+    mov bx, 1024
+    mov ch, 03h                     ; N=3 (1024B)
+    int 1Bh
+    jnc short read_copy
+    ; Fallback: try N=1 (256B logical sector)
+    mov bp, 2400h
+    call get_dev
+    mov ah, 56h
+    mov bx, 256
+    mov ch, 01h                     ; N=1 (256B)
     int 1Bh
     jc short read_err_pop
+read_copy:
     mov si, 2400h
     mov di, word ptr ds:[0506h]
     mov cx, 128                     ; copy 256 bytes

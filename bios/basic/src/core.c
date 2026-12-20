@@ -4532,6 +4532,8 @@ static unsigned char run_file_buffer[256];
 
 static int st_files(void);
 static int st_kill(void);
+static int st_name(void);
+static int st_new(void);
 
 static int exec_line(void) {
     for (;;) {
@@ -4722,6 +4724,8 @@ static int exec_line(void) {
         if (c == 0xAC) { adv(); if (st_locate()) return 1; continue; }  /* LOCATE */
         if (c == 0xA0 || c == 0xB3) { adv(); if (st_files()) return 1; continue; } /* FILES */
         if (c == 0xAA) { adv(); if (st_kill()) return 1; continue; } /* KILL */
+        if (c == 0xB8) { adv(); if (st_name()) return 1; continue; } /* NAME */
+        if (c == 0xB9) { adv(); return st_new(); } /* NEW */
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         err = RAISED_ERROR | 2; return 1;   /* unsupported statement in v1 */
     }
@@ -4861,6 +4865,98 @@ static int st_kill(void) {
     }
 #else
     (void)name;
+    err = RAISED_ERROR | 2;
+    return 1;
+#endif
+}
+
+static int st_new(void) {
+    *(unsigned int __far *)basic_prog_base() = 0;
+    cont_rec = 0;
+    cont_txt = 0;
+    return 0;
+}
+
+static int parse_disk_name_at(const char *name, uint16_t dest_off, unsigned char *drive_out) {
+    volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+    unsigned char drive = 1;
+    unsigned int n = 0, k = 0, i;
+    if (name[0] >= '1' && name[0] <= '9' && name[1] == ':') {
+        drive = (unsigned char)(name[0] - '0');
+        n = 2;
+    }
+    for (i = 0; i < 9; i++) wa[dest_off + i] = ' ';
+    while (name[n] && name[n] != '.') {
+        unsigned char ch = (unsigned char)name[n++];
+        if (ch == ' ') continue;
+        if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 'a' + 'A');
+        if (k >= 6) return 0;
+        wa[dest_off + k++] = ch;
+    }
+    if (name[n] == '.') {
+        n++;
+        k = 6;
+        while (name[n]) {
+            unsigned char ch = (unsigned char)name[n++];
+            if (ch == ' ') continue;
+            if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 'a' + 'A');
+            if (k >= 9) return 0;
+            wa[dest_off + k++] = ch;
+        }
+    }
+    if (drive_out) *drive_out = drive;
+    return 1;
+}
+
+static int st_name(void) {
+    char old_name[40], new_name[40];
+    int oi = 0, ni = 0;
+    skip_ws();
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
+    adv();
+    while (rd() && rd() != '"') {
+        if (oi < (int)sizeof(old_name) - 1) old_name[oi++] = (char)adv();
+        else adv();
+    }
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
+    adv();
+    old_name[oi] = 0;
+    skip_ws();
+    /* Skip separator/AS token between old and new quoted filenames */
+    while (rd() && rd() != '"') adv();
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
+    adv();
+    while (rd() && rd() != '"') {
+        if (ni < (int)sizeof(new_name) - 1) new_name[ni++] = (char)adv();
+        else adv();
+    }
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
+    adv();
+    new_name[ni] = 0;
+#ifdef __WATCOMC__
+    {
+        volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+        volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+        uint16_t fcb = words[0x050A / 2];
+        unsigned char drive = 1;
+        uint16_t rc;
+        if (!fcb || fcb > 0xFFD0u) { err = RAISED_ERROR | 53; return 1; }
+        if (!parse_disk_name_at(old_name, 0x152C, &drive) ||
+            !parse_disk_name_at(new_name, 0x154C, 0)) {
+            err = RAISED_ERROR | 56;
+            return 1;
+        }
+        wa[0x152A] = 0;
+        wa[0x152B] = drive;
+        rc = basic_disk_c6(drive, 0, 0x8000, 0x0005);
+        if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
+        rc = basic_disk_c6(0, fcb, 0, 0x0008);
+        if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
+        return 0;
+    }
+#else
+    (void)old_name;
+    (void)new_name;
     err = RAISED_ERROR | 2;
     return 1;
 #endif

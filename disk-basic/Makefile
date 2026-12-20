@@ -25,7 +25,10 @@ resident.bin: resident.obj
 disk-basic.fdi: ipl.bin resident.bin mkfdi.py
 	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --out $@
 
+test: disk-basic.fdi
+	../.venv/bin/python tests/test_disk_basic.py
+
 clean:
 	rm -f *.obj *.bin *.fdi
 
-.PHONY: all clean
+.PHONY: all test clean
