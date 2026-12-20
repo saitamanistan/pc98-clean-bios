@@ -183,8 +183,8 @@ rw_dir_fail:
     stc
     ret
 
-; Helper: scan directory sectors R=1..2 for 9-byte filename at 0060:152Ch.
-; Returns CF=0, SI=entry offset in 0060:2400h, ds:[3808h]=sector (1 or 2) if found.
+; Helper: scan directory sectors R=1..12 for 9-byte filename at 0060:152Ch (case-insensitive).
+; Returns CF=0, SI=entry offset in 0060:2400h, ds:[3808h]=sector (1..12) if found.
 ; Returns CF=1 if not found or read error.
 find_dir_entry:
     push bx
@@ -205,15 +205,36 @@ fde_scan:
     push si
     mov di, 152Ch
     mov cx, 9
-    cld
-    repe cmpsb
+fde_cmp:
+    mov al, byte ptr ds:[si]
+    mov ah, byte ptr ds:[di]
+    cmp al, 'a'
+    jb short fde_al_ok
+    cmp al, 'z'
+    ja short fde_al_ok
+    sub al, 20h
+fde_al_ok:
+    cmp ah, 'a'
+    jb short fde_ah_ok
+    cmp ah, 'z'
+    ja short fde_ah_ok
+    sub ah, 20h
+fde_ah_ok:
+    cmp al, ah
+    jne short fde_next
+    inc si
+    inc di
+    loop fde_cmp
     pop si
     pop cx
-    je short fde_found
+    jmp short fde_found
+fde_next:
+    pop si
+    pop cx
     add si, 16
     loop fde_scan
     inc dl
-    cmp dl, 2
+    cmp dl, 12
     jbe short fde_sec_loop
 fde_not_found:
     stc
@@ -375,8 +396,9 @@ open_found:
     mov al, byte ptr ds:[si+9]
     mov byte ptr ds:[bx+0Fh], al
     ; Map cluster (entry[10], 1-based) to cylinder = entry[10], H=0, R=1
-    mov cl, byte ptr ds:[si+10]
-    mov byte ptr ds:[3805h], cl
+    mov dl, byte ptr ds:[si+10]     ; cluster (1-based)
+    mov byte ptr ds:[3805h], dl
+    mov cl, dl
     mov ch, 03h                     ; N=3 (1024B)
     mov dx, 0001h                   ; DH=0, DL=1..4
     mov bp, 2800h                   ; read file data into 0060:2800h (4096B)
@@ -384,7 +406,23 @@ open_found:
     mov ah, 56h
     mov bx, 4096
     int 1Bh
+    jnc short open_read_ok
+    ; Fallback: genuine N88-BASIC 2HD disk (N=1, 256B sectors, 1 cluster = 1 track-side = cl/2, H=cl%2)
+    mov al, byte ptr ds:[3805h]
+    xor ah, ah
+    mov cl, al
+    shr cl, 1                       ; C = cluster / 2
+    and al, 1
+    mov dh, al                      ; H = cluster % 2
+    mov dl, 1                       ; R = 1..16
+    mov ch, 01h                     ; N = 1 (256B)
+    mov bp, 2800h
+    call get_dev
+    mov ah, 56h
+    mov bx, 4096
+    int 1Bh
     jc short open_not_found
+open_read_ok:
     mov word ptr ds:[3800h], 0000h  ; read offset = 0
     mov word ptr ds:[3802h], 1000h  ; buffer size = 4096
     mov byte ptr ds:[3804h], 1      ; mode = read
