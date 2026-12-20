@@ -181,6 +181,7 @@ void mdl_cls(void)
         chars[i * 2 + 1] = 0;
         attrs[i * 2] = 0xe1;
     }
+    text_attr = 0xe1;
     con_col = 0;
     con_row = 0;
 }

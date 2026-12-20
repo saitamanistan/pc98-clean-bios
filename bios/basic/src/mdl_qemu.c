@@ -438,6 +438,7 @@ void mdl_cls(void)
         attrs[i * 2] = 0xe1;
     }
     mdl_init();
+    text_attr = 0xe1;
     *cursor_row() = 0;
     *cursor_col() = 0;
     sync_cursor();
@@ -605,7 +606,7 @@ int mdl_check_break(void)
     if (al == 0x03 || (al == 0x00 && ah == 0x60)) {
         while (bios_poll_key(0x0500, 0))
             ;
-        return (al == 0x00 && ah == 0x60) ? 2 : 1;
+        return 2;
     }
     return 0;
 }
