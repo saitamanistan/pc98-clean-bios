@@ -251,6 +251,33 @@ public basic_disk_c6_dx_
 basic_disk_c6_dx_:
     jmp short basic_disk_c6_
 
+; Far-callable Watcom __watcall wrapper (ax, dx, bx, cx -> ax, bx, cx, di)
+public basic_disk_c6_far_
+basic_disk_c6_far_:
+    push di
+    mov di, cx
+    mov cx, bx
+    mov bx, dx
+    push ax
+    mov dx, 043Fh
+    mov al, 0EEh
+    out dx, al
+    pop ax
+    call basic_disk_c6_
+    push ax
+    mov dx, 043Fh
+    mov al, 0E4h
+    out dx, al
+    pop ax
+    pop di
+    retf
+
+public basic_disk_c6_far_ptr_
+basic_disk_c6_far_ptr_:
+    mov dx, cs
+    mov ax, offset basic_disk_c6_far_
+    ret
+
 ; Call resident INT B4h with DS=ES=SS=0060h so stack-relative work stays
 ; inside the resident data segment instead of the relocated interpreter stack.
 public basic_disk_b4_

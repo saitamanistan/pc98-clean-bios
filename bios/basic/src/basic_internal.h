@@ -114,7 +114,8 @@ struct BasicDrawCmd {
     int16_t x1, y1, x2, y2;
     int16_t colour;
     uint8_t plot;
-    uint8_t pad;
+    uint8_t op;             /* 0=line, 1=rect outline(Q), 2=rect fill(T), 3=paint(P) */
+    uint16_t style;
 };
 struct BasicDrawMacroRequest {
     const unsigned char __far *text;
@@ -124,6 +125,8 @@ struct BasicDrawMacroRequest {
     int16_t colour;         /* in/out: current colour */
     int16_t scale;          /* in/out: scale in 1/4 units (default 4) */
     int16_t angle;          /* in/out: 0..3 (90-degree CCW steps) */
+    uint16_t line_style;    /* in/out: 16-bit line style (Y) */
+    int16_t fill_colour;    /* in/out: fill colour (Z) */
     unsigned int count;     /* out: number of emitted cmds */
     int status;             /* out: 0 done, 1 more, -1 error */
     struct BasicDrawCmd cmds[BASIC_DRAW_MAX_CMDS];
@@ -150,6 +153,56 @@ struct BasicRndRequest {
     int status;             /* out: 0 ok, 1 error */
 };
 
+typedef uint16_t (__far *basic_disk_c6_far_fn)(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
+
+struct BasicDiskIoRequest {
+    uint8_t op;             /* 0=getc, 1=read_line, 2=read_field, 3=close, 4=open, 5=kill, 6=name, 7=select */
+    uint8_t is_string;
+    uint8_t err;
+    uint8_t eof;
+    uint8_t mode;
+    uint8_t fileno;
+    uint16_t fcb;
+    int16_t pushback;
+    int16_t byte_out;
+    uint16_t len;
+    uint16_t cap;
+    unsigned char __far *buf;
+    const char __far *fname;
+    const char __far *fname2;
+    basic_disk_c6_far_fn c6_fn;
+};
+
+struct BasicBinIoRequest {
+    uint8_t op;             /* 1=BLOAD, 2=BSAVE */
+    uint8_t has_offset;
+    uint8_t err;
+    uint8_t reserved;
+    uint16_t seg;
+    uint16_t off;
+    uint16_t len;
+    const char __far *fname;
+    const char __far *fname2;
+    basic_disk_c6_far_fn c6_fn;
+};
+
+struct BasicListRequest {
+    const unsigned char __far *p;
+    unsigned int total;
+    unsigned int pos;
+    unsigned int len;
+    unsigned char __far *out;
+    unsigned int cap;
+    const unsigned char __far *kwtab;
+    const unsigned char __far *functab;
+};
+
+struct BasicDblMathRequest {
+    uint8_t fn;             /* 0xbb=SIN, 0x9b=COS, 0xbf=TAN, 0x91=ATN, 0xa0=EXP, 0xaa=LOG, 0xba=SQR */
+    int8_t err;             /* in: is_dbl, out: 0 ok, -1 fallback, -3 OV, -4 FC */
+    mbf64_t __far *val;
+};
+
 const unsigned char __far *basic_prog_base(void);
 unsigned int basic_prog_cap(void);
 unsigned int basic_prog_used(void);
@@ -159,6 +212,9 @@ uint16_t basic_disk_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
 #pragma aux basic_disk_c6 parm [ax] [bx] [cx] [di] value [ax] modify [ax bx cx dx si di];
 uint16_t basic_disk_c6_dx(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t dx, uint16_t di);
 #pragma aux basic_disk_c6_dx parm [ax] [bx] [cx] [dx] [di] value [ax] modify [ax bx cx dx si di];
+basic_disk_c6_far_fn basic_disk_c6_far_ptr(void);
+int ow_cold_disk_io(void *rq);
+#pragma aux ow_cold_disk_io = "db 09Ah" "dw 04034h" "dw 0F800h" parm [ax] value [ax] modify [ax];
 uint16_t basic_disk_b4(uint16_t bp_in);
 #pragma aux basic_disk_b4 parm [ax] value [ax] modify [ax bx cx dx si di];
 #endif
@@ -172,7 +228,9 @@ uint16_t basic_get_def_segment(void);
 void basic_repl_line(void);
 void basic_command_error(unsigned int code);
 void basic_clear_vars(void);
+extern int basic_preserve_vars;
 void core_list(void);
+int basic_kanji_ext_call(int svc_no, void *rq);
 void core_list_one(unsigned int target);
 int core_run(void);
 int core_run_from(unsigned int line);

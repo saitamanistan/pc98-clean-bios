@@ -35,11 +35,12 @@ _tokenizer_module = importlib.util.module_from_spec(_tokenizer_spec)
 _tokenizer_spec.loader.exec_module(_tokenizer_module)
 tokenize = _tokenizer_module.tokenize
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_16, UC_HOOK_CODE, UC_HOOK_INTR, \
-    UC_HOOK_MEM_WRITE
+    UC_HOOK_INSN, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import (UC_X86_REG_CS, UC_X86_REG_DS, UC_X86_REG_SS,
     UC_X86_REG_SP, UC_X86_REG_IP, UC_X86_REG_AX, UC_X86_REG_BX, UC_X86_REG_CX,
+    UC_X86_INS_OUT,
     UC_X86_REG_DX, UC_X86_REG_SI, UC_X86_REG_DI, UC_X86_REG_BP,
-    UC_X86_REG_EFLAGS)
+    UC_X86_REG_EFLAGS, UC_X86_INS_OUT)
 
 ROOT = os.path.join(_REPO_ROOT, "bios", "basic")
 BANK = os.path.join(ROOT, "basic_harness.bin")
@@ -433,12 +434,26 @@ def run_cold(bank, syms, cfg):
     gfx.attach(uc, attach_io=True)
     uc.mem_write(0xE8000, bank)
     if os.path.exists(KANJI_EXT_BANK):
-        uc.mem_write(0xF8000 + 0x3000,
-                     open(KANJI_EXT_BANK, "rb").read())
+        kanji_bytes = open(KANJI_EXT_BANK, "rb").read()
+        uc.mem_write(0xF8000 + 0x3000, kanji_bytes[:0x1000])
+    else:
+        kanji_bytes = b""
     if os.path.exists(NUM_EXT_BANK):
         uc.mem_write(0xF8000, open(NUM_EXT_BANK, "rb").read())
     with open(COLD_BANK, "rb") as cold:
-        uc.mem_write(0xFC000, cold.read())
+        cold_bytes = cold.read()
+        uc.mem_write(0xFC000, cold_bytes)
+
+    def _bank_out_hook(uc_inst, port, size, value, _):
+        if port == 0x043F:
+            if value == 0xE4 and kanji_bytes:
+                uc_inst.mem_write(0xFB000, kanji_bytes)
+                uc_inst.ctl_remove_cache(0xFB000, 0xFE200)
+            elif value == 0xEE:
+                uc_inst.mem_write(0xFC000, cold_bytes)
+                uc_inst.ctl_remove_cache(0xFB000, 0xFE200)
+
+    uc.hook_add(UC_HOOK_INSN, _bank_out_hook, None, 1, 0, UC_X86_INS_OUT)
     if len(bank) <= 0x8000:
         uc.mem_write(0xF0000, open(GFX_EXT, "rb").read())
     for off, val in cfg.get("seg0", {}).items():
