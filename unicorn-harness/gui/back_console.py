@@ -1026,6 +1026,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.running = False
         self.cpu_ips_limit = 0
+        self._last_limited_cpu_ips = 1_000_000
         self.opna_buffer_ms = 80
         self.gdc_clock_override = -1
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
@@ -2366,6 +2367,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_emu.addSeparator()
         m_emu.addAction("Step Into", self.on_step_into)
         m_emu.addAction("Step Over", self.on_step_over)
+        m_emu.addSeparator()
+        self._turbo_action = m_emu.addAction("Turbo Mode (Unlimited CPU)")
+        self._turbo_action.setCheckable(True)
+        self._turbo_action.setChecked(self.cpu_ips_limit == 0)
+        self._turbo_action.triggered.connect(self._toggle_turbo_mode)
 
         m_hw = mb.addMenu("&Hardware")
         m_model = m_hw.addMenu("Machine Model")
@@ -2386,6 +2392,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._machine_model_actions[mm] = act_model
         m_cpu = m_hw.addMenu("CPU Speed")
         cpu_grp = QtGui.QActionGroup(self)
+        self._cpu_speed_actions = {}
         for label, ips in (
             ("Unlimited", 0),
             ("V30 8MHz (~1 MIPS)", 1_000_000),
@@ -2398,6 +2405,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             act_cpu.setChecked(ips == self.cpu_ips_limit)
             act_cpu.triggered.connect(lambda checked=False, v=ips: self._set_cpu_ips_limit(v))
             cpu_grp.addAction(act_cpu)
+            self._cpu_speed_actions[ips] = act_cpu
 
         m_buf = m_hw.addMenu("Sound Buffer")
         buf_grp = QtGui.QActionGroup(self)
@@ -2792,6 +2800,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _set_cpu_ips_limit(self, ips):
         self.cpu_ips_limit = max(0, int(ips))
+        if self.cpu_ips_limit > 0:
+            self._last_limited_cpu_ips = self.cpu_ips_limit
+        act = self._cpu_speed_actions.get(self.cpu_ips_limit)
+        if act is not None:
+            act.setChecked(True)
+        if hasattr(self, "_turbo_action"):
+            self._turbo_action.setChecked(self.cpu_ips_limit == 0)
+
+    def _toggle_turbo_mode(self, checked=False):
+        self._set_cpu_ips_limit(0 if checked else self._last_limited_cpu_ips)
 
     def _set_opna_buffer_ms(self, ms):
         self.opna_buffer_ms = max(20, min(500, int(ms)))
