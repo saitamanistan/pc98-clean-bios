@@ -555,81 +555,82 @@ mbf64_t mdl_val_double_ext(const unsigned char __far *data, unsigned int len,
 static mbf64_t DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
 {
     unsigned char token;
-    mbf64_t value = MBF64_ZERO;
+    mbf64_t value;
     numeric_skip_space(parser);
     token = *parser->p;
-    if (token == 0xff && parser->p[1] == 0x9a && parser->cvd) {
-        int valid;
-        if (parser->error) return value;
-        parser->p += 2;
-        numeric_skip_space(parser);
-        if (*parser->p++ != '(') { parser->p--; parser->error = -1; return MBF64_ZERO; }
-        parser->saw_cvd = parser->found_double = 1;
-        if (parser->evaluate_cvd) valid = parser->cvd(&parser->p, &value);
-        else valid = numeric_skip_cvd_argument(parser);
-        if (!valid) parser->error = -1;
-        return value;
-    }
-    if (token == 0xff && parser->p[1] == 0xc0) {
-        const unsigned char __far *saved = parser->p;
-        const unsigned char __far *sstart;
-        unsigned int slen = 0;
-        int is_dbl = 0, ovf = 0;
-        parser->p += 2;
-        numeric_skip_space(parser);
-        if (*parser->p == '(') {
-            parser->p++;
+    if (token == 0xff) {
+        unsigned char fn = parser->p[1];
+        if (fn == 0x9a && parser->cvd) {
+            int valid;
+            if (parser->error) return value;
+            parser->p += 2;
             numeric_skip_space(parser);
-            if (*parser->p == '"') {
+            if (*parser->p++ != '(') { parser->p--; parser->error = -1; return value; }
+            parser->saw_cvd = parser->found_double = 1;
+            if (parser->evaluate_cvd) valid = parser->cvd(&parser->p, &value);
+            else valid = numeric_skip_cvd_argument(parser);
+            if (!valid) parser->error = -1;
+            return value;
+        }
+        if (fn == 0xc0) {
+            const unsigned char __far *saved = parser->p;
+            const unsigned char __far *sstart;
+            unsigned int slen = 0;
+            int is_dbl = 0, ovf = 0;
+            parser->p += 2;
+            numeric_skip_space(parser);
+            if (*parser->p == '(') {
                 parser->p++;
-                sstart = parser->p;
-                while (*parser->p && *parser->p != '"') {
-                    parser->p++;
-                    slen++;
-                }
+                numeric_skip_space(parser);
                 if (*parser->p == '"') {
                     parser->p++;
-                    numeric_skip_space(parser);
-                    if (*parser->p == ')') {
+                    sstart = parser->p;
+                    while (*parser->p && *parser->p != '"') {
                         parser->p++;
-                        value = mdl_val_double_ext(sstart, slen,
-                                                   (int __far *)&is_dbl,
-                                                   (int __far *)&ovf);
-                        if (ovf) { parser->error = -3; return MBF64_ZERO; }
-                        if (is_dbl) parser->found_double = 1;
-                        return value;
+                        slen++;
+                    }
+                    if (*parser->p == '"') {
+                        parser->p++;
+                        numeric_skip_space(parser);
+                        if (*parser->p == ')') {
+                            parser->p++;
+                            value = mdl_val_double_ext(sstart, slen,
+                                                       (int __far *)&is_dbl,
+                                                       (int __far *)&ovf);
+                            if (ovf) { parser->error = -3; return value; }
+                            if (is_dbl) parser->found_double = 1;
+                            return value;
+                        }
                     }
                 }
             }
+            parser->p = saved;
+            parser->error = -1;
+            return value;
         }
-        parser->p = saved;
-        parser->error = -1;
-        return MBF64_ZERO;
-    }
-    if (token == 0xff && (parser->p[1] == 0xbb || parser->p[1] == 0x9b ||
-                          parser->p[1] == 0xbf || parser->p[1] == 0x91)) {
-        unsigned char fn = parser->p[1];
-        mbf32_t sarg, sres;
-        int saved_double = parser->found_double;
-        parser->p += 2;
-        numeric_skip_space(parser);
-        if (*parser->p != '(') { parser->error = -1; return MBF64_ZERO; }
-        parser->p++;
-        value = numeric_expression(parser);
-        if (parser->error) return MBF64_ZERO;
-        numeric_skip_space(parser);
-        if (*parser->p == ')') parser->p++;
-        else { parser->error = 1; return MBF64_ZERO; }
-        sarg = mbf64_to_mbf32(value);
-        if (fn == 0xbb) sres = numeric_sinf(sarg);
-        else if (fn == 0x9b) sres = numeric_sinf(mbf32_add(sarg, MBF32_HALF_PI));
-        else if (fn == 0xbf) {
-            mbf32_t c = numeric_sinf(mbf32_add(sarg, MBF32_HALF_PI));
-            if (mbf32_is_zero(c)) { parser->error = -1; return MBF64_ZERO; }
-            sres = mbf32_div(numeric_sinf(sarg), c);
-        } else sres = numeric_atanf(sarg);
-        parser->found_double = saved_double;
-        return mbf64_from_mbf32(sres);
+        if (fn == 0xbb || fn == 0x9b || fn == 0xbf || fn == 0x91) {
+            mbf32_t sarg, sres;
+            int saved_double = parser->found_double;
+            parser->p += 2;
+            numeric_skip_space(parser);
+            if (*parser->p != '(') { parser->error = -1; return value; }
+            parser->p++;
+            value = numeric_expression(parser);
+            if (parser->error) return value;
+            numeric_skip_space(parser);
+            if (*parser->p == ')') parser->p++;
+            else { parser->error = 1; return value; }
+            sarg = mbf64_to_mbf32(value);
+            if (fn == 0xbb) sres = numeric_sinf(sarg);
+            else if (fn == 0x9b) sres = numeric_sinf(mbf32_add(sarg, MBF32_HALF_PI));
+            else if (fn == 0xbf) {
+                mbf32_t c = numeric_sinf(mbf32_add(sarg, MBF32_HALF_PI));
+                if (mbf32_is_zero(c)) { parser->error = -1; return value; }
+                sres = mbf32_div(numeric_sinf(sarg), c);
+            } else sres = numeric_atanf(sarg);
+            parser->found_double = saved_double;
+            return mbf64_from_mbf32(sres);
+        }
     }
     if (token == '(' || (token == 0xff && parser->p[1] == 0x97)) {
         int convert = token != '(';
