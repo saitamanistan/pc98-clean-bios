@@ -23,6 +23,8 @@
 ;        into 0060:3D00h; returns byte count in AX
 ;   0Eh: Read 256-byte/logical sector via INT 1Bh into 0060:[0506h]
 ;        CX = cylinder, DX = (head << 8) | sector
+;   0Fh: Write 256-byte/logical sector from 0060:[0506h] via INT 1Bh
+;        AL = drive, CX = cylinder, DX = (head << 8) | sector
 ;   2Dh: Resident start query (returns AL=0FFh -> normal prompt)
 ;   2Eh: Resident load (no-op, returns AX=0)
 ;
@@ -92,6 +94,8 @@ int_c6_entry:
     je fn_read_block_jmp
     cmp di, 000Eh
     je fn_read_sector_jmp
+    cmp di, 000Fh
+    je fn_write_sector_jmp
     cmp di, 002Dh
     je fn_start_jmp
     cmp di, 002Eh
@@ -111,6 +115,8 @@ fn_ok_jmp:
     jmp fn_ok
 fn_read_sector_jmp:
     jmp fn_read_sector
+fn_write_sector_jmp:
+    jmp fn_write_sector
 fn_start_jmp:
     jmp fn_start
 fn_select_drive_jmp:
@@ -153,6 +159,53 @@ rw_dir_sec:
     mov bx, 1024
     call get_dev
     int 1Bh
+    ret
+
+; Helper: scan directory sectors R=1..2 for 9-byte filename at 0060:152Ch.
+; Returns CF=0, SI=entry offset in 0060:2400h, ds:[3808h]=sector (1 or 2) if found.
+; Returns CF=1 if not found or read error.
+find_dir_entry:
+    push bx
+    push cx
+    push dx
+    push di
+    mov dl, 1
+fde_sec_loop:
+    push dx
+    mov ah, 56h
+    call rw_dir_sec
+    pop dx
+    jc short fde_not_found
+    mov si, 2400h
+    mov cx, 16
+fde_scan:
+    push cx
+    push si
+    mov di, 152Ch
+    mov cx, 9
+    cld
+    repe cmpsb
+    pop si
+    pop cx
+    je short fde_found
+    add si, 16
+    loop fde_scan
+    inc dl
+    cmp dl, 2
+    jbe short fde_sec_loop
+fde_not_found:
+    stc
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    ret
+fde_found:
+    clc
+    pop di
+    pop dx
+    pop cx
+    pop bx
     ret
 
 ; Helper: update 8-bit FAT entry at cluster AL to value AH (C=35, H=0, R=3)
@@ -231,24 +284,9 @@ fn_kill:
     push cx
     push dx
     push di
-    mov dl, 1
-    mov ah, 56h
-    call rw_dir_sec
+    call find_dir_entry
     jc short kill_not_found
-    mov si, 2400h
-    mov cx, 16
-kill_scan:
-    push cx
-    push si
-    mov di, 152Ch
-    mov cx, 9
-    cld
-    repe cmpsb
-    pop si
-    pop cx
-    je short kill_found
-    add si, 16
-    loop kill_scan
+    jmp short kill_found
 kill_not_found:
     pop di
     pop dx
@@ -285,35 +323,14 @@ fn_open:
     ; Check mode: FCB+01h == 'O' (4Fh) -> output/create, else input
     cmp byte ptr ds:[bx+01h], 4Fh
     je fn_open_write
-    ; Read directory sector C=35, H=0, R=1 (1024B) into 0060:2400h
+    ; Scan directory sectors R=1..2 for 9-byte match at 0060:152Ch
     push bx
     push cx
     push dx
     push di
-    mov bp, 2400h
-    call get_dev
-    mov ah, 56h
-    mov bx, 1024
-    mov cx, 0323h                   ; CH=3 (1024B), CL=35 (dir cylinder)
-    mov dx, 0001h                   ; DH=0, DL=1
-    int 1Bh
+    call find_dir_entry
     jc short open_not_found
-
-    ; Scan up to 16 entries (16 bytes each) for 9-byte match at 0060:152Ch
-    mov si, 2400h
-    mov cx, 16
-open_scan:
-    push cx
-    push si
-    mov di, 152Ch
-    mov cx, 9
-    cld
-    repe cmpsb
-    pop si
-    pop cx
-    je short open_found
-    add si, 16
-    loop open_scan
+    jmp short open_found
 
 open_not_found:
     pop di
@@ -363,35 +380,22 @@ fn_open_write:
     push di
     mov al, byte ptr ds:[bx+0Fh]    ; save requested file attribute (00h=ASCII, 80h=tokenized)
     mov byte ptr ds:[3807h], al
-    mov bp, 2400h
-    call get_dev
+    ; First try to reuse existing entry across R=1..2
+    call find_dir_entry
+    jnc short ow_use_existing
+    ; Find first deleted (00h) or free (FFh) entry across R=1..2
+    mov dl, 1
+    mov bl, 1                       ; fallback cluster = 1..32
+ow_sec_free:
+    push bx
+    push dx
     mov ah, 56h
-    mov bx, 1024
-    mov cx, 0323h
-    mov dx, 0001h
-    int 1Bh
-    jc short open_not_found
-    ; First try to reuse existing entry with matching name
+    call rw_dir_sec
+    pop dx
+    pop bx
+    jc open_not_found
     mov si, 2400h
     mov cx, 16
-    mov bl, 1                       ; fallback cluster = 1..16
-ow_scan:
-    push cx
-    push si
-    mov di, 152Ch
-    mov cx, 9
-    cld
-    repe cmpsb
-    pop si
-    pop cx
-    je short ow_use_existing
-    add si, 16
-    inc bl
-    loop ow_scan
-    ; Find first deleted (00h) or free (FFh) entry
-    mov si, 2400h
-    mov cx, 16
-    mov bl, 1
 ow_free:
     mov al, byte ptr ds:[si]
     cmp al, 00h
@@ -401,6 +405,9 @@ ow_free:
     add si, 16
     inc bl
     loop ow_free
+    inc dl
+    cmp dl, 2
+    jbe short ow_sec_free
     jmp open_not_found
 ow_use_existing:
     mov bl, byte ptr ds:[si+10]
@@ -427,8 +434,8 @@ ow_use_new:
     cld
     rep stosw
     pop di
-    ; Write updated directory back to C=35, H=0, R=1
-    mov dl, 1
+    ; Write updated directory back to active sector ds:[3808h]
+    mov dl, byte ptr ds:[3808h]
     mov ah, 55h
     call rw_dir_sec
     jc open_not_found
@@ -670,28 +677,8 @@ fn_rename:
     push cx
     push dx
     push di
-    mov bp, 2400h
-    call get_dev
-    mov ah, 56h
-    mov bx, 1024
-    mov cx, 0323h                   ; C=35, N=3
-    mov dx, 0001h                   ; H=0, R=1
-    int 1Bh
-    jc short ren_nf
-    mov si, 2400h
-    mov cx, 16
-ren_scan:
-    push cx
-    push si
-    mov di, 152Ch
-    mov cx, 9
-    cld
-    repe cmpsb
-    pop si
-    pop cx
-    je short ren_found
-    add si, 16
-    loop ren_scan
+    call find_dir_entry
+    jnc short ren_found
 ren_nf:
     pop di
     pop dx
@@ -709,13 +696,9 @@ ren_found:
     rep movsb
     pop di
     pop si
-    mov bp, 2400h
-    call get_dev
+    mov dl, byte ptr ds:[3808h]
     mov ah, 55h
-    mov bx, 1024
-    mov cx, 0323h
-    mov dx, 0001h
-    int 1Bh
+    call rw_dir_sec
     pop di
     pop dx
     pop cx
@@ -844,6 +827,53 @@ read_err_pop:
 read_err:
     mov ah, 36h                     ; Bad track/sector
     jmp c6_done
+
+fn_write_sector:
+    ; Select drive AL and write 256B from 0060:[0506h] to CX=cyl, DX=(head<<8)|sec
+    push cx
+    push dx
+    push si
+    push di
+    mov byte ptr ds:[152Bh], al
+    mov byte ptr ds:[3806h], al
+    cmp al, 1
+    jb short ws_err_pop
+    cmp dl, 1
+    jb short ws_err_pop
+    cmp dl, 16
+    ja short ws_err_pop
+    mov si, word ptr ds:[0506h]
+    mov di, 2400h
+    mov cx, 128                     ; copy 256 bytes
+    cld
+    rep movsw
+    pop di
+    pop si
+    pop dx
+    pop cx
+    push cx
+    push dx
+    push si
+    push di
+    mov bp, 2400h
+    call get_dev
+    mov ah, 55h                     ; WRITE DATA (MFM + SEEK)
+    mov bx, 1024
+    mov ch, 03h                     ; N=3 (1024B)
+    int 1Bh
+    pop di
+    pop si
+    pop dx
+    pop cx
+    jc short read_err
+    xor ax, ax
+    jmp c6_done
+ws_err_pop:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    jmp short read_err
 
 fn_ok:
     xor ax, ax

@@ -61,6 +61,7 @@ Entry: `DS=ES=0060h`, `DI` = selector. Returns status in `AH` (`00h` = success).
 | `0Ch` | Write block | `CX`=byte count, `0060:3D00h`=data | Appends `CX` bytes into open output file buffer (`0060:2800h`); `AX=0` or `AH=3Dh` |
 | `0Dh` | Read block | `CX`=max byte count | Reads up to `CX` bytes (stopping at `1Ah` EOF) into `0060:3D00h`; returns count in `AX` |
 | `0Eh` | Read sector | `AL`=drive, `CX`=cyl, `DX`=`(head<<8)\|sec` | Tries `N=3` (1024 B), falls back to `N=1` (256 B); copies 256 B to `0060:[0506h]` |
+| `0Fh` | Write sector (DSKO$) | `AL`=drive, `CX`=cyl, `DX`=`(head<<8)\|sec` | Copies 256 B from `0060:[0506h]` and writes `N=3` sector via `INT 1Bh AH=55h` |
 | `2Dh` | Start query | none | `AL=FFh`, `AH=00h` (normal prompt) |
 | `2Eh` | Load hook | none | `AX=0` |
 
@@ -92,6 +93,6 @@ To support rich text UIs such as `MENU.BAS` (cyan frame, Japanese Kanji labels, 
 - `RUN` (`0xC8`), `LIST` (`0xE3`)
 
 ## Known Limitations (v0.1)
-- Single-cluster files (max 4096 B); multi-cluster FAT chain traversal is not yet implemented in `resident.asm` (the 8-bit FAT sector is initialized at `C=35, H=0, R=3`).
-- Directory write/rename/kill scan `C=35, H=0, R=1`.
+- Single-cluster files (max 4096 B); multi-cluster FAT chain traversal is not yet implemented in `resident.asm` (the 8-bit FAT sector is initialized at `C=35, H=0, R=3` and updated on `SAVE`/`KILL`).
+- Directory read/write/rename/kill/files/free all scan `C=35, H=0, R=1..2` (32 entries).
 - Sequential/random data file I/O (`OPEN`/`CLOSE`/`PRINT#`/`INPUT#`/`FIELD`/`GET`/`PUT`/`WRITE#`) is not yet implemented.
