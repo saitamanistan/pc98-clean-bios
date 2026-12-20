@@ -5344,15 +5344,19 @@ static int st_files(void) {
     return 0;
 }
 
-static int st_kill(void) {
+static int disk_cmd_fname(uint8_t op) {
     char name[40];
     if (!copy_str40(name)) return 1;
 #ifdef __WATCOMC__
-    return disk_req_fname(5, name) ? 0 : 1;
+    return disk_req_fname(op, name) ? 0 : 1;
 #else
-    (void)name;
+    (void)op;
     return raise_err(2);
 #endif
+}
+
+static int st_kill(void) {
+    return disk_cmd_fname(5);
 }
 
 static int st_new(void) {
@@ -5380,31 +5384,11 @@ static int st_name(void) {
 }
 
 static int st_merge(void) {
-    char name[40];
-    if (!copy_str40(name)) return 1;
 #ifdef __WATCOMC__
-    {
-        uint16_t total, off;
-        if (!disk_req_fname(9, name)) return 1;
-        total = disk_req.len;
-        for (off = 0; off + 4 < total; ) {
-            volatile uint8_t __far *p = (volatile uint8_t __far *)0x00603D00UL + off;
-            unsigned char rec[256];
-            unsigned int j;
-            unsigned int length = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
-            unsigned int lineno = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
-            if (length < 5 || length - 4 > sizeof(rec) || off + length > total) break;
-            for (j = 0; j < length - 4; j++) rec[j] = p[4 + j];
-            basic_prog_store(lineno, rec, (int)(length - 4));
-            off = (uint16_t)(off + length);
-        }
-        return 0;
-    }
-#else
-    (void)name;
-    err = RAISED_ERROR | 2;
-    return 1;
+    disk_req.buf = (unsigned char __far *)basic_prog_base();
+    disk_req.cap = basic_prog_cap();
 #endif
+    return disk_cmd_fname(9);
 }
 
 static int comma_u16(uint16_t *out) {
