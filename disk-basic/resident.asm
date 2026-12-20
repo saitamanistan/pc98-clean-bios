@@ -1,0 +1,469 @@
+; Copyright (C) 2026 @saitamanistan
+; SPDX-License-Identifier: GPL-2.0-or-later
+;
+; Clean-Room DISK-BASIC resident INT C6h handler.
+; Loaded at 1200:0000 by ipl.asm; no genuine ROM checks or lockouts.
+;
+; Supported selectors (DI):
+;   00h: Open file (name at 0060:152Ch, 9 bytes 6+3 uppercase)
+;        FCB+01h = 49h ('I') input, 4Fh ('O') output (create/overwrite)
+;   01h: Close file (flushes output file to disk if opened for write)
+;   03h: Kill/delete file (name at 0060:152Ch)
+;   04h: Mount/check drive table (returns AX=0)
+;   05h: Select drive (returns AX=0, BX=0060:[0508h]+(AL-1)*14h)
+;   06h: Read next byte from open file (AL=byte, or AX=371Ah at EOF)
+;   07h: Write byte AL to open output file (returns AX=0)
+;   0Eh: Read 256-byte/logical sector via INT 1Bh into 0060:[0506h]
+;        CX = cylinder, DX = (head << 8) | sector
+;   2Dh: Resident start query (returns AL=0FFh -> normal prompt)
+;   2Eh: Resident load (no-op, returns AX=0)
+;
+; File state scratch in 0060h segment:
+;   0060:2400h..27FFh: 1024B sector scratch buffer
+;   0060:2800h..2BFFh: 1024B open-file data buffer
+;   0060:2C00h (word): current read/write offset in open-file buffer
+;   0060:2C02h (word): open-file total loaded length (bytes)
+;   0060:2C04h (byte): open-file mode (0=closed, 1=read, 2=write)
+;   0060:2C05h (byte): open-file cluster (cylinder, 1-based)
+;   0060:2C06h (byte): active drive (1=FDD1/90h, 2=FDD2/91h)
+.8086
+.model tiny
+
+_TEXT segment byte public 'CODE'
+assume cs:_TEXT
+
+; Header recognized by basic_cold_main()'s scan_segment(1200h):
+;   dw count, reserved, intno, handler_off
+header:
+    dw 0001h                ; 1 vector
+    dw 0FFFFh               ; reserved
+    dw 00C6h                ; INT C6h
+    dw offset int_c6_entry  ; handler offset
+
+int_c6_entry:
+    push ds
+    push es
+    push si
+    push bp
+
+    ; Ensure DS=ES=0060h for public work area
+    push ax
+    mov ax, 0060h
+    mov ds, ax
+    mov es, ax
+    pop ax
+
+    cmp di, 0000h
+    je fn_open_jmp
+    cmp di, 0001h
+    je fn_close_jmp
+    cmp di, 0003h
+    je fn_kill_jmp
+    cmp di, 0004h
+    je fn_ok_jmp
+    cmp di, 0005h
+    je fn_select_drive_jmp
+    cmp di, 0006h
+    je fn_read_byte_jmp
+    cmp di, 0007h
+    je fn_write_byte_jmp
+    cmp di, 000Eh
+    je fn_read_sector_jmp
+    cmp di, 002Dh
+    je fn_start_jmp
+    cmp di, 002Eh
+    je fn_ok_jmp
+
+    ; Unsupported selector: return AH=02h (syntax/unsupported)
+    mov ah, 02h
+    jmp c6_done
+
+fn_open_jmp:
+    jmp fn_open
+fn_close_jmp:
+    jmp fn_close
+fn_kill_jmp:
+    jmp fn_kill
+fn_ok_jmp:
+    jmp fn_ok
+fn_read_sector_jmp:
+    jmp fn_read_sector
+fn_start_jmp:
+    jmp fn_start
+fn_select_drive_jmp:
+    jmp fn_select_drive
+fn_read_byte_jmp:
+    jmp fn_read_byte
+fn_write_byte_jmp:
+    jmp fn_write_byte
+
+; Helper: return INT 1Bh device code (90h + drive-1) in AL
+get_dev:
+    mov al, byte ptr ds:[2C06h]
+    cmp al, 2
+    je short dev_fdd2
+    mov al, 90h
+    ret
+dev_fdd2:
+    mov al, 91h
+    ret
+
+fn_close:
+    ; If opened for write (mode=2), flush 0060:2800h (1024B) to file cluster
+    cmp byte ptr ds:[2C04h], 2
+    jne short close_ok
+    push bx
+    push cx
+    push dx
+    ; Append EOF marker (1Ah) if space remains
+    mov bx, word ptr ds:[2C00h]
+    cmp bx, 0400h
+    jae short close_no_eof
+    mov byte ptr ds:[bx+2800h], 1Ah
+close_no_eof:
+    mov cl, byte ptr ds:[2C05h]
+    mov ch, 03h                     ; N=3 (1024B)
+    mov dx, 0001h                   ; DH=0, DL=1
+    mov bp, 2800h                   ; ES:BP = 0060:2800h
+    call get_dev
+    mov ah, 55h                     ; INT 1Bh AH=55h WRITE DATA (MFM + SEEK)
+    mov bx, 1024
+    int 1Bh
+    pop dx
+    pop cx
+    pop bx
+    jc short close_err
+close_ok:
+    mov byte ptr ds:[2C04h], 0
+    xor ax, ax
+    jmp c6_done
+close_err:
+    mov byte ptr ds:[2C04h], 0
+    mov ah, 36h
+    jmp c6_done
+
+fn_kill:
+    push bx
+    push cx
+    push dx
+    push di
+    mov bp, 2400h
+    call get_dev
+    mov ah, 56h
+    mov bx, 1024
+    mov cx, 0323h                   ; C=35, N=3
+    mov dx, 0001h                   ; H=0, R=1
+    int 1Bh
+    jc short kill_not_found
+    mov si, 2400h
+    mov cx, 16
+kill_scan:
+    push cx
+    push si
+    mov di, 152Ch
+    mov cx, 9
+    cld
+    repe cmpsb
+    pop si
+    pop cx
+    je short kill_found
+    add si, 16
+    loop kill_scan
+kill_not_found:
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    mov ax, 3500h                   ; File not found
+    jmp c6_done
+kill_found:
+    mov byte ptr ds:[si], 00h       ; Mark entry deleted
+    mov bp, 2400h
+    call get_dev
+    mov ah, 55h                     ; Write updated directory back
+    mov bx, 1024
+    mov cx, 0323h
+    mov dx, 0001h
+    int 1Bh
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    jc short kill_wr_err
+    xor ax, ax
+    jmp c6_done
+kill_wr_err:
+    mov ah, 36h
+    jmp c6_done
+
+fn_open:
+    ; Check mode: FCB+01h == 'O' (4Fh) -> output/create, else input
+    cmp byte ptr ds:[bx+01h], 4Fh
+    je fn_open_write
+    ; Read directory sector C=35, H=0, R=1 (1024B) into 0060:2400h
+    push bx
+    push cx
+    push dx
+    push di
+    mov bp, 2400h
+    call get_dev
+    mov ah, 56h
+    mov bx, 1024
+    mov cx, 0323h                   ; CH=3 (1024B), CL=35 (dir cylinder)
+    mov dx, 0001h                   ; DH=0, DL=1
+    int 1Bh
+    jc short open_not_found
+
+    ; Scan up to 16 entries (16 bytes each) for 9-byte match at 0060:152Ch
+    mov si, 2400h
+    mov cx, 16
+open_scan:
+    push cx
+    push si
+    mov di, 152Ch
+    mov cx, 9
+    cld
+    repe cmpsb
+    pop si
+    pop cx
+    je short open_found
+    add si, 16
+    loop open_scan
+
+open_not_found:
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    mov ax, 3500h                   ; File not found
+    jmp c6_done
+
+open_found:
+    ; Save entry attribute (entry[9]) into FCB+0Fh
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    push bx
+    push cx
+    push dx
+    push di
+    mov al, byte ptr ds:[si+9]
+    mov byte ptr ds:[bx+0Fh], al
+    ; Map cluster (entry[10], 1-based) to cylinder = entry[10], H=0, R=1
+    mov cl, byte ptr ds:[si+10]
+    mov byte ptr ds:[2C05h], cl
+    mov ch, 03h                     ; N=3 (1024B)
+    mov dx, 0001h                   ; DH=0, DL=1
+    mov bp, 2800h                   ; read file data into 0060:2800h
+    call get_dev
+    mov ah, 56h
+    mov bx, 1024
+    int 1Bh
+    jc short open_not_found
+    mov word ptr ds:[2C00h], 0000h  ; read offset = 0
+    mov word ptr ds:[2C02h], 0400h  ; buffer size = 1024
+    mov byte ptr ds:[2C04h], 1      ; mode = read
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    xor ax, ax
+    jmp c6_done
+
+fn_open_write:
+    push bx
+    push cx
+    push dx
+    push di
+    mov bp, 2400h
+    call get_dev
+    mov ah, 56h
+    mov bx, 1024
+    mov cx, 0323h
+    mov dx, 0001h
+    int 1Bh
+    jc short open_not_found
+    ; First try to reuse existing entry with matching name
+    mov si, 2400h
+    mov cx, 16
+    mov bl, 1                       ; fallback cluster = 1..16
+ow_scan:
+    push cx
+    push si
+    mov di, 152Ch
+    mov cx, 9
+    cld
+    repe cmpsb
+    pop si
+    pop cx
+    je short ow_use_existing
+    add si, 16
+    inc bl
+    loop ow_scan
+    ; Find first deleted (00h) or free (FFh) entry
+    mov si, 2400h
+    mov cx, 16
+    mov bl, 1
+ow_free:
+    mov al, byte ptr ds:[si]
+    cmp al, 00h
+    je short ow_use_new
+    cmp al, 0FFh
+    je short ow_use_new
+    add si, 16
+    inc bl
+    loop ow_free
+    jmp open_not_found
+ow_use_existing:
+    mov bl, byte ptr ds:[si+10]
+ow_use_new:
+    ; Copy 9-byte filename into directory entry and set attr=80h (tokenized BASIC)
+    push si
+    push di
+    mov di, si
+    mov si, 152Ch
+    mov cx, 9
+    cld
+    rep movsb
+    pop di
+    pop si
+    mov byte ptr ds:[si+9], 80h
+    mov byte ptr ds:[si+10], bl
+    mov byte ptr ds:[2C05h], bl
+    ; Clear 1024B output buffer at 0060:2800h
+    push di
+    mov di, 2800h
+    mov cx, 512
+    xor ax, ax
+    cld
+    rep stosw
+    pop di
+    ; Write updated directory back to C=35, H=0, R=1
+    mov bp, 2400h
+    call get_dev
+    mov ah, 55h
+    mov bx, 1024
+    mov cx, 0323h
+    mov dx, 0001h
+    int 1Bh
+    jc open_not_found
+    mov word ptr ds:[2C00h], 0000h
+    mov word ptr ds:[2C02h], 0400h
+    mov byte ptr ds:[2C04h], 2      ; mode = write
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    xor ax, ax
+    jmp c6_done
+
+fn_write_byte:
+    push si
+    mov si, word ptr ds:[2C00h]
+    cmp si, 0400h
+    jae short wr_full
+    mov byte ptr ds:[si+2800h], al
+    inc si
+    mov word ptr ds:[2C00h], si
+    pop si
+    xor ax, ax
+    jmp c6_done
+wr_full:
+    pop si
+    mov ah, 3Dh                     ; Disk full
+    jmp c6_done
+
+fn_read_byte:
+    push si
+    mov si, word ptr ds:[2C00h]
+    cmp si, word ptr ds:[2C02h]
+    jae short read_eof
+    mov al, byte ptr ds:[si+2800h]
+    inc si
+    mov word ptr ds:[2C00h], si
+    cmp al, 1Ah
+    je short read_eof_byte
+    xor ah, ah
+    pop si
+    jmp c6_done
+read_eof_byte:
+read_eof:
+    mov ax, 371Ah                   ; EOF sentinel expected by program.c
+    pop si
+    jmp c6_done
+
+fn_start:
+    mov al, 0FFh            ; No auto-start program -> enter BASIC prompt
+    mov ah, 00h
+    jmp c6_done
+
+fn_select_drive:
+    mov byte ptr ds:[152Bh], al
+    mov byte ptr ds:[2C06h], al
+    cmp al, 1
+    jb short bad_drive
+    dec al
+    mov ah, 14h
+    mul ah
+    mov bx, ax
+    add bx, word ptr ds:[0508h]
+    xor ax, ax
+    jmp c6_done
+
+bad_drive:
+    mov ax, 3500h           ; Bad drive / file error
+    jmp c6_done
+
+fn_read_sector:
+    ; Read a 2HD 1024-byte sector into scratch 0060:2400h and copy the
+    ; requested 256-byte logical slice into 0060:[0506h].
+    ; On entry: CX = cylinder, DH = head, DL = sector (1-based).
+    push cx
+    push dx
+    push si
+    push di
+    cmp dl, 1
+    jb short read_err
+    cmp dl, 8
+    ja short read_err
+    mov bp, 2400h                   ; ES:BP = 0060:2400h (1024B scratch)
+    call get_dev
+    mov ah, 56h                     ; INT 1Bh READ DATA (MFM + SEEK)
+    mov bx, 1024                    ; 1024-byte 2HD sector
+    mov ch, 03h                     ; N=3 (1024B), CL=cylinder
+    int 1Bh
+    jc short read_err_pop
+    mov si, 2400h
+    mov di, word ptr ds:[0506h]
+    mov cx, 128                     ; copy 256 bytes
+    cld
+    rep movsw
+    pop di
+    pop si
+    pop dx
+    pop cx
+    xor ax, ax
+    jmp c6_done
+
+read_err_pop:
+    pop di
+    pop si
+    pop dx
+    pop cx
+read_err:
+    mov ah, 36h                     ; Bad track/sector
+    jmp c6_done
+
+fn_ok:
+    xor ax, ax
+
+c6_done:
+    pop bp
+    pop si
+    pop es
+    pop ds
+    iret
+
+_TEXT ends
+end int_c6_entry

@@ -59,11 +59,14 @@ int __far __attribute__((used, noinline)) paint_read_callback(int x, int y)
 void __far __attribute__((used, noinline)) paint_write_callback(int x, int y, int colour)
 { mdl_gfx_write_pixel(x, y, colour); }
 
+static uint16_t g_cursor_row;
+static uint16_t g_cursor_col;
+
 static volatile uint16_t __far *cursor_row(void)
-{ return FAR_AT(0x0060, 0x1f00, volatile uint16_t); }
+{ return (volatile uint16_t __far *)&g_cursor_row; }
 
 static volatile uint16_t __far *cursor_col(void)
-{ return FAR_AT(0x0060, 0x1f02, volatile uint16_t); }
+{ return (volatile uint16_t __far *)&g_cursor_col; }
 
 static uint8_t gfx_ucw[0x50];
 static uint8_t digital_palette[8] = {0, 1, 2, 3, 4, 5, 6, 7};

@@ -109,7 +109,9 @@ static void out_hex16(uint16_t v)
  * from the genuine BASIC's startup screen. */
 static void out_startup_block(uint16_t prog_seg)
 {
+    mdl_set_text_color(5); /* cyan */
     out_text("PC-98 Clean-Room BASIC  Ver 0.1.17\n");
+    mdl_set_text_color(7); /* white */
     out_text("START: PROG ");
     out_hex16(prog_seg);
     out_text("h  AREA ");
@@ -146,12 +148,7 @@ static void scan_segment(uint16_t image_seg)
 #ifdef __WATCOMC__
 #define ow_int_c6 basic_disk_c6
 
-uint16_t ow_int_b4(uint16_t bp_in);
-#pragma aux ow_int_b4 = \
-    "push bp" "push ds" "push es" "mov bp, ax" "push ax" "mov ax, 0060h" "mov ds, ax" "mov es, ax" "pop ax" "int 0B4h" "mov ax, bp" "pop es" "pop ds" "pop bp" \
-    parm [ax] \
-    value [ax] \
-    modify [ax bx cx dx si di];
+#define ow_int_b4 basic_disk_b4
 
 uint8_t ow_inb_31(void);
 #pragma aux ow_inb_31 = "in al, 31h" value [al] modify exact [ax];
@@ -230,7 +227,16 @@ static void no_program_prompt(void)
     out_startup_block(prog_seg);
     out_text(prompt);
     WA8(0x0504) = read_file_count();
-    out_text(banner);
+    if (IVT16(0x02d0) != (uint16_t)int_default || IVT16(0x02d2) != 0x9000)
+        resident_b4();
+    if (IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000) {
+        mdl_set_text_color(5); /* cyan */
+        out_text("Clean-Room DISK-BASIC Ver 0.1.0\n");
+        mdl_set_text_color(7); /* white */
+        out_text("Copyright (C) 2026 @saitamanistan\n");
+    } else {
+        out_text(banner);
+    }
     out_free_bytes();
     core_repl();
     mdl_halt();
