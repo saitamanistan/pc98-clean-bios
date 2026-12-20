@@ -430,6 +430,29 @@ class DiskLowMemoryTests(unittest.TestCase):
             _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
         self.assertIn(b' 7  0  0  5 \nM26-BASIC', output, repr(output))
 
+    def test_compact_open_and_close_all(self):
+        payload = b'ONE\r\nTWO\r\n'
+        c6 = self._disk_io_c6_handler()
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+            'patches': [
+                (0x12100, c6),
+                (0x50100, (0).to_bytes(2, 'little') + b'\x00\x00' + len(payload).to_bytes(2, 'little') + payload),
+            ],
+            'keys': (
+                '10 OPEN "I",#1,"A.TXT":LINE INPUT #1,A$:PRINT A$;EOF(1)\r'
+                '20 CLOSE\r'
+                '30 OPEN "I",#2,"B.TXT":LINE INPUT #2,B$:PRINT B$;EOF(2)\r'
+                '40 CLOSE\r'
+                '50 OPEN "I",#1,"A.TXT":CLOSE:PRINT "REOPEN"\r'
+                'RUN\r'
+            ),
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b'ONE 0 \nWO-1 \nREOPEN\nOk\n', output, repr(output))
+
 
 if __name__ == '__main__':
     unittest.main()
