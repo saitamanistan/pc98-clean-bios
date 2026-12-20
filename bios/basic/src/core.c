@@ -4857,7 +4857,6 @@ static int exec_line(void) {
 static int st_files(void) {
     unsigned char drive = 1;
     char pat[9];
-    int has_pat = 0;
     unsigned int pi;
     for (pi = 0; pi < 9; pi++) pat[pi] = '?';
     skip_ws();
@@ -4870,7 +4869,6 @@ static int st_files(void) {
             adv();
         }
         if (rd() && rd() != '"') {
-            has_pat = 1;
             for (pi = 0; pi < 9; pi++) pat[pi] = ' ';
             while (rd() && rd() != '"' && rd() != '.') {
                 unsigned char ch = adv();
@@ -4896,77 +4894,20 @@ static int st_files(void) {
         while (rd() && rd() != '"') adv();
         if (rd() == '"') adv();
     }
-    /* Consume any remaining optional argument until ':' or REM. */
     while (*txt && *txt != ':' && *txt != 0x8F) adv();
 #ifdef __WATCOMC__
     {
         volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
         volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
-        uint16_t buf_off = words[0x0506 / 2];
         uint16_t drv_tbl = words[0x0508 / 2];
-        uint16_t fcb = words[0x050A / 2];
-        uint16_t rc;
-        int printed = 0;
-        if (!drv_tbl || !fcb || fcb > 0xFFD0u || !buf_off) {
-            err = RAISED_ERROR | 53; /* File not found / disk not initialized */
-            return 1;
-        }
-        /* Match NP21W genuine ROM sequence observed during FILES:
-           DI=05h (select drive) -> DI=04h (mount/check drive table). */
-        rc = basic_disk_c6(drive, 0x0000, 0x8000, 0x0005);
-        if (rc & 0xFF00u) {
-            err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu);
-            return 1;
-        }
-        rc = basic_disk_c6(drive, drv_tbl, 0x8000, 0x0004);
-        if (rc & 0xFF00u) {
-            err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu);
-            return 1;
-        }
-        /* Read directory sectors via resident INT C6h DI=0Eh:
-           AL=drive, CX=35 (directory cylinder), DX=(head<<8)|sector. */
-        {
-            unsigned int sec;
-            for (sec = 1; sec <= 12; sec++) {
-                unsigned int e;
-                rc = basic_disk_c6_dx(drive, drv_tbl, 35, (uint16_t)sec, 0x000E);
-                if (rc & 0xFF00u) {
-                    if (sec == 1) {
-                        err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu);
-                        return 1;
-                    }
-                    break;
-                }
-                for (e = 0; e < 16; e++) {
-                    unsigned int base = buf_off + e * 16;
-                    unsigned char ch0 = wa[base];
-                    unsigned int i;
-                    int match = 1;
-                    if (ch0 == 0xFF) {
-                        if (printed % 5) print_putc('\n');
-                        return 0;
-                    }
-                    if (ch0 == 0x00) continue;
-                    if (has_pat) {
-                        for (i = 0; i < 9; i++) {
-                            if (pat[i] != '?' && pat[i] != (char)wa[base + i]) {
-                                match = 0;
-                                break;
-                            }
-                        }
-                        if (!match) continue;
-                    }
-                    for (i = 0; i < 6; i++) print_putc((char)wa[base + i]);
-                    print_putc('.');
-                    for (i = 6; i < 9; i++) print_putc((char)wa[base + i]);
-                    print_putc(' ');
-                    print_putc(' ');
-                    printed++;
-                    if ((printed % 5) == 0) print_putc('\n');
-                }
-            }
-            if (printed % 5) print_putc('\n');
-        }
+        uint16_t rc, i;
+        if (!drv_tbl) { err = RAISED_ERROR | 53; return 1; }
+        for (i = 0; i < 9; i++) wa[0x152C + i] = (uint8_t)pat[i];
+        rc = basic_disk_c6(drive, 0, 0x8000, 0x0005);
+        if (!(rc & 0xFF00u)) rc = basic_disk_c6(drive, drv_tbl, 0x8000, 0x0004);
+        if (!(rc & 0xFF00u)) rc = basic_disk_c6(0, 0, 0, 0x000A);
+        if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
+        for (i = 0x3D00; wa[i]; i++) print_putc((char)wa[i]);
     }
 #endif
     return 0;

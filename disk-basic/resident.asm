@@ -15,6 +15,8 @@
 ;   07h: Write byte AL to open output file (returns AX=0)
 ;   08h: Rename file (old 9B at 0060:152Ch, new 9B at 0060:154Ch)
 ;   09h: Free entry count in directory (returns AX=free_entries)
+;   0Ah: Format directory listing matching 9B wildcard pattern at 0060:152Ch
+;        into 0060:3D00h (NUL-terminated ASCII, 5 entries per line)
 ;   0Eh: Read 256-byte/logical sector via INT 1Bh into 0060:[0506h]
 ;        CX = cylinder, DX = (head << 8) | sector
 ;   2Dh: Resident start query (returns AL=0FFh -> normal prompt)
@@ -76,6 +78,8 @@ int_c6_entry:
     je fn_rename_jmp
     cmp di, 0009h
     je fn_free_jmp
+    cmp di, 000Ah
+    je fn_files_jmp
     cmp di, 000Eh
     je fn_read_sector_jmp
     cmp di, 002Dh
@@ -109,6 +113,8 @@ fn_rename_jmp:
     jmp fn_rename
 fn_free_jmp:
     jmp fn_free
+fn_files_jmp:
+    jmp fn_files
 
 ; Helper: return INT 1Bh device code (90h + drive-1) in AL
 get_dev:
@@ -477,7 +483,7 @@ free_sec_loop:
     call rw_dir_sec
     pop dx
     pop ax
-    jc short free_err
+    jc free_err
     mov si, 2400h
     mov cx, 16
 free_scan:
@@ -498,6 +504,125 @@ free_next:
     pop dx
     pop cx
     pop bx
+    jmp c6_done
+
+fn_files:
+    ; Scan directory sectors R=1..2, match 9B pattern at 0060:152Ch ('?' = any),
+    ; write NUL-terminated formatted listing to 0060:3D00h (5 entries/line).
+    push bx
+    push cx
+    push dx
+    push di
+    mov di, 3D00h                   ; output buffer pointer
+    xor bx, bx                      ; BL = printed count
+    mov dl, 1                       ; DL = sector (1..2)
+files_sec_loop:
+    push bx
+    push dx
+    push di
+    mov ah, 56h
+    call rw_dir_sec
+    pop di
+    pop dx
+    pop bx
+    jc files_sec_err
+    mov si, 2400h
+    mov cx, 16
+files_entry_loop:
+    mov al, byte ptr ds:[si]
+    cmp al, 0FFh
+    je short files_finish
+    cmp al, 00h
+    je short files_next_entry
+    ; Wildcard match 9 bytes: ds:[si+0..8] vs ds:[152Ch+0..8]
+    push si
+    push di
+    push cx
+    push bx
+    mov bx, 152Ch
+    mov cx, 9
+files_cmp_loop:
+    mov al, byte ptr ds:[bx]
+    cmp al, '?'
+    je short files_cmp_ok
+    cmp al, byte ptr ds:[si]
+    jne short files_cmp_fail
+files_cmp_ok:
+    inc si
+    inc bx
+    loop files_cmp_loop
+    pop bx
+    pop cx
+    pop di
+    pop si
+    ; Matched: copy 6 name bytes, '.', 3 ext bytes, '  '
+    push si
+    push cx
+    mov cx, 6
+    cld
+    rep movsb
+    mov al, '.'
+    stosb
+    mov cx, 3
+    rep movsb
+    mov al, ' '
+    stosb
+    stosb
+    pop cx
+    pop si
+    inc bl
+    mov al, bl
+    xor ah, ah
+    push dx
+    mov dl, 5
+    div dl
+    pop dx
+    or ah, ah
+    jnz short files_next_entry
+    mov al, 0Ah
+    stosb
+    jmp short files_next_entry
+files_cmp_fail:
+    pop bx
+    pop cx
+    pop di
+    pop si
+files_next_entry:
+    add si, 16
+    dec cx
+    jnz files_entry_loop
+    inc dl
+    cmp dl, 2
+    ja short files_finish
+    jmp files_sec_loop
+files_finish:
+    ; Append trailing newline if last line was partial
+    or bl, bl
+    jz short files_nul
+    mov al, bl
+    xor ah, ah
+    mov dl, 5
+    div dl
+    or ah, ah
+    jz short files_nul
+    mov al, 0Ah
+    stosb
+files_nul:
+    mov byte ptr ds:[di], 0
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    xor ax, ax
+    jmp c6_done
+files_sec_err:
+    cmp dl, 1
+    jne short files_finish
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    mov ah, 36h
     jmp c6_done
 free_err:
     pop di
