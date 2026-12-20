@@ -276,6 +276,35 @@ class DiskLowMemoryTests(unittest.TestCase):
             _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
         self.assertIn(b'DONE\nOk\n', output, repr(output))
 
+    def test_dbl_math_elementary_precision(self):
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'RUN "TEST"',
+            'disk_plain_basic': True,
+            'disk_file_source': ('10 PRINT SQR(2#);EXP(1#);LOG(2#)\n'
+                                 '20 PRINT SIN(1#);COS(1#);TAN(1#);ATN(1#)\n'
+                                 '30 END\n'),
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 1.414213562373095  2.718281828459045  .6931471805599453 \n', output, repr(output))
+        self.assertIn(b' .8414709848078965  .5403023058681397  1.557407724654902  .7853981633974483 \n', output, repr(output))
+
+    def test_dbl_math_ranges_and_errors(self):
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'RUN "TEST"',
+            'disk_plain_basic': True,
+            'disk_file_source': ('10 PRINT EXP(-1#);LOG(10#);ATN(10#);ATN(-.5#)\n'
+                                 '20 ON ERROR GOTO 100:A#=SQR(-1#)\n'
+                                 '30 B#=LOG(0#):PRINT:END\n'
+                                 '100 PRINT ERR;:RESUME NEXT\n'),
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' .3678794411714423  2.302585092994046  1.471127674303735 -.4636476090008061 \n', output, repr(output))
+        self.assertIn(b' 5  5 \nM26-BASIC', output, repr(output))
+
 
 if __name__ == '__main__':
     unittest.main()

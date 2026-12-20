@@ -264,25 +264,13 @@ static int disk_load_protected_program(const char *name)
     req.c6_fn = basic_disk_c6_far_ptr();
     if (!basic_kanji_ext_call(5, &req)) return 0;
     if (req.mode == 3) {
-        unsigned int li = 0;
         fcb = req.fcb;
         *(unsigned int __far *)dst = 0;
-        for (;;) {
-            uint8_t ch;
-            result = disk_resident_call(0, fcb, 0, 6);
-            ch = (uint8_t)result;
-            if ((ch == 0x1A && (result >> 8) == 0x37) || (result & 0xFF00u)) {
-                if (li) { basic_linebuf[li] = 0; basic_repl_line(); }
-                break;
-            }
-            if (ch == '\r') continue;
-            if (ch == '\n') {
-                basic_linebuf[li] = 0;
-                if (li) basic_repl_line();
-                li = 0;
-                continue;
-            }
-            if (li < 254) basic_linebuf[li++] = (char)ch;
+        req.op = 17;
+        req.buf = (unsigned char __far *)basic_near_far(basic_linebuf);
+        while (basic_kanji_ext_call(5, &req) && req.mode) {
+            if (req.len) basic_repl_line();
+            if (req.mode == 2) break;
         }
         result = disk_resident_call(0, fcb, 0, 1);
         return (result & 0xFF00u) ? 0 : 1;
