@@ -5261,7 +5261,7 @@ void basic_repl_line(void) {
     k = 0;
     while (tokbuf[k] >= 0x01 && tokbuf[k] <= 0x0A) k++;   /* stored spaces */
     if (tokbuf[k] == 0) return;                           /* empty line */
-    if (tokbuf[k] == 0xE3) { core_list(); return; }
+    if (tokbuf[k] == 0xE3) { extern void core_list_paged(void); core_list_paged(); return; }
     if (tokbuf[k] == 0xB1 || tokbuf[k] == 0xC8) {         /* LOAD / RUN */
         unsigned int line = 0;
         if (tokbuf[k] == 0xB1) {
