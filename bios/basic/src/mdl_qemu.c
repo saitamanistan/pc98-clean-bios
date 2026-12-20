@@ -445,8 +445,11 @@ void mdl_cls(void)
 
 void mdl_set_text_color(int colour)
 {
-    int fg = colour & 7;
-    uint8_t attr = (uint8_t)(((fg ? fg : 7) << 5) | 0x01);
+    int fg;
+    uint8_t attr;
+    if (colour == 4) { text_attr = 0xE5; return; } /* N88-BASIC text reverse white */
+    fg = colour & 7;
+    attr = (uint8_t)(((fg ? fg : 7) << 5) | 0x01);
     if (colour & 8)  attr |= 0x02; /* blink */
     if (colour & 16) attr |= 0x04; /* reverse */
     text_attr = attr;

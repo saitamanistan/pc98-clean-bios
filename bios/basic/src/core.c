@@ -3811,13 +3811,14 @@ static int st_on(void) {                /* ON token already consumed */
     unsigned char tok;
     skip_ws();
     if (rd() == 0x9d) return st_on_error();
-    if (rd() == 0xD1) {
+    if (rd() == 0xD1 || rd() == 0xA6) {
+        int is_help = (rd() == 0xA6);
         const unsigned char __far *target;
         adv(); skip_ws();
         if (rd() != 0xA4) { err = RAISED_ERROR | 2; return 1; }
         adv();
         if (read_jump_target(&target)) return 1;
-        stop_trap_record = target;
+        if (!is_help) stop_trap_record = target;
         return 0;
     }
     val = expr();
@@ -4775,6 +4776,13 @@ static int exec_line(void) {
             if (rd() == 0xBF) { adv(); stop_trap_enabled = 0; stop_trap_pending = 0; continue; }
             if (rd() == 0xD1) { adv(); stop_trap_enabled = 2; continue; }
             break_flag = 1; return 1;
+        }
+        if (c == 0xA6) {                                                   /* HELP ON/OFF/STOP */
+            adv(); skip_ws();
+            if (rd() == 0xB6 || rd() == 0xBD || rd() == 0xBF || rd() == 0xD1) {
+                adv(); continue;
+            }
+            continue;
         }
         if (c == 0x87) {                                                   /* CONT */
             adv();
