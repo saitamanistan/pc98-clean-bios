@@ -2948,7 +2948,7 @@ static int st_screen(void)
     if ((unsigned)mode > 3) {
         return err_fc();
     }
-    if (active_page != 0 || display_page > 0 || display_page < -1)
+    if (active_page != 0 || display_page > 1 || display_page < -1)
         return err_fc();
     graphics_mode = mode;
     view_x1 = view_y1 = 0;
