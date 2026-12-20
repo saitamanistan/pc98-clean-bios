@@ -119,6 +119,92 @@ class DiskLowMemoryTests(unittest.TestCase):
         self.assertIn(b'A=0:CALL A\nOk\n', output)
         self.assertEqual(bytes(machine.mem_read(0x5100, 2)), b'\x60\x00')
 
+    @staticmethod
+    def _disk_io_c6_handler():
+        # Resident INT C6h handler at 1200:0100:
+        # DI=002Dh -> AL=3; DI=0000h/0001h/0005h -> AX=0;
+        # DI=0006h -> read byte from 5010:0006+idx (5010:0000 = idx);
+        #            returns AH=37h, AL=1Ah when idx >= 5010:0004 (end);
+        # DI=0007h -> write AL to 5020:0002+idx (5020:0000 = idx), AX=0.
+        return bytes.fromhex(
+            "83ff2d740d"
+            "83ff06740c"
+            "83ff07742b"
+            "31c0cf"
+            "b80300cf"
+            "531ebb10508edb"
+            "8b1e00003b1e04007206"
+            "b81a371f5bcf"
+            "8a870600ff06000030e41f5bcf"
+            "531ebb20508edb"
+            "8b1e000088870200ff06000031c01f5bcf"
+        )
+
+    def test_disk_open_line_input_eof_close(self):
+        payload = b"FIRST LINE\r\nSECOND, LINE\r\n"
+        c6 = self._disk_io_c6_handler()
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+            'patches': [
+                (0x12100, c6),
+                (0x50100, (0).to_bytes(2, 'little') + b'\x00\x00' + len(payload).to_bytes(2, 'little') + payload),
+            ],
+            'keys': ('10 OPEN "README.TXT" FOR INPUT AS #1\r'
+                     '20 WHILE NOT EOF(1)\r'
+                     '30 LINE INPUT #1, A$\r'
+                     '40 PRINT A$\r'
+                     '50 WEND\r'
+                     '60 CLOSE #1\r'
+                     'RUN\r'),
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b'FIRST LINE\nSECOND, LINE\nOk\n', output, repr(output))
+
+    def test_disk_input_and_input_dollar(self):
+        payload = b'42,"HELLO,DISK"\r\nABCDE'
+        c6 = self._disk_io_c6_handler()
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+            'patches': [
+                (0x12100, c6),
+                (0x50100, (0).to_bytes(2, 'little') + b'\x00\x00' + len(payload).to_bytes(2, 'little') + payload),
+            ],
+            'keys': ('10 OPEN "DATA.TXT" FOR INPUT AS #1\r'
+                     '20 INPUT #1, N, S$\r'
+                     '30 T$=INPUT$(5,#1)\r'
+                     '40 PRINT N;S$;T$\r'
+                     '50 CLOSE #1\r'
+                     'RUN\r'),
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 42 HELLO,DISKABCDE\nOk\n', output, repr(output))
+
+    def test_disk_output_print_and_write(self):
+        c6 = self._disk_io_c6_handler()
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+            'patches': [
+                (0x12100, c6),
+                (0x50200, b'\x00\x00'),
+            ],
+            'keys': ('10 OPEN "OUT.TXT" FOR OUTPUT AS #1\r'
+                     '20 PRINT #1, "HI";42\r'
+                     '30 WRITE #1, "X", 7\r'
+                     '40 CLOSE #1\r'
+                     'RUN\r'),
+        }
+        with open(harness.BANK, 'rb') as file:
+            machine, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b'\nOk\n', output, repr(output))
+        written_len = int.from_bytes(machine.mem_read(0x50200, 2), 'little')
+        written = bytes(machine.mem_read(0x50202, written_len))
+        self.assertEqual(written, b'HI 42 \r\n"X", 7 \r\n')
+
 
 if __name__ == '__main__':
     unittest.main()
