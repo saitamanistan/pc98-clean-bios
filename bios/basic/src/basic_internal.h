@@ -103,6 +103,10 @@ uint16_t basic_ram_end_seg(void);
 #ifdef __WATCOMC__
 uint16_t basic_disk_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
 #pragma aux basic_disk_c6 parm [ax] [bx] [cx] [di] value [ax] modify [ax bx cx dx si di];
+uint16_t basic_disk_c6_dx(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t dx, uint16_t di);
+#pragma aux basic_disk_c6_dx parm [ax] [bx] [cx] [dx] [di] value [ax] modify [ax bx cx dx si di];
+uint16_t basic_disk_b4(uint16_t bp_in);
+#pragma aux basic_disk_b4 parm [ax] value [ax] modify [ax bx cx dx si di];
 #endif
 unsigned char __far *basic_near_far(void *pointer);
 void basic_prog_store(unsigned int number, const unsigned char *body, int length);

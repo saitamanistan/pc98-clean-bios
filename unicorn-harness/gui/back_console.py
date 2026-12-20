@@ -1114,7 +1114,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._restore_ui_settings()
 
         self.mcp_srv = None
-        if getattr(args, "mcp", False) and not args.no_mcp:
+        if getattr(args, "mcp", True) and not args.no_mcp:
             self._set_mcp_enabled(True)
         else:
             self._refresh_mcp_menu()
@@ -4365,12 +4365,12 @@ def main():
     ap.add_argument("--hdd2", default=None, help="Path to HDD2 (primary IDE slave) image")
     ap.add_argument("--no-opna", dest="opna", action="store_false",
                     help="Disable the YM2608 FM sound device")
-    ap.add_argument("--mcp", action="store_true",
-                    help="Enable local MCP HTTP server on startup (default disabled)")
+    ap.add_argument("--mcp", action="store_true", default=True,
+                    help="Enable local MCP HTTP server on startup (default enabled)")
     ap.add_argument("--mcp-port", type=int, default=9800,
                     help="Local MCP HTTP port (default 9800)")
     ap.add_argument("--no-mcp", action="store_true",
-                    help="Disable local MCP server (kept for compatibility; disabled by default)")
+                    help="Disable local MCP server on startup")
     ap.add_argument("--headless-smoke", action="store_true",
                     help="Instantiate offscreen window, render 1 frame, and exit")
     args = ap.parse_args()
@@ -4390,7 +4390,19 @@ def main():
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
     app = QtWidgets.QApplication(sys.argv)
+    base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    icon_candidates = [
+        os.path.join(base_dir, "assets", "app_icon.png"),
+        os.path.join(base_dir, "unicorn-harness", "gui", "assets", "app_icon.png"),
+        os.path.join(base_dir, "assets", "app_icon.ico"),
+    ]
+    for icon_path in icon_candidates:
+        if os.path.isfile(icon_path):
+            app.setWindowIcon(QtGui.QIcon(icon_path))
+            break
     win = BackConsoleWindow(args)
+    if not app.windowIcon().isNull():
+        win.setWindowIcon(app.windowIcon())
     if args.headless_smoke:
         win._refresh_screen()
         win.close()

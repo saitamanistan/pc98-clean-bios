@@ -71,6 +71,7 @@ int  mdl_inkey(void); /* nonblocking: -1 if no character is pending */
 void mdl_text_mode(int columns, int rows);
 void mdl_gfx_show_existing(void);
 void mdl_port_write(uint16_t port, uint8_t value);
+uint8_t mdl_port_read(uint16_t port);
 void mdl_show_function_keys(int show);
 int  mdl_check_break(void); /* 0: none, 1: CTRL+C, 2: STOP key */
 void mdl_get_cursor(int *x, int *y); /* the current text cursor cell */

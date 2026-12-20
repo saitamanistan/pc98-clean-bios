@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""End-to-end headless verification for Clean-Room DISK-BASIC (.fdi)."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import sys
+from pathlib import Path
+
+import unicorn
+from unicorn.x86_const import UC_X86_REG_CS, UC_X86_REG_IP
+
+ROOT = Path(__file__).resolve().parents[2]
+LIB_PATH = ROOT / "unicorn-harness" / "core" / "libunicorn_pc98.so"
+ROM_DIR = ROOT / "dist" / "roms"
+FDI_PATH = ROOT / "disk-basic" / "disk-basic.fdi"
+
+KEYMAP = {
+    "0": 0x0A, "1": 0x01, "2": 0x02, "3": 0x03, "4": 0x04,
+    "5": 0x05, "6": 0x06, "7": 0x07, "8": 0x08, "9": 0x09,
+    "a": 0x1D, "b": 0x2D, "c": 0x2B, "d": 0x1F, "e": 0x12,
+    "f": 0x20, "g": 0x21, "h": 0x22, "i": 0x17, "j": 0x23,
+    "k": 0x24, "l": 0x25, "m": 0x2F, "n": 0x2E, "o": 0x18,
+    "p": 0x19, "q": 0x10, "r": 0x13, "s": 0x1E, "t": 0x14,
+    "u": 0x16, "v": 0x2C, "w": 0x11, "x": 0x2A, "y": 0x15,
+    "z": 0x29, ".": 0x31, "-": 0x0B, ",": 0x30, " ": 0x34, "\n": 0x1C,
+}
+SHIFT_KEYMAP = {
+    '"': 0x02, "!": 0x01, "*": 0x27, "?": 0x32, "(": 0x08, ")": 0x09, "$": 0x04,
+}
+
+
+def load_lib() -> ctypes.CDLL:
+    uni_lib = Path(unicorn.__file__).resolve().parent / "lib" / "libunicorn.so.2"
+    ctypes.CDLL(str(uni_lib), mode=ctypes.RTLD_GLOBAL)
+    lib = ctypes.CDLL(str(LIB_PATH))
+    lib.pc98_create_standalone.argtypes = [ctypes.c_void_p]
+    lib.pc98_create_standalone.restype = ctypes.c_void_p
+    lib.pc98_destroy.argtypes = [ctypes.c_void_p]
+    lib.pc98_load_bank.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_load_font.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_fdc_load_fdi.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_fdc_load_fdi.restype = ctypes.c_int
+    lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_run.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+    lib.pc98_kbd_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_reg_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32)]
+    lib.pc98_render_tvram_ascii.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    return lib
+
+
+def get_reg(lib: ctypes.CDLL, m: int, reg: int) -> int:
+    v = ctypes.c_uint32()
+    lib.pc98_reg_read(m, reg, ctypes.byref(v))
+    return v.value
+
+
+def rmem(lib: ctypes.CDLL, m: int, phys: int, n: int) -> bytes:
+    buf = ctypes.create_string_buffer(n)
+    lib.pc98_mem_read(m, phys, buf, n)
+    return buf.raw
+
+
+def get_tvram(lib: ctypes.CDLL, m: int) -> str:
+    buf = ctypes.create_string_buffer(2001)
+    lib.pc98_render_tvram_ascii(m, buf, 2001)
+    raw = buf.value.decode("ascii", "replace")
+    return "\n".join(raw[r * 80 : (r + 1) * 80].rstrip() for r in range(25))
+
+
+def send(lib: ctypes.CDLL, m: int, text: str) -> str:
+    buf = bytearray()
+    for ch in text:
+        if ch in SHIFT_KEYMAP:
+            sc = SHIFT_KEYMAP[ch]
+            buf.extend([0x70, sc, sc | 0x80, 0xF0])
+        else:
+            sc = KEYMAP[ch.lower()]
+            buf.extend([sc, sc | 0x80])
+    lib.pc98_kbd_push(m, bytes(buf), len(buf))
+    for _ in range(max(24, len(text) * 4)):
+        lib.pc98_run(m, get_reg(lib, m, UC_X86_REG_CS), get_reg(lib, m, UC_X86_REG_IP), 5_000_000)
+    return get_tvram(lib, m)
+
+
+def main() -> int:
+    lib = load_lib()
+    m = lib.pc98_create_standalone(None)
+    try:
+        for i in range(8):
+            data = (ROM_DIR / f"pc98bank{i}.bin").read_bytes()
+            lib.pc98_load_bank(m, i, data, len(data))
+        font = (ROM_DIR / "pc98font.bin").read_bytes()
+        lib.pc98_load_font(m, font, len(font))
+        fdi = FDI_PATH.read_bytes()
+        assert lib.pc98_fdc_load_fdi(m, fdi, len(fdi)) == 0, "FDI load failed"
+
+        lib.pc98_run(m, 0xF800, 0x0000, 20_000_000)
+        assert rmem(lib, m, 0x318, 4) == bytes.fromhex("08000012"), "IVT[C6h] not registered"
+
+        tv = send(lib, m, "\n")
+        assert "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)" in tv, f"Missing credit banner:\n{tv}"
+
+        tv = send(lib, m, "files\n")
+        for expected in ("HELLO .BAS", "DEMO  .BAS", "README.TXT"):
+            assert expected in tv, f"Missing {expected} in FILES:\n{tv}"
+
+        tv = send(lib, m, 'load "hello.bas"\n')
+        tv = send(lib, m, "run\n")
+        assert "HELLO FROM CLEAN-ROOM DISK-BASIC!" in tv, f"HELLO.BAS failed:\n{tv}"
+
+        send(lib, m, "new\n")
+        send(lib, m, '10 print "saved ok!"\n')
+        send(lib, m, 'save "test.bas"\n')
+        tv = send(lib, m, "files\n")
+        assert "TEST  .BAS" in tv, f"TEST.BAS missing after SAVE:\n{tv}"
+
+        send(lib, m, "new\n")
+        tv = send(lib, m, "list\n")
+        assert "list\nOk" in tv, f"NEW did not clear program:\n{tv}"
+
+        send(lib, m, 'load "test.bas"\n')
+        tv = send(lib, m, "run\n")
+        assert 'load "test.bas"\nOk\nrun\nsaved ok!' in tv, f"Reloaded TEST.BAS did not print:\n{tv}"
+
+        send(lib, m, 'name "test.bas" as "ren.bas"\n')
+        tv = send(lib, m, "files\n")
+        last_files = tv.split("files\n")[-1]
+        assert "REN   .BAS" in last_files and "TEST  .BAS" not in last_files, f"NAME failed:\n{tv}"
+
+        send(lib, m, 'kill "ren.bas"\n')
+        tv = send(lib, m, "files\n")
+        last_files = tv.split("files\n")[-1]
+        assert "REN   .BAS" not in last_files, f"KILL failed:\n{tv}"
+
+        # MERGE test: keep line 5 and merge HELLO.BAS (lines 10, 20)
+        send(lib, m, "new\n")
+        send(lib, m, '5 print "merged top"\n')
+        send(lib, m, 'merge "hello.bas"\n')
+        tv = send(lib, m, "list\n")
+        last_list = tv.split("list\n")[-1]
+        assert "5 PRINT" in last_list and "10 PRINT" in last_list, f"MERGE failed:\n{tv}"
+
+        # TRON / TROFF / DELETE test
+        send(lib, m, "tron\n")
+        tv = send(lib, m, "run\n")
+        assert "[5]" in tv and "[10]" in tv, f"TRON failed:\n{tv}"
+        send(lib, m, "troff\n")
+        send(lib, m, "delete 10-20\n")
+        tv = send(lib, m, "list\n")
+        last_list = tv.split("list\n")[-1]
+        assert "5 PRINT" in last_list and "10 PRINT" not in last_list, f"DELETE failed:\n{tv}"
+
+        # BEEP test (BEL must not print a glyph cell)
+        tv = send(lib, m, "beep\n")
+        assert "beep\nOk" in tv, f"BEEP failed:\n{tv}"
+
+        # MENU.BAS visual test: cyan box border (0xA1), reverse bar (0xE5), kanji right-half (|0x80)
+        send(lib, m, 'load "menu.bas"\n')
+        tv = send(lib, m, "run\n")
+        chars = rmem(lib, m, 0xA0000, 4000)
+        attrs = rmem(lib, m, 0xA2000, 4000)
+        # Row 3 col 8: cyan box border (COLOR 5 -> 0xA1)
+        top_left_idx = (3 * 80 + 8) * 2
+        assert attrs[top_left_idx] == 0xA1, f"Expected cyan attr 0xA1 at (8,3), got {attrs[top_left_idx]:02X}\n{tv}"
+        # Row 4 col 10: reverse highlight bar (COLOR 23 -> 0xE5)
+        item1_idx = (4 * 80 + 10) * 2
+        assert attrs[item1_idx] == 0xE5, f"Expected reverse attr 0xE5 at (10,4), got {attrs[item1_idx]:02X}\n{tv}"
+        # Row 1 col 6: kanji title left cell (<0x80) and right cell (>=0x80)
+        title_idx = (1 * 80 + 6) * 2
+        assert chars[title_idx] < 0x80 and (chars[title_idx + 2] & 0x80) != 0, (
+            f"Expected kanji pair L/R at (6,1), got {chars[title_idx]:02X},{chars[title_idx+2]:02X}\n{tv}"
+        )
+
+        # FILES wildcard test
+        tv = send(lib, m, 'files "*.bas"\n')
+        last_wc = tv.split('files "*.bas"\n')[-1]
+        assert "HELLO .BAS" in last_wc and "MENU  .BAS" in last_wc and "README.TXT" not in last_wc, (
+            f"FILES wildcard failed:\n{tv}"
+        )
+
+        # DSKF(1) test (32 entries across R=1..2 - 4 sample files = 28 free)
+        tv = send(lib, m, "print dskf(1)\n")
+        assert "print dskf(1)\n 28" in tv or "print dskf(1)\n28" in tv, f"DSKF(1) failed:\n{tv}"
+
+        # CHAIN test
+        tv = send(lib, m, 'chain "hello.bas"\n')
+        assert 'chain "hello.bas"\nHELLO FROM CLEAN-ROOM DISK-BASIC!' in tv, f"CHAIN failed:\n{tv}"
+
+        # ASCII SAVE / LOAD round-trip test
+        send(lib, m, 'save "asc.bas",a\n')
+        tv = send(lib, m, 'files "asc.*"\n')
+        last_asc = tv.split('files "asc.*"\n')[-1]
+        assert "ASC   .BAS" in last_asc, f"SAVE ,A failed:\n{tv}"
+        send(lib, m, "new\n")
+        send(lib, m, 'load "asc.bas"\n')
+        tv = send(lib, m, "run\n")
+        assert 'run\nHELLO FROM CLEAN-ROOM DISK-BASIC!' in tv.split('load "asc.bas"\n')[-1], f"ASCII LOAD failed:\n{tv}"
+
+        # WRITE, COMMON, and DSKI$ tests
+        tv = send(lib, m, 'write 1,"hi"\n')
+        assert ' 1 ,"hi"' in tv.split('write 1,"hi"\n')[-1], f"WRITE failed:\n{tv}"
+        tv = send(lib, m, "common a\n")
+        assert "common a\nOk" in tv, f"COMMON failed:\n{tv}"
+        tv = send(lib, m, "print left$(dski$(1,35,0,1),6)\n")
+        assert "HELLO" in tv.split("print left$(dski$(1,35,0,1),6)\n")[-1], f"DSKI$ failed:\n{tv}"
+
+        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
+        return 0
+    finally:
+        lib.pc98_destroy(m)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

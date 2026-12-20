@@ -65,6 +65,7 @@ typedef struct {
     uint32_t text_gdc_cur_addr;
     uint8_t text_gdc_sync[8];
     uint8_t text_gdc_pitch;
+    uint8_t text_20rows;
     const uint8_t *gaiji;
     uint32_t gaiji_len;
     uint8_t gdc_cmd;
@@ -1524,7 +1525,10 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
         int cur_on = cur_base_on && !(hide_cursor && blink_en);
         uint16_t cur_byte = (uint16_t)(bda_053e[0x0Cu] | ((uint16_t)bda_053e[0x0Du] << 8));
         uint32_t cur_cell = (g && g->text_gdc_csrw_set) ? g->text_gdc_cur_addr : (cur_byte >> 1);
-        for (row = 0; row < 25u; row++) {
+        uint32_t row_count = (g && g->text_20rows) ? 20u : 25u;
+        uint32_t row_pitch = (g && g->text_20rows) ? 20u : 16u;
+        uint32_t row_yoff = (g && g->text_20rows) ? 2u : 0u;
+        for (row = 0; row < row_count; row++) {
             int prev_full_left = 0;
             uint8_t prev_lo7 = 0, prev_hi7 = 0;
             for (col = 0; col < 80u / text_scale; col++) {
@@ -1536,8 +1540,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                         const uint8_t *pram = &g->text_gdc_pram[slot * 4u];
                         uint32_t len = pram_lines(pram);
                         uint32_t start = pram_start(pram);
-                        if (row * 16u >= top && row * 16u < top + len) {
-                            cell = (start + ((row * 16u - top) / 16u) * 80u + col * text_scale) & 0xfffu;
+                        if (row * row_pitch >= top && row * row_pitch < top + len) {
+                            cell = (start + ((row * row_pitch - top) / row_pitch) * 80u + col * text_scale) & 0xfffu;
                             found = 1;
                             break;
                         }
@@ -1595,7 +1599,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                 }
                 for (py = 0; py < 16u; py++) {
                     uint8_t bits = 0;
-                    uint8_t *dst = out_rgb24 + ((row * 16u + py) * 640u + col * 8u * text_scale) * 3u;
+                    uint8_t *dst = out_rgb24 + ((row * row_pitch + row_yoff + py) * 640u + col * 8u * text_scale) * 3u;
                     int cur_line = is_cursor && (
                         !g || !g->text_gdc_csrform_lines_set ||
                         (py >= g->text_gdc_cur_sc && py <= g->text_gdc_cur_ec));
@@ -1659,10 +1663,18 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
     return needed;
 }
 
+void gfx_set_text_20rows(void *vg, int enabled)
+{
+    gfx_dev *g = vg;
+    if (g) g->text_20rows = enabled ? 1u : 0u;
+}
+
 uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                           uint32_t font_len, uint8_t *out_rgb24, uint32_t cap,
                           int layer_mode)
 {
+    if (vg && low_mem)
+        gfx_set_text_20rows(vg, (low_mem[0x053Cu] & 1u) != 0);
     return gfx_render_rgb24_tvram(
         vg,
         low_mem ? low_mem + 0x053Eu : NULL,

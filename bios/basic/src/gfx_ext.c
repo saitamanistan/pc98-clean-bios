@@ -640,6 +640,7 @@ static mbf64_t DOUBLE_EVAL numeric_primary(struct NumericParser *parser)
             parser->p++;
         }
         value = numeric_expression(parser);
+        if (parser->error) return value;
         numeric_skip_space(parser);
         if (*parser->p == ')') parser->p++;
         else parser->error = 1;

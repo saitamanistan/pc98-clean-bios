@@ -87,7 +87,14 @@ static uint8_t text_attr = 0xe1;
 
 void mdl_set_text_color(int colour)
 {
-    text_attr = (uint8_t)(((colour & 7) << 5) | 0x01);
+    int fg;
+    uint8_t attr;
+    if (colour == 4) { text_attr = 0xE5; return; } /* NEC-BASIC for PC98 text reverse white */
+    fg = colour & 7;
+    attr = (uint8_t)(((fg ? fg : 7) << 5) | 0x01);
+    if (colour & 8)  attr |= 0x02; /* blink */
+    if (colour & 16) attr |= 0x04; /* reverse */
+    text_attr = attr;
 }
 
 static void text_cell(uint16_t word)
@@ -118,6 +125,7 @@ static void emit_byte(uint8_t c)
         if (con_col) con_col--;
         return;
     }
+    if (c == '\a') return;
     text_cell(c);
 }
 
@@ -126,7 +134,7 @@ static void emit_pair(uint8_t ku, uint8_t ten)
     uint16_t word = (uint16_t)(((uint16_t)ten << 8) | (uint8_t)(ku - 0x20));
     text_cell(word);
     if (!(ku >= 0x29 && ku <= 0x2B))
-        text_cell(word);                /* the right-half cell */
+        text_cell((uint16_t)(word | 0x80u)); /* the right-half cell */
 }
 
 static void display_putc(uint8_t c)
@@ -173,6 +181,7 @@ void mdl_cls(void)
         chars[i * 2 + 1] = 0;
         attrs[i * 2] = 0xe1;
     }
+    text_attr = 0xe1;
     con_col = 0;
     con_row = 0;
 }
@@ -327,6 +336,12 @@ void mdl_text_mode(int columns, int rows)
 
 void mdl_gfx_show_existing(void) { }
 void mdl_show_function_keys(int show) { (void)show; }
+uint8_t mdl_port_read(uint16_t port)
+{
+    (void)port;
+    return 0xFF;
+}
+
 void mdl_port_write(uint16_t port, uint8_t value)
 {
     (void)port;

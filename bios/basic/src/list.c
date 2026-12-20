@@ -133,8 +133,56 @@ void core_list(void) {
         no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
         if ((link & 0xFF) == 0x1A && no == 0) return;  /* DISK-BASIC file
                         form: a lone 1Ah byte replaces the 0000h link word */
-        out_unum(no); basic_putc(' ');
+        out_unum(no);
+        if (p[4] != 0x01) basic_putc(' ');
         list_body(p + 4, link - 4);
         p += link;
+    }
+}
+
+/* Interactive paged listing: 20 lines/page, Left/Right arrows move pages,
+   ESC/Q/Ctrl-C exits. Programs with <= 20 lines never pause. */
+void core_list_paged(void) {
+    const unsigned char __far *pages[32];
+    int page_idx = 0;
+    const unsigned char __far *p = basic_prog_base();
+    pages[0] = p;
+    for (;;) {
+        int shown = 0;
+        p = pages[page_idx];
+        for (;;) {
+            unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+            unsigned int no;
+            if (link == 0) return;
+            no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+            if ((link & 0xFF) == 0x1A && no == 0) return;
+            out_unum(no);
+            if (p[4] != 0x01) basic_putc(' ');
+            list_body(p + 4, link - 4);
+            p += link;
+            shown++;
+            if (shown >= 20) {
+                unsigned int nlink = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+                unsigned int nno = nlink ? ((unsigned int)p[2] | ((unsigned int)p[3] << 8)) : 0;
+                int key;
+                if (nlink == 0 || ((nlink & 0xFF) == 0x1A && nno == 0)) return;
+                mdl_set_text_color(5);
+                list_str("-- [LEFT] Prev  [RIGHT/SPACE] Next  [ESC/Q] Quit --");
+                mdl_set_text_color(7);
+                key = mdl_getkey();
+                if (key == 0x1B || key == 'q' || key == 'Q' || key == 0x03) {
+                    basic_putc('\n');
+                    return;
+                }
+                if (key == 0x1D) {
+                    if (page_idx > 0) page_idx--;
+                } else {
+                    if (page_idx < 31) page_idx++;
+                    pages[page_idx] = p;
+                }
+                mdl_cls();
+                break;
+            }
+        }
     }
 }

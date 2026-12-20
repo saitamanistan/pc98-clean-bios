@@ -101,7 +101,7 @@ def _read_project_version() -> str:
 
 PROJECT_VERSION = _read_project_version()
 ITF_BANNER_ROW0 = "PC-98 Clean-Room ITF  Ver " + PROJECT_VERSION
-BIOS_BANNER_ROW0 = "PC-98 Clean-Room BIOS  Ver " + PROJECT_VERSION
+BIOS_BANNER_ROW0 = "M26-BIOS  Ver " + PROJECT_VERSION
 
 
 def load_banks(banks_dir=None):
@@ -6013,9 +6013,9 @@ def case_post_banner(banks):
     m.run(0xE800, 0x0000, budget=200000)
     if "How many files" not in _screen_text(m):
         problems.append("BASIC cold start did not reach the files prompt")
-    if m.word(0xA0000) != 0x0050:
+    if m.word(0xA0000) != 0x004D:
         problems.append("banner cell (0,0) = %04x after the BASIC cold "
-                        "start, want 0050" % m.word(0xA0000))
+                        "start, want 004d" % m.word(0xA0000))
     for i in range(80):
         w = m.word(0xA0000 + i * 2)
         if w >> 8:

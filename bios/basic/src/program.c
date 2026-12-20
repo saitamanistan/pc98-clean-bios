@@ -320,6 +320,30 @@ static int disk_load_protected_program(const char *name)
         return (result & 0xFF00u) ? 0 : 2;
     }
     protected_file = wa[fcb + 0x0F] == 0xA0;
+    if (wa[fcb + 0x0F] == 0x00) {
+        /* ASCII BASIC file: read lines into basic_linebuf and tokenize via REPL */
+        unsigned int li = 0;
+        *(unsigned int __far *)basic_prog_base() = 0;
+        for (;;) {
+            uint8_t ch;
+            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
+            ch = (uint8_t)result;
+            if ((ch == 0x1A && (result >> 8) == 0x37) || (result & 0xFF00u)) {
+                if (li) { basic_linebuf[li] = 0; basic_repl_line(); }
+                break;
+            }
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+                basic_linebuf[li] = 0;
+                if (li) basic_repl_line();
+                li = 0;
+                continue;
+            }
+            if (li < 254) basic_linebuf[li++] = (char)ch;
+        }
+        result = disk_resident_call(0, (uint16_t)fcb, 0, 1);
+        return (result & 0xFF00u) ? 0 : 1;
+    }
     if (!protected_file && wa[fcb + 0x0F] != 0x80) return 0;
     for (;;) {
         unsigned int length, j;
@@ -336,6 +360,7 @@ static int disk_load_protected_program(const char *name)
             result = (uint8_t)(((uint8_t)result << 1) | ((uint8_t)result >> 7));
         }
         length = first | ((unsigned int)(uint8_t)result << 8);
+        if (length == 0) break;
         if (pos > cap - 2 || length < 5 || length > cap - pos - 2) return 0;
         dst[pos++] = (uint8_t)length;
         dst[pos++] = (uint8_t)(length >> 8);

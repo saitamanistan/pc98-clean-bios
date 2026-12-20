@@ -40,7 +40,7 @@ class RomBreakTests(unittest.TestCase):
         finally:
             machine.close()
 
-    def test_stop_handler_returns_and_ctrl_c_still_breaks(self):
+    def test_stop_handler_returns_on_stop_and_ctrl_c(self):
         machine = make_machine(load_banks(BANKS_DIR))
         try:
             machine.start()
@@ -52,11 +52,12 @@ class RomBreakTests(unittest.TestCase):
             machine.run_slice(300000)
             send_scancodes(machine, [0x60, 0xE0])
             machine.run_slice(300000)
-            self.assertIn("HANDLED", machine.screen_text())
+            self.assertEqual(machine.screen_text().count("HANDLED"), 1)
             self.assertNotIn("Break in", machine.screen_text())
             send_scancodes(machine, [0x74, 0x2B, 0xAB, 0xF4])
             machine.run_slice(300000)
-            self.assertIn("Break in", machine.screen_text())
+            self.assertEqual(machine.screen_text().count("HANDLED"), 2)
+            self.assertNotIn("Break in", machine.screen_text())
         finally:
             machine.close()
 

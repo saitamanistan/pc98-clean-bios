@@ -50,6 +50,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
 uint32_t gfx_render_rgb24(void *vg, const uint8_t *low_mem, const uint8_t *font,
                           uint32_t font_len, uint8_t *out_rgb24, uint32_t cap,
                           int layer_mode);
+void gfx_set_text_20rows(void *vg, int enabled);
 
 #ifdef __cplusplus
 }

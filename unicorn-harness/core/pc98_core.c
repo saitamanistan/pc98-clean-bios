@@ -6230,8 +6230,10 @@ uint32_t pc98_render_frame_rgb24(pc98_machine_t *m, uint8_t *out_rgb24,
     }
     pthread_mutex_lock(&m->render_lock);
     pc98_emu_lock(m);
-    if (m->gfx)
+    if (m->gfx) {
+        gfx_set_text_20rows(m->gfx, (m->low_buf[0x053Cu] & 1u) != 0);
         gfx_snapshot_prepare(m->gfx_snap, m->gfx);
+    }
     memcpy(m->bda_snap, m->low_buf + 0x053Eu, sizeof(m->bda_snap));
     memcpy(m->tvram_snap, m->low_buf + 0xA0000u, 0x4000u);
     pc98_emu_unlock(m);
