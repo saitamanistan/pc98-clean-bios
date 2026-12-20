@@ -368,6 +368,68 @@ class DiskLowMemoryTests(unittest.TestCase):
             self.assertIn(b'LINE 20\nLINE 21\n', output, repr(output))
             self.assertIn(b'LINE 25\nOk\n', output, repr(output))
 
+    def test_type_variable_and_abort(self):
+        lines = ''.join(f'LINE {i:02d}\r\n' for i in range(1, 26)).encode('ascii')
+        c6 = self._disk_io_c6_handler()
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+            'patches': [
+                (0x12100, c6),
+                (0x50100, (0).to_bytes(2, 'little') + b'\x00\x00' + len(lines).to_bytes(2, 'little') + lines),
+            ],
+            'keys': (
+                'TYPE=42:PRINT TYPE\r'
+                'TYPE "DOC.TXT"\r'
+                'q'
+            ),
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 42 \nOk\n', output, repr(output))
+        self.assertIn(b'LINE 20\nOk\n', output, repr(output))
+        self.assertNotIn(b'LINE 21', output, repr(output))
+
+    def test_disk_io_errors(self):
+        payload = b'FIRST\r\n'
+        c6 = self._disk_io_c6_handler()
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+            'patches': [
+                (0x12100, c6),
+                (0x50100, (0).to_bytes(2, 'little') + b'\x00\x00' + len(payload).to_bytes(2, 'little') + payload),
+            ],
+            'keys': (
+                '10 ON ERROR GOTO 200\r'
+                '20 OPEN "DOC.TXT" FOR INPUT AS #1\r'
+                '30 OPEN "DOC.TXT" FOR INPUT AS #1\r'
+                '40 CLOSE #1:PRINT "OK":END\r'
+                '200 PRINT ERR;:RESUME NEXT\r'
+                'RUN\r'
+            ),
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 54 OK\nOk\n', output, repr(output))
+
+    def test_draw_rotation_and_modifiers(self):
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'RUN "TEST"',
+            'disk_plain_basic': True,
+            'disk_file_source': (
+                '10 SCREEN 3:CLS\n'
+                '20 DRAW "BM100,100C7A2W10,0"\n'
+                '30 PRINT POINT(90,100);POINT(110,100);\n'
+                '40 DRAW "BM100,100C5A0BNQ10,10D5"\n'
+                '50 PRINT POINT(110,110);POINT(100,105)\n'
+            ),
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 7  0  0  5 \nM26-BASIC', output, repr(output))
+
 
 if __name__ == '__main__':
     unittest.main()
