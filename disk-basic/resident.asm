@@ -408,21 +408,33 @@ open_found:
     mov bx, 4096
     int 1Bh
     jnc short open_read_ok
-    ; Fallback: genuine N88-BASIC 2HD disk (N=1, 256B sectors, 1 cluster = 1 track-side = cl/2, H=cl%2)
+    ; Fallback: genuine N88-BASIC 2HD disk (N=1, 256B sectors, C=cluster/2, H=cluster%2)
+    ; Read logical sectors R=1..16 one by one into 0060:2800h..37FFh.
+    mov bp, 2800h
+    mov dl, 1                       ; R = 1..16
+open_n1_loop:
+    push dx
+    push bp
     mov al, byte ptr ds:[3805h]
-    xor ah, ah
     mov cl, al
     shr cl, 1                       ; C = cluster / 2
     and al, 1
     mov dh, al                      ; H = cluster % 2
-    mov dl, 1                       ; R = 1..16
     mov ch, 01h                     ; N = 1 (256B)
-    mov bp, 2800h
+    mov bx, 256
     call get_dev
     mov ah, 56h
-    mov bx, 4096
     int 1Bh
-    jc short open_not_found
+    pop bp
+    pop dx
+    jc short open_n1_done
+    add bp, 256
+    inc dl
+    cmp dl, 16
+    jbe short open_n1_loop
+open_n1_done:
+    cmp dl, 1
+    je open_not_found
 open_read_ok:
     mov word ptr ds:[3800h], 0000h  ; read offset = 0
     mov word ptr ds:[3802h], 1000h  ; buffer size = 4096
