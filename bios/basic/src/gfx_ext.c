@@ -849,6 +849,7 @@ mdl_numeric_eval_ext(unsigned char __far *tokens,
         if (c == '(') depth++;
         if (c == ')') depth--;
         if (c == 0x1f || c == '#') { has_double = 1; break; }
+        if (c == '$') return 0;
         if (c == 0x1d) { scan += 5; continue; }
         if (c == 0x0e || c == 0x0b || c == 0x0c || c == 0x1c) { scan += 3; continue; }
         if (c == 0x0f) { scan += 2; continue; }

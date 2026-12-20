@@ -2214,8 +2214,7 @@ static struct BasicNumericVariable * __attribute__((noinline)) try_scalar_var(vo
     {
         char a, b, type;
         read_name(&a, &b, &type);
-        type = normalized_type(type);
-        if (type != '#') {
+        if (type != '$' && (type = normalized_type(type)) != '#') {
             skip_ws();
             if (rd() != '(') {
                 mbf32_t __far *cell = find_var(a, b, type);
