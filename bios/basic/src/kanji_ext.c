@@ -255,8 +255,8 @@ data_service(struct BasicDataRequest __far *r)
     for (;;) {
         if (pos) {
             q = pos;
-            while (*q == ' ' || *q == '\t') q++;
-            if (*q) { pos = q; break; }
+            while (*q == ' ' || *q == '\t' || (*q >= 1 && *q <= 0x0A)) q++;
+            if (*q && *q != ':') { pos = q; break; }
             pos = 0;
         }
         if (!rec) { r->rec = 0; r->pos = 0; return 0; }
@@ -286,10 +286,10 @@ data_service(struct BasicDataRequest __far *r)
         r->text = start;
         r->len = (unsigned int)(q - start);
         if (*q == '"') q++;
-        while (*q == ' ' || *q == '\t') q++;
+        while (*q == ' ' || *q == '\t' || (*q >= 1 && *q <= 0x0A)) q++;
         if (*q == ',') q++;
-        else if (*q != 0) { r->status = -1; return 0; }
-        r->rec = rec; r->pos = q; r->status = 1;
+        else if (*q != 0 && *q != ':') { r->status = -1; return 0; }
+        r->rec = rec; r->pos = (*q == ':') ? 0 : q; r->status = 1;
         return 0;
     }
     {
@@ -298,10 +298,11 @@ data_service(struct BasicDataRequest __far *r)
         const unsigned char __far *p;
         unsigned long n = 0;
         int sign = 1, digits = 0, fractional = 0;
-        while (*q && *q != ',') q++;
+        while (*q && *q != ',' && *q != ':') q++;
         end = q;
-        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
+        while (end > start && (end[-1] == ' ' || end[-1] == '\t' || (end[-1] >= 1 && end[-1] <= 0x0A))) end--;
         if (*q == ',') q++;
+        else if (*q == ':') q = 0;
         r->text = start;
         r->len = (unsigned int)(end - start);
         p = start;
