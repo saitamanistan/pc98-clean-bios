@@ -4390,7 +4390,19 @@ def main():
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
     app = QtWidgets.QApplication(sys.argv)
+    base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    icon_candidates = [
+        os.path.join(base_dir, "assets", "app_icon.png"),
+        os.path.join(base_dir, "unicorn-harness", "gui", "assets", "app_icon.png"),
+        os.path.join(base_dir, "assets", "app_icon.ico"),
+    ]
+    for icon_path in icon_candidates:
+        if os.path.isfile(icon_path):
+            app.setWindowIcon(QtGui.QIcon(icon_path))
+            break
     win = BackConsoleWindow(args)
+    if not app.windowIcon().isNull():
+        win.setWindowIcon(app.windowIcon())
     if args.headless_smoke:
         win._refresh_screen()
         win.close()
