@@ -3510,19 +3510,29 @@ static int st_read(void)
             read_name(&a, &b, &type);
             txt = saved;
             if (type == '$') {
-                struct BasicStringVariable *target;
                 unsigned int n, i;
                 read_name(&a, &b, &type);
                 if (err) return 1;
                 skip_ws();
-                if (rd() == '(') { err = 1; return 1; }
-                target = find_string_var(a, b, 1);
-                if (err) return 1;
-                if (next_data_item(&req) != 1) { err = 1; return 1; }
-                n = req.len;
-                if (n > 79) n = 79;
-                target->len = (unsigned char)n;
-                for (i = 0; i < n; i++) target->data[i] = req.text[i];
+                if (rd() == '(') {
+                    struct BasicString __far *cell = string_array_cell(a, b, last_name_hash);
+                    if (!cell || err) { err = 1; return 1; }
+                    if (next_data_item(&req) != 1) { err = 1; return 1; }
+                    n = req.len;
+                    if (str_array_used + n > sizeof(str_array_pool)) { err = 1; return 1; }
+                    for (i = 0; i < n; i++) str_array_pool[str_array_used + i] = req.text[i];
+                    cell->data = str_array_pool + str_array_used;
+                    cell->len = n;
+                    str_array_used += n;
+                } else {
+                    struct BasicStringVariable *target = find_string_var(a, b, 1);
+                    if (err) return 1;
+                    if (next_data_item(&req) != 1) { err = 1; return 1; }
+                    n = req.len;
+                    if (n > 79) n = 79;
+                    target->len = (unsigned char)n;
+                    for (i = 0; i < n; i++) target->data[i] = req.text[i];
+                }
                 skip_ws();
                 if (rd() != ',') break;
                 adv();
