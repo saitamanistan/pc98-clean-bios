@@ -5297,21 +5297,74 @@ void basic_repl_line(void) {
    the line length, or -1 when CTRL+C is pressed: the partial
    line is then discarded and nothing is echoed for the break.
    Shared by the Ok loop and the AUTO session below. */
+static int is_word_ch(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '.';
+}
+
 static int repl_read_line(void) {
-    int n = 0;
+    int n = 0, pos = 0, i;
     for (;;) {
         int c = mdl_getkey();
         if (c == 0x03) return -1;                       /* CTRL+C */
-        if (c == 0x0D) { mdl_putc('\n'); break; }
-        if (c == 0x08 || c == 0x7F) {
-            if (n > 0) {
+        if (c == 0x0D) {
+            while (pos < n) mdl_putc(linebuf[pos++]);
+            mdl_putc('\n');
+            break;
+        }
+        if (c == 0x1D) {                                /* LEFT */
+            if (pos > 0) { pos--; mdl_putc(0x08); }
+            continue;
+        }
+        if (c == 0x1C) {                                /* RIGHT */
+            if (pos < n) mdl_putc(linebuf[pos++]);
+            continue;
+        }
+        if (c == 0x02) {                                /* CTRL+LEFT / CTRL+B: word left */
+            while (pos > 0 && !is_word_ch((unsigned char)linebuf[pos - 1])) {
+                pos--; mdl_putc(0x08);
+            }
+            while (pos > 0 && is_word_ch((unsigned char)linebuf[pos - 1])) {
+                pos--; mdl_putc(0x08);
+            }
+            continue;
+        }
+        if (c == 0x06) {                                /* CTRL+RIGHT / CTRL+F: word right */
+            while (pos < n && is_word_ch((unsigned char)linebuf[pos])) mdl_putc(linebuf[pos++]);
+            while (pos < n && !is_word_ch((unsigned char)linebuf[pos])) mdl_putc(linebuf[pos++]);
+            continue;
+        }
+        if (c == 0x08) {                                /* BS */
+            if (pos > 0) {
+                pos--;
+                for (i = pos; i < n - 1; i++) linebuf[i] = linebuf[i + 1];
                 n--;
-                mdl_putc(0x08); mdl_putc(' '); mdl_putc(0x08);
+                mdl_putc(0x08);
+                for (i = pos; i < n; i++) mdl_putc(linebuf[i]);
+                mdl_putc(' ');
+                for (i = n; i >= pos; i--) mdl_putc(0x08);
+            }
+            continue;
+        }
+        if (c == 0x7F) {                                /* DEL */
+            if (pos < n) {
+                for (i = pos; i < n - 1; i++) linebuf[i] = linebuf[i + 1];
+                n--;
+                for (i = pos; i < n; i++) mdl_putc(linebuf[i]);
+                mdl_putc(' ');
+                for (i = n; i >= pos; i--) mdl_putc(0x08);
             }
             continue;
         }
         if ((c >= 0x20 && c < 0x7F) || c == 0x09) {
-            if (n < LINE_MAX) { linebuf[n++] = (char)c; mdl_putc(c); }
+            if (n < LINE_MAX) {
+                for (i = n; i > pos; i--) linebuf[i] = linebuf[i - 1];
+                linebuf[pos] = (char)c;
+                n++;
+                for (i = pos; i < n; i++) mdl_putc(linebuf[i]);
+                pos++;
+                for (i = n; i > pos; i--) mdl_putc(0x08);
+            }
             continue;
         }
         /* other control keys are ignored */

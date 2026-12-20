@@ -133,7 +133,8 @@ void core_list(void) {
         no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
         if ((link & 0xFF) == 0x1A && no == 0) return;  /* DISK-BASIC file
                         form: a lone 1Ah byte replaces the 0000h link word */
-        out_unum(no); basic_putc(' ');
+        out_unum(no);
+        if (p[4] != 0x01) basic_putc(' ');
         list_body(p + 4, link - 4);
         p += link;
     }
@@ -155,7 +156,8 @@ void core_list_paged(void) {
             if (link == 0) return;
             no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
             if ((link & 0xFF) == 0x1A && no == 0) return;
-            out_unum(no); basic_putc(' ');
+            out_unum(no);
+            if (p[4] != 0x01) basic_putc(' ');
             list_body(p + 4, link - 4);
             p += link;
             shown++;

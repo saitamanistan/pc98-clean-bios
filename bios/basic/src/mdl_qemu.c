@@ -488,6 +488,8 @@ static int getkey_raw(void)
         if (ah == 0x39) return 0x7F; /* DEL */
         if ((uint8_t)(ah - 0x3a) < 4) {
             static const uint8_t arrow_codes[4] = { 0x1e, 0x1d, 0x1c, 0x1f };
+            if ((*FAR_AT(0, 0x053a, volatile uint8_t) & 0x10) && (ah == 0x3b || ah == 0x3c))
+                return ah == 0x3b ? 0x02 : 0x06; /* Ctrl+Left / Ctrl+Right word jump */
             return arrow_codes[ah - 0x3a];
         }
     }
