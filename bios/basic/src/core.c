@@ -805,7 +805,7 @@ static int disk_io_call(int ch, uint8_t op, int is_string)
 {
 #ifdef __WATCOMC__
     int ok;
-    if (ch < 1 || ch >= MAX_DISK_FILES || !disk_file_mode[ch]) return -1;
+    if (ch < 0 || ch >= MAX_DISK_FILES || !disk_file_mode[ch]) return -1;
     disk_req.is_string = (uint8_t)is_string;
     disk_req.eof = disk_file_eof[ch];
     disk_req.fcb = disk_file_fcb[ch];
@@ -828,7 +828,7 @@ static int disk_io_call(int ch, uint8_t op, int is_string)
 static int disk_file_close_channel(int ch)
 {
     int ok;
-    if (ch < 1 || ch >= MAX_DISK_FILES || !disk_file_mode[ch]) return 0;
+    if (ch < 0 || ch >= MAX_DISK_FILES || !disk_file_mode[ch]) return 0;
     ok = disk_io_call(ch, 3, 0);
     if (disk_buf_ch == (uint8_t)ch) disk_buf_ch = 0;
     disk_file_mode[ch] = 0;
@@ -3083,6 +3083,21 @@ static int end_stmt_check(void)
     return (rd() && rd() != ':') ? raise_err(2) : 0;
 }
 
+static int disk_open_slot(int fileno, char mode, const char *fname)
+{
+    disk_req.mode = (uint8_t)mode;
+    disk_req.fileno = (uint8_t)fileno;
+    if (!disk_req_fname(4, fname)) return 1;
+    disk_file_mode[fileno] = (uint8_t)mode;
+    disk_file_fcb[fileno] = disk_req.fcb;
+    disk_file_eof[fileno] = 0;
+    disk_file_pushback[fileno] = -1;
+    disk_file_len[fileno] = disk_req.len;
+    disk_file_pos[fileno] = 0;
+    if (disk_buf_ch == (uint8_t)fileno) disk_buf_ch = 0;
+    return 0;
+}
+
 static int st_open(void) {
     char fname[40];
     char mode = 0;
@@ -3128,17 +3143,7 @@ static int st_open(void) {
         if (fileno < 1 || fileno >= MAX_DISK_FILES || (max_files && fileno > max_files))
             return raise_err(52);
         if (disk_file_mode[fileno]) return raise_err(54);
-        disk_req.mode = (uint8_t)mode;
-        disk_req.fileno = (uint8_t)fileno;
-        if (!disk_req_fname(4, fname)) return 1;
-        disk_file_mode[fileno] = (uint8_t)mode;
-        disk_file_fcb[fileno] = disk_req.fcb;
-        disk_file_eof[fileno] = 0;
-        disk_file_pushback[fileno] = -1;
-        disk_file_len[fileno] = disk_req.len;
-        disk_file_pos[fileno] = 0;
-        if (disk_buf_ch == (uint8_t)fileno) disk_buf_ch = 0;
-        return 0;
+        return disk_open_slot(fileno, mode, fname);
     }
 #else
     (void)mode;
@@ -4982,6 +4987,8 @@ static int st_getput(int is_put) {
     return 0;
 }
 
+static int is_str_arg(void);
+static int st_type(void);
 static int st_name(void);
 static int st_new(void);
 static int st_delete(void);
@@ -5068,6 +5075,12 @@ static int exec_line(void) {
                 continue;
             }
         }
+        if (c == 'T' && txt[1] == 3 && txt[2] == 'Y' && txt[3] == 'P' &&
+            txt[4] == 'E' && txt[5] != 0xF1 && txt[5] != '(') {
+            txt += 5;
+            if (st_type()) return 1;
+            continue;
+        }
         if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
         if (c == 0xA8) { int r; FAST_ADV(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
         if (c == 0xE1) { int r; FAST_ADV(); r = st_wend(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WEND */
@@ -5086,31 +5099,16 @@ static int exec_line(void) {
         }
         if (c == 0xA3) { int r; adv(); r = st_goto(); if (r == 1) return 1; return 0; }  /* GOTO */
         if (c == 0x9E) { int r; adv(); r = st_for(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* FOR */
-        if (c == 0xB0) { adv(); if (st_line()) return 1; continue; } /* LINE */
-        if (c == 0x91) { while (rd()) adv(); return 0; }        /* DATA: inert */
-        if (c == 0x92) { adv(); if (st_dim()) return 1; continue; } /* DIM */
-        if (c == 0x9B) { adv(); if (st_erase()) return 1; continue; } /* ERASE */
-        if (c == 0xBE) { adv(); if (st_option()) return 1; continue; } /* OPTION */
-        if (c == 0xA7) { adv(); if (st_input()) return 1; continue; } /* INPUT */
-        if (c == 0xC7) { adv(); if (st_read()) return 1; continue; } /* READ */
-        if (c == 0xC9) { adv(); if (st_restore()) return 1; continue; } /* RESTORE */
-        if (c == 0x93) { adv(); if (st_def_type('$')) return 1; continue; }  /* DEFSTR */
-        if (c == 0x94) { adv(); if (st_def_type('%')) return 1; continue; }  /* DEFINT */
-        if (c == 0x95) { adv(); if (st_def_type('!')) return 1; continue; }  /* DEFSNG */
-        if (c == 0x96) { adv(); if (st_def_type('#')) return 1; continue; }  /* DEFDBL */
+        if (c >= 0x93 && c <= 0x96) {
+            static const char defs[] = "$%!#";
+            adv();
+            if (st_def_type(defs[c - 0x93])) return 1;
+            continue;
+        }
         if (c == 0xC0) { adv(); st_print(); if (err) return 1; continue; }  /* PRINT */
         if (c == 0xC3) { adv(); if (st_pset(0)) return 1; continue; } /* PSET */
         if (c == 0xC4) { adv(); if (st_pset(1)) return 1; continue; } /* PRESET */
-        if (c == 0x8D) { adv(); if (st_circle()) return 1; continue; } /* CIRCLE */
-        if (c == 0xC5) { adv(); if (st_paint()) return 1; continue; } /* PAINT */
-        if (c == 0x8E) { adv(); if (st_color()) return 1; continue; } /* COLOR */
-        if (c == 0xBB) { adv(); if (st_open()) return 1; continue; } /* OPEN */
-        if (c == 0x86) { adv(); if (st_close()) return 1; continue; } /* CLOSE */
-        if (c == 0x8F) { int r; adv(); r = st_cls(); if (r) return 1; continue; } /* CLS */
-        if (c == 0xD0) { adv(); if (st_screen()) return 1; continue; } /* SCREEN */
         if (c == 0xAF) { adv(); st_let(); if (err) return 1; continue; }    /* LET */
-        if (c == 0xD2) { adv(); if (st_swap()) return 1; continue; }        /* SWAP */
-        if (c == 0xD3) { adv(); if (st_save()) return 1; continue; }        /* SAVE */
         if (c == 0x98) {
             adv(); skip_ws();
             if (rd() == 0xa1) { adv(); if (st_def_fn()) return 1; }
@@ -5128,10 +5126,7 @@ static int exec_line(void) {
             else if (st_def_seg()) return 1;
             continue;
         }
-        if (c == 0x88) { adv(); if (st_clear()) return 1; continue; }      /* CLEAR */
-        if (c == 0xC2) { adv(); if (st_poke()) return 1; continue; }        /* POKE */
-        if (c == 0xBC) { adv(); if (st_out()) return 1; continue; }         /* OUT */
-        if (c == 0x89) { adv(); if (st_call()) return 1; continue; }        /* CALL */
+        if (c == 0x91) { while (rd()) adv(); return 0; }        /* DATA: inert */
         if (c == 0xC8 || c == 0xB1 || c == 0x82) {
             unsigned int n = 0;
             int quote = 0, run_after;
@@ -5151,8 +5146,23 @@ static int exec_line(void) {
             jump_rec = basic_prog_base(); jump_txt = 0;
             return 0;
         }
-        if (c == 0xCE) { adv(); if (st_randomize()) return 1; continue; }   /* RANDOMIZE */
-        if (c == 0xDE) { adv(); if (st_width()) return 1; continue; }       /* WIDTH */
+        {
+            static const struct { uint8_t tok; int (*fn)(void); } tbl[] = {
+                {0xB0, st_line}, {0x92, st_dim}, {0x9B, st_erase}, {0xBE, st_option},
+                {0xA7, st_input}, {0xC7, st_read}, {0xC9, st_restore}, {0x8D, st_circle},
+                {0xC5, st_paint}, {0x8E, st_color}, {0xBB, st_open}, {0x86, st_close},
+                {0x8F, st_cls}, {0xD0, st_screen}, {0xD2, st_swap}, {0xD3, st_save},
+                {0x88, st_clear}, {0xC2, st_poke}, {0xBC, st_out}, {0x89, st_call},
+                {0xCE, st_randomize}, {0xDE, st_width}, {0x84, st_console},
+                {0xAC, st_locate}, {0xA0, st_files}, {0xB3, st_files},
+                {0xAA, st_kill}, {0xB8, st_name}, {0xA2, st_draw},
+                {0x9F, st_field}, {0xDF, st_wait}, {0xB5, st_merge}
+            };
+            unsigned int ti;
+            for (ti = 0; ti < sizeof(tbl) / sizeof(tbl[0]); ti++) {
+                if (c == tbl[ti].tok) { adv(); if (tbl[ti].fn()) return 1; goto next_stmt; }
+            }
+        }
         if (c == 0x9A) { return 1; }                                       /* END */
         if (c == 0xD1 || c == 0xA6) {                                      /* STOP / HELP */
             uint8_t *en = (c == 0xD1) ? &stop_trap_enabled : &help_trap_enabled;
@@ -5198,24 +5208,15 @@ static int exec_line(void) {
             txt += len;
             continue;
         }
-        if (c == 0x84) { adv(); if (st_console()) return 1; continue; } /* CONSOLE */
-        if (c == 0xAC) { adv(); if (st_locate()) return 1; continue; }  /* LOCATE */
-        if (c == 0xA0 || c == 0xB3) { adv(); if (st_files()) return 1; continue; } /* FILES */
-        if (c == 0xAA) { adv(); if (st_kill()) return 1; continue; } /* KILL */
-        if (c == 0xB8) { adv(); if (st_name()) return 1; continue; } /* NAME */
         if (c == 0xB9) { adv(); return st_new(); } /* NEW */
         if (c == 0x83) { adv(); print_putc('\a'); continue; } /* BEEP */
         if (c == 0x9C) { adv(); skip_ws(); core_list_one((rd() && rd() != ':') ? (unsigned int)expr_int() : 0); return err ? 1 : 0; } /* EDIT */
         if (c == 0xCD) { adv(); return st_renum(); } /* RENUM */
-        if (c == 0xA2) { adv(); if (st_draw()) return 1; continue; } /* DRAW */
-        if (c == 0x9F) { adv(); if (st_field()) return 1; continue; } /* FIELD */
         if (c == 0xB2 || c == 0xCA) { adv(); if (st_lrset(c == 0xCA)) return 1; continue; } /* LSET/RSET */
         if (c == 0xA5 || c == 0xC1) { adv(); if (st_getput(c == 0xC1)) return 1; continue; } /* GET/PUT */
         if (c == 0xD7) { adv(); tron_flag = 1; continue; } /* TRON */
         if (c == 0xD8) { adv(); tron_flag = 0; continue; } /* TROFF */
         if (c == 0x90) { adv(); return st_delete(); } /* DELETE */
-        if (c == 0xDF) { adv(); if (st_wait()) return 1; continue; } /* WAIT */
-        if (c == 0xB5) { adv(); if (st_merge()) return 1; continue; } /* MERGE */
         if (c == 0x8B) { adv(); return st_chain(); } /* CHAIN */
         if (c == 0x8A) { /* COMMON var[,var...] */
             adv();
@@ -5260,7 +5261,7 @@ static int exec_line(void) {
                 if (rd() == 0 || rd() == ':') break;
                 if (!first) print_putc(',');
                 first = 0;
-                if (rd() == '"' || is_string_function_token() || is_string_variable_token()) {
+                if (is_str_arg()) {
                     struct BasicString s = string_value();
                     unsigned int si;
                     if (err) goto write_done;
@@ -5286,7 +5287,42 @@ write_done:
         }
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         return raise_err(2);   /* unsupported statement in v1 */
+next_stmt:;
     }
+}
+
+static int is_str_arg(void)
+{
+    return rd() == '"' || is_string_function_token() || is_string_variable_token();
+}
+
+static int st_type(void) {
+    char fname[40];
+    int paging = 1, line_cnt = 0, b;
+    if (!copy_str40(fname)) return 1;
+    skip_ws();
+    if (rd() == ',') {
+        adv(); skip_ws();
+        if ((rd() | 0x20) == 'n') paging = 0;
+        if (rd()) adv();
+    }
+    if (end_stmt_check()) return 1;
+#ifdef __WATCOMC__
+    if (disk_open_slot(0, 'i', fname)) return 1;
+    while ((b = disk_file_getc(0)) >= 0) {
+        if (b == '\r') continue;
+        print_putc(b);
+        if (b == '\n' && paging && ++line_cnt >= 20) {
+            int key = mdl_getkey();
+            if (key == 0x1B || key == 'q' || key == 'Q' || key == 0x03) break;
+            line_cnt = 0;
+        }
+    }
+    (void)disk_file_close_channel(0);
+    return err ? 1 : 0;
+#else
+    return raise_err(2);
+#endif
 }
 
 static int st_files(void) {

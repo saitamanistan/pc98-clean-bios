@@ -925,8 +925,8 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
             if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
             return 1;
         }
-        fcb = (uint16_t)(fcb + (uint16_t)(r->fileno - 1) * 0x120u);
-        words[0x1536 / 2] = r->fileno;
+        if (r->fileno) fcb = (uint16_t)(fcb + (uint16_t)(r->fileno - 1) * 0x120u);
+        words[0x1536 / 2] = r->fileno ? r->fileno : 1;
         words[0x1538 / 2] = fcb;
         wa[fcb + 1] = (r->mode == 'i') ? 0x49 : ((r->mode == 'o') ? 0x4F : 0x41);
         rc = r->c6_fn(0, fcb, 0, 0x0000);
