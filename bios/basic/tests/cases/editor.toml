@@ -150,7 +150,7 @@ name = "editor_up_stops_at_row_zero"
 entry = 0
 keys = "\r\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001e\u001eZ\r"
 out = "M26-BASIC Ver 0.1.18\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.18 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n94208 Bytes (92KB) free\nOk\nZ\nSyntax error\nOk\n"
-screen = [[0, "Z26-BASIC Ver 0.1.17"]]
+screen = [[0, "Z26-BASIC Ver 0.1.18"]]
 
 [[case]]
 name = "editor_down_stops_at_row_23"

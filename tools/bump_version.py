@@ -54,7 +54,7 @@ TARGETS = (
     ("bios/basic/tests/cases/boot-repl.toml",
      r'M26-BASIC Ver (?P<v>\d+(?:\.\d+)+)', None),
     ("bios/basic/tests/cases/editor.toml",
-     r'M26-BASIC Ver (?P<v>\d+(?:\.\d+)+)', None),
+     r'[MZ]26-BASIC Ver (?P<v>\d+(?:\.\d+)+)', None),
     ("bios/basic/tests/cases/error-display.toml",
      r'M26-BASIC Ver (?P<v>\d+(?:\.\d+)+)', None),
 )
