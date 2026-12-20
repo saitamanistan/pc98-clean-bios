@@ -49,13 +49,13 @@ Entry: `DS=ES=0060h`, `DI` = selector. Returns status in `AH` (`00h` = success).
 | --- | --- | --- | --- |
 | `00h` | Open file | `BX`=FCB, `FCB+01h`=`49h` (`'I'`) or `4Fh` (`'O'`), `0060:152Ch`=name | `AX=0` or `AH=35h` (not found); sets `FCB+0Fh` attr |
 | `01h` | Close file | `BX`=FCB | Flushes output buffer with `1Ah` EOF if write mode; `AX=0` or `AH=36h` |
-| `03h` | Kill file | `0060:152Ch`=name | Marks entry `00h`; `AX=0` or `AH=35h`/`36h` |
+| `03h` | Kill file | `0060:152Ch`=name | Marks entry `00h` and frees FAT cluster (`FFh`); `AX=0` or `AH=35h`/`36h` |
 | `04h` | Drive check | `AL`=drive, `BX`=drv_tbl | `AX=0` |
 | `05h` | Select drive | `AL`=drive (1 or 2) | Sets active drive (`90h`/`91h`); returns `BX=[0508h]+(AL-1)*14h`, `AX=0` |
 | `06h` | Read byte | none | `AX=00XXh` byte, or `AX=371Ah` at EOF |
 | `07h` | Write byte | `AL`=byte | `AX=0` or `AH=3Dh` (disk full) |
 | `08h` | Rename file | `0060:152Ch`=old, `0060:154Ch`=new | `AX=0` or `AH=35h`/`36h` |
-| `09h` | Free entries | none | `AX` = free directory entry count (`AH=00h`) |
+| `09h` | Free entries | none | `AX` = free directory entry count across `R=1..2` (`AH=00h`) |
 | `0Eh` | Read sector | `AL`=drive, `CX`=cyl, `DX`=`(head<<8)\|sec` | Tries `N=3` (1024 B), falls back to `N=1` (256 B); copies 256 B to `0060:[0506h]` |
 | `2Dh` | Start query | none | `AL=FFh`, `AH=00h` (normal prompt) |
 | `2Eh` | Load hook | none | `AX=0` |

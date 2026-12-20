@@ -28,6 +28,9 @@
 ;   0060:3804h (byte): open-file mode (0=closed, 1=read, 2=write)
 ;   0060:3805h (byte): open-file cluster (cylinder, 1-based)
 ;   0060:3806h (byte): active drive (1=FDD1/90h, 2=FDD2/91h)
+;   0060:3807h (byte): requested file attribute on write open
+;   0060:3808h (byte): active directory sector (1 or 2)
+;   0060:3900h..3CFFh: 1024B FAT scratch buffer (C=35, H=0, R=3)
 .8086
 .model tiny
 
@@ -118,6 +121,55 @@ dev_fdd2:
     mov al, 91h
     ret
 
+; Helper: read/write directory sector DL (1..2) into/from 0060:2400h
+; AH = 56h (read) or 55h (write)
+rw_dir_sec:
+    mov byte ptr ds:[3808h], dl
+    mov bp, 2400h
+    mov dh, 00h
+    mov cx, 0323h                   ; C=35, N=3 (1024B)
+    mov bx, 1024
+    call get_dev
+    int 1Bh
+    ret
+
+; Helper: update 8-bit FAT entry at cluster AL to value AH (C=35, H=0, R=3)
+update_fat_entry:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push bp
+    push ax                         ; save AL=cluster, AH=value
+    mov bp, 3900h
+    mov cx, 0323h                   ; C=35, N=3
+    mov dx, 0003h                   ; H=0, R=3 (FAT sector)
+    mov bx, 1024
+    call get_dev
+    mov ah, 56h
+    int 1Bh
+    pop ax
+    jc short ufe_done
+    xor bh, bh
+    mov bl, al
+    mov byte ptr ds:[bx+3900h], ah
+    mov bp, 3900h
+    mov cx, 0323h
+    mov dx, 0003h
+    mov bx, 1024
+    call get_dev
+    mov ah, 55h
+    int 1Bh
+ufe_done:
+    pop bp
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+
 fn_close:
     ; If opened for write (mode=2), flush 0060:2800h (4096B) to file cluster
     cmp byte ptr ds:[3804h], 2
@@ -157,13 +209,9 @@ fn_kill:
     push cx
     push dx
     push di
-    mov bp, 2400h
-    call get_dev
+    mov dl, 1
     mov ah, 56h
-    mov bx, 1024
-    mov cx, 0323h                   ; C=35, N=3
-    mov dx, 0001h                   ; H=0, R=1
-    int 1Bh
+    call rw_dir_sec
     jc short kill_not_found
     mov si, 2400h
     mov cx, 16
@@ -187,21 +235,26 @@ kill_not_found:
     mov ax, 3500h                   ; File not found
     jmp c6_done
 kill_found:
+    mov bl, byte ptr ds:[si+10]     ; cluster to free in FAT
     mov byte ptr ds:[si], 00h       ; Mark entry deleted
-    mov bp, 2400h
-    call get_dev
+    mov dl, byte ptr ds:[3808h]
     mov ah, 55h                     ; Write updated directory back
-    mov bx, 1024
-    mov cx, 0323h
-    mov dx, 0001h
-    int 1Bh
+    call rw_dir_sec
+    jc short kill_wr_err_pop
+    mov al, bl
+    mov ah, 0FFh                    ; Mark cluster free in 8-bit FAT
+    call update_fat_entry
     pop di
     pop dx
     pop cx
     pop bx
-    jc short kill_wr_err
     xor ax, ax
     jmp c6_done
+kill_wr_err_pop:
+    pop di
+    pop dx
+    pop cx
+    pop bx
 kill_wr_err:
     mov ah, 36h
     jmp c6_done
@@ -353,14 +406,13 @@ ow_use_new:
     rep stosw
     pop di
     ; Write updated directory back to C=35, H=0, R=1
-    mov bp, 2400h
-    call get_dev
+    mov dl, 1
     mov ah, 55h
-    mov bx, 1024
-    mov cx, 0323h
-    mov dx, 0001h
-    int 1Bh
+    call rw_dir_sec
     jc open_not_found
+    mov al, byte ptr ds:[3805h]     ; cluster
+    mov ah, 0C4h                    ; single-cluster EOF (4 sectors)
+    call update_fat_entry
     mov word ptr ds:[3800h], 0000h
     mov word ptr ds:[3802h], 1000h
     mov byte ptr ds:[3804h], 2      ; mode = write
@@ -416,28 +468,32 @@ fn_free:
     push cx
     push dx
     push di
-    mov bp, 2400h
-    call get_dev
+    xor ax, ax                      ; total free entries across R=1..2
+    mov dl, 1
+free_sec_loop:
+    push ax
+    push dx
     mov ah, 56h
-    mov bx, 1024
-    mov cx, 0323h
-    mov dx, 0001h
-    int 1Bh
+    call rw_dir_sec
+    pop dx
+    pop ax
     jc short free_err
     mov si, 2400h
     mov cx, 16
-    xor ax, ax
 free_scan:
-    mov dl, byte ptr ds:[si]
-    cmp dl, 00h
+    mov dh, byte ptr ds:[si]
+    cmp dh, 00h
     je short free_inc
-    cmp dl, 0FFh
+    cmp dh, 0FFh
     jne short free_next
 free_inc:
     inc ax
 free_next:
     add si, 16
     loop free_scan
+    inc dl
+    cmp dl, 2
+    jbe short free_sec_loop
     pop di
     pop dx
     pop cx

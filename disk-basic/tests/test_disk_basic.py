@@ -180,9 +180,9 @@ def main() -> int:
             f"FILES wildcard failed:\n{tv}"
         )
 
-        # DSKF(1) test (16 entries - 4 sample files = 12 free)
+        # DSKF(1) test (32 entries across R=1..2 - 4 sample files = 28 free)
         tv = send(lib, m, "print dskf(1)\n")
-        assert "print dskf(1)\n 12" in tv or "print dskf(1)\n12" in tv, f"DSKF(1) failed:\n{tv}"
+        assert "print dskf(1)\n 28" in tv or "print dskf(1)\n28" in tv, f"DSKF(1) failed:\n{tv}"
 
         # CHAIN test
         tv = send(lib, m, 'chain "hello.bas"\n')
