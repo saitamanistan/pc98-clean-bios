@@ -114,7 +114,8 @@ struct BasicDrawCmd {
     int16_t x1, y1, x2, y2;
     int16_t colour;
     uint8_t plot;
-    uint8_t pad;
+    uint8_t op;             /* 0=line, 1=rect outline(Q), 2=rect fill(T), 3=paint(P) */
+    uint16_t style;
 };
 struct BasicDrawMacroRequest {
     const unsigned char __far *text;
@@ -124,6 +125,8 @@ struct BasicDrawMacroRequest {
     int16_t colour;         /* in/out: current colour */
     int16_t scale;          /* in/out: scale in 1/4 units (default 4) */
     int16_t angle;          /* in/out: 0..3 (90-degree CCW steps) */
+    uint16_t line_style;    /* in/out: 16-bit line style (Y) */
+    int16_t fill_colour;    /* in/out: fill colour (Z) */
     unsigned int count;     /* out: number of emitted cmds */
     int status;             /* out: 0 done, 1 more, -1 error */
     struct BasicDrawCmd cmds[BASIC_DRAW_MAX_CMDS];

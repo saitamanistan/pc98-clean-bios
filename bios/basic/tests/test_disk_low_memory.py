@@ -305,6 +305,27 @@ class DiskLowMemoryTests(unittest.TestCase):
         self.assertIn(b' .3678794411714423  2.302585092994046  1.471127674303735 -.4636476090008061 \n', output, repr(output))
         self.assertIn(b' 5  5 \nM26-BASIC', output, repr(output))
 
+    def test_disk_draw_extensions(self):
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'RUN "TEST"',
+            'disk_plain_basic': True,
+            'disk_file_source': (
+                '10 SCREEN 3:CLS\n'
+                '20 DRAW "BM10,10C7W10,0;Q20,20"\n'
+                '30 PRINT POINT(20,10);POINT(40,30);POINT(30,20);\n'
+                '40 DRAW "BM100,10C7Z2T10,10"\n'
+                '50 PRINT POINT(105,15);POINT(110,20);\n'
+                '60 DRAW "BM200,10C5Y&HAAAA;R4BM220,10BNR4D4"\n'
+                '70 PRINT POINT(200,10);POINT(201,10);POINT(221,10);POINT(220,14);\n'
+                '80 DRAW "BM250,10C7Q10,10BM255,15P3,7"\n'
+                '90 PRINT POINT(255,15);POINT(250,10)\n'
+            ),
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 7  7  0  2  7  5  0  0  5  3  7 \nM26-BASIC', output, repr(output))
+
 
 if __name__ == '__main__':
     unittest.main()

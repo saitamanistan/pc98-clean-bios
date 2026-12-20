@@ -468,21 +468,45 @@ draw_skip(const unsigned char __far *s, unsigned int len, unsigned int __far *po
 static int KEXT_SECTION
 draw_int(const unsigned char __far *s, unsigned int len, unsigned int __far *pos, int *has_val, int *has_sign)
 {
-    int sign = 1, val = 0;
+    int sign = 1;
+    uint16_t val = 0;
     *has_val = 0;
     *has_sign = 0;
     draw_skip(s, len, pos);
+    if (*pos + 1 < len && s[*pos] == '&' && (s[*pos + 1] == 'H' || s[*pos + 1] == 'h')) {
+        *pos += 2;
+        while (*pos < len) {
+            unsigned char c = s[*pos];
+            int d = (c >= '0' && c <= '9') ? (c - '0')
+                  : (c >= 'A' && c <= 'F') ? (c - 'A' + 10)
+                  : (c >= 'a' && c <= 'f') ? (c - 'a' + 10) : -1;
+            if (d < 0) break;
+            val = (uint16_t)((val << 4) | (uint16_t)d);
+            (*pos)++;
+            *has_val = 1;
+        }
+        return (int)(int16_t)val;
+    }
     if (*pos < len && (s[*pos] == '+' || s[*pos] == '-')) {
         *has_sign = 1;
         if (s[*pos] == '-') sign = -1;
         (*pos)++;
     }
     while (*pos < len && s[*pos] >= '0' && s[*pos] <= '9') {
-        val = val * 10 + (s[*pos] - '0');
+        val = (uint16_t)(val * 10u + (unsigned int)(s[*pos] - '0'));
         (*pos)++;
         *has_val = 1;
     }
-    return val * sign;
+    return (int)val * sign;
+}
+
+static void KEXT_SECTION
+draw_rot(int angle, int *dx, int *dy)
+{
+    int x = *dx, y = *dy;
+    if (angle == 1) { *dx = y; *dy = -x; }
+    else if (angle == 2) { *dx = -x; *dy = -y; }
+    else if (angle == 3) { *dx = -y; *dy = x; }
 }
 
 static int KEXT_SECTION
@@ -495,15 +519,31 @@ draw_service(struct BasicDrawMacroRequest __far *r)
         unsigned char cmd;
         int blank = 0, noreturn = 0;
         int dx = 0, dy = 0, has_val = 0, has_sign = 0, dist, nx, ny, ox, oy;
-        int is_move = 0;
+        uint8_t op = 0;
+        int16_t col = r->colour;
+        uint16_t cmd_start;
         draw_skip(s, len, &r->pos);
         if (r->pos >= len) break;
-        cmd = s[r->pos++];
-        if (cmd >= 'a' && cmd <= 'z') cmd -= 32;
-        if (cmd == 'B') { blank = 1; if (r->pos >= len) break; cmd = s[r->pos++]; if (cmd >= 'a' && cmd <= 'z') cmd -= 32; }
-        else if (cmd == 'N') { noreturn = 1; if (r->pos >= len) break; cmd = s[r->pos++]; if (cmd >= 'a' && cmd <= 'z') cmd -= 32; }
+        cmd_start = r->pos;
+        for (;;) {
+            if (r->pos >= len) break;
+            cmd = s[r->pos++];
+            if (cmd >= 'a' && cmd <= 'z') cmd -= 32;
+            if (cmd == 'B') { blank = 1; continue; }
+            if (cmd == 'N') { noreturn = 1; continue; }
+            break;
+        }
+        if (cmd == 'B' || cmd == 'N') break;
         if (cmd == 'C') {
             r->colour = (int16_t)draw_int(s, len, &r->pos, &has_val, &has_sign);
+            continue;
+        }
+        if (cmd == 'Z') {
+            r->fill_colour = (int16_t)draw_int(s, len, &r->pos, &has_val, &has_sign);
+            continue;
+        }
+        if (cmd == 'Y') {
+            r->line_style = (uint16_t)draw_int(s, len, &r->pos, &has_val, &has_sign);
             continue;
         }
         if (cmd == 'S') {
@@ -517,16 +557,38 @@ draw_service(struct BasicDrawMacroRequest __far *r)
             continue;
         }
         ox = r->x; oy = r->y;
-        if (cmd == 'M') {
+        if (cmd == 'P') {
+            int pcol = draw_int(s, len, &r->pos, &has_val, &has_sign);
+            int bcol = pcol;
+            draw_skip(s, len, &r->pos);
+            if (r->pos < len && s[r->pos] == ',') {
+                r->pos++;
+                bcol = draw_int(s, len, &r->pos, &has_val, &has_sign);
+            }
+            struct BasicDrawCmd __far *c = &r->cmds[r->count++];
+            c->x1 = (int16_t)ox; c->y1 = (int16_t)oy;
+            c->x2 = (int16_t)bcol; c->y2 = 0;
+            c->colour = (int16_t)pcol;
+            c->plot = 1;
+            c->op = 3;
+            c->style = r->line_style;
+            continue;
+        }
+        if (cmd == 'M' || cmd == 'W' || cmd == 'Q' || cmd == 'T') {
             int mx = draw_int(s, len, &r->pos, &has_val, &has_sign);
-            int rel = has_sign;
+            int rel = (cmd != 'M') || has_sign;
             int my;
             draw_skip(s, len, &r->pos);
             if (r->pos < len && s[r->pos] == ',') r->pos++;
             my = draw_int(s, len, &r->pos, &has_val, &has_sign);
-            if (rel) { nx = ox + (mx * r->scale) / 4; ny = oy + (my * r->scale) / 4; }
-            else { nx = mx; ny = my; }
-            is_move = 1;
+            if (rel) {
+                dx = (mx * r->scale) / 4;
+                dy = (my * r->scale) / 4;
+                if (cmd != 'M') draw_rot(r->angle, &dx, &dy);
+                nx = ox + dx; ny = oy + dy;
+            } else { nx = mx; ny = my; }
+            if (cmd == 'Q') op = 1;
+            else if (cmd == 'T') { op = 2; col = r->fill_colour; }
         } else {
             dist = draw_int(s, len, &r->pos, &has_val, &has_sign);
             if (!has_val) dist = 1;
@@ -542,19 +604,32 @@ draw_service(struct BasicDrawMacroRequest __far *r)
                 case 'H': dx = -dist; dy = -dist; break;
                 default: r->status = -1; return 0;
             }
-            if (r->angle == 1) { int t = dx; dx =  dy; dy = -t; }
-            else if (r->angle == 2) { dx = -dx; dy = -dy; }
-            else if (r->angle == 3) { int t = dx; dx = -dy; dy =  t; }
+            draw_rot(r->angle, &dx, &dy);
             nx = ox + dx;
             ny = oy + dy;
-            is_move = 1;
         }
-        if (is_move) {
-            struct BasicDrawCmd __far *c = &r->cmds[r->count++];
+        if (op == 2 && !blank && r->count + 1 >= BASIC_DRAW_MAX_CMDS) {
+            r->pos = cmd_start;
+            break;
+        }
+        {
+            struct BasicDrawCmd __far *c;
+            if (op == 2 && !blank) {
+                c = &r->cmds[r->count++];
+                c->x1 = (int16_t)ox; c->y1 = (int16_t)oy;
+                c->x2 = (int16_t)nx; c->y2 = (int16_t)ny;
+                c->colour = r->colour;
+                c->plot = 1;
+                c->op = 1;
+                c->style = 0xFFFF;
+            }
+            c = &r->cmds[r->count++];
             c->x1 = (int16_t)ox; c->y1 = (int16_t)oy;
             c->x2 = (int16_t)nx; c->y2 = (int16_t)ny;
-            c->colour = r->colour;
+            c->colour = col;
             c->plot = (uint8_t)(blank ? 0 : 1);
+            c->op = op;
+            c->style = r->line_style;
             if (!noreturn) { r->x = (int16_t)nx; r->y = (int16_t)ny; }
         }
     }
