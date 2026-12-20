@@ -360,6 +360,7 @@ static int disk_load_protected_program(const char *name)
             result = (uint8_t)(((uint8_t)result << 1) | ((uint8_t)result >> 7));
         }
         length = first | ((unsigned int)(uint8_t)result << 8);
+        if (length == 0) break;
         if (pos > cap - 2 || length < 5 || length > cap - pos - 2) return 0;
         dst[pos++] = (uint8_t)length;
         dst[pos++] = (uint8_t)(length >> 8);
