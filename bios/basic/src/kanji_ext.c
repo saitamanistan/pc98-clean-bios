@@ -805,6 +805,24 @@ static int disk_is_append(const unsigned char __far *p, unsigned int *pos)
 static int disk_io_service(struct BasicDiskIoRequest __far *r)
 {
     r->err = 0;
+    if (r->op == 18) {
+        unsigned int n = 0, cap = r->cap;
+        if (r->pushback >= 0 && n < cap) {
+            r->buf[n++] = (unsigned char)r->pushback;
+            r->pushback = -1;
+        }
+        while (n < cap) {
+            uint16_t rc = r->c6_fn(0, r->fcb, 0, 0x0006);
+            if (rc & 0xFF00u) {
+                if ((rc >> 8) == 0x37) r->eof = 1;
+                else r->err = (uint8_t)(rc >> 8);
+                break;
+            }
+            r->buf[n++] = (uint8_t)rc;
+        }
+        r->len = (uint16_t)n;
+        return n > 0 ? 1 : 0;
+    }
     if (r->op == 0) {
         r->byte_out = (int16_t)disk_io_getc(r);
         return r->byte_out >= 0 ? 1 : 0;
@@ -914,6 +932,18 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
         rc = r->c6_fn(0, fcb, 0, 0x0000);
         if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
         r->fcb = fcb;
+        if (r->mode == 'i' || r->mode == 'a') {
+            uint16_t sz = words[0x3802 / 2];
+            if (wa[0x3807] != 1) {
+                uint16_t k;
+                for (k = 0; k < sz; k++) {
+                    if (wa[0x2800 + k] == 0x1A) { sz = k; break; }
+                }
+            }
+            r->len = sz;
+        } else {
+            r->len = 0;
+        }
         return 1;
     }
     if (r->op == 8) {
