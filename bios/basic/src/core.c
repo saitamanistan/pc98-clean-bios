@@ -3234,6 +3234,19 @@ static int view_pair(int *x, int *y)
     return !err;
 }
 
+static void gfx_view_draw(int x1, int y1, int x2, int y2, int col, int box,
+                          uint16_t style)
+{
+    mdl_gfx_draw(x1, y1, x2, y2, col, box, style,
+                 view_x1, view_y1, view_x2, view_y2);
+}
+
+static int gfx_view_fill(int x1, int y1, int x2, int y2, int col)
+{
+    return mdl_gfx_fill_rect(x1, y1, x2, y2, col,
+                             view_x1, view_y1, view_x2, view_y2);
+}
+
 static int st_view(void)
 {
     int x1, y1, x2, y2, fill = -1, border = -1;
@@ -3261,15 +3274,12 @@ static int st_view(void)
     if (fill >= 0) {
         int fill_result;
         if (border >= 0)
-            fill_result = mdl_gfx_fill_rect(x1, y1, x2, y2, fill,
-                                            view_x1, view_y1,
-                                            view_x2, view_y2);
+            fill_result = gfx_view_fill(x1, y1, x2, y2, fill);
         else fill_result = mdl_gfx_fill_area(x1, y1, x2, y2, fill);
         if (fill_result == -2) { out_str("?DE\n"); return 1; }
     }
     if (view_border_enabled) {
-        mdl_gfx_draw(x1, y1, x2, y2, border, 1, 0xffff,
-                     view_x1, view_y1, view_x2, view_y2);
+        gfx_view_draw(x1, y1, x2, y2, border, 1, 0xffff);
     }
     last_point_x = x1; last_point_y = y1;
     last_point_sx = view_x1; last_point_sy = view_y1;
@@ -4543,11 +4553,8 @@ static int st_line(void)
     }
     if (!window_active || (gfx_map_point(x1, y1, &sx1, &sy1) &&
                            gfx_map_point(x2, y2, &sx2, &sy2))) {
-        mdl_gfx_draw(sx1, sy1, sx2, sy2, colour, rectangle, pattern,
-                     view_x1, view_y1, view_x2, view_y2);
-        if (fill && mdl_gfx_fill_rect(sx1, sy1, sx2, sy2, fill_colour,
-                                      view_x1, view_y1,
-                                      view_x2, view_y2) == -2) {
+        gfx_view_draw(sx1, sy1, sx2, sy2, colour, rectangle, pattern);
+        if (fill && gfx_view_fill(sx1, sy1, sx2, sy2, fill_colour) == -2) {
             out_str("?DE\n"); return 1;
         }
     }
@@ -4852,15 +4859,24 @@ static int st_draw(void) {
     req.text = (const unsigned char __far *)basic_near_far(s.data);
     req.len = s.len; req.pos = 0;
     req.x = (int16_t)last_point_x; req.y = (int16_t)last_point_y;
-    req.colour = (int16_t)graphics_foreground; req.scale = 4; req.angle = 0;
+    req.colour = req.fill_colour = (int16_t)graphics_foreground;
+    req.scale = 4; req.angle = 0; req.line_style = 0xFFFF;
     for (;;) {
         kanji_ext_call(3, &req);
         if (req.status < 0) return raise_fc();
         for (i = 0; i < req.count; i++) {
             struct BasicDrawCmd *c = &req.cmds[i];
-            if (c->plot)
-                mdl_gfx_draw(c->x1, c->y1, c->x2, c->y2, c->colour, 0, 0xFFFF,
-                             view_x1, view_y1, view_x2, view_y2);
+            if (c->op == 3) {
+                if (gfx_paint_fill(c->x1, c->y1, c->colour, c->x2)) return 1;
+                continue;
+            }
+            if (c->plot) {
+                if (c->op == 2)
+                    gfx_view_fill(c->x1, c->y1, c->x2, c->y2, c->colour);
+                else
+                    gfx_view_draw(c->x1, c->y1, c->x2, c->y2, c->colour,
+                                  c->op == 1, c->style);
+            }
             last_point_x = last_point_sx = c->x2;
             last_point_y = last_point_sy = c->y2;
         }
