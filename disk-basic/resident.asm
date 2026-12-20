@@ -149,16 +149,38 @@ dev_fdd2:
     mov al, 91h
     ret
 
-; Helper: read/write directory sector DL (1..2) into/from 0060:2400h
-; AH = 56h (read) or 55h (write)
+; Helper: read/write directory sector DL (1..12) into/from 0060:2400h
+; AH = 56h (read: tries N=3 1024B then falls back to N=1 256B) or 55h (write)
 rw_dir_sec:
     mov byte ptr ds:[3808h], dl
+    push ax
+    push dx
     mov bp, 2400h
     mov dh, 00h
     mov cx, 0323h                   ; C=35, N=3 (1024B)
     mov bx, 1024
     call get_dev
     int 1Bh
+    pop dx
+    pop ax
+    jnc short rw_dir_ok
+    cmp ah, 56h                     ; only fallback on read
+    jne short rw_dir_fail
+    push dx
+    mov bp, 2400h
+    mov dh, 00h
+    mov cx, 0123h                   ; C=35, N=1 (256B fallback for N88-BASIC d88)
+    mov bx, 256
+    call get_dev
+    mov ah, 56h
+    int 1Bh
+    pop dx
+    jc short rw_dir_fail
+rw_dir_ok:
+    clc
+    ret
+rw_dir_fail:
+    stc
     ret
 
 ; Helper: scan directory sectors R=1..2 for 9-byte filename at 0060:152Ch.
@@ -615,7 +637,7 @@ files_next_entry:
     dec cx
     jnz files_entry_loop
     inc dl
-    cmp dl, 2
+    cmp dl, 12
     ja short files_finish
     jmp files_sec_loop
 files_finish:
