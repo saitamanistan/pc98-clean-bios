@@ -326,6 +326,30 @@ class DiskLowMemoryTests(unittest.TestCase):
             _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
         self.assertIn(b' 7  7  0  2  7  5  0  0  5  3  7 \nM26-BASIC', output, repr(output))
 
+    def test_lof_loc_and_buffered_input(self):
+        payload = b'A' * 200
+        c6 = self._disk_io_c6_handler()
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+            'patches': [
+                (0x12100, c6),
+                (0x50100, (0).to_bytes(2, 'little') + b'\x00\x00' + len(payload).to_bytes(2, 'little') + payload),
+                (0x03E02, len(payload).to_bytes(2, 'little')),
+                (0x02E00, payload),
+            ],
+            'keys': (
+                '10 OPEN "BIG.TXT" FOR INPUT AS #1\r'
+                '20 PRINT LOF(1);LOC(1);\r'
+                '30 C=0:WHILE NOT EOF(1):A$=INPUT$(1,#1):C=C+1:WEND\r'
+                '40 PRINT LOC(1);C:CLOSE #1\r'
+                'RUN\r'
+            ),
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 200  0  2  200 \nOk\n', output, repr(output))
+
 
 if __name__ == '__main__':
     unittest.main()
