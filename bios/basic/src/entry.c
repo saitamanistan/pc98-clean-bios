@@ -85,7 +85,9 @@ static void out_free_bytes(void)
     uint32_t array_free = (ram_end > heap_base) ? ((uint32_t)(ram_end - heap_base) << 4) : 0UL;
     uint32_t total = (uint32_t)WA16(0x1580) + 63488UL + array_free;
     out_dec32(total);
-    out_text(free_suffix);
+    out_text(" Bytes (");
+    out_dec32(total >> 10);
+    out_text("KB) free\n");
 }
 
 static void out_hex16(uint16_t v)
