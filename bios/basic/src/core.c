@@ -263,7 +263,7 @@ typedef basic_far_float_ptr (*basic_array_ref_ext_fn)(char, char, uint16_t,
 typedef int (*basic_dim_stmt_ext_fn)(unsigned char __far *, unsigned char __far *,
     mbf32_t __far *, unsigned int __far *, unsigned int);
 static unsigned char string_pool[1024];
-static unsigned char str_array_pool[2048];
+static unsigned char str_array_pool[16384];
 static unsigned int str_array_used;
 static struct BasicStringVariable string_vars[MAXVAR];
 
