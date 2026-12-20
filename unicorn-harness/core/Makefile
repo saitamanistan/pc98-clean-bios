@@ -10,6 +10,14 @@ UC_INC := $(shell $(PYTHON) -c "import unicorn, os; print(os.path.join(os.path.d
 UC_LIB_DIR := $(shell $(PYTHON) -c "import unicorn, os; print(os.path.join(os.path.dirname(unicorn.__file__), 'lib'))" 2>/dev/null)
 UC_LIB_FILE := $(shell $(PYTHON) -c "import unicorn, os, glob; d=os.path.join(os.path.dirname(unicorn.__file__), 'lib'); fs=glob.glob(os.path.join(d, 'libunicorn.so*')); print(fs[0] if fs else '')" 2>/dev/null)
 
+ifeq ($(shell uname -s),Darwin)
+UC_LIB_DIR := $(if $(LIBUNICORN_PATH),$(LIBUNICORN_PATH),$(UC_LIB_DIR))
+UC_LIB_FILE := $(UC_LIB_DIR)/libunicorn.2.dylib
+CORE_LINK := $(UC_LIB_FILE) -Wl,-rpath,$(UC_LIB_DIR)
+else
+CORE_LINK := -Wl,-z,max-page-size=0x10000
+endif
+
 LIB := libunicorn_pc98.so
 CLI := unicorn-pc98
 
@@ -22,7 +30,7 @@ CXXFLAGS ?= -O2 -Wall -Wextra
 
 # Keep ELF load segments aligned to the Windows allocation granularity on WSL.
 $(LIB): $(CORE_OBJS) Makefile
-	$(CXX) -shared -pthread -Wl,-z,max-page-size=0x10000 -o $@.tmp $(CORE_OBJS) -lm
+	$(CXX) -shared -pthread $(CORE_LINK) -o $@.tmp $(CORE_OBJS) -lm
 	mv -f $@.tmp $@
 
 pc98_core.o pc98_gfx.o: %.o: %.c pc98_core.h pc98_gfx.h pc98_opna.h

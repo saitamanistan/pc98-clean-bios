@@ -74,9 +74,12 @@ def build_env() -> dict[str, str]:
     # Project-local toolchain (.tools/): default WATCOM_BIN / WATCOM_H to the
     # in-repo Open Watcom V2 snapshot unless the environment already sets them.
     watcom_root = ROOT / ".tools" / "watcom"
+    mac = sys.platform == "darwin"
+    if mac:
+        watcom_root = ROOT / ".tools" / "watcom-mac"
     if watcom_root.is_dir():
         env.setdefault("WATCOM", str(watcom_root))
-        env.setdefault("WATCOM_BIN", str(watcom_root / "binl64"))
+        env.setdefault("WATCOM_BIN", str(watcom_root / ("bin" if mac else "binl64")))
         env.setdefault("WATCOM_H", str(watcom_root / "h"))
 
     # Non-login shells (e.g. `wsl make` from Windows) often omit ~/.local/bin.
@@ -87,7 +90,7 @@ def build_env() -> dict[str, str]:
     for candidate in (
         home / ".local" / "bin",
         home / ".cargo" / "bin",
-        ROOT / ".tools" / "watcom" / "binl64",
+
     ):
         if candidate.is_dir():
             extra_bins.append(str(candidate))
@@ -250,7 +253,7 @@ def cmd_doctor(env: dict[str, str]) -> int:
         print(f"  {var:<18} {val if val else '(not set - layer skipped)'}")
 
     if missing_req:
-        print("\nRun 'make setup' to install missing tools (Ubuntu/Debian/WSL).")
+        print("\nRun 'make setup' to install missing tools (Ubuntu/Debian/WSL/macOS).")
         return 1
     return 0
 
@@ -316,6 +319,9 @@ def cmd_setup(args: argparse.Namespace, env: dict[str, str]) -> int:
     if rc != 0:
         return rc
 
+    if sys.platform == "darwin":
+        return run_cmd(["sh", "tools/setup-macos.sh"], env=env, dry_run=args.dry_run)
+
     # Project-local tool area (.tools/): gcc-ia16 extraction and the
     # standalone venv-basic, kept inside the project (see
     # tools/setup-dot-tools.sh).
@@ -336,7 +342,7 @@ def cmd_build(args: argparse.Namespace, env: dict[str, str]) -> int:
     if missing:
         print(
             f"error: missing required build tool(s): {', '.join(missing)}\n"
-            f"Run 'make setup' (Ubuntu/Debian/WSL) or install them first.",
+            f"Run 'make setup' (Ubuntu/Debian/WSL/macOS) or install them first.",
             file=sys.stderr,
         )
         return 1
@@ -446,7 +452,7 @@ def main() -> int:
 
     sub.add_parser("doctor", help="Check toolchain, Python env, and build artifacts")
 
-    p_setup = sub.add_parser("setup", help="Install missing tools (Ubuntu/Debian/WSL) and sync .venv")
+    p_setup = sub.add_parser("setup", help="Install missing tools (Ubuntu/Debian/WSL/macOS) and sync .venv")
     p_setup.add_argument("--dry-run", action="store_true", help="Print commands without executing")
 
     p_build = sub.add_parser("build", help="Sync .venv and build font, BIOS, BASIC, and bank images")

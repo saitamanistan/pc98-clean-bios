@@ -179,6 +179,38 @@ in the Unicorn comparison harness.
 | `FFT008` | ![FFT008 Clean](bios/basic/examples/fft_compare/FFT008_clean.png) | ![FFT008 Genuine](bios/basic/examples/fft_compare/FFT008_genuine.png) | **0 px** / 98.70% / 83.01% |
 | `FFT009` | ![FFT009 Clean](bios/basic/examples/fft_compare/FFT009_clean.png) | ![FFT009 Genuine](bios/basic/examples/fft_compare/FFT009_genuine.png) | **0 px** / 98.70% / 86.11% |
 
+### Building ROMs on macOS
+
+Install Xcode Command Line Tools and uv. Use a checkout without spaces.
+The first setup builds the pinned Open Watcom bootstrap tools and DOS
+headers with Clang. Subsequent setups reuse them in `.tools/watcom-mac`.
+
+```sh
+make setup
+make build
+make doctor
+make -C unicorn-harness/core libunicorn_pc98.so
+make -C unicorn-harness/diff
+PC98_BASIC_MACHINE=c .venv/bin/python unicorn-harness/basic/rom_serial_test.py bios/basic/tests/fixtures/serial-com1.bas --banks dist/roms --expect bios/basic/tests/fixtures/serial-com1.expected.json --output dist/serial.txt
+make test
+```
+
+The serial test boots the generated ROMs and checks that BASIC prints
+`SUM= 5` on COM1. It runs headlessly.
+
+If a restricted Apple Silicon environment denies `sysctl hw.cachelinesize`
+and Unicorn 2.1.4 crashes in `init_cache_info`, install CMake and pkg-config,
+then run the following before building the two harness libraries. Repeat
+the export in new shells. This builds a local x86-only Unicorn with its
+portable cache fallback. Rebuild both libraries after switching Unicorn.
+
+```sh
+sh tools/macos-unicorn.sh
+export LIBUNICORN_PATH="$PWD/.tools/unicorn-mac"
+make -C unicorn-harness/core clean
+make -C unicorn-harness/diff clean
+```
+
 ### Building and running on Linux / WSL (Ubuntu / Debian)
 
 A unified runner (`tools/dev.py`, wrapped by the root `Makefile`) automates

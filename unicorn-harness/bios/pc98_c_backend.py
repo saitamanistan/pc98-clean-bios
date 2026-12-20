@@ -113,7 +113,7 @@ def load_core_library():
     if _lib_checked:
         return _lib
     _lib_checked = True
-    if not sys.platform.startswith("linux"):
+    if not sys.platform.startswith(("linux", "darwin")):
         return None
     try:
         if (not os.path.exists(_C_LIBRARY)
