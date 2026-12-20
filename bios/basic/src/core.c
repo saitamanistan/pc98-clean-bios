@@ -1211,12 +1211,16 @@ static void encode_mbf_double(mbf64_t number, unsigned char *p)
  * The wrappers below marshal the request. */
 typedef int (*basic_kanji_data_ext_fn)(int, void __far *);
 
+static int __attribute__((noinline)) kanji_ext_call(int svc_no, void *rq)
+{
+    return ((basic_kanji_data_ext_fn)basic_kanji_data_ext)(
+        svc_no, (void __far *)basic_near_far(rq));
+}
+
 static int kanji_call(struct BasicKanjiRequest *req)
 {
-    basic_kanji_data_ext_fn svc =
-        (basic_kanji_data_ext_fn)basic_kanji_data_ext;
     req->error = 0;
-    svc(0, (void __far *)basic_near_far(req));
+    kanji_ext_call(0, req);
     if (req->error == 2) { err = ERR_ILLEGAL_FUNCTION; return 0; }
     if (req->error) { err = 1; return 0; }
     return 1;
@@ -1973,29 +1977,6 @@ static mbf32_t primary(void) {
 }
 static mbf32_t power_operand(void) {
     skip_ws();
-    if (rd() == 0xA7) {                /* LINE INPUT #1, var$ */
-        char a, b, type;
-        mbf32_t channel;
-        unsigned int length, i;
-        struct BasicStringVariable *target;
-        adv(); skip_ws();
-        if (rd() != '#') { err = 1; return 1; }
-        adv();
-        channel = expr();
-        skip_ws();
-        if (err || (int)mbf32_to_i32(channel) != 1 || !com_open || rd() != ',') { err = 1; return 1; }
-        adv(); skip_ws();
-        if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
-        read_name(&a, &b, &type);
-        if (type != '$' || rd() == '(') { err = 1; return 1; }
-        skip_ws();
-        if (rd() != 0 && rd() != ':') { err = 1; return 1; }
-        target = find_string_var(a, b, 1);
-        length = read_serial_record();
-        target->len = (unsigned char)length;
-        for (i = 0; i < length; i++) target->data[i] = input_text[i];
-        return 0;
-    }
     if (rd() == 0xF4) { adv(); return mbf32_neg(power_operand()); }
     if (rd() == 0xF3) { adv(); return power_operand(); }
     return primary();
@@ -2011,29 +1992,6 @@ static mbf32_t power(void) {
 }
 static mbf32_t factor(void) {
     skip_ws();
-    if (rd() == 0xA7) {                /* LINE INPUT #1, var$ */
-        char a, b, type;
-        mbf32_t channel;
-        unsigned int length, i;
-        struct BasicStringVariable *target;
-        adv(); skip_ws();
-        if (rd() != '#') { err = 1; return 1; }
-        adv();
-        channel = expr();
-        skip_ws();
-        if (err || (int)mbf32_to_i32(channel) != 1 || !com_open || rd() != ',') { err = 1; return 1; }
-        adv(); skip_ws();
-        if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
-        read_name(&a, &b, &type);
-        if (type != '$' || rd() == '(') { err = 1; return 1; }
-        skip_ws();
-        if (rd() != 0 && rd() != ':') { err = 1; return 1; }
-        target = find_string_var(a, b, 1);
-        length = read_serial_record();
-        target->len = (unsigned char)length;
-        for (i = 0; i < length; i++) target->data[i] = input_text[i];
-        return 0;
-    }
     if (rd() == 0xF4) { adv(); return mbf32_neg(factor()); }
     if (rd() == 0xF3) { adv(); return factor(); }
     return power();
@@ -3486,11 +3444,9 @@ const unsigned char __far *find_line(unsigned int no);
    item's text as written. */
 static int next_data_item(struct BasicDataRequest *req)
 {
-    basic_kanji_data_ext_fn svc =
-        (basic_kanji_data_ext_fn)basic_kanji_data_ext;
     req->rec = data_rec;
     req->pos = data_pos;
-    svc(1, (void __far *)basic_near_far(req));
+    kanji_ext_call(1, req);
     data_rec = req->rec;
     data_pos = req->pos;
     return req->status;
@@ -4202,21 +4158,18 @@ static int st_line(void)
     skip_ws();
     if (rd() == 0xA7) {                /* LINE INPUT #1, var$ */
         char a, b, type;
-        mbf32_t channel;
         unsigned int length, i;
         struct BasicStringVariable *target;
         adv(); skip_ws();
         if (rd() != '#') { err = 1; return 1; }
         adv();
-        channel = expr();
-        skip_ws();
-        if (err || (int)mbf32_to_i32(channel) != 1 || !com_open || rd() != ',') { err = 1; return 1; }
+        if (expr_int() != 1 || !com_open || (skip_ws(), rd() != ',')) { err = 1; return 1; }
         adv(); skip_ws();
         if (rd() < 'A' || rd() > 'Z') { err = 1; return 1; }
         read_name(&a, &b, &type);
         if (type != '$' || rd() == '(') { err = 1; return 1; }
         skip_ws();
-        if (rd() != 0 && rd() != ':') { err = 1; return 1; }
+        if (rd() && rd() != ':') { err = 1; return 1; }
         target = find_string_var(a, b, 1);
         length = read_serial_record();
         target->len = (unsigned char)length;
@@ -4617,6 +4570,120 @@ static unsigned char run_file_buffer[256];
 
 static int st_files(void);
 static int st_kill(void);
+static int st_renum(void) {
+    static struct BasicRenumRequest req;
+    unsigned int args[3] = {10, 0, 10}, i;
+    for (i = 0; i < 3; i++) {
+        skip_ws();
+        if (rd() && rd() != ':' && rd() != ',') { args[i] = (unsigned int)expr_int(); if (err) return 1; }
+        skip_ws();
+        if (rd() != ',') break;
+        adv();
+    }
+    req.prog = (unsigned char __far *)basic_prog_base();
+    req.new_start = args[0]; req.old_start = args[1]; req.step = args[2];
+    kanji_ext_call(2, &req);
+    if (req.status) { err = ERR_ILLEGAL_FUNCTION; return 1; }
+    return 0;
+}
+
+static int st_draw(void) {
+    static struct BasicDrawMacroRequest req;
+    struct BasicString s = string_value();
+    unsigned int i;
+    if (err) return 1;
+    req.text = (const unsigned char __far *)basic_near_far(s.data);
+    req.len = s.len; req.pos = 0;
+    req.x = (int16_t)last_point_x; req.y = (int16_t)last_point_y;
+    req.colour = (int16_t)graphics_foreground; req.scale = 4; req.angle = 0;
+    for (;;) {
+        kanji_ext_call(3, &req);
+        if (req.status < 0) { err = ERR_ILLEGAL_FUNCTION; return 1; }
+        for (i = 0; i < req.count; i++) {
+            struct BasicDrawCmd *c = &req.cmds[i];
+            if (c->plot)
+                mdl_gfx_draw(c->x1, c->y1, c->x2, c->y2, c->colour, 0, 0xFFFF,
+                             view_x1, view_y1, view_x2, view_y2);
+            last_point_x = last_point_sx = c->x2;
+            last_point_y = last_point_sy = c->y2;
+        }
+        if (!req.status) break;
+    }
+    graphics_foreground = req.colour;
+    return 0;
+}
+
+static unsigned char rnd_buf[RND_REC_SIZE];
+static unsigned char rnd_store[RND_MAX_RECS][RND_REC_SIZE];
+static unsigned int rnd_rec_pos = 1;
+static struct RndField rnd_fields[RND_MAX_FIELDS];
+static unsigned char rnd_field_cnt;
+static struct BasicRndRequest rnd_rq;
+
+static int rnd_call(int op) {
+    rnd_rq.op = op; rnd_rq.buf = rnd_buf; rnd_rq.store = &rnd_store[0][0];
+    rnd_rq.fields = rnd_fields; rnd_rq.field_cnt = &rnd_field_cnt; rnd_rq.rec_pos = &rnd_rec_pos;
+    kanji_ext_call(4, &rnd_rq);
+    if (rnd_rq.status) { err = ERR_ILLEGAL_FUNCTION; return 1; }
+    return 0;
+}
+
+static int skip_channel(void) {
+    skip_ws(); if (rd() == '#') adv();
+    (void)expr_int();
+    return err != 0;
+}
+
+static int st_field(void) {
+    if (rnd_call(0) || skip_channel()) return 1;
+    for (;;) {
+        char a, b, type;
+        skip_ws(); if (rd() != ',') break;
+        adv(); rnd_rq.width = (unsigned int)expr_int(); if (err) return 1;
+        skip_ws(); if (rd() == 0xFF) adv();
+        if (rd() >= 'A' && rd() <= 'Z') { char ta, tb, tt; read_name(&ta, &tb, &tt); }
+        else if (rd() >= 0x80) adv();
+        skip_ws(); read_name(&a, &b, &type);
+        if (type != '$') { err = ERR_ILLEGAL_FUNCTION; return 1; }
+        rnd_rq.a = a; rnd_rq.b = b;
+        if (rnd_call(1)) return 1;
+        find_string_var(a, b, 1)->len = (unsigned char)rnd_rq.width;
+    }
+    return 0;
+}
+
+static int st_lrset(int is_right) {
+    char a, b, type;
+    struct BasicStringVariable *v;
+    struct BasicString s;
+    skip_ws(); read_name(&a, &b, &type);
+    if (type != '$') { err = ERR_TYPE_MISMATCH; return 1; }
+    skip_ws(); if (rd() != 0xF1) { err = 1; return 1; }
+    adv(); s = string_value(); if (err) return 1;
+    v = find_string_var(a, b, 1); if (err || !v) return 1;
+    rnd_rq.a = a; rnd_rq.b = b;
+    rnd_rq.src = s.data; rnd_rq.src_len = s.len;
+    rnd_rq.dst = v->data; rnd_rq.dst_len = v->len;
+    return rnd_call(is_right ? 3 : 2);
+}
+
+static int st_getput(int is_put) {
+    unsigned int i, j;
+    rnd_rq.width = 0;
+    if (skip_channel()) return 1;
+    skip_ws();
+    if (rd() == ',') { adv(); rnd_rq.width = (unsigned int)expr_int(); if (err) return 1; }
+    if (rnd_call(is_put ? 5 : 4)) return 1;
+    if (!is_put) {
+        for (i = 0; i < rnd_field_cnt; i++) {
+            struct BasicStringVariable *v = find_string_var(rnd_fields[i].a, rnd_fields[i].b, 1);
+            v->len = rnd_fields[i].len;
+            for (j = 0; j < v->len; j++) v->data[j] = rnd_buf[rnd_fields[i].off + j];
+        }
+    }
+    return 0;
+}
+
 static int st_name(void);
 static int st_new(void);
 static int st_delete(void);
@@ -4776,13 +4843,7 @@ static int exec_line(void) {
             if (rd() == 0xD1) { adv(); stop_trap_enabled = 2; continue; }
             break_flag = 1; return 1;
         }
-        if (c == 0xA6) {                                                   /* HELP ON/OFF/STOP */
-            adv(); skip_ws();
-            if (rd() == 0xB6 || rd() == 0xBD || rd() == 0xBF || rd() == 0xD1) {
-                adv(); continue;
-            }
-            continue;
-        }
+        if (c == 0xA6) { adv(); skip_ws(); if (rd() >= 0xB6 && rd() <= 0xD1) adv(); continue; } /* HELP */
         if (c == 0x87) {                                                   /* CONT */
             adv();
             skip_ws();
@@ -4824,6 +4885,12 @@ static int exec_line(void) {
         if (c == 0xB8) { adv(); if (st_name()) return 1; continue; } /* NAME */
         if (c == 0xB9) { adv(); return st_new(); } /* NEW */
         if (c == 0x83) { adv(); print_putc('\a'); continue; } /* BEEP */
+        if (c == 0x9C) { adv(); skip_ws(); core_list_one((rd() && rd() != ':') ? (unsigned int)expr_int() : 0); return err ? 1 : 0; } /* EDIT */
+        if (c == 0xCD) { adv(); return st_renum(); } /* RENUM */
+        if (c == 0xA2) { adv(); if (st_draw()) return 1; continue; } /* DRAW */
+        if (c == 0x9F) { adv(); if (st_field()) return 1; continue; } /* FIELD */
+        if (c == 0xB2 || c == 0xCA) { adv(); if (st_lrset(c == 0xCA)) return 1; continue; } /* LSET/RSET */
+        if (c == 0xA5 || c == 0xC1) { adv(); if (st_getput(c == 0xC1)) return 1; continue; } /* GET/PUT */
         if (c == 0xD7) { adv(); tron_flag = 1; continue; } /* TRON */
         if (c == 0xD8) { adv(); tron_flag = 0; continue; } /* TROFF */
         if (c == 0x90) { adv(); return st_delete(); } /* DELETE */
