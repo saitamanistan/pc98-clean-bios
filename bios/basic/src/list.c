@@ -124,20 +124,30 @@ static void list_body(const unsigned char __far *p, unsigned int len) {
     }
     basic_putc('\n');
 }
-void core_list(void) {
-    const unsigned char __far *p = basic_prog_base();
-    for (;;) {
-        unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
-        unsigned int no;
-        if (link == 0) return;
-        no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
-        if ((link & 0xFF) == 0x1A && no == 0) return;  /* DISK-BASIC file
-                        form: a lone 1Ah byte replaces the 0000h link word */
+static unsigned int list_record(const unsigned char __far *p, unsigned int only_line) {
+    unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+    unsigned int no;
+    if (link == 0) return 0;
+    no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+    if ((link & 0xFF) == 0x1A && no == 0) return 0;
+    if (!only_line || no == only_line) {
         out_unum(no);
         if (p[4] != 0x01) basic_putc(' ');
         list_body(p + 4, link - 4);
-        p += link;
     }
+    return link;
+}
+
+void core_list(void) {
+    const unsigned char __far *p = basic_prog_base();
+    unsigned int link;
+    while ((link = list_record(p, 0)) != 0) p += link;
+}
+
+void core_list_one(unsigned int target) {
+    const unsigned char __far *p = basic_prog_base();
+    unsigned int link;
+    while ((link = list_record(p, target)) != 0) p += link;
 }
 
 /* Interactive paged listing: 20 lines/page, Left/Right arrows move pages,
@@ -151,23 +161,16 @@ void core_list_paged(void) {
         int shown = 0;
         p = pages[page_idx];
         for (;;) {
-            unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
-            unsigned int no;
-            if (link == 0) return;
-            no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
-            if ((link & 0xFF) == 0x1A && no == 0) return;
-            out_unum(no);
-            if (p[4] != 0x01) basic_putc(' ');
-            list_body(p + 4, link - 4);
+            unsigned int link = list_record(p, 0);
+            if (!link) return;
             p += link;
-            shown++;
-            if (shown >= 20) {
+            if (++shown >= 20) {
                 unsigned int nlink = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
                 unsigned int nno = nlink ? ((unsigned int)p[2] | ((unsigned int)p[3] << 8)) : 0;
                 int key;
                 if (nlink == 0 || ((nlink & 0xFF) == 0x1A && nno == 0)) return;
                 mdl_set_text_color(5);
-                list_str("-- [LEFT] Prev  [RIGHT/SPACE] Next  [ESC/Q] Quit --");
+                list_str("-- [<-] [->] [Q] --");
                 mdl_set_text_color(7);
                 key = mdl_getkey();
                 if (key == 0x1B || key == 'q' || key == 'Q' || key == 0x03) {

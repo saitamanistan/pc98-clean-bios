@@ -357,6 +357,270 @@ data_service(struct BasicDataRequest __far *r)
     }
 }
 
+/* ---- RENUM service (service 2) ---- */
+static unsigned int KEXT_SECTION
+renum_lookup(const struct BasicRenumRequest __far *r, unsigned int count, unsigned int old_no)
+{
+    unsigned int i;
+    for (i = 0; i < count; i++) {
+        if (r->old_no[i] == old_no) return r->new_no[i];
+    }
+    return old_no;
+}
+
+static int KEXT_SECTION
+renum_service(struct BasicRenumRequest __far *r)
+{
+    unsigned char __far *p = r->prog;
+    unsigned int count = 0;
+    unsigned long cur;
+    if (r->step == 0 || r->new_start > 65529U) {
+        r->status = 1;
+        return 0;
+    }
+    cur = r->new_start;
+    /* Pass 1: build old -> new line number map */
+    for (;;) {
+        unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+        unsigned int no;
+        if (link == 0) break;
+        no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+        if ((link & 0xFF) == 0x1A && no == 0) break;
+        if (no >= r->old_start) {
+            if (count >= BASIC_RENUM_MAX_LINES || cur > 65529UL) {
+                r->status = 1;
+                return 0;
+            }
+            r->old_no[count] = no;
+            r->new_no[count] = (unsigned int)cur;
+            count++;
+            cur += r->step;
+        }
+        p += link;
+    }
+    /* Pass 2: rewrite line headers and 0x0E line-number tokens */
+    p = r->prog;
+    for (;;) {
+        unsigned int link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+        unsigned int no, i, end;
+        int raw = 0;
+        if (link == 0) break;
+        no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+        if ((link & 0xFF) == 0x1A && no == 0) break;
+        no = renum_lookup(r, count, no);
+        p[2] = (unsigned char)(no & 0xFF);
+        p[3] = (unsigned char)(no >> 8);
+        end = link;
+        i = 4;
+        while (i < end) {
+            unsigned char c = p[i];
+            if (raw) {
+                if (raw == 2 && c == ':') raw = 0;
+                i++;
+                continue;
+            }
+            if (c == '"') {
+                i++;
+                while (i < end && p[i] != '"') i++;
+                if (i < end) i++;
+                continue;
+            }
+            if (c == 0xFF) {
+                if (i + 1 < end && p[i + 1] >= 0x80 && p[i + 1] <= 0xCF) i += 2;
+                else { raw = 1; i++; }
+                continue;
+            }
+            if (c == 0x91) { raw = 2; i++; continue; }
+            if (c == 0x0E && i + 2 < end) {
+                unsigned int ref = (unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8);
+                unsigned int mapped = renum_lookup(r, count, ref);
+                p[i + 1] = (unsigned char)(mapped & 0xFF);
+                p[i + 2] = (unsigned char)(mapped >> 8);
+                i += 3;
+                continue;
+            }
+            if (c == 0x0B || c == 0x0C || c == 0x1C) { i += 3; continue; }
+            if (c == 0x0F) { i += 2; continue; }
+            if (c == 0x1D) { i += 5; continue; }
+            if (c == 0x1F) { i += 9; continue; }
+            if (c >= 'A' && c <= 'Z' && i + 1 < end) {
+                unsigned int len = p[i + 1];
+                i += 2 + len;
+                if (i < end && (p[i] == '$' || p[i] == '%' || p[i] == '!' || p[i] == '#')) i++;
+                continue;
+            }
+            i++;
+        }
+        p += link;
+    }
+    r->status = 0;
+    return 1;
+}
+
+/* ---- DRAW macro parser service (service 3) ---- */
+static void KEXT_SECTION
+draw_skip(const unsigned char __far *s, unsigned int len, unsigned int __far *pos)
+{
+    while (*pos < len && (s[*pos] == ' ' || s[*pos] == '\t' || s[*pos] == ';'))
+        (*pos)++;
+}
+
+static int KEXT_SECTION
+draw_int(const unsigned char __far *s, unsigned int len, unsigned int __far *pos, int *has_val, int *has_sign)
+{
+    int sign = 1, val = 0;
+    *has_val = 0;
+    *has_sign = 0;
+    draw_skip(s, len, pos);
+    if (*pos < len && (s[*pos] == '+' || s[*pos] == '-')) {
+        *has_sign = 1;
+        if (s[*pos] == '-') sign = -1;
+        (*pos)++;
+    }
+    while (*pos < len && s[*pos] >= '0' && s[*pos] <= '9') {
+        val = val * 10 + (s[*pos] - '0');
+        (*pos)++;
+        *has_val = 1;
+    }
+    return val * sign;
+}
+
+static int KEXT_SECTION
+draw_service(struct BasicDrawMacroRequest __far *r)
+{
+    const unsigned char __far *s = r->text;
+    unsigned int len = r->len;
+    r->count = 0;
+    while (r->pos < len && r->count < BASIC_DRAW_MAX_CMDS) {
+        unsigned char cmd;
+        int blank = 0, noreturn = 0;
+        int dx = 0, dy = 0, has_val = 0, has_sign = 0, dist, nx, ny, ox, oy;
+        int is_move = 0;
+        draw_skip(s, len, &r->pos);
+        if (r->pos >= len) break;
+        cmd = s[r->pos++];
+        if (cmd >= 'a' && cmd <= 'z') cmd -= 32;
+        if (cmd == 'B') { blank = 1; if (r->pos >= len) break; cmd = s[r->pos++]; if (cmd >= 'a' && cmd <= 'z') cmd -= 32; }
+        else if (cmd == 'N') { noreturn = 1; if (r->pos >= len) break; cmd = s[r->pos++]; if (cmd >= 'a' && cmd <= 'z') cmd -= 32; }
+        if (cmd == 'C') {
+            r->colour = (int16_t)draw_int(s, len, &r->pos, &has_val, &has_sign);
+            continue;
+        }
+        if (cmd == 'S') {
+            int sc = draw_int(s, len, &r->pos, &has_val, &has_sign);
+            if (has_val && sc > 0) r->scale = (int16_t)sc;
+            continue;
+        }
+        if (cmd == 'A') {
+            int an = draw_int(s, len, &r->pos, &has_val, &has_sign);
+            r->angle = (int16_t)(an & 3);
+            continue;
+        }
+        ox = r->x; oy = r->y;
+        if (cmd == 'M') {
+            int mx = draw_int(s, len, &r->pos, &has_val, &has_sign);
+            int rel = has_sign;
+            int my;
+            draw_skip(s, len, &r->pos);
+            if (r->pos < len && s[r->pos] == ',') r->pos++;
+            my = draw_int(s, len, &r->pos, &has_val, &has_sign);
+            if (rel) { nx = ox + (mx * r->scale) / 4; ny = oy + (my * r->scale) / 4; }
+            else { nx = mx; ny = my; }
+            is_move = 1;
+        } else {
+            dist = draw_int(s, len, &r->pos, &has_val, &has_sign);
+            if (!has_val) dist = 1;
+            dist = (dist * r->scale) / 4;
+            switch (cmd) {
+                case 'U': dy = -dist; break;
+                case 'D': dy =  dist; break;
+                case 'L': dx = -dist; break;
+                case 'R': dx =  dist; break;
+                case 'E': dx =  dist; dy = -dist; break;
+                case 'F': dx =  dist; dy =  dist; break;
+                case 'G': dx = -dist; dy =  dist; break;
+                case 'H': dx = -dist; dy = -dist; break;
+                default: r->status = -1; return 0;
+            }
+            if (r->angle == 1) { int t = dx; dx =  dy; dy = -t; }
+            else if (r->angle == 2) { dx = -dx; dy = -dy; }
+            else if (r->angle == 3) { int t = dx; dx = -dy; dy =  t; }
+            nx = ox + dx;
+            ny = oy + dy;
+            is_move = 1;
+        }
+        if (is_move) {
+            struct BasicDrawCmd __far *c = &r->cmds[r->count++];
+            c->x1 = (int16_t)ox; c->y1 = (int16_t)oy;
+            c->x2 = (int16_t)nx; c->y2 = (int16_t)ny;
+            c->colour = r->colour;
+            c->plot = (uint8_t)(blank ? 0 : 1);
+            if (!noreturn) { r->x = (int16_t)nx; r->y = (int16_t)ny; }
+        }
+    }
+    r->status = (r->pos < len) ? 1 : 0;
+    return 1;
+}
+
+/* ---- Random file I/O service (service 4: FIELD/LSET/RSET/GET/PUT) ---- */
+static int KEXT_SECTION
+rnd_service(struct BasicRndRequest __far *r)
+{
+    unsigned int i, j, cnt = *r->field_cnt;
+    r->status = 0;
+    if (r->op == 0) {
+        *r->field_cnt = 0;
+        return 1;
+    }
+    if (r->op == 1) {
+        unsigned int off = 0;
+        for (i = 0; i < cnt; i++) off += r->fields[i].len;
+        if (cnt >= RND_MAX_FIELDS || off + r->width > RND_REC_SIZE) {
+            r->status = 1;
+            return 0;
+        }
+        r->fields[cnt].a = r->a;
+        r->fields[cnt].b = r->b;
+        r->fields[cnt].off = (unsigned char)off;
+        r->fields[cnt].len = (unsigned char)r->width;
+        *r->field_cnt = (unsigned char)(cnt + 1);
+        return 1;
+    }
+    if (r->op == 2 || r->op == 3) {
+        unsigned int copy = r->src_len < r->dst_len ? r->src_len : r->dst_len;
+        unsigned int pad = r->dst_len - copy;
+        if (r->op == 3) {
+            for (i = 0; i < pad; i++) r->dst[i] = ' ';
+            for (i = 0; i < copy; i++) r->dst[pad + i] = r->src[i];
+        } else {
+            for (i = 0; i < copy; i++) r->dst[i] = r->src[i];
+            for (i = copy; i < r->dst_len; i++) r->dst[i] = ' ';
+        }
+        for (i = 0; i < cnt; i++) {
+            if (r->fields[i].a == r->a && r->fields[i].b == r->b) {
+                for (j = 0; j < r->fields[i].len; j++)
+                    r->buf[r->fields[i].off + j] = (j < r->dst_len) ? r->dst[j] : ' ';
+            }
+        }
+        return 1;
+    }
+    if (r->op == 4 || r->op == 5) {
+        unsigned int rec = r->width ? r->width : *r->rec_pos;
+        unsigned char __far *slot;
+        if (rec < 1 || rec > RND_MAX_RECS) { r->status = 1; return 0; }
+        slot = r->store + (rec - 1) * RND_REC_SIZE;
+        if (r->op == 5) {
+            for (i = 0; i < RND_REC_SIZE; i++) slot[i] = r->buf[i];
+        } else {
+            for (i = 0; i < RND_REC_SIZE; i++) r->buf[i] = slot[i];
+        }
+        *r->rec_pos = rec + 1;
+        return 1;
+    }
+    r->status = 1;
+    return 0;
+}
+
 /* Called by the far entry at F800:3000. */
 int basic_kanji_data_gate(int service, void __far *request)
 {
@@ -364,5 +628,11 @@ int basic_kanji_data_gate(int service, void __far *request)
         return kanji_service((struct BasicKanjiRequest __far *)request);
     if (service == 1)
         return data_service((struct BasicDataRequest __far *)request);
+    if (service == 2)
+        return renum_service((struct BasicRenumRequest __far *)request);
+    if (service == 3)
+        return draw_service((struct BasicDrawMacroRequest __far *)request);
+    if (service == 4)
+        return rnd_service((struct BasicRndRequest __far *)request);
     return -1;
 }

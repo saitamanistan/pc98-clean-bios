@@ -4907,7 +4907,25 @@ struct pc98_basic_ctx {
     void *gfx;
     uint16_t break_regs[8];
     int has_break;
+    uint8_t bank2[0x8000u];
+    uint8_t bank7_hi[0x4000u];
 };
+
+static void cb_basic_out_43f(uc_engine *uc, uint32_t port, int size,
+                             uint32_t value, void *user_data)
+{
+    pc98_basic_ctx_t *ctx = user_data;
+    (void)uc; (void)size;
+    if (port != 0x043Fu)
+        return;
+    if ((value & 0xFFu) == 0xE4u) {
+        memcpy(ctx->mem + 0xF8000u, ctx->bank2, 0x8000u);
+        uc_ctl_flush_tb(uc);
+    } else if ((value & 0xFFu) == 0xEEu) {
+        memcpy(ctx->mem + 0xFC000u, ctx->bank7_hi, 0x4000u);
+        uc_ctl_flush_tb(uc);
+    }
+}
 
 static void cb_basic_break(uc_engine *uc, uint64_t address, uint32_t size,
                            void *user_data)
@@ -4951,6 +4969,8 @@ pc98_basic_ctx_t *pc98_basic_ctx_create(void)
         return NULL;
     }
     uc_hook_add(ctx->uc, &h, UC_HOOK_INTR, (void *)cb_basic_intr, NULL, 1, 0);
+    uc_hook_add(ctx->uc, &h, UC_HOOK_INSN, (void *)cb_basic_out_43f, ctx, 1, 0,
+                UC_X86_INS_OUT);
     ctx->gfx = gfx_create();
     if (!ctx->gfx) {
         uc_close(ctx->uc);
@@ -4980,6 +5000,11 @@ int pc98_basic_ctx_write_rom(pc98_basic_ctx_t *ctx, uint32_t phys,
     if (!ctx || !data || (uint64_t)phys + len > 0x180000u)
         return -1;
     memcpy(ctx->mem + phys, data, len);
+    if (phys >= 0xF8000u && phys < 0xFC000u && phys + len <= 0x100000u) {
+        memcpy(ctx->bank2 + (phys - 0xF8000u), data, len);
+    } else if (phys >= 0xFC000u && phys + len <= 0x100000u) {
+        memcpy(ctx->bank7_hi + (phys - 0xFC000u), data, len);
+    }
     return 0;
 }
 
