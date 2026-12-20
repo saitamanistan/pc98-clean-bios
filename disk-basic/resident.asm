@@ -286,6 +286,8 @@ fn_open_write:
     push cx
     push dx
     push di
+    mov al, byte ptr ds:[bx+0Fh]    ; save requested file attribute (00h=ASCII, 80h=tokenized)
+    mov byte ptr ds:[3807h], al
     mov bp, 2400h
     call get_dev
     mov ah, 56h
@@ -328,7 +330,7 @@ ow_free:
 ow_use_existing:
     mov bl, byte ptr ds:[si+10]
 ow_use_new:
-    ; Copy 9-byte filename into directory entry and set attr=80h (tokenized BASIC)
+    ; Copy 9-byte filename into directory entry and preserve attr from FCB+0Fh
     push si
     push di
     mov di, si
@@ -338,7 +340,8 @@ ow_use_new:
     rep movsb
     pop di
     pop si
-    mov byte ptr ds:[si+9], 80h
+    mov al, byte ptr ds:[3807h]
+    mov byte ptr ds:[si+9], al
     mov byte ptr ds:[si+10], bl
     mov byte ptr ds:[3805h], bl
     ; Clear 4096B output buffer at 0060:2800h

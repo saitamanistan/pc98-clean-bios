@@ -4524,6 +4524,7 @@ static int st_save(void) {
         if (!disk_select_name(name, &fcb)) return 1;
         words[0x1538 / 2] = fcb;
         wa[fcb + 1] = 0x4F; /* output mode */
+        wa[fcb + 0x0F] = ascii_mode ? 0x00 : 0x80;
         rc = basic_disk_c6(0, fcb, 0, 0x0000);
         if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
         if (ascii_mode) {

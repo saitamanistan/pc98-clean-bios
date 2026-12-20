@@ -188,13 +188,17 @@ def main() -> int:
         tv = send(lib, m, 'chain "hello.bas"\n')
         assert 'chain "hello.bas"\nHELLO FROM CLEAN-ROOM DISK-BASIC!' in tv, f"CHAIN failed:\n{tv}"
 
-        # ASCII SAVE test
+        # ASCII SAVE / LOAD round-trip test
         send(lib, m, 'save "asc.bas",a\n')
         tv = send(lib, m, 'files "asc.*"\n')
         last_asc = tv.split('files "asc.*"\n')[-1]
         assert "ASC   .BAS" in last_asc, f"SAVE ,A failed:\n{tv}"
+        send(lib, m, "new\n")
+        send(lib, m, 'load "asc.bas"\n')
+        tv = send(lib, m, "run\n")
+        assert 'run\nHELLO FROM CLEAN-ROOM DISK-BASIC!' in tv.split('load "asc.bas"\n')[-1], f"ASCII LOAD failed:\n{tv}"
 
-        print("PASS: boot, banner, FILES, wildcard, DSKF, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
+        print("PASS: boot, banner, FILES, wildcard, DSKF, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
         return 0
     finally:
         lib.pc98_destroy(m)

@@ -76,8 +76,9 @@ To support rich text UIs such as `MENU.BAS` (cyan frame, Japanese Kanji labels, 
 ## BASIC Statements & Functions
 - `FILES ["[d:]pattern"]` (`0xA0`/`0xB3`) with `*` / `?` wildcard matching
 - `DSKF(drive)` (`0xFF 0x1D`): returns free directory entry count via `INT C6h DI=09h`
-- `LOAD "name"` (`0xB1`), `MERGE "name"` (`0xB5`), `CHAIN "name"` (`0x8B`)
-- `SAVE "name"[,A]` (`0xD3`): tokenized (`0x80`) or ASCII listing (`,A`)
+- `LOAD "name"` (`0xB1`): tokenized (`0x80`), protected (`0xA0`), or ASCII (`0x00`)
+- `MERGE "name"` (`0xB5`), `CHAIN "name"` (`0x8B`)
+- `SAVE "name"[,A]` (`0xD3`): tokenized (`0x80`) or ASCII listing (`0x00` with `,A`)
 - `KILL "name"` (`0xAA`)
 - `NAME "old" AS "new"` (`0xB8`)
 - `NEW` (`0xB9`), `DELETE [lo][-hi]` (`0x90`)
@@ -87,5 +88,4 @@ To support rich text UIs such as `MENU.BAS` (cyan frame, Japanese Kanji labels, 
 ## Known Limitations (v0.1)
 - Single-cluster files (max 4096 B); multi-cluster FAT chain traversal is not yet implemented in `resident.asm` (the 8-bit FAT sector is initialized at `C=35, H=0, R=3`).
 - Directory write/rename/kill scan `C=35, H=0, R=1`.
-- ASCII `LOAD` is not yet implemented (tokenized `LOAD` / `MERGE` / `CHAIN` are supported).
 - Sequential/random data file I/O (`OPEN`/`CLOSE`/`PRINT#`/`INPUT#`/`FIELD`/`GET`/`PUT`/`WRITE#`) is not yet implemented.
