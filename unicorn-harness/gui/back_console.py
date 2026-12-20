@@ -4390,6 +4390,7 @@ def main():
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
     app = QtWidgets.QApplication(sys.argv)
+    app.setDesktopFileName("pc98-gui")
     base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     icon_candidates = [
         os.path.join(base_dir, "assets", "app_icon.png"),
