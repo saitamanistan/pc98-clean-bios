@@ -4424,21 +4424,44 @@ static int st_locate(void)
     return 0;
 }
 
-static int st_save(void) {
-    char name[40];
-    int ni = 0;
-    int need_close = 0;
-    uint8_t prev_com = print_com;
+static int read_quoted_arg(char *out, int cap) {
+    int n = 0;
     skip_ws();
-    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 0; }
     adv();
     while (rd() && rd() != '"') {
-        if (ni < (int)sizeof(name) - 1) name[ni++] = (char)adv();
+        if (n < cap - 1) out[n++] = (char)adv();
         else adv();
     }
-    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
+    if (rd() != '"') { err = RAISED_ERROR | 2; return 0; }
     adv();
-    name[ni] = 0;
+    out[n] = 0;
+    return 1;
+}
+
+static int parse_disk_name_at(const char *name, uint16_t dest_off, unsigned char *drive_out);
+
+static int disk_select_name(const char *name, uint16_t *fcb_out) {
+    volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+    volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+    uint16_t fcb = words[0x050A / 2];
+    unsigned char drive = 1;
+    uint16_t rc;
+    if (!fcb || fcb > 0xFFD0u) { err = RAISED_ERROR | 53; return 0; }
+    if (!parse_disk_name_at(name, 0x152C, &drive)) { err = RAISED_ERROR | 56; return 0; }
+    wa[0x152A] = 0;
+    wa[0x152B] = drive;
+    rc = basic_disk_c6(drive, 0, 0x8000, 0x0005);
+    if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 0; }
+    if (fcb_out) *fcb_out = fcb;
+    return 1;
+}
+
+static int st_save(void) {
+    char name[40];
+    int need_close = 0;
+    uint8_t prev_com = print_com;
+    if (!read_quoted_arg(name, (int)sizeof(name))) return 1;
     skip_ws();
     if (rd() == ',') {
         unsigned char opt;
@@ -4460,39 +4483,11 @@ static int st_save(void) {
 #ifdef __WATCOMC__
         volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
         volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
-        uint16_t fcb = words[0x050A / 2];
-        unsigned char drive = 1;
-        unsigned int n = 0, k = 0, i, used;
+        uint16_t fcb;
+        unsigned int i, used;
         const unsigned char __far *prog;
         uint16_t rc;
-        if (!fcb || fcb > 0xFFD0u) { err = RAISED_ERROR | 53; return 1; }
-        if (name[0] >= '1' && name[0] <= '9' && name[1] == ':') {
-            drive = (unsigned char)(name[0] - '0');
-            n = 2;
-        }
-        wa[0x152A] = 0;
-        wa[0x152B] = drive;
-        for (i = 0; i < 9; i++) wa[0x152C + i] = ' ';
-        while (name[n] && name[n] != '.') {
-            unsigned char ch = (unsigned char)name[n++];
-            if (ch == ' ') continue;
-            if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 'a' + 'A');
-            if (k >= 6) { err = RAISED_ERROR | 56; return 1; }
-            wa[0x152C + k++] = ch;
-        }
-        if (name[n] == '.') {
-            n++;
-            k = 6;
-            while (name[n]) {
-                unsigned char ch = (unsigned char)name[n++];
-                if (ch == ' ') continue;
-                if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 'a' + 'A');
-                if (k >= 9) { err = RAISED_ERROR | 56; return 1; }
-                wa[0x152C + k++] = ch;
-            }
-        }
-        rc = basic_disk_c6(drive, 0, 0x8000, 0x0005);
-        if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
+        if (!disk_select_name(name, &fcb)) return 1;
         words[0x1538 / 2] = fcb;
         wa[fcb + 1] = 0x4F; /* output mode */
         rc = basic_disk_c6(0, fcb, 0, 0x0000);
@@ -4534,6 +4529,9 @@ static int st_files(void);
 static int st_kill(void);
 static int st_name(void);
 static int st_new(void);
+static int st_delete(void);
+static int st_wait(void);
+static uint8_t tron_flag;
 
 static int exec_line(void) {
     for (;;) {
@@ -4726,6 +4724,11 @@ static int exec_line(void) {
         if (c == 0xAA) { adv(); if (st_kill()) return 1; continue; } /* KILL */
         if (c == 0xB8) { adv(); if (st_name()) return 1; continue; } /* NAME */
         if (c == 0xB9) { adv(); return st_new(); } /* NEW */
+        if (c == 0x83) { adv(); print_putc('\a'); continue; } /* BEEP */
+        if (c == 0xD7) { adv(); tron_flag = 1; continue; } /* TRON */
+        if (c == 0xD8) { adv(); tron_flag = 0; continue; } /* TROFF */
+        if (c == 0x90) { adv(); return st_delete(); } /* DELETE */
+        if (c == 0xDF) { adv(); if (st_wait()) return 1; continue; } /* WAIT */
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         err = RAISED_ERROR | 2; return 1;   /* unsupported statement in v1 */
     }
@@ -4812,53 +4815,11 @@ static int st_files(void) {
 
 static int st_kill(void) {
     char name[40];
-    int ni = 0;
-    skip_ws();
-    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
-    adv();
-    while (rd() && rd() != '"') {
-        if (ni < (int)sizeof(name) - 1) name[ni++] = (char)adv();
-        else adv();
-    }
-    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
-    adv();
-    name[ni] = 0;
+    if (!read_quoted_arg(name, (int)sizeof(name))) return 1;
 #ifdef __WATCOMC__
     {
-        volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
-        volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
-        uint16_t fcb = words[0x050A / 2];
-        unsigned char drive = 1;
-        unsigned int n = 0, k = 0, i;
-        uint16_t rc;
-        if (!fcb || fcb > 0xFFD0u) { err = RAISED_ERROR | 53; return 1; }
-        if (name[0] >= '1' && name[0] <= '9' && name[1] == ':') {
-            drive = (unsigned char)(name[0] - '0');
-            n = 2;
-        }
-        wa[0x152A] = 0;
-        wa[0x152B] = drive;
-        for (i = 0; i < 9; i++) wa[0x152C + i] = ' ';
-        while (name[n] && name[n] != '.') {
-            unsigned char ch = (unsigned char)name[n++];
-            if (ch == ' ') continue;
-            if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 'a' + 'A');
-            if (k >= 6) { err = RAISED_ERROR | 56; return 1; }
-            wa[0x152C + k++] = ch;
-        }
-        if (name[n] == '.') {
-            n++;
-            k = 6;
-            while (name[n]) {
-                unsigned char ch = (unsigned char)name[n++];
-                if (ch == ' ') continue;
-                if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 'a' + 'A');
-                if (k >= 9) { err = RAISED_ERROR | 56; return 1; }
-                wa[0x152C + k++] = ch;
-            }
-        }
-        rc = basic_disk_c6(drive, 0, 0x8000, 0x0005);
-        if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
+        uint16_t fcb, rc;
+        if (!disk_select_name(name, &fcb)) return 1;
         rc = basic_disk_c6(0, fcb, 0, 0x0003);
         if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
         return 0;
@@ -4910,46 +4871,19 @@ static int parse_disk_name_at(const char *name, uint16_t dest_off, unsigned char
 
 static int st_name(void) {
     char old_name[40], new_name[40];
-    int oi = 0, ni = 0;
-    skip_ws();
-    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
-    adv();
-    while (rd() && rd() != '"') {
-        if (oi < (int)sizeof(old_name) - 1) old_name[oi++] = (char)adv();
-        else adv();
-    }
-    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
-    adv();
-    old_name[oi] = 0;
+    if (!read_quoted_arg(old_name, (int)sizeof(old_name))) return 1;
     skip_ws();
     /* Skip separator/AS token between old and new quoted filenames */
     while (rd() && rd() != '"') adv();
-    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
-    adv();
-    while (rd() && rd() != '"') {
-        if (ni < (int)sizeof(new_name) - 1) new_name[ni++] = (char)adv();
-        else adv();
-    }
-    if (rd() != '"') { err = RAISED_ERROR | 2; return 1; }
-    adv();
-    new_name[ni] = 0;
+    if (!read_quoted_arg(new_name, (int)sizeof(new_name))) return 1;
 #ifdef __WATCOMC__
     {
-        volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
-        volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
-        uint16_t fcb = words[0x050A / 2];
-        unsigned char drive = 1;
-        uint16_t rc;
-        if (!fcb || fcb > 0xFFD0u) { err = RAISED_ERROR | 53; return 1; }
-        if (!parse_disk_name_at(old_name, 0x152C, &drive) ||
-            !parse_disk_name_at(new_name, 0x154C, 0)) {
+        uint16_t fcb, rc;
+        if (!disk_select_name(old_name, &fcb)) return 1;
+        if (!parse_disk_name_at(new_name, 0x154C, 0)) {
             err = RAISED_ERROR | 56;
             return 1;
         }
-        wa[0x152A] = 0;
-        wa[0x152B] = drive;
-        rc = basic_disk_c6(drive, 0, 0x8000, 0x0005);
-        if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
         rc = basic_disk_c6(0, fcb, 0, 0x0008);
         if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
         return 0;
@@ -4960,6 +4894,76 @@ static int st_name(void) {
     err = RAISED_ERROR | 2;
     return 1;
 #endif
+}
+
+static int st_wait(void) {
+    long port, mask, xor_val = 0;
+    unsigned int guard;
+    port = rounded_integer_operand(expr());
+    if (err) return 1;
+    skip_ws();
+    if (rd() != ',') { err = RAISED_ERROR | 2; return 1; }
+    adv();
+    mask = rounded_integer_operand(expr());
+    if (err) return 1;
+    skip_ws();
+    if (rd() == ',') {
+        adv();
+        xor_val = rounded_integer_operand(expr());
+        if (err) return 1;
+    }
+    if (port < 0 || port > 65535 || mask < 0 || mask > 255 || xor_val < 0 || xor_val > 255) {
+        err = ERR_ILLEGAL_FUNCTION;
+        return 1;
+    }
+    for (guard = 0; guard < 65535u; guard++) {
+        if (((mdl_port_read((uint16_t)port) ^ (uint8_t)xor_val) & (uint8_t)mask) != 0)
+            break;
+    }
+    return 0;
+}
+
+static int st_delete(void) {
+    unsigned int lo = 0, hi = 65535u;
+    const unsigned char __far *p;
+    unsigned int next_no;
+    skip_ws();
+    if (rd() >= '0' && rd() <= '9') {
+        lo = 0;
+        while (rd() >= '0' && rd() <= '9') lo = lo * 10u + (unsigned int)(adv() - '0');
+        hi = lo;
+    } else if (rd() == 0x0F) {
+        adv(); lo = adv(); hi = lo;
+    } else if (rd() == 0x1C || rd() == 0x0B || rd() == 0x0C) {
+        adv(); lo = (unsigned int)adv(); lo |= (unsigned int)adv() << 8; hi = lo;
+    }
+    skip_ws();
+    if (rd() == 0xF4 || rd() == '-') {
+        adv();
+        skip_ws();
+        hi = 65535u;
+        if (rd() >= '0' && rd() <= '9') {
+            hi = 0;
+            while (rd() >= '0' && rd() <= '9') hi = hi * 10u + (unsigned int)(adv() - '0');
+        } else if (rd() == 0x0F) {
+            adv(); hi = adv();
+        } else if (rd() == 0x1C || rd() == 0x0B || rd() == 0x0C) {
+            adv(); hi = (unsigned int)adv(); hi |= (unsigned int)adv() << 8;
+        }
+    }
+    if (lo > hi) { err = ERR_ILLEGAL_FUNCTION; return 1; }
+    for (;;) {
+        unsigned int link;
+        p = basic_prog_base();
+        for (;;) {
+            link = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+            if (!link) return 0;
+            next_no = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+            if (next_no >= lo && next_no <= hi) break;
+            p += link;
+        }
+        basic_prog_store(next_no, 0, 0);
+    }
 }
 
 static void break_output(unsigned int line)
@@ -4984,6 +4988,11 @@ static void run_records(const unsigned char __far *p) {
         if (link == 0) return;
         if ((link & 0xFF) == 0x1A && no == 0) return;  /* file-form EOF */
         cur_rec = p;
+        if (tron_flag && no) {
+            print_putc('[');
+            out_unum(no);
+            print_putc(']');
+        }
         txt = (unsigned char __far *)(p + 4);
         if (pend_txt) { txt = pend_txt; pend_txt = 0; }
         jump_rec = 0; jump_txt = 0;

@@ -327,6 +327,12 @@ void mdl_text_mode(int columns, int rows)
 
 void mdl_gfx_show_existing(void) { }
 void mdl_show_function_keys(int show) { (void)show; }
+uint8_t mdl_port_read(uint16_t port)
+{
+    (void)port;
+    return 0xFF;
+}
+
 void mdl_port_write(uint16_t port, uint8_t value)
 {
     (void)port;

@@ -246,69 +246,10 @@ c6_same_stack:
 
 ; Same as basic_disk_c6_, but forwards DX into INT C6h (needed by DI=0Eh
 ; disk read where CX = cylinder and DX = (head << 8) | sector).
-; OpenWatcom passes: AX, BX, CX, DX, DI on entry.
+; Both entry points share identical stack-switching code.
 public basic_disk_c6_dx_
 basic_disk_c6_dx_:
-    push bp
-    push ds
-    push es
-    push si
-    push dx
-    pushf
-    push ax
-    mov si, sp
-    mov ax, ss
-    mov es, ax
-    mov ax, 0060h
-    mov dx, es
-    cmp dx, ax
-    je short c6dx_same_stack
-    cli
-    mov ss, ax
-    mov sp, 0F7FEh
-    push es
-    push si
-    push word ptr es:[si+2]
-    popf
-    mov dx, es:[si+4]
-    mov ax, es:[si]
-    push ax
-    mov ax, 0060h
-    mov ds, ax
-    mov es, ax
-    pop ax
-    xor bp, bp
-    int 0C6h
-    pop si
-    pop es
-    mov dx, es
-    cli
-    mov ss, dx
-    mov sp, si
-    add sp, 2
-    popf
-    pop dx
-    pop si
-    pop es
-    pop ds
-    pop bp
-    ret
-c6dx_same_stack:
-    pop ax
-    popf
-    pop dx
-    push ax
-    mov ax, 0060h
-    mov ds, ax
-    mov es, ax
-    pop ax
-    xor bp, bp
-    int 0C6h
-    pop si
-    pop es
-    pop ds
-    pop bp
-    ret
+    jmp short basic_disk_c6_
 
 ; Call resident INT B4h with DS=ES=SS=0060h so stack-relative work stays
 ; inside the resident data segment instead of the relocated interpreter stack.

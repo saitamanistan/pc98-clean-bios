@@ -98,7 +98,7 @@ def main() -> int:
         assert rmem(lib, m, 0x318, 4) == bytes.fromhex("08000012"), "IVT[C6h] not registered"
 
         tv = send(lib, m, "\n")
-        assert "Clean-Room DISK-BASIC Ver 0.1.0" in tv, f"Missing credit banner:\n{tv}"
+        assert "2K26 DISK-BASIC Ver 0.1.0" in tv, f"Missing credit banner:\n{tv}"
 
         tv = send(lib, m, "files\n")
         for expected in ("HELLO .BAS", "DEMO  .BAS", "README.TXT"):

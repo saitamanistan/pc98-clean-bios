@@ -563,6 +563,17 @@ void mdl_gfx_show_existing(void)
 #endif
 }
 
+uint8_t mdl_port_read(uint16_t port)
+{
+#ifdef __WATCOMC__
+    return q_inb(port);
+#else
+    uint8_t value;
+    __asm__ volatile ("inb %1, %0" : "=a" (value) : "Nd" (port));
+    return value;
+#endif
+}
+
 void mdl_port_write(uint16_t port, uint8_t value)
 {
 #ifdef __WATCOMC__
