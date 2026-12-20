@@ -34,8 +34,14 @@ jobs:
       - name: Build ROMs and fonts
         run: make build
 
+      - name: Build clean-room DISK-BASIC image
+        run: make -C disk-basic
+
       - name: Run test suite
         run: make test
+
+      - name: Run clean-room DISK-BASIC tests
+        run: make -C disk-basic test
 
       - name: Package ROMs ZIP
         run: |
@@ -46,7 +52,7 @@ jobs:
           else
             ZIP_NAME="pc98-clean-bios-master.zip"
           fi
-          zip -j "release-assets/${ZIP_NAME}" dist/roms/* LICENSE README.md
+          zip -j "release-assets/${ZIP_NAME}" dist/roms/* disk-basic/disk-basic.fdi LICENSE README.md
           echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload build artifact

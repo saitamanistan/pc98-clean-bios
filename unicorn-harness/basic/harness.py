@@ -75,15 +75,15 @@ def frame_cmt(files):
         out += tokenize(f["source"])
         out += b"\x1a\x00\x00\x00\x00"
     return bytes(out)
-LOG_CNT, LOG_BUF = 0x40000, 0x40010
+LOG_CNT, LOG_BUF = 0x50000, 0x50010
 
 # Fake resident-system handlers for cold-start cases.  The C6h handler
-# appends DI to the log at segment 4000h and answers AL=3 (file count)
+# appends DI to the log at segment 5000h and answers AL=3 (file count)
 # for service 002Dh, AL=0 otherwise.  The B4h handler appends B400h.
 C6_HANDLER = bytes([
     0x53,                   # push bx
     0x06,                   # push es
-    0xBB, 0x00, 0x40,       # mov bx, 4000h
+    0xBB, 0x00, 0x50,       # mov bx, 5000h
     0x8E, 0xC3,             # mov es, bx
     0x26, 0x8B, 0x1E, 0x00, 0x00,  # mov bx, es:[0]   (log count)
     0xC1, 0xE3, 0x01,       # shl bx, 1
@@ -109,7 +109,7 @@ C6_HANDLER_1600 = C6_HANDLER.replace(
 B4_HANDLER = bytes([
     0x53,                   # push bx
     0x06,                   # push es
-    0xBB, 0x00, 0x40,       # mov bx, 4000h
+    0xBB, 0x00, 0x50,       # mov bx, 5000h
     0x8E, 0xC3,             # mov es, bx
     0x26, 0x8B, 0x1E, 0x00, 0x00,  # mov bx, es:[0]
     0xC1, 0xE3, 0x01,       # shl bx, 1
@@ -457,7 +457,7 @@ def run_cold(bank, syms, cfg):
             # File bytes use the protected-record encoding seen on the test disk.
             handler = bytes.fromhex(
                 "83ff2d740d83ff00740c83ff06741831c0cfb80300cf807f01497507c647"
-                "0fa031c0cfb80040cf531ebb00408edb8b1e00018a870201ff06000130e4"
+                "0fa031c0cfb80040cf531ebb00508edb8b1e00018a870201ff06000130e4"
                 "3c1a7502b4371f5bcf")
             if "disk_binary_hex" in cfg:
                 handler = handler.replace(bytes.fromhex("c6470fa0"),
@@ -481,7 +481,7 @@ def run_cold(bank, syms, cfg):
                                       struct.pack("<H", len(payload) + 1) +
                                       bytes.fromhex("7502b437"))
             uc.mem_write(0x12100, handler)
-            uc.mem_write(0x40100, b"\0\0" + payload + b"\x1a")
+            uc.mem_write(0x50100, b"\0\0" + payload + b"\x1a")
     if "loader_1600" in cfg:
         uc.mem_write(0x16000, bytes.fromhex(cfg["loader_1600"]))
     if "startup_command" in cfg:

@@ -268,25 +268,13 @@ static int disk_load_protected_program(const char *name)
     }
     wa[0x152B] = drive;
     for (i = 0; i < 9; i++) wa[0x152C + i] = ' ';
-    /* Convert a 6+3 filename such as "DEMO .IPL" into the resident
-       service's 9-byte "DEMO  IPL" form. */
-    while (name[n] && name[n] != '.') {
-        unsigned char ch = (unsigned char)name[n++];
+    for (; name[n]; n++) {
+        unsigned char ch = (unsigned char)name[n];
+        if (ch == '.') { k = 6; continue; }
         if (ch == ' ') continue;
-        ch = (ch >= 'a' && ch <= 'z') ? ch - 'a' + 'A' : ch;
-        if (k >= 6) return 0;
+        if (ch >= 'a' && ch <= 'z') ch -= 32;
+        if (k >= 9) return 0;
         wa[0x152C + k++] = ch;
-    }
-    if (name[n] == '.') {
-        n++;
-        k = 6;
-        while (name[n]) {
-            unsigned char ch = (unsigned char)name[n++];
-            if (ch == ' ') continue;
-            ch = (ch >= 'a' && ch <= 'z') ? ch - 'a' + 'A' : ch;
-            if (k >= 9) return 0;
-            wa[0x152C + k++] = ch;
-        }
     }
     words[0x1538 / 2] = (uint16_t)fcb;
     wa[fcb + 1] = 0x49;  /* input mode */
@@ -320,6 +308,30 @@ static int disk_load_protected_program(const char *name)
         return (result & 0xFF00u) ? 0 : 2;
     }
     protected_file = wa[fcb + 0x0F] == 0xA0;
+    if (wa[fcb + 0x0F] == 0x00) {
+        /* ASCII BASIC file: read lines into basic_linebuf and tokenize via REPL */
+        unsigned int li = 0;
+        *(unsigned int __far *)basic_prog_base() = 0;
+        for (;;) {
+            uint8_t ch;
+            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
+            ch = (uint8_t)result;
+            if ((ch == 0x1A && (result >> 8) == 0x37) || (result & 0xFF00u)) {
+                if (li) { basic_linebuf[li] = 0; basic_repl_line(); }
+                break;
+            }
+            if (ch == '\r') continue;
+            if (ch == '\n') {
+                basic_linebuf[li] = 0;
+                if (li) basic_repl_line();
+                li = 0;
+                continue;
+            }
+            if (li < 254) basic_linebuf[li++] = (char)ch;
+        }
+        result = disk_resident_call(0, (uint16_t)fcb, 0, 1);
+        return (result & 0xFF00u) ? 0 : 1;
+    }
     if (!protected_file && wa[fcb + 0x0F] != 0x80) return 0;
     for (;;) {
         unsigned int length, j;
@@ -336,6 +348,7 @@ static int disk_load_protected_program(const char *name)
             result = (uint8_t)(((uint8_t)result << 1) | ((uint8_t)result >> 7));
         }
         length = first | ((unsigned int)(uint8_t)result << 8);
+        if (length == 0) break;
         if (pos > cap - 2 || length < 5 || length > cap - pos - 2) return 0;
         dst[pos++] = (uint8_t)length;
         dst[pos++] = (uint8_t)(length >> 8);

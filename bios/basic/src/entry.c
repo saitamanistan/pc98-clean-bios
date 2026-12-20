@@ -39,14 +39,14 @@ static void segment_write16(uint16_t seg, uint16_t off, uint16_t value)
 
 static const char prompt[] = "How many files(0-15)? ";
 static const char banner[] =
-    "N-88 BASIC(86) compatible interpreter version 0.1.17\n"
+    "M26-BASIC Ver 0.1.18 (Misato standard basic)\n"
     "Copyright (C) 2026 @saitamanistan\n";
 static const char free_suffix[] = " Bytes free\n";
 static const char ok_text[] = "Ok\n";
 static const char frontend_block[] =
     "Disk version\n\0"
     "How many files(0-15)? \0"
-    "N-88 BASIC(86) compatible interpreter version 0.1.17\n"
+    "M26-BASIC Ver 0.1.18 (Misato standard basic)\n"
     "Copyright (C) 2026 @saitamanistan\n\0"
     "Bytes free\n\0"
     "Ok\n";
@@ -85,7 +85,9 @@ static void out_free_bytes(void)
     uint32_t array_free = (ram_end > heap_base) ? ((uint32_t)(ram_end - heap_base) << 4) : 0UL;
     uint32_t total = (uint32_t)WA16(0x1580) + 63488UL + array_free;
     out_dec32(total);
-    out_text(free_suffix);
+    out_text(" Bytes (");
+    out_dec32(total >> 10);
+    out_text("KB) free\n");
 }
 
 static void out_hex16(uint16_t v)
@@ -109,7 +111,9 @@ static void out_hex16(uint16_t v)
  * from the genuine BASIC's startup screen. */
 static void out_startup_block(uint16_t prog_seg)
 {
-    out_text("PC-98 Clean-Room BASIC  Ver 0.1.17\n");
+    mdl_set_text_color(5); /* cyan */
+    out_text("M26-BASIC Ver 0.1.18\n");
+    mdl_set_text_color(7); /* white */
     out_text("START: PROG ");
     out_hex16(prog_seg);
     out_text("h  AREA ");
@@ -146,12 +150,7 @@ static void scan_segment(uint16_t image_seg)
 #ifdef __WATCOMC__
 #define ow_int_c6 basic_disk_c6
 
-uint16_t ow_int_b4(uint16_t bp_in);
-#pragma aux ow_int_b4 = \
-    "push bp" "push ds" "push es" "mov bp, ax" "push ax" "mov ax, 0060h" "mov ds, ax" "mov es, ax" "pop ax" "int 0B4h" "mov ax, bp" "pop es" "pop ds" "pop bp" \
-    parm [ax] \
-    value [ax] \
-    modify [ax bx cx dx si di];
+#define ow_int_b4 basic_disk_b4
 
 uint8_t ow_inb_31(void);
 #pragma aux ow_inb_31 = "in al, 31h" value [al] modify exact [ax];
@@ -230,7 +229,16 @@ static void no_program_prompt(void)
     out_startup_block(prog_seg);
     out_text(prompt);
     WA8(0x0504) = read_file_count();
-    out_text(banner);
+    if (IVT16(0x02d0) != (uint16_t)int_default || IVT16(0x02d2) != 0x9000)
+        resident_b4();
+    if (IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000) {
+        mdl_set_text_color(5); /* cyan */
+        out_text("M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)\n");
+        mdl_set_text_color(7); /* white */
+        out_text("Copyright (C) 2026 @saitamanistan\n");
+    } else {
+        out_text(banner);
+    }
     out_free_bytes();
     core_repl();
     mdl_halt();

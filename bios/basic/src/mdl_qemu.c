@@ -59,11 +59,14 @@ int __far __attribute__((used, noinline)) paint_read_callback(int x, int y)
 void __far __attribute__((used, noinline)) paint_write_callback(int x, int y, int colour)
 { mdl_gfx_write_pixel(x, y, colour); }
 
+static uint16_t g_cursor_row;
+static uint16_t g_cursor_col;
+
 static volatile uint16_t __far *cursor_row(void)
-{ return FAR_AT(0x0060, 0x1f00, volatile uint16_t); }
+{ return (volatile uint16_t __far *)&g_cursor_row; }
 
 static volatile uint16_t __far *cursor_col(void)
-{ return FAR_AT(0x0060, 0x1f02, volatile uint16_t); }
+{ return (volatile uint16_t __far *)&g_cursor_col; }
 
 static uint8_t gfx_ucw[0x50];
 static uint8_t digital_palette[8] = {0, 1, 2, 3, 4, 5, 6, 7};
@@ -367,6 +370,7 @@ static void emit_byte(uint8_t c)
         if (*cursor_col()) *cursor_col() = *cursor_col() - 1;
         return;
     }
+    if (c == '\a') return;
     text_cell(c);
 }
 
@@ -377,7 +381,8 @@ static void emit_pair(uint8_t ku, uint8_t ten)
         text_cell(word);
         return;
     }
-    text_cell(word); text_cell(word);
+    text_cell(word);
+    text_cell((uint16_t)(word | 0x80u));
 }
 
 static void display_putc(uint8_t c)
@@ -433,6 +438,7 @@ void mdl_cls(void)
         attrs[i * 2] = 0xe1;
     }
     mdl_init();
+    text_attr = 0xe1;
     *cursor_row() = 0;
     *cursor_col() = 0;
     sync_cursor();
@@ -440,7 +446,14 @@ void mdl_cls(void)
 
 void mdl_set_text_color(int colour)
 {
-    text_attr = (uint8_t)(((colour & 7) << 5) | 0x01);
+    int fg;
+    uint8_t attr;
+    if (colour == 4) { text_attr = 0xE5; return; } /* NEC-BASIC for PC98 text reverse white */
+    fg = colour & 7;
+    attr = (uint8_t)(((fg ? fg : 7) << 5) | 0x01);
+    if (colour & 8)  attr |= 0x02; /* blink */
+    if (colour & 16) attr |= 0x04; /* reverse */
+    text_attr = attr;
 }
 
 void mdl_get_cursor(int *x, int *y)
@@ -480,6 +493,8 @@ static int getkey_raw(void)
         if (ah == 0x39) return 0x7F; /* DEL */
         if ((uint8_t)(ah - 0x3a) < 4) {
             static const uint8_t arrow_codes[4] = { 0x1e, 0x1d, 0x1c, 0x1f };
+            if ((*FAR_AT(0, 0x053a, volatile uint8_t) & 0x10) && (ah == 0x3b || ah == 0x3c))
+                return ah == 0x3b ? 0x02 : 0x06; /* Ctrl+Left / Ctrl+Right word jump */
             return arrow_codes[ah - 0x3a];
         }
     }
@@ -560,6 +575,17 @@ void mdl_gfx_show_existing(void)
 #endif
 }
 
+uint8_t mdl_port_read(uint16_t port)
+{
+#ifdef __WATCOMC__
+    return q_inb(port);
+#else
+    uint8_t value;
+    __asm__ volatile ("inb %1, %0" : "=a" (value) : "Nd" (port));
+    return value;
+#endif
+}
+
 void mdl_port_write(uint16_t port, uint8_t value)
 {
 #ifdef __WATCOMC__
@@ -580,7 +606,7 @@ int mdl_check_break(void)
     if (al == 0x03 || (al == 0x00 && ah == 0x60)) {
         while (bios_poll_key(0x0500, 0))
             ;
-        return (al == 0x00 && ah == 0x60) ? 2 : 1;
+        return 2;
     }
     return 0;
 }

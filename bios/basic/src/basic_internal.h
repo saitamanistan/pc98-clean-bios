@@ -96,6 +96,60 @@ struct BasicDrawRequest {
     int16_t clip_x1, clip_y1, clip_x2, clip_y2;
 };
 
+/* Bank-2 RENUM request (service 2). */
+#define BASIC_RENUM_MAX_LINES 128
+struct BasicRenumRequest {
+    unsigned char __far *prog;
+    unsigned int new_start;
+    unsigned int old_start;
+    unsigned int step;
+    int status; /* out: 0 ok, 1 illegal function call / overflow */
+    unsigned int old_no[BASIC_RENUM_MAX_LINES];
+    unsigned int new_no[BASIC_RENUM_MAX_LINES];
+};
+
+/* Bank-2 DRAW macro request (service 3). */
+#define BASIC_DRAW_MAX_CMDS 32
+struct BasicDrawCmd {
+    int16_t x1, y1, x2, y2;
+    int16_t colour;
+    uint8_t plot;
+    uint8_t pad;
+};
+struct BasicDrawMacroRequest {
+    const unsigned char __far *text;
+    unsigned int len;
+    unsigned int pos;       /* in/out: parser cursor */
+    int16_t x, y;           /* in/out: current graphics position */
+    int16_t colour;         /* in/out: current colour */
+    int16_t scale;          /* in/out: scale in 1/4 units (default 4) */
+    int16_t angle;          /* in/out: 0..3 (90-degree CCW steps) */
+    unsigned int count;     /* out: number of emitted cmds */
+    int status;             /* out: 0 done, 1 more, -1 error */
+    struct BasicDrawCmd cmds[BASIC_DRAW_MAX_CMDS];
+};
+
+/* Bank-2 random file I/O service (service 4: FIELD/LSET/RSET/GET/PUT). */
+#define RND_MAX_FIELDS 8
+#define RND_REC_SIZE 128
+#define RND_MAX_RECS 16
+struct RndField { char a, b; unsigned char off, len; };
+struct BasicRndRequest {
+    int op;                 /* 0=reset, 1=add field, 2=lset, 3=rset, 4=get, 5=put */
+    char a, b;
+    unsigned int width;     /* FIELD width or GET/PUT rec */
+    const unsigned char __far *src;
+    unsigned int src_len;
+    unsigned char __far *dst;
+    unsigned int dst_len;
+    unsigned char __far *buf;
+    unsigned char __far *store;
+    struct RndField __far *fields;
+    unsigned char __far *field_cnt;
+    unsigned int __far *rec_pos;
+    int status;             /* out: 0 ok, 1 error */
+};
+
 const unsigned char __far *basic_prog_base(void);
 unsigned int basic_prog_cap(void);
 unsigned int basic_prog_used(void);
@@ -103,6 +157,10 @@ uint16_t basic_ram_end_seg(void);
 #ifdef __WATCOMC__
 uint16_t basic_disk_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
 #pragma aux basic_disk_c6 parm [ax] [bx] [cx] [di] value [ax] modify [ax bx cx dx si di];
+uint16_t basic_disk_c6_dx(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t dx, uint16_t di);
+#pragma aux basic_disk_c6_dx parm [ax] [bx] [cx] [dx] [di] value [ax] modify [ax bx cx dx si di];
+uint16_t basic_disk_b4(uint16_t bp_in);
+#pragma aux basic_disk_b4 parm [ax] value [ax] modify [ax bx cx dx si di];
 #endif
 unsigned char __far *basic_near_far(void *pointer);
 void basic_prog_store(unsigned int number, const unsigned char *body, int length);
@@ -115,6 +173,7 @@ void basic_repl_line(void);
 void basic_command_error(unsigned int code);
 void basic_clear_vars(void);
 void core_list(void);
+void core_list_one(unsigned int target);
 int core_run(void);
 int core_run_from(unsigned int line);
 void out_str(const char *s);
