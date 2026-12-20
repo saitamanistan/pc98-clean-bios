@@ -34,6 +34,8 @@ jobs:
           PC98_BASIC_MACHINE=c .venv/bin/python unicorn-harness/basic/rom_serial_test.py
           bios/basic/tests/fixtures/serial-com1.bas --banks dist/roms
           --expect bios/basic/tests/fixtures/serial-com1.expected.json --output dist/serial.txt
+      - name: Build and boot DISK-BASIC
+        run: make -C disk-basic WATCOM_BIN="$PWD/.tools/watcom-mac/bin" test
       - run: make test
       - uses: actions/upload-artifact@v4
         with:
@@ -41,3 +43,4 @@ jobs:
           path: |
             dist/roms
             dist/serial.txt
+            disk-basic/disk-basic.fdi
