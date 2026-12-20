@@ -1013,14 +1013,60 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
     if (r->op == 9) {
         volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
         volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
-        uint16_t fcb = 0, rc;
+        uint16_t fcb = 0, rc, total, off;
+        unsigned char __far *base = r->buf;
+        unsigned int cap = r->cap;
         if (!disk_select_common(r, &fcb)) return 0;
         words[0x1538 / 2] = fcb;
         wa[fcb + 1] = 0x49;
         rc = r->c6_fn(0, fcb, 0, 0x0000);
         if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
-        r->len = r->c6_fn(0, fcb, 4096, 0x000D);
+        total = r->c6_fn(0, fcb, 4096, 0x000D);
         r->c6_fn(0, fcb, 0, 0x0001);
+        r->len = total;
+        if (!base || !cap) return 1;
+        for (off = 0; off + 4 < total; ) {
+            volatile uint8_t __far *p = (volatile uint8_t __far *)0x00603D00UL + off;
+            unsigned int length = (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+            unsigned int lineno = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
+            unsigned char __far *q = base;
+            unsigned char __far *endp;
+            unsigned int old = 0, used, tail, j;
+            if (length < 5 || length - 4 > 256 || off + length > total) break;
+            for (;;) {
+                unsigned int q_link = (unsigned int)q[0] | ((unsigned int)q[1] << 8);
+                unsigned int q_no;
+                if (!q_link) break;
+                q_no = (unsigned int)q[2] | ((unsigned int)q[3] << 8);
+                if (q_no >= lineno) {
+                    if (q_no == lineno) old = q_link;
+                    break;
+                }
+                q += q_link;
+            }
+            endp = q;
+            for (;;) {
+                unsigned int q_link = (unsigned int)endp[0] | ((unsigned int)endp[1] << 8);
+                if (!q_link) break;
+                endp += q_link;
+            }
+            used = (unsigned int)(endp - base) + 2;
+            tail = used - (unsigned int)(q - base) - old;
+            if (used - old + length > cap) { r->err = 7; return 0; }
+            if (length > old) {
+                unsigned char __far *d = q + length;
+                unsigned char __far *s = q + old;
+                unsigned int k = tail;
+                while (k) { k--; d[k] = s[k]; }
+            } else if (length < old) {
+                unsigned char __far *d = q + length;
+                unsigned char __far *s = q + old;
+                unsigned int k;
+                for (k = 0; k < tail; k++) d[k] = s[k];
+            }
+            for (j = 0; j < length; j++) q[j] = p[j];
+            off = (uint16_t)(off + length);
+        }
         return 1;
     }
     if (r->op == 10) {
@@ -1129,28 +1175,6 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
             r->mode = 1;
             return (result & 0xFF00u) ? 0 : 1;
         }
-    }
-    if (r->op == 13) {
-        unsigned char __far *base = r->buf;
-        unsigned int lo = r->len, hi = r->cap;
-        unsigned int src = 0, dst = 0;
-        for (;;) {
-            unsigned int link = (unsigned int)base[src] | ((unsigned int)base[src + 1] << 8);
-            unsigned int no;
-            if (!link) break;
-            no = (unsigned int)base[src + 2] | ((unsigned int)base[src + 3] << 8);
-            if (no < lo || no > hi) {
-                if (dst != src) {
-                    unsigned int k;
-                    for (k = 0; k < link; k++) base[dst + k] = base[src + k];
-                }
-                dst += link;
-            }
-            src += link;
-        }
-        base[dst] = 0;
-        base[dst + 1] = 0;
-        return 1;
     }
     if (r->op == 13) {
         unsigned char __far *base = r->buf;
