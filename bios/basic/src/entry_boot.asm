@@ -151,7 +151,7 @@ c4_no_extra:
 c4_seg_ready:
     cli
     mov ss, ax
-    mov sp, 0A000h
+    mov sp, 0D800h
     mov ds, ax
     mov es, ax
     cld

@@ -101,7 +101,7 @@ def _read_project_version() -> str:
 
 PROJECT_VERSION = _read_project_version()
 ITF_BANNER_ROW0 = "PC-98 Clean-Room ITF  Ver " + PROJECT_VERSION
-BIOS_BANNER_ROW0 = "PC-98 Clean-Room BIOS  Ver " + PROJECT_VERSION
+BIOS_BANNER_ROW0 = "M26-BIOS  Ver " + PROJECT_VERSION
 
 
 def load_banks(banks_dir=None):
