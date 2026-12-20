@@ -17,6 +17,8 @@
 ;   09h: Free entry count in directory (returns AX=free_entries)
 ;   0Ah: Format directory listing matching 9B wildcard pattern at 0060:152Ch
 ;        into 0060:3D00h (NUL-terminated ASCII, 5 entries per line)
+;   0Bh: Select drive AL and read sector CX=cyl, DX=(head<<8)|sec into 0060:[0506h]
+;   0Ch: Write CX bytes from 0060:3D00h into open output file buffer
 ;   0Eh: Read 256-byte/logical sector via INT 1Bh into 0060:[0506h]
 ;        CX = cylinder, DX = (head << 8) | sector
 ;   2Dh: Resident start query (returns AL=0FFh -> normal prompt)
@@ -80,6 +82,10 @@ int_c6_entry:
     je fn_free_jmp
     cmp di, 000Ah
     je fn_files_jmp
+    cmp di, 000Bh
+    je fn_dski_jmp
+    cmp di, 000Ch
+    je fn_write_block_jmp
     cmp di, 000Eh
     je fn_read_sector_jmp
     cmp di, 002Dh
@@ -115,6 +121,10 @@ fn_free_jmp:
     jmp fn_free
 fn_files_jmp:
     jmp fn_files
+fn_dski_jmp:
+    jmp fn_dski
+fn_write_block_jmp:
+    jmp fn_write_block
 
 ; Helper: return INT 1Bh device code (90h + drive-1) in AL
 get_dev:
@@ -709,6 +719,45 @@ ren_found:
     jmp c6_done
 ren_wr_err:
     mov ah, 36h
+    jmp c6_done
+
+fn_dski:
+    ; Select drive AL (1..9) and read sector CX=cyl, DX=(head<<8)|sec into 0060:[0506h]
+    mov byte ptr ds:[152Bh], al
+    mov byte ptr ds:[3806h], al
+    cmp al, 1
+    jb short dski_bad_drv
+    jmp fn_read_sector
+dski_bad_drv:
+    mov ax, 3500h
+    jmp c6_done
+
+fn_write_block:
+    ; Append CX bytes from 0060:3D00h into open output file buffer 0060:2800h
+    push si
+    push di
+    push cx
+    mov di, word ptr ds:[3800h]
+    mov ax, di
+    add ax, cx
+    jc short wb_full
+    cmp ax, 1000h
+    ja short wb_full
+    add di, 2800h
+    mov si, 3D00h
+    cld
+    rep movsb
+    mov word ptr ds:[3800h], ax
+    pop cx
+    pop di
+    pop si
+    xor ax, ax
+    jmp c6_done
+wb_full:
+    pop cx
+    pop di
+    pop si
+    mov ah, 3Dh
     jmp c6_done
 
 fn_read_sector:

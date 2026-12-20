@@ -1288,13 +1288,10 @@ static struct BasicString string_function(unsigned char fn) {
             volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
             volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
             uint16_t buf_off = words[0x0506 / 2];
-            uint16_t drv_tbl = words[0x0508 / 2];
             uint16_t rc;
-            if (!buf_off || !drv_tbl) { err = RAISED_ERROR | 53; return alloc_string(0); }
-            rc = basic_disk_c6((uint16_t)drv, 0, 0x8000, 0x0005);
-            if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return alloc_string(0); }
-            rc = basic_disk_c6_dx((uint16_t)drv, drv_tbl, (uint16_t)cyl,
-                                  (uint16_t)(((head & 1) << 8) | (sec & 0xFF)), 0x000E);
+            if (!buf_off) { err = RAISED_ERROR | 53; return alloc_string(0); }
+            rc = basic_disk_c6_dx((uint16_t)drv, 0, (uint16_t)cyl,
+                                  (uint16_t)(((head & 1) << 8) | (sec & 0xFF)), 0x000B);
             if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return alloc_string(0); }
             out = alloc_string(255);
             for (i = 0; i < 255; i++) out.data[i] = wa[buf_off + i];
@@ -4578,13 +4575,12 @@ static int st_save(void) {
             prog = basic_prog_base();
             used = basic_prog_used();
             if (used >= 2) used -= 2; /* exclude trailing 0000h link word */
-            for (i = 0; i < used; i++) {
-                rc = basic_disk_c6((uint16_t)prog[i], fcb, 0, 0x0007);
-                if (rc & 0xFF00u) {
-                    basic_disk_c6(0, fcb, 0, 0x0001);
-                    err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu);
-                    return 1;
-                }
+            for (i = 0; i < used; i++) wa[0x3D00 + i] = prog[i];
+            rc = basic_disk_c6(0, fcb, (uint16_t)used, 0x000C);
+            if (rc & 0xFF00u) {
+                basic_disk_c6(0, fcb, 0, 0x0001);
+                err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu);
+                return 1;
             }
         }
         rc = basic_disk_c6(0, fcb, 0, 0x0001);
