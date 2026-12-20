@@ -397,6 +397,7 @@ open_found:
     mov al, byte ptr ds:[si+9]
     mov byte ptr ds:[bx+0Fh], al
     ; Map cluster (entry[10], 1-based) to cylinder = entry[10], H=0, R=1
+    mov byte ptr ds:[3807h], 0      ; N=3 (Clean-Room): 1Ah stops stream
     mov dl, byte ptr ds:[si+10]     ; cluster (1-based)
     mov byte ptr ds:[3805h], dl
     mov cl, dl
@@ -435,6 +436,7 @@ open_n1_loop:
 open_n1_done:
     cmp dl, 1
     je open_not_found
+    mov byte ptr ds:[3807h], 1      ; N=1 (genuine d88): 1Ah can appear in line numbers/tokens
 open_read_ok:
     mov word ptr ds:[3800h], 0000h  ; read offset = 0
     mov word ptr ds:[3802h], 1000h  ; buffer size = 4096
@@ -549,8 +551,11 @@ fn_read_byte:
     mov al, byte ptr ds:[si+2800h]
     inc si
     mov word ptr ds:[3800h], si
+    cmp byte ptr ds:[3807h], 1
+    je short read_not_eof
     cmp al, 1Ah
     je short read_eof_byte
+read_not_eof:
     xor ah, ah
     pop si
     jmp c6_done
