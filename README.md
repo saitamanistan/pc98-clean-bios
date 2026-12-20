@@ -1,9 +1,13 @@
 # pc98-clean-bios
 
-A clean-room implementation of the PC-98 BIOS, written in C
-(gcc-ia16), with assembly used only as inline asm where the
-hardware ABI fixes the code shape (entry points, bank switching,
-interrupt prologues).
+A clean-room implementation of the PC-98 BIOS in C and assembly,
+built with Open Watcom V2.
+
+**Supported platforms: macOS (Mac), Windows, and Linux.**
+
+- [macOS](#building-roms-on-macos) — Build and test the ROMs locally with Clang and Open Watcom.
+- [Windows](#building-from-windows-powershell) — Run the native Windows GUI from the release ZIP. Use WSL to build the ROMs.
+- [Linux](#building-and-running-on-linux--wsl-ubuntu--debian) — Build and test the ROMs on Ubuntu or Debian.
 
 Copyright (C) 2026 Kazuhiko Hotta (@saitamanistan)
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -178,6 +182,38 @@ in the Unicorn comparison harness.
 | `FFT007` | ![FFT007 Clean](bios/basic/examples/fft_compare/FFT007_clean.png) | ![FFT007 Genuine](bios/basic/examples/fft_compare/FFT007_genuine.png) | **0 px** / 98.70% / 85.22% |
 | `FFT008` | ![FFT008 Clean](bios/basic/examples/fft_compare/FFT008_clean.png) | ![FFT008 Genuine](bios/basic/examples/fft_compare/FFT008_genuine.png) | **0 px** / 98.70% / 83.01% |
 | `FFT009` | ![FFT009 Clean](bios/basic/examples/fft_compare/FFT009_clean.png) | ![FFT009 Genuine](bios/basic/examples/fft_compare/FFT009_genuine.png) | **0 px** / 98.70% / 86.11% |
+
+### Building ROMs on macOS
+
+Install Xcode Command Line Tools and uv. Use a checkout without spaces.
+The first setup builds the pinned Open Watcom bootstrap tools and DOS
+headers with Clang. Subsequent setups reuse them in `.tools/watcom-mac`.
+
+```sh
+make setup
+make build
+make doctor
+make -C unicorn-harness/core libunicorn_pc98.so
+make -C unicorn-harness/diff
+PC98_BASIC_MACHINE=c .venv/bin/python unicorn-harness/basic/rom_serial_test.py bios/basic/tests/fixtures/serial-com1.bas --banks dist/roms --expect bios/basic/tests/fixtures/serial-com1.expected.json --output dist/serial.txt
+make test
+```
+
+The serial test boots the generated ROMs and checks that BASIC prints
+`SUM= 5` on COM1. It runs headlessly.
+
+If a restricted Apple Silicon environment denies `sysctl hw.cachelinesize`
+and Unicorn 2.1.4 crashes in `init_cache_info`, install CMake and pkg-config,
+then run the following before building the two harness libraries. Repeat
+the export in new shells. This builds a local x86-only Unicorn with its
+portable cache fallback. Rebuild both libraries after switching Unicorn.
+
+```sh
+sh tools/macos-unicorn.sh
+export LIBUNICORN_PATH="$PWD/.tools/unicorn-mac"
+make -C unicorn-harness/core clean
+make -C unicorn-harness/diff clean
+```
 
 ### Building and running on Linux / WSL (Ubuntu / Debian)
 

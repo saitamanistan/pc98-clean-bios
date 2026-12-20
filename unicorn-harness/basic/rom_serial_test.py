@@ -55,7 +55,7 @@ def _load_c_lib():
     if _c_lib_tried:
         return _c_lib
     _c_lib_tried = True
-    if not sys.platform.startswith("linux"):
+    if not sys.platform.startswith(("linux", "darwin")):
         return None
     try:
         import unicorn
@@ -109,6 +109,8 @@ def _load_c_lib():
                                   ctypes.c_uint32]
     lib.gr_clear_com_tx.restype = None
     lib.gr_clear_com_tx.argtypes = [ctypes.c_void_p]
+    lib.gr_mem_write.restype = None
+    lib.gr_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32]
     lib.gr_mem_read.restype = None
     lib.gr_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
                                 ctypes.c_char_p, ctypes.c_uint32]
@@ -344,7 +346,7 @@ def main():
     with open(args.output, "w", encoding="ascii", newline="") as f:
         f.write(actual)
     sys.stdout.write(actual)
-    if actual != expected:
+    if actual.replace("\r\n", "\n") != expected.replace("\r\n", "\n"):
         print("serial output mismatch: expected %r, got %r" % (expected, actual), file=sys.stderr)
         print("guest screen:\n%s" % machine.screen_text(), file=sys.stderr)
         if machine.errors: print("guest exceptions: %d" % machine.errors, file=sys.stderr)

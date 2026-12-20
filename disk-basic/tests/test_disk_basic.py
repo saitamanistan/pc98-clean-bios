@@ -32,7 +32,8 @@ SHIFT_KEYMAP = {
 
 
 def load_lib() -> ctypes.CDLL:
-    uni_lib = Path(unicorn.__file__).resolve().parent / "lib" / "libunicorn.so.2"
+    directory = Path(os.getenv("LIBUNICORN_PATH") or Path(unicorn.__file__).resolve().parent / "lib")
+    uni_lib = directory / ("libunicorn.2.dylib" if sys.platform == "darwin" else "libunicorn.so.2")
     ctypes.CDLL(str(uni_lib), mode=ctypes.RTLD_GLOBAL)
     lib = ctypes.CDLL(str(LIB_PATH))
     lib.pc98_create_standalone.argtypes = [ctypes.c_void_p]
