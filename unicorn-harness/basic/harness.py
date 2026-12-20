@@ -450,7 +450,7 @@ def run_cold(bank, syms, cfg):
                 uc_inst.ctl_remove_cache(0xFB000, 0xFE200)
             elif value == 0xEE:
                 uc_inst.mem_write(0xFC000, cold_bytes)
-                uc_inst.ctl_remove_cache(0xFC000, 0xFE200)
+                uc_inst.ctl_remove_cache(0xFB000, 0xFE200)
 
     uc.hook_add(UC_HOOK_INSN, _bank_out_hook, None, 1, 0, UC_X86_INS_OUT)
     if len(bank) <= 0x8000:

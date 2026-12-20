@@ -608,6 +608,11 @@ int mdl_check_break(void)
             ;
         return 2;
     }
+    if (al == 0x00 && ah == 0x3F) {
+        while (bios_poll_key(0x0500, 0))
+            ;
+        return 3;
+    }
     return 0;
 }
 

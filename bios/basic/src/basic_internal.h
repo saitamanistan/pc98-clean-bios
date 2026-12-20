@@ -170,6 +170,30 @@ struct BasicDiskIoRequest {
     basic_disk_c6_far_fn c6_fn;
 };
 
+struct BasicBinIoRequest {
+    uint8_t op;             /* 1=BLOAD, 2=BSAVE */
+    uint8_t has_offset;
+    uint8_t err;
+    uint8_t reserved;
+    uint16_t seg;
+    uint16_t off;
+    uint16_t len;
+    const char __far *fname;
+    const char __far *fname2;
+    basic_disk_c6_far_fn c6_fn;
+};
+
+struct BasicListRequest {
+    const unsigned char __far *p;
+    unsigned int total;
+    unsigned int pos;
+    unsigned int len;
+    unsigned char __far *out;
+    unsigned int cap;
+    const unsigned char __far *kwtab;
+    const unsigned char __far *functab;
+};
+
 const unsigned char __far *basic_prog_base(void);
 unsigned int basic_prog_cap(void);
 unsigned int basic_prog_used(void);
@@ -195,6 +219,7 @@ uint16_t basic_get_def_segment(void);
 void basic_repl_line(void);
 void basic_command_error(unsigned int code);
 void basic_clear_vars(void);
+extern int basic_preserve_vars;
 void core_list(void);
 int basic_kanji_ext_call(int svc_no, void *rq);
 void core_list_one(unsigned int target);

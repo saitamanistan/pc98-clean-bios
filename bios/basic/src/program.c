@@ -252,48 +252,24 @@ static __attribute__((noinline)) const unsigned char *skip_sp(const unsigned cha
 static int disk_load_protected_program(const char *name)
 {
 #ifdef __WATCOMC__
-    volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
-    volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+    static struct BasicDiskIoRequest req;
     unsigned char __far *dst = (unsigned char __far *)basic_prog_base();
-    unsigned int fcb = words[0x050A / 2], cap = basic_prog_cap();
-    unsigned int i, pos = 0, n = 0, k = 0;
-    unsigned char drive = 1;
-    int protected_file;
-    uint16_t result;
-    if (!fcb || fcb > 0xFFD0u) return 0;
-    wa[0x152A] = 0;
-    if (name[0] >= '1' && name[0] <= '9' && name[1] == ':') {
-        drive = (unsigned char)(name[0] - '0');
-        n = 2;
-    }
-    wa[0x152B] = drive;
-    for (i = 0; i < 9; i++) wa[0x152C + i] = ' ';
-    for (; name[n]; n++) {
-        unsigned char ch = (unsigned char)name[n];
-        if (ch == '.') { k = 6; continue; }
-        if (ch == ' ') continue;
-        if (ch >= 'a' && ch <= 'z') ch -= 32;
-        if (k >= 9) return 0;
-        wa[0x152C + k++] = ch;
-    }
-    words[0x1538 / 2] = (uint16_t)fcb;
-    wa[fcb + 1] = 0x49;  /* input mode */
-    wa[fcb + 0x14] = 0;
-    words[(fcb + 0x18) / 2] = 0;
-    wa[fcb + 0x1D] = 0;
-    wa[fcb + 0x1E] = 0;
-    wa[fcb + 0x1F] = 0;
-    wa[fcb + 0x22] = 0;
-    wa[fcb + 0x23] = 0;
-    result = disk_resident_call(0, (uint16_t)fcb, 0, 0);
-    if (result & 0xFF00u) return 0;
-    if (wa[fcb + 0x0F] == 0x00) {
-        /* ASCII BASIC file: read lines into basic_linebuf and tokenize via REPL */
+    unsigned int cap = basic_prog_cap();
+    uint16_t fcb, result;
+    req.op = 14;
+    req.fname = (const char __far *)basic_near_far((void *)name);
+    req.cap = (uint16_t)cap;
+    req.len = basic_get_def_segment();
+    req.buf = dst;
+    req.c6_fn = basic_disk_c6_far_ptr();
+    if (!basic_kanji_ext_call(5, &req)) return 0;
+    if (req.mode == 3) {
         unsigned int li = 0;
-        *(unsigned int __far *)basic_prog_base() = 0;
+        fcb = req.fcb;
+        *(unsigned int __far *)dst = 0;
         for (;;) {
             uint8_t ch;
-            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
+            result = disk_resident_call(0, fcb, 0, 6);
             ch = (uint8_t)result;
             if ((ch == 0x1A && (result >> 8) == 0x37) || (result & 0xFF00u)) {
                 if (li) { basic_linebuf[li] = 0; basic_repl_line(); }
@@ -308,20 +284,10 @@ static int disk_load_protected_program(const char *name)
             }
             if (li < 254) basic_linebuf[li++] = (char)ch;
         }
-        result = disk_resident_call(0, (uint16_t)fcb, 0, 1);
+        result = disk_resident_call(0, fcb, 0, 1);
         return (result & 0xFF00u) ? 0 : 1;
     }
-    {
-        static struct BasicDiskIoRequest req;
-        req.op = 12;
-        req.fcb = (uint16_t)fcb;
-        req.cap = (uint16_t)cap;
-        req.len = basic_get_def_segment();
-        req.buf = dst;
-        req.c6_fn = basic_disk_c6_far_ptr();
-        if (!basic_kanji_ext_call(5, &req)) return 0;
-        return (int)req.mode;
-    }
+    return (int)req.mode;
 #else
     (void)name;
     return 0;
@@ -407,7 +373,7 @@ static int basic_load_impl(const unsigned char *t, int force_run)
             for (j = 0; j < n; j++) base[j] = *cmt_stage(j);
             mdl_cmt_close();
         loaded:
-            basic_clear_vars();
+            if (!basic_preserve_vars) basic_clear_vars();
             basic_last_load_ok = 1;
             return run_after;
         }

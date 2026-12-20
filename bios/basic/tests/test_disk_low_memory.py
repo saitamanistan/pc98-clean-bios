@@ -205,6 +205,77 @@ class DiskLowMemoryTests(unittest.TestCase):
         written = bytes(machine.mem_read(0x50202, written_len))
         self.assertEqual(written, b'HI 42 \r\n"X", 7 \r\n')
 
+    def test_bsave_and_bload_round_trip(self):
+        # Synthetic C6 handler supporting DI=0000/0001/0005/0006/0007 via 5020:0000 buffer:
+        # DI=0007 -> append AL to 5020:0004+[5020:0000];
+        # DI=0006 -> read from 5020:0004+[5020:0002];
+        # DI=0000 -> reset read cursor [5020:0002]=0, if wa[fcb+1]==49h set wa[fcb+0Fh]=01h.
+        c6 = bytes.fromhex(
+            "83ff2d7412"        # cmp di,2Dh; je ret_3
+            "83ff007411"        # cmp di,0; je open
+            "83ff067428"        # cmp di,6; je getc
+            "83ff077447"        # cmp di,7; je putc
+            "31c0cf"            # xor ax,ax; iret
+            "b80300cf"          # mov ax,3; iret
+            "531ebb20508edb"    # open: push bx; push ds; mov bx,5020h; mov ds,bx
+            "c70602000000"      # mov word [2], 0
+            "1f5b"              # pop ds; pop bx
+            "807f01497504"      # cmp byte [bx+1],49h; jne +4
+            "c6470f01"          # mov byte [bx+0Fh],1
+            "31c0cf"            # xor ax,ax; iret
+            "531ebb20508edb"    # getc: push bx; push ds; mov bx,5020h; mov ds,bx
+            "8b1e0200"          # mov bx,[2]
+            "3b1e00007206"      # cmp bx,[0]; jb +6
+            "b81a371f5bcf"      # mov ax,371Ah; pop ds; pop bx; iret
+            "8a870400ff060200"  # mov al,[bx+4]; inc word [2]
+            "30e41f5bcf"        # xor ah,ah; pop ds; pop bx; iret
+            "531ebb20508edb"    # putc: push bx; push ds; mov bx,5020h; mov ds,bx
+            "8b1e0000"          # mov bx,[0]
+            "88870400ff060000"  # mov [bx+4],al; inc word [0]
+            "31c01f5bcf"        # xor ax,ax; pop ds; pop bx; iret
+        )
+        cfg = {
+            'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+            'patches': [(0x12100, c6), (0x50200, b'\x00\x00\x00\x00')],
+            'keys': ('DEF SEG=&H500\r'
+                     'POKE 0,&H12:POKE 1,&H34:POKE 2,&H56\r'
+                     'BSAVE "BIN.DAT",0,3\r'
+                     'POKE 0,0:POKE 1,0:POKE 2,0\r'
+                     'BLOAD "BIN.DAT",&H10\r'
+                     'PRINT PEEK(&H10);PEEK(&H11);PEEK(&H12)\r'),
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 18  52  86 \nOk\n', output, repr(output))
+
+    def test_chain_all_and_line(self):
+        cfg = {
+            'entry': 3, 'resident': True,
+            'startup_command': 'PRINT 1',
+            'disk_plain_basic': True,
+            'disk_file_source': '10 PRINT X\n20 PRINT X+1:END\n',
+            'seg0': {'0500': 16, '0501': 4},
+            'keys': '10 X=99\r20 CHAIN "NEXT.BAS",20,ALL\rRUN\r',
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b' 100 \n', output, repr(output))
+
+    def test_help_on_off_stop_syntax(self):
+        cfg = {
+            'entry': 3, 'resident': True,
+            'startup_command': 'PRINT 1',
+            'seg0': {'0500': 16, '0501': 4},
+            'keys': ('10 ON HELP GOSUB 100\r'
+                     '20 HELP ON:HELP STOP:HELP OFF\r'
+                     '30 PRINT "DONE":END\r'
+                     '100 RETURN\rRUN\r'),
+        }
+        with open(harness.BANK, 'rb') as file:
+            _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertIn(b'DONE\nOk\n', output, repr(output))
+
 
 if __name__ == '__main__':
     unittest.main()

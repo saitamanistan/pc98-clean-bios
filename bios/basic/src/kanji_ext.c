@@ -852,10 +852,7 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
         for (i = 0; i < 9; i++) wa[0x152C + i] = '?';
         if (p && p[0]) {
             uint16_t n = 0;
-            if (p[0] >= '1' && p[0] <= '9' && p[1] == ':') {
-                drive = (uint8_t)(p[0] - '0');
-                n = 2;
-            }
+            if (p[0] >= '1' && p[0] <= '9' && p[1] == ':') { drive = (uint8_t)(p[0] - '0'); n = 2; }
             if (p[n]) {
                 for (i = 0; i < 9; i++) wa[0x152C + i] = ' ';
                 while (p[n] && p[n] != '.') {
@@ -867,8 +864,7 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
                     }
                 }
                 if (p[n] == '.') {
-                    n++;
-                    k = 6;
+                    n++; k = 6;
                     while (p[n]) {
                         unsigned char ch = (unsigned char)p[n++];
                         if (ch == '*') { while (k < 9) wa[0x152C + k++] = '?'; }
@@ -947,7 +943,26 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
         }
         return 1;
     }
-    if (r->op == 12) {
+    if (r->op == 14) {
+        volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+        volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+        uint16_t fcb = words[0x050A / 2], result;
+        if (!disk_select_common(r, &fcb)) return 0;
+        words[0x1538 / 2] = fcb;
+        wa[fcb + 1] = 0x49;
+        wa[fcb + 0x14] = 0;
+        words[(fcb + 0x18) / 2] = 0;
+        wa[fcb + 0x1D] = 0;
+        wa[fcb + 0x1E] = 0;
+        wa[fcb + 0x1F] = 0;
+        wa[fcb + 0x22] = 0;
+        wa[fcb + 0x23] = 0;
+        result = r->c6_fn(0, fcb, 0, 0x0000);
+        if (result & 0xFF00u) return 0;
+        r->fcb = fcb;
+        if (wa[fcb + 0x0F] == 0x00) { r->mode = 3; return 1; }
+    }
+    if (r->op == 12 || r->op == 14) {
         volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
         uint16_t fcb = r->fcb, result;
         int protected_file = (wa[fcb + 0x0F] == 0xA0);
@@ -1010,8 +1025,251 @@ static int disk_io_service(struct BasicDiskIoRequest __far *r)
             return (result & 0xFF00u) ? 0 : 1;
         }
     }
+    if (r->op == 13) {
+        unsigned char __far *base = r->buf;
+        unsigned int lo = r->len, hi = r->cap;
+        unsigned int src = 0, dst = 0;
+        for (;;) {
+            unsigned int link = (unsigned int)base[src] | ((unsigned int)base[src + 1] << 8);
+            unsigned int no;
+            if (!link) break;
+            no = (unsigned int)base[src + 2] | ((unsigned int)base[src + 3] << 8);
+            if (no < lo || no > hi) {
+                if (dst != src) {
+                    unsigned int k;
+                    for (k = 0; k < link; k++) base[dst + k] = base[src + k];
+                }
+                dst += link;
+            }
+            src += link;
+        }
+        base[dst] = 0;
+        base[dst + 1] = 0;
+        return 1;
+    }
+    if (r->op == 13) {
+        unsigned char __far *base = r->buf;
+        unsigned int lo = r->len, hi = r->cap;
+        unsigned int src = 0, dst = 0;
+        for (;;) {
+            unsigned int link = (unsigned int)base[src] | ((unsigned int)base[src + 1] << 8);
+            unsigned int no;
+            if (!link) break;
+            no = (unsigned int)base[src + 2] | ((unsigned int)base[src + 3] << 8);
+            if (no < lo || no > hi) {
+                if (dst != src) {
+                    unsigned int k;
+                    for (k = 0; k < link; k++) base[dst + k] = base[src + k];
+                }
+                dst += link;
+            }
+            src += link;
+        }
+        base[dst] = 0;
+        base[dst + 1] = 0;
+        return 1;
+    }
+    if (r->op == 15) {
+        uint16_t fcb, rc, start = 0, end = 0, len, i;
+        unsigned char __far *target;
+        volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+        volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+        if (!disk_select_common(r, &fcb)) return 0;
+        words[0x1538 / 2] = fcb;
+        wa[fcb + 1] = 0x49;
+        rc = r->c6_fn(0, fcb, 0, 0x0000);
+        if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
+        if (wa[fcb + 0x0F] != 0x01) {
+            r->c6_fn(0, fcb, 0, 0x0001);
+            r->err = 53;
+            return 0;
+        }
+        for (i = 0; i < 4; i++) {
+            rc = r->c6_fn(0, fcb, 0, 0x0006);
+            if (rc & 0xFF00u) { r->c6_fn(0, fcb, 0, 0x0001); r->err = (uint8_t)(rc >> 8); return 0; }
+            if (i < 2) start |= (uint16_t)(uint8_t)rc << (8 * i);
+            else end |= (uint16_t)(uint8_t)rc << (8 * (i - 2));
+        }
+        if (end < start) { r->c6_fn(0, fcb, 0, 0x0001); r->err = 64; return 0; }
+        len = (uint16_t)(end - start);
+        if (!r->mode) r->cap = start;
+        target = (unsigned char __far *)(((uint32_t)r->len << 16) | r->cap);
+        for (i = 0; i < len; i++) {
+            rc = r->c6_fn(0, fcb, 0, 0x0006);
+            if (rc & 0xFF00u) { r->c6_fn(0, fcb, 0, 0x0001); r->err = (uint8_t)(rc >> 8); return 0; }
+            target[i] = (uint8_t)rc;
+        }
+        rc = r->c6_fn(0, fcb, 0, 0x0001);
+        if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
+        return 1;
+    }
+    if (r->op == 16) {
+        uint16_t fcb, rc, off = r->cap, blen = r->fcb, end = (uint16_t)(off + blen), i;
+        unsigned char __far *src = (unsigned char __far *)(((uint32_t)r->len << 16) | off);
+        uint8_t hdr[4];
+        volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+        volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+        if (!disk_select_common(r, &fcb)) return 0;
+        words[0x1538 / 2] = fcb;
+        wa[fcb + 1] = 0x4F;
+        wa[fcb + 0x0F] = 0x01;
+        rc = r->c6_fn(0, fcb, 0, 0x0000);
+        if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
+        hdr[0] = (uint8_t)(off & 0xFFu);
+        hdr[1] = (uint8_t)(off >> 8);
+        hdr[2] = (uint8_t)(end & 0xFFu);
+        hdr[3] = (uint8_t)(end >> 8);
+        for (i = 0; i < 4; i++) {
+            rc = r->c6_fn(hdr[i], fcb, 0, 0x0007);
+            if (rc & 0xFF00u) { r->c6_fn(0, fcb, 0, 0x0001); r->err = (uint8_t)(rc >> 8); return 0; }
+        }
+        for (i = 0; i < blen; i++) {
+            rc = r->c6_fn(src[i], fcb, 0, 0x0007);
+            if (rc & 0xFF00u) { r->c6_fn(0, fcb, 0, 0x0001); r->err = (uint8_t)(rc >> 8); return 0; }
+        }
+        rc = r->c6_fn(0, fcb, 0, 0x0001);
+        if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
+        return 1;
+    }
     r->err = 2;
     return 0;
+}
+
+static void list_put(struct BasicListRequest __far *r, int ch)
+{
+    if (r->len < r->cap) r->out[r->len++] = (unsigned char)ch;
+}
+
+static void list_unum_cb(struct BasicListRequest __far *r, unsigned int n)
+{
+    char buf[6];
+    int k = 0;
+    do { buf[k++] = (char)('0' + (n % 10u)); n /= 10u; } while (n);
+    while (k--) list_put(r, buf[k]);
+}
+
+static void list_num_cb(struct BasicListRequest __far *r, int n)
+{
+    unsigned int u;
+    if (n < 0) { list_put(r, '-'); u = (unsigned int)(-(long)n); }
+    else u = (unsigned int)n;
+    list_unum_cb(r, u);
+}
+
+static void list_hex_cb(struct BasicListRequest __far *r, unsigned int n)
+{
+    int started = 0, s;
+    for (s = 12; s >= 0; s -= 4) {
+        unsigned int d = (n >> s) & 0xFu;
+        if (d || started || s == 0) {
+            started = 1;
+            list_put(r, (int)(d < 10 ? ('0' + d) : ('A' + d - 10)));
+        }
+    }
+}
+
+static void list_oct_cb(struct BasicListRequest __far *r, unsigned int v)
+{
+    int shift = 15;
+    list_put(r, '&'); list_put(r, 'O');
+    while (shift && !(v >> shift)) shift -= 3;
+    do {
+        list_put(r, '0' + ((v >> shift) & 7));
+        shift -= 3;
+    } while (shift >= 0);
+}
+
+static void list_tab_cb(struct BasicListRequest __far *r, const unsigned char __far *tab, unsigned char tok)
+{
+    const unsigned char __far *k = tab;
+    for (;;) {
+        unsigned char t = *k++, n = *k++;
+        if (n == 0) { list_put(r, '<'); list_put(r, '?'); list_put(r, '>'); return; }
+        if (t == tok) {
+            unsigned char i;
+            for (i = 0; i < n; i++) list_put(r, k[i]);
+            return;
+        }
+        k += n;
+    }
+}
+
+static int list_service(struct BasicListRequest __far *r)
+{
+    const unsigned char __far *p = r->p;
+    unsigned int len = r->total, i = r->pos;
+    int raw = (r->pos && i > 0 && p[i - 1] == 0x91) ? 2 : 0;
+    r->len = 0;
+    while (i < len) {
+        unsigned char c = p[i];
+        if (raw) {
+            if (i == len - 1) { list_put(r, '\n'); return 1; }
+            if (raw == 2 && c == 0 && p[i + 1] == '\'') {
+                list_put(r, '\'');
+                for (i++; i < len - 1; i++) list_put(r, p[i]);
+                list_put(r, '\n');
+                return 1;
+            }
+            list_put(r, c); i++; continue;
+        }
+        if (c == 0) {
+            if (i == len - 1) { list_put(r, '\n'); return 1; }
+            list_put(r, '\'');
+            for (i++; i < len - 1; i++) list_put(r, p[i]);
+            list_put(r, '\n');
+            return 1;
+        }
+        if (c >= 0x01 && c <= 0x08) { int k; for (k = 0; k < c; k++) list_put(r, ' '); i++; continue; }
+        if (c == 0x09) { list_put(r, '\t'); i++; continue; }
+        if (c == 0x0A) { int k; for (k = 0; k < 10; k++) list_put(r, ' '); i++; continue; }
+        if (c == 0x0B) { list_oct_cb(r, (unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
+        if (c == 0x0C) { list_put(r, '&'); list_put(r, 'H'); list_hex_cb(r, (unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
+        if (c == 0x0E) { list_unum_cb(r, (unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8)); i += 3; continue; }
+        if (c == 0x0F) { list_unum_cb(r, p[i + 1]); i += 2; continue; }
+        if (c >= 0x10 && c <= 0x1A) { list_unum_cb(r, c - 0x10); i++; continue; }
+        if (c == 0x1C) { list_num_cb(r, (int)(short)((unsigned int)p[i + 1] | ((unsigned int)p[i + 2] << 8))); i += 3; continue; }
+        if (c == 0x1D || c == 0x1F) {
+            r->pos = i;
+            return 2;
+        }
+        if (c == '"') {
+            int span = 0;
+            list_put(r, '"'); i++;
+            while (i < len) {
+                unsigned char s = p[i];
+                if (s == 0 && !span) break;
+                if (s == '"' && !span) { list_put(r, '"'); i++; break; }
+                list_put(r, s);
+                if (s == 0x1B && i + 1 < len && p[i + 1] == 'K') span = 1;
+                else if (s == 0x1B && i + 1 < len && p[i + 1] == 'H') span = 0;
+                i++;
+            }
+            continue;
+        }
+        if (c == 0xFF) {
+            unsigned char nx = (i + 1 < len) ? p[i + 1] : 0;
+            if (nx >= 0x80 && nx <= 0xCF) { list_tab_cb(r, r->functab, (unsigned char)(nx - 0x80)); i += 2; continue; }
+            list_put(r, 'R'); list_put(r, 'E'); list_put(r, 'M'); raw = 1; i++; continue;
+        }
+        if (c >= 0x80) {
+            list_tab_cb(r, r->kwtab, c);
+            if (c == 0x91) raw = 2;
+            i++; continue;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            unsigned char cnt = p[i + 1];
+            unsigned int j;
+            list_put(r, c);
+            for (j = 0; j < cnt; j++) list_put(r, p[i + 2 + j]);
+            j = i + 2 + cnt;
+            if (j < len && (p[j] == '$' || p[j] == '%' || p[j] == '!' || p[j] == '#')) { list_put(r, p[j]); j++; }
+            i = j;
+            continue;
+        }
+        list_put(r, c); i++;
+    }
+    list_put(r, '\n');
+    return 1;
 }
 
 /* Called by the far entry at F800:3000. */
@@ -1029,5 +1287,7 @@ int basic_kanji_data_gate(int service, void __far *request)
         return rnd_service((struct BasicRndRequest __far *)request);
     if (service == 5)
         return disk_io_service((struct BasicDiskIoRequest __far *)request);
+    if (service == 8)
+        return list_service((struct BasicListRequest __far *)request);
     return -1;
 }
