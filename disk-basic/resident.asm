@@ -19,6 +19,8 @@
 ;        into 0060:3D00h (NUL-terminated ASCII, 5 entries per line)
 ;   0Bh: Select drive AL and read sector CX=cyl, DX=(head<<8)|sec into 0060:[0506h]
 ;   0Ch: Write CX bytes from 0060:3D00h into open output file buffer
+;   0Dh: Read up to CX bytes (stopping at 1Ah EOF) from open input file
+;        into 0060:3D00h; returns byte count in AX
 ;   0Eh: Read 256-byte/logical sector via INT 1Bh into 0060:[0506h]
 ;        CX = cylinder, DX = (head << 8) | sector
 ;   2Dh: Resident start query (returns AL=0FFh -> normal prompt)
@@ -86,6 +88,8 @@ int_c6_entry:
     je fn_dski_jmp
     cmp di, 000Ch
     je fn_write_block_jmp
+    cmp di, 000Dh
+    je fn_read_block_jmp
     cmp di, 000Eh
     je fn_read_sector_jmp
     cmp di, 002Dh
@@ -125,6 +129,8 @@ fn_dski_jmp:
     jmp fn_dski
 fn_write_block_jmp:
     jmp fn_write_block
+fn_read_block_jmp:
+    jmp fn_read_block
 
 ; Helper: return INT 1Bh device code (90h + drive-1) in AL
 get_dev:
@@ -758,6 +764,37 @@ wb_full:
     pop di
     pop si
     mov ah, 3Dh
+    jmp c6_done
+
+fn_read_block:
+    ; Read up to CX bytes from open input file buffer 0060:2800h into 0060:3D00h,
+    ; stopping at EOF (1Ah) or end of loaded buffer. Returns count in AX.
+    push dx
+    push si
+    push di
+    push cx
+    mov si, word ptr ds:[3800h]
+    mov di, 3D00h
+    xor ax, ax                      ; bytes copied
+rb_loop:
+    jcxz rb_done
+    cmp si, word ptr ds:[3802h]
+    jae short rb_done
+    mov dl, byte ptr ds:[si+2800h]
+    inc si
+    cmp dl, 1Ah
+    je short rb_done
+    mov byte ptr ds:[di], dl
+    inc di
+    inc ax
+    dec cx
+    jmp short rb_loop
+rb_done:
+    mov word ptr ds:[3800h], si
+    pop cx
+    pop di
+    pop si
+    pop dx
     jmp c6_done
 
 fn_read_sector:

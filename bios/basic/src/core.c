@@ -4999,34 +4999,26 @@ static int st_merge(void) {
     {
         volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
         volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
-        unsigned char rec[256];
-        uint16_t fcb, rc;
+        uint16_t fcb, rc, total, off;
         if (!disk_select_name(name, &fcb)) return 1;
         words[0x1538 / 2] = fcb;
         wa[fcb + 1] = 0x49; /* input mode */
         rc = basic_disk_c6(0, fcb, 0, 0x0000);
         if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
-        for (;;) {
-            unsigned int length, lineno, j;
-            uint8_t lo, hi;
-            rc = basic_disk_c6(0, fcb, 0, 0x0006);
-            lo = (uint8_t)rc;
-            if (lo == 0x1A && (rc >> 8) == 0x37) break;
-            if (rc & 0xFF00u) { basic_disk_c6(0, fcb, 0, 0x0001); err = RAISED_ERROR | 53; return 1; }
-            rc = basic_disk_c6(0, fcb, 0, 0x0006);
-            hi = (uint8_t)rc;
-            if (rc & 0xFF00u) { basic_disk_c6(0, fcb, 0, 0x0001); err = RAISED_ERROR | 53; return 1; }
-            length = (unsigned int)lo | ((unsigned int)hi << 8);
-            if (length < 5 || length > sizeof(rec)) { basic_disk_c6(0, fcb, 0, 0x0001); err = RAISED_ERROR | 53; return 1; }
-            for (j = 2; j < length; j++) {
-                rc = basic_disk_c6(0, fcb, 0, 0x0006);
-                if (rc & 0xFF00u) { basic_disk_c6(0, fcb, 0, 0x0001); err = RAISED_ERROR | 53; return 1; }
-                rec[j] = (uint8_t)rc;
-            }
-            lineno = (unsigned int)rec[2] | ((unsigned int)rec[3] << 8);
-            basic_prog_store(lineno, rec + 4, (int)(length - 4));
-        }
+        total = basic_disk_c6(0, fcb, 4096, 0x000D);
         basic_disk_c6(0, fcb, 0, 0x0001);
+        for (off = 0; off + 4 < total; ) {
+            unsigned char rec[256];
+            unsigned int j;
+            unsigned int length = (unsigned int)wa[0x3D00 + off] |
+                                  ((unsigned int)wa[0x3D00 + off + 1] << 8);
+            unsigned int lineno = (unsigned int)wa[0x3D00 + off + 2] |
+                                  ((unsigned int)wa[0x3D00 + off + 3] << 8);
+            if (length < 5 || length - 4 > sizeof(rec) || off + length > total) break;
+            for (j = 0; j < length - 4; j++) rec[j] = wa[0x3D00 + off + 4 + j];
+            basic_prog_store(lineno, rec, (int)(length - 4));
+            off = (uint16_t)(off + length);
+        }
         return 0;
     }
 #else
