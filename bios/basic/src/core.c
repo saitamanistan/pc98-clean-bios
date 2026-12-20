@@ -342,7 +342,24 @@ static uint32_t basic_var_free(void)
         used += 4UL + (uint32_t)string_vars[i].len;
     return (used < 63488UL) ? (63488UL - used) : 0UL;
 }
+static uint8_t print_disk;
+static uint16_t disk_save_fcb;
+static uint8_t disk_save_err;
+
 static void print_putc(int c) {
+#ifdef __WATCOMC__
+    if (print_disk) {
+        uint16_t rc;
+        if (disk_save_err) return;
+        if (c == '\n') {
+            rc = basic_disk_c6('\r', disk_save_fcb, 0, 0x0007);
+            if (rc & 0xFF00u) { disk_save_err = (uint8_t)(rc >> 8); return; }
+        }
+        rc = basic_disk_c6((uint16_t)(c & 0xFF), disk_save_fcb, 0, 0x0007);
+        if (rc & 0xFF00u) disk_save_err = (uint8_t)(rc >> 8);
+        return;
+    }
+#endif
     if (print_com) {
         if (c == '\n') mdl_com_putc('\r');
         mdl_com_putc(c);
@@ -1740,6 +1757,21 @@ static mbf32_t numeric_function(unsigned char fn) {
     case 0x16: return x;                               /* CSNG */
     case 0x17: return x;                               /* CDBL projected to ROM single precision */
     case 0x1B: return cosf_soft(x);                    /* COS */
+    case 0x1D: {                                       /* DSKF */
+        int drv = (int)mbf32_to_i32(x);
+        if (drv < 1 || drv > 9) { err = ERR_ILLEGAL_FUNCTION; return MBF32_ZERO; }
+#ifdef __WATCOMC__
+        {
+            uint16_t rc = basic_disk_c6((uint16_t)drv, 0, 0x8000, 0x0005);
+            if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return MBF32_ZERO; }
+            rc = basic_disk_c6(0, 0, 0, 0x0009);
+            if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return MBF32_ZERO; }
+            return mbf32_from_i32((long)(rc & 0xFFu));
+        }
+#else
+        return MBF32_ZERO;
+#endif
+    }
     case 0x20: return expf_soft(x);                    /* EXP */
     case 0x22: return mbf32_from_i32(mbf32_to_i32(x)); /* FIX */
     case 0x26: return intf_soft(x);                    /* INT */
@@ -4460,6 +4492,7 @@ static int disk_select_name(const char *name, uint16_t *fcb_out) {
 static int st_save(void) {
     char name[40];
     int need_close = 0;
+    int ascii_mode = 0;
     uint8_t prev_com = print_com;
     if (!read_quoted_arg(name, (int)sizeof(name))) return 1;
     skip_ws();
@@ -4472,6 +4505,7 @@ static int st_save(void) {
             err = RAISED_ERROR | 2;
             return 1;
         }
+        if ((opt | 0x20) == 'a') ascii_mode = 1;
         adv();
         skip_ws();
     }
@@ -4492,15 +4526,28 @@ static int st_save(void) {
         wa[fcb + 1] = 0x4F; /* output mode */
         rc = basic_disk_c6(0, fcb, 0, 0x0000);
         if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return 1; }
-        prog = basic_prog_base();
-        used = basic_prog_used();
-        if (used >= 2) used -= 2; /* exclude trailing 0000h link word */
-        for (i = 0; i < used; i++) {
-            rc = basic_disk_c6((uint16_t)prog[i], fcb, 0, 0x0007);
-            if (rc & 0xFF00u) {
+        if (ascii_mode) {
+            disk_save_fcb = fcb;
+            disk_save_err = 0;
+            print_disk = 1;
+            core_list();
+            print_disk = 0;
+            if (disk_save_err) {
                 basic_disk_c6(0, fcb, 0, 0x0001);
-                err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu);
+                err = RAISED_ERROR | (int)disk_save_err;
                 return 1;
+            }
+        } else {
+            prog = basic_prog_base();
+            used = basic_prog_used();
+            if (used >= 2) used -= 2; /* exclude trailing 0000h link word */
+            for (i = 0; i < used; i++) {
+                rc = basic_disk_c6((uint16_t)prog[i], fcb, 0, 0x0007);
+                if (rc & 0xFF00u) {
+                    basic_disk_c6(0, fcb, 0, 0x0001);
+                    err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu);
+                    return 1;
+                }
             }
         }
         rc = basic_disk_c6(0, fcb, 0, 0x0001);
@@ -4740,13 +4787,42 @@ static int exec_line(void) {
 
 static int st_files(void) {
     unsigned char drive = 1;
+    char pat[9];
+    int has_pat = 0;
+    unsigned int pi;
+    for (pi = 0; pi < 9; pi++) pat[pi] = '?';
     skip_ws();
     if (rd() == '"') {
+        unsigned int k = 0;
         adv();
         if (rd() >= '1' && rd() <= '9' && txt[1] == ':') {
             drive = (unsigned char)(rd() - '0');
             adv();
             adv();
+        }
+        if (rd() && rd() != '"') {
+            has_pat = 1;
+            for (pi = 0; pi < 9; pi++) pat[pi] = ' ';
+            while (rd() && rd() != '"' && rd() != '.') {
+                unsigned char ch = adv();
+                if (ch == '*') { while (k < 6) pat[k++] = '?'; }
+                else if (k < 6) {
+                    if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 'a' + 'A');
+                    pat[k++] = (char)ch;
+                }
+            }
+            if (rd() == '.') {
+                adv();
+                k = 6;
+                while (rd() && rd() != '"') {
+                    unsigned char ch = adv();
+                    if (ch == '*') { while (k < 9) pat[k++] = '?'; }
+                    else if (k < 9) {
+                        if (ch >= 'a' && ch <= 'z') ch = (unsigned char)(ch - 'a' + 'A');
+                        pat[k++] = (char)ch;
+                    }
+                }
+            }
         }
         while (rd() && rd() != '"') adv();
         if (rd() == '"') adv();
@@ -4796,11 +4872,21 @@ static int st_files(void) {
                     unsigned int base = buf_off + e * 16;
                     unsigned char ch0 = wa[base];
                     unsigned int i;
+                    int match = 1;
                     if (ch0 == 0xFF) {
                         if (printed % 5) print_putc('\n');
                         return 0;
                     }
                     if (ch0 == 0x00) continue;
+                    if (has_pat) {
+                        for (i = 0; i < 9; i++) {
+                            if (pat[i] != '?' && pat[i] != (char)wa[base + i]) {
+                                match = 0;
+                                break;
+                            }
+                        }
+                        if (!match) continue;
+                    }
                     for (i = 0; i < 6; i++) print_putc((char)wa[base + i]);
                     print_putc('.');
                     for (i = 6; i < 9; i++) print_putc((char)wa[base + i]);
@@ -4950,7 +5036,9 @@ static int st_chain(void) {
         if (!err) err = RAISED_ERROR | 53;
         return 1;
     }
-    return 0;
+    if (err) return 1;
+    core_run();
+    return 1;
 }
 
 static int st_wait(void) {

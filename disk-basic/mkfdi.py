@@ -71,6 +71,16 @@ def build_fdi(ipl_path: Path, resident_path: Path, out_path: Path) -> None:
     dir_sec2_off = ((35 * HEADS + 0) * SECTORS_PER_TRACK + 1) * BYTES_PER_SECTOR
     data[dir_sec2_off : dir_sec2_off + 256] = b"\xff" * 256
 
+    # Write clean-room 8-bit FAT table at C=35, H=0, R=3 (1 byte per cluster)
+    # 0xFF = free, 0xFE = reserved/system, 0xC1..0xCF = EOF (used sectors)
+    fat_off = ((35 * HEADS + 0) * SECTORS_PER_TRACK + 2) * BYTES_PER_SECTOR
+    fat = bytearray(b"\xff" * 256)
+    fat[0] = 0xFE   # track 0 / system
+    fat[35] = 0xFE  # directory + FAT cylinder
+    for _name, _ext, _attr, cl in sample_entries:
+        fat[cl] = 0xC4  # single-cluster EOF (4 sectors max)
+    data[fat_off : fat_off + len(fat)] = fat
+
     # Write sample tokenized BASIC program HELLO.BAS at cluster 1 (C=1, H=0, R=1)
     def encode_line(lineno: int, body: bytes) -> bytes:
         total = 4 + len(body) + 1
@@ -127,7 +137,7 @@ def build_fdi(ipl_path: Path, resident_path: Path, out_path: Path) -> None:
     item2 = jis_esc("  HELLO サンプル実行 (HELLO )  ")
     item3 = jis_esc("  DEMO サンプル実行  (DEMO  )  ")
     item4 = jis_esc("  システム情報表示   (INFO  )  ")
-    footer = jis_esc("《 2K26 DISK-BASIC クリーンルーム MENU 》")
+    footer = jis_esc("《 M26 DISK-BASIC クリーンルーム MENU 》")
 
     menu_prog = (
         encode_line(10, T_CLS + b":" + T_COLOR + tok_num(7))

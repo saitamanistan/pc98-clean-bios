@@ -24,7 +24,10 @@ KEYMAP = {
     "k": 0x24, "l": 0x25, "m": 0x2F, "n": 0x2E, "o": 0x18,
     "p": 0x19, "q": 0x10, "r": 0x13, "s": 0x1E, "t": 0x14,
     "u": 0x16, "v": 0x2C, "w": 0x11, "x": 0x2A, "y": 0x15,
-    "z": 0x29, ".": 0x31, "-": 0x0B, " ": 0x34, "\n": 0x1C,
+    "z": 0x29, ".": 0x31, "-": 0x0B, ",": 0x30, " ": 0x34, "\n": 0x1C,
+}
+SHIFT_KEYMAP = {
+    '"': 0x02, "!": 0x01, "*": 0x27, "?": 0x32, "(": 0x08, ")": 0x09,
 }
 
 
@@ -69,10 +72,9 @@ def get_tvram(lib: ctypes.CDLL, m: int) -> str:
 def send(lib: ctypes.CDLL, m: int, text: str) -> str:
     buf = bytearray()
     for ch in text:
-        if ch == '"':
-            buf.extend([0x70, 0x02, 0x82, 0xF0])
-        elif ch == "!":
-            buf.extend([0x70, 0x01, 0x81, 0xF0])
+        if ch in SHIFT_KEYMAP:
+            sc = SHIFT_KEYMAP[ch]
+            buf.extend([0x70, sc, sc | 0x80, 0xF0])
         else:
             sc = KEYMAP[ch.lower()]
             buf.extend([sc, sc | 0x80])
@@ -98,7 +100,7 @@ def main() -> int:
         assert rmem(lib, m, 0x318, 4) == bytes.fromhex("08000012"), "IVT[C6h] not registered"
 
         tv = send(lib, m, "\n")
-        assert "2K26 DISK-BASIC Ver 0.1.0" in tv, f"Missing credit banner:\n{tv}"
+        assert "M26 DISK-BASIC Ver 0.1.0 (Misato-city standard basic)" in tv, f"Missing credit banner:\n{tv}"
 
         tv = send(lib, m, "files\n")
         for expected in ("HELLO .BAS", "DEMO  .BAS", "README.TXT"):
@@ -171,7 +173,28 @@ def main() -> int:
             f"Expected kanji pair L/R at (6,1), got {chars[title_idx]:02X},{chars[title_idx+2]:02X}\n{tv}"
         )
 
-        print("PASS: boot, banner, FILES, LOAD, RUN, NEW, SAVE, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
+        # FILES wildcard test
+        tv = send(lib, m, 'files "*.bas"\n')
+        last_wc = tv.split('files "*.bas"\n')[-1]
+        assert "HELLO .BAS" in last_wc and "MENU  .BAS" in last_wc and "README.TXT" not in last_wc, (
+            f"FILES wildcard failed:\n{tv}"
+        )
+
+        # DSKF(1) test (16 entries - 4 sample files = 12 free)
+        tv = send(lib, m, "print dskf(1)\n")
+        assert "print dskf(1)\n 12" in tv or "print dskf(1)\n12" in tv, f"DSKF(1) failed:\n{tv}"
+
+        # CHAIN test
+        tv = send(lib, m, 'chain "hello.bas"\n')
+        assert 'chain "hello.bas"\nHELLO FROM CLEAN-ROOM DISK-BASIC!' in tv, f"CHAIN failed:\n{tv}"
+
+        # ASCII SAVE test
+        send(lib, m, 'save "asc.bas",a\n')
+        tv = send(lib, m, 'files "asc.*"\n')
+        last_asc = tv.split('files "asc.*"\n')[-1]
+        assert "ASC   .BAS" in last_asc, f"SAVE ,A failed:\n{tv}"
+
+        print("PASS: boot, banner, FILES, wildcard, DSKF, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
         return 0
     finally:
         lib.pc98_destroy(m)

@@ -1,4 +1,6 @@
-# Clean-Room DISK-BASIC Specification
+# Clean-Room M26 DISK-BASIC Specification
+
+`M26-BASIC` stands for **Misato-city standard basic** (created in Misato-city, Saitama, Japan).
 
 ## Scope
 Standalone PC-98 2HD (1.25 MiB) Anex86 `.fdi` image providing a clean-room
@@ -9,12 +11,13 @@ It contains no genuine ROM bytes, copyright strings, or lockout bypass code.
 - Header: 4096 bytes (`0x1000`), FDD type `0x90`, geometry `77 x 2 x 8 x 1024`.
 - `C=0, H=0, R=1` (1024 B): Boot IPL (`ipl.asm`), loaded at `1FC0:0000`.
 - `C=0, H=0, R=2..5` (up to 4096 B): Resident `INT C6h` handler (`resident.asm`), loaded at `1200:0000`.
-- `C=35, H=0, R=1`: Directory sector (16 entries x 16 bytes each).
+- `C=35, H=0, R=1..2`: Directory sectors (16 entries x 16 bytes each).
   - `[0..5]`: Filename (6 bytes, uppercase, space-padded)
   - `[6..8]`: Extension (3 bytes, uppercase, space-padded)
   - `[9]`: Attribute (`0x80` = tokenized BASIC program)
   - `[10]`: Start cluster (1-based cylinder mapping in v0.1)
   - First byte `0x00` = deleted entry, `0xFF` = end of directory.
+- `C=35, H=0, R=3`: Clean-Room 8-bit FAT (1 byte per cluster: `0xFF` = free, `0xFE` = reserved/system, `0xC1..0xCF` = EOF with used sector count).
 - `C=n, H=0, R=1..4` (`n >= 1`): Up to 4 sectors (4096 B) of file data, EOF marked by `0x1A`.
 
 ## Resident Header (`1200:0000`)
@@ -70,10 +73,11 @@ To support rich text UIs such as `MENU.BAS` (cyan frame, Japanese Kanji labels, 
 - **Bell (`\a` / `0x07`)**: `BEEP` emits `\a` without writing a literal `0x07` glyph cell to TVRAM.
 - **Sample `MENU.BAS`** (cluster 4): clean-room interactive utility menu using cyan box borders (`COLOR 5`), JIS Kanji titles (`ESC K`/`ESC H`), reverse highlight bar (`COLOR 23`), and cursor positioning (`LOCATE`).
 
-## BASIC Statements
-- `FILES ["drive:"]` (`0xA0`/`0xB3`)
+## BASIC Statements & Functions
+- `FILES ["[d:]pattern"]` (`0xA0`/`0xB3`) with `*` / `?` wildcard matching
+- `DSKF(drive)` (`0xFF 0x1D`): returns free directory entry count via `INT C6h DI=09h`
 - `LOAD "name"` (`0xB1`), `MERGE "name"` (`0xB5`), `CHAIN "name"` (`0x8B`)
-- `SAVE "name"` (`0xD3`)
+- `SAVE "name"[,A]` (`0xD3`): tokenized (`0x80`) or ASCII listing (`,A`)
 - `KILL "name"` (`0xAA`)
 - `NAME "old" AS "new"` (`0xB8`)
 - `NEW` (`0xB9`), `DELETE [lo][-hi]` (`0x90`)
@@ -81,7 +85,7 @@ To support rich text UIs such as `MENU.BAS` (cyan frame, Japanese Kanji labels, 
 - `RUN` (`0xC8`), `LIST` (`0xE3`)
 
 ## Known Limitations (v0.1)
-- Single-cluster files (max 4096 B); FAT chain traversal is not yet implemented.
-- Directory scan uses `C=35, H=0, R=1` for write/rename/kill.
-- `SAVE` writes tokenized format (`0x80`); ASCII `SAVE "name",A` is not yet implemented.
-- Sequential/random data file I/O (`OPEN`/`CLOSE`/`PRINT#`/`INPUT#`/`FIELD`/`GET`/`PUT`) is not yet implemented.
+- Single-cluster files (max 4096 B); multi-cluster FAT chain traversal is not yet implemented in `resident.asm` (the 8-bit FAT sector is initialized at `C=35, H=0, R=3`).
+- Directory write/rename/kill scan `C=35, H=0, R=1`.
+- ASCII `LOAD` is not yet implemented (tokenized `LOAD` / `MERGE` / `CHAIN` are supported).
+- Sequential/random data file I/O (`OPEN`/`CLOSE`/`PRINT#`/`INPUT#`/`FIELD`/`GET`/`PUT`/`WRITE#`) is not yet implemented.
