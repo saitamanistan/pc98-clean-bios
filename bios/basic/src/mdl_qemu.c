@@ -370,6 +370,7 @@ static void emit_byte(uint8_t c)
         if (*cursor_col()) *cursor_col() = *cursor_col() - 1;
         return;
     }
+    if (c == '\a') return;
     text_cell(c);
 }
 
@@ -380,7 +381,8 @@ static void emit_pair(uint8_t ku, uint8_t ten)
         text_cell(word);
         return;
     }
-    text_cell(word); text_cell(word);
+    text_cell(word);
+    text_cell((uint16_t)(word | 0x80u));
 }
 
 static void display_putc(uint8_t c)
@@ -443,7 +445,10 @@ void mdl_cls(void)
 
 void mdl_set_text_color(int colour)
 {
-    text_attr = (uint8_t)(((colour & 7) << 5) | 0x01);
+    uint8_t attr = (uint8_t)(((colour & 7) << 5) | 0x01);
+    if (colour & 8)  attr |= 0x02; /* blink */
+    if (colour & 16) attr |= 0x04; /* reverse */
+    text_attr = attr;
 }
 
 void mdl_get_cursor(int *x, int *y)

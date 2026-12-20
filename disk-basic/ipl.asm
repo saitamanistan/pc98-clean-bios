@@ -27,16 +27,14 @@ ipl_main:
     mov ds, ax
     mov byte ptr ds:[0584h], 90h
 
-    ; Load resident.bin from C=0, H=0, R=2 (1 sector = 1024 bytes) to 1200:0000
+    ; Load resident.bin from C=0, H=0, R=2..5 (4 sectors = 4096 bytes) to 1200:0000
     mov ax, 1200h
     mov es, ax
     xor bp, bp              ; ES:BP = 1200:0000 buffer
     mov ah, 06h             ; INT 1Bh AH=06h READ DATA (MFM)
     mov al, 90h             ; FDD0 2HD
-    mov bx, 1024            ; byte count
-    mov cx, 0000h           ; C=0, H=0 (CH=0, CL=0)
-    mov dx, 0002h           ; DH=0 (head 0), DL=2 (sector 2)
-    ; PC-98 INT 1Bh 2HD READ: CH=N(3=1024B), CL=C(0), DH=H(0), DL=R(2)
+    mov bx, 4096            ; 4 x 1024-byte sectors
+    mov dx, 0002h           ; DH=0 (head 0), DL=2 (start sector 2)
     mov cx, 0300h           ; CH=3 (1024 bytes/sector), CL=0 (cyl 0)
     int 1Bh
     jc short ipl_fail

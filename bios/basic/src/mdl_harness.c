@@ -87,7 +87,10 @@ static uint8_t text_attr = 0xe1;
 
 void mdl_set_text_color(int colour)
 {
-    text_attr = (uint8_t)(((colour & 7) << 5) | 0x01);
+    uint8_t attr = (uint8_t)(((colour & 7) << 5) | 0x01);
+    if (colour & 8)  attr |= 0x02; /* blink */
+    if (colour & 16) attr |= 0x04; /* reverse */
+    text_attr = attr;
 }
 
 static void text_cell(uint16_t word)
@@ -118,6 +121,7 @@ static void emit_byte(uint8_t c)
         if (con_col) con_col--;
         return;
     }
+    if (c == '\a') return;
     text_cell(c);
 }
 
@@ -126,7 +130,7 @@ static void emit_pair(uint8_t ku, uint8_t ten)
     uint16_t word = (uint16_t)(((uint16_t)ten << 8) | (uint8_t)(ku - 0x20));
     text_cell(word);
     if (!(ku >= 0x29 && ku <= 0x2B))
-        text_cell(word);                /* the right-half cell */
+        text_cell((uint16_t)(word | 0x80u)); /* the right-half cell */
 }
 
 static void display_putc(uint8_t c)

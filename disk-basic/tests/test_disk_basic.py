@@ -24,7 +24,7 @@ KEYMAP = {
     "k": 0x24, "l": 0x25, "m": 0x2F, "n": 0x2E, "o": 0x18,
     "p": 0x19, "q": 0x10, "r": 0x13, "s": 0x1E, "t": 0x14,
     "u": 0x16, "v": 0x2C, "w": 0x11, "x": 0x2A, "y": 0x15,
-    "z": 0x29, ".": 0x31, " ": 0x34, "\n": 0x1C,
+    "z": 0x29, ".": 0x31, "-": 0x0B, " ": 0x34, "\n": 0x1C,
 }
 
 
@@ -132,7 +132,46 @@ def main() -> int:
         last_files = tv.split("files\n")[-1]
         assert "REN   .BAS" not in last_files, f"KILL failed:\n{tv}"
 
-        print("PASS: boot, banner, FILES, LOAD, RUN, NEW, SAVE, NAME, KILL")
+        # MERGE test: keep line 5 and merge HELLO.BAS (lines 10, 20)
+        send(lib, m, "new\n")
+        send(lib, m, '5 print "merged top"\n')
+        send(lib, m, 'merge "hello.bas"\n')
+        tv = send(lib, m, "list\n")
+        last_list = tv.split("list\n")[-1]
+        assert "5 PRINT" in last_list and "10 PRINT" in last_list, f"MERGE failed:\n{tv}"
+
+        # TRON / TROFF / DELETE test
+        send(lib, m, "tron\n")
+        tv = send(lib, m, "run\n")
+        assert "[5]" in tv and "[10]" in tv, f"TRON failed:\n{tv}"
+        send(lib, m, "troff\n")
+        send(lib, m, "delete 10-20\n")
+        tv = send(lib, m, "list\n")
+        last_list = tv.split("list\n")[-1]
+        assert "5 PRINT" in last_list and "10 PRINT" not in last_list, f"DELETE failed:\n{tv}"
+
+        # BEEP test (BEL must not print a glyph cell)
+        tv = send(lib, m, "beep\n")
+        assert "beep\nOk" in tv, f"BEEP failed:\n{tv}"
+
+        # MENU.BAS visual test: cyan box border (0xA1), reverse bar (0xE5), kanji right-half (|0x80)
+        send(lib, m, 'load "menu.bas"\n')
+        tv = send(lib, m, "run\n")
+        chars = rmem(lib, m, 0xA0000, 4000)
+        attrs = rmem(lib, m, 0xA2000, 4000)
+        # Row 3 col 8: cyan box border (COLOR 5 -> 0xA1)
+        top_left_idx = (3 * 80 + 8) * 2
+        assert attrs[top_left_idx] == 0xA1, f"Expected cyan attr 0xA1 at (8,3), got {attrs[top_left_idx]:02X}\n{tv}"
+        # Row 4 col 10: reverse highlight bar (COLOR 23 -> 0xE5)
+        item1_idx = (4 * 80 + 10) * 2
+        assert attrs[item1_idx] == 0xE5, f"Expected reverse attr 0xE5 at (10,4), got {attrs[item1_idx]:02X}\n{tv}"
+        # Row 1 col 6: kanji title left cell (<0x80) and right cell (>=0x80)
+        title_idx = (1 * 80 + 6) * 2
+        assert chars[title_idx] < 0x80 and (chars[title_idx + 2] & 0x80) != 0, (
+            f"Expected kanji pair L/R at (6,1), got {chars[title_idx]:02X},{chars[title_idx+2]:02X}\n{tv}"
+        )
+
+        print("PASS: boot, banner, FILES, LOAD, RUN, NEW, SAVE, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
         return 0
     finally:
         lib.pc98_destroy(m)

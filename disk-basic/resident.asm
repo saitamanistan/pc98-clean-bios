@@ -14,6 +14,7 @@
 ;   06h: Read next byte from open file (AL=byte, or AX=371Ah at EOF)
 ;   07h: Write byte AL to open output file (returns AX=0)
 ;   08h: Rename file (old 9B at 0060:152Ch, new 9B at 0060:154Ch)
+;   09h: Free entry count in directory (returns AX=free_entries)
 ;   0Eh: Read 256-byte/logical sector via INT 1Bh into 0060:[0506h]
 ;        CX = cylinder, DX = (head << 8) | sector
 ;   2Dh: Resident start query (returns AL=0FFh -> normal prompt)
@@ -21,12 +22,12 @@
 ;
 ; File state scratch in 0060h segment:
 ;   0060:2400h..27FFh: 1024B sector scratch buffer
-;   0060:2800h..2BFFh: 1024B open-file data buffer
-;   0060:2C00h (word): current read/write offset in open-file buffer
-;   0060:2C02h (word): open-file total loaded length (bytes)
-;   0060:2C04h (byte): open-file mode (0=closed, 1=read, 2=write)
-;   0060:2C05h (byte): open-file cluster (cylinder, 1-based)
-;   0060:2C06h (byte): active drive (1=FDD1/90h, 2=FDD2/91h)
+;   0060:2800h..37FFh: 4096B (4-sector) open-file data buffer
+;   0060:3800h (word): current read/write offset in open-file buffer
+;   0060:3802h (word): open-file total loaded length (bytes)
+;   0060:3804h (byte): open-file mode (0=closed, 1=read, 2=write)
+;   0060:3805h (byte): open-file cluster (cylinder, 1-based)
+;   0060:3806h (byte): active drive (1=FDD1/90h, 2=FDD2/91h)
 .8086
 .model tiny
 
@@ -70,6 +71,8 @@ int_c6_entry:
     je fn_write_byte_jmp
     cmp di, 0008h
     je fn_rename_jmp
+    cmp di, 0009h
+    je fn_free_jmp
     cmp di, 000Eh
     je fn_read_sector_jmp
     cmp di, 002Dh
@@ -101,10 +104,12 @@ fn_write_byte_jmp:
     jmp fn_write_byte
 fn_rename_jmp:
     jmp fn_rename
+fn_free_jmp:
+    jmp fn_free
 
 ; Helper: return INT 1Bh device code (90h + drive-1) in AL
 get_dev:
-    mov al, byte ptr ds:[2C06h]
+    mov al, byte ptr ds:[3806h]
     cmp al, 2
     je short dev_fdd2
     mov al, 90h
@@ -114,36 +119,36 @@ dev_fdd2:
     ret
 
 fn_close:
-    ; If opened for write (mode=2), flush 0060:2800h (1024B) to file cluster
-    cmp byte ptr ds:[2C04h], 2
+    ; If opened for write (mode=2), flush 0060:2800h (4096B) to file cluster
+    cmp byte ptr ds:[3804h], 2
     jne short close_ok
     push bx
     push cx
     push dx
     ; Append EOF marker (1Ah) if space remains
-    mov bx, word ptr ds:[2C00h]
-    cmp bx, 0400h
+    mov bx, word ptr ds:[3800h]
+    cmp bx, 1000h
     jae short close_no_eof
     mov byte ptr ds:[bx+2800h], 1Ah
 close_no_eof:
-    mov cl, byte ptr ds:[2C05h]
+    mov cl, byte ptr ds:[3805h]
     mov ch, 03h                     ; N=3 (1024B)
-    mov dx, 0001h                   ; DH=0, DL=1
+    mov dx, 0001h                   ; DH=0, DL=1..4
     mov bp, 2800h                   ; ES:BP = 0060:2800h
     call get_dev
     mov ah, 55h                     ; INT 1Bh AH=55h WRITE DATA (MFM + SEEK)
-    mov bx, 1024
+    mov bx, 4096
     int 1Bh
     pop dx
     pop cx
     pop bx
     jc short close_err
 close_ok:
-    mov byte ptr ds:[2C04h], 0
+    mov byte ptr ds:[3804h], 0
     xor ax, ax
     jmp c6_done
 close_err:
-    mov byte ptr ds:[2C04h], 0
+    mov byte ptr ds:[3804h], 0
     mov ah, 36h
     jmp c6_done
 
@@ -257,18 +262,18 @@ open_found:
     mov byte ptr ds:[bx+0Fh], al
     ; Map cluster (entry[10], 1-based) to cylinder = entry[10], H=0, R=1
     mov cl, byte ptr ds:[si+10]
-    mov byte ptr ds:[2C05h], cl
+    mov byte ptr ds:[3805h], cl
     mov ch, 03h                     ; N=3 (1024B)
-    mov dx, 0001h                   ; DH=0, DL=1
-    mov bp, 2800h                   ; read file data into 0060:2800h
+    mov dx, 0001h                   ; DH=0, DL=1..4
+    mov bp, 2800h                   ; read file data into 0060:2800h (4096B)
     call get_dev
     mov ah, 56h
-    mov bx, 1024
+    mov bx, 4096
     int 1Bh
     jc short open_not_found
-    mov word ptr ds:[2C00h], 0000h  ; read offset = 0
-    mov word ptr ds:[2C02h], 0400h  ; buffer size = 1024
-    mov byte ptr ds:[2C04h], 1      ; mode = read
+    mov word ptr ds:[3800h], 0000h  ; read offset = 0
+    mov word ptr ds:[3802h], 1000h  ; buffer size = 4096
+    mov byte ptr ds:[3804h], 1      ; mode = read
     pop di
     pop dx
     pop cx
@@ -335,11 +340,11 @@ ow_use_new:
     pop si
     mov byte ptr ds:[si+9], 80h
     mov byte ptr ds:[si+10], bl
-    mov byte ptr ds:[2C05h], bl
-    ; Clear 1024B output buffer at 0060:2800h
+    mov byte ptr ds:[3805h], bl
+    ; Clear 4096B output buffer at 0060:2800h
     push di
     mov di, 2800h
-    mov cx, 512
+    mov cx, 2048
     xor ax, ax
     cld
     rep stosw
@@ -353,9 +358,9 @@ ow_use_new:
     mov dx, 0001h
     int 1Bh
     jc open_not_found
-    mov word ptr ds:[2C00h], 0000h
-    mov word ptr ds:[2C02h], 0400h
-    mov byte ptr ds:[2C04h], 2      ; mode = write
+    mov word ptr ds:[3800h], 0000h
+    mov word ptr ds:[3802h], 1000h
+    mov byte ptr ds:[3804h], 2      ; mode = write
     pop di
     pop dx
     pop cx
@@ -365,12 +370,12 @@ ow_use_new:
 
 fn_write_byte:
     push si
-    mov si, word ptr ds:[2C00h]
-    cmp si, 0400h
+    mov si, word ptr ds:[3800h]
+    cmp si, 1000h
     jae short wr_full
     mov byte ptr ds:[si+2800h], al
     inc si
-    mov word ptr ds:[2C00h], si
+    mov word ptr ds:[3800h], si
     pop si
     xor ax, ax
     jmp c6_done
@@ -381,12 +386,12 @@ wr_full:
 
 fn_read_byte:
     push si
-    mov si, word ptr ds:[2C00h]
-    cmp si, word ptr ds:[2C02h]
+    mov si, word ptr ds:[3800h]
+    cmp si, word ptr ds:[3802h]
     jae short read_eof
     mov al, byte ptr ds:[si+2800h]
     inc si
-    mov word ptr ds:[2C00h], si
+    mov word ptr ds:[3800h], si
     cmp al, 1Ah
     je short read_eof_byte
     xor ah, ah
@@ -403,9 +408,49 @@ fn_start:
     mov ah, 00h
     jmp c6_done
 
+fn_free:
+    push bx
+    push cx
+    push dx
+    push di
+    mov bp, 2400h
+    call get_dev
+    mov ah, 56h
+    mov bx, 1024
+    mov cx, 0323h
+    mov dx, 0001h
+    int 1Bh
+    jc short free_err
+    mov si, 2400h
+    mov cx, 16
+    xor ax, ax
+free_scan:
+    mov dl, byte ptr ds:[si]
+    cmp dl, 00h
+    je short free_inc
+    cmp dl, 0FFh
+    jne short free_next
+free_inc:
+    inc ax
+free_next:
+    add si, 16
+    loop free_scan
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    jmp c6_done
+free_err:
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    mov ah, 36h
+    jmp c6_done
+
 fn_select_drive:
     mov byte ptr ds:[152Bh], al
-    mov byte ptr ds:[2C06h], al
+    mov byte ptr ds:[3806h], al
     cmp al, 1
     jb short bad_drive
     dec al

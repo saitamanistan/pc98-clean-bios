@@ -8,14 +8,14 @@ It contains no genuine ROM bytes, copyright strings, or lockout bypass code.
 ## Disk Image Layout (`.fdi`)
 - Header: 4096 bytes (`0x1000`), FDD type `0x90`, geometry `77 x 2 x 8 x 1024`.
 - `C=0, H=0, R=1` (1024 B): Boot IPL (`ipl.asm`), loaded at `1FC0:0000`.
-- `C=0, H=0, R=2` (1024 B): Resident `INT C6h` handler (`resident.asm`), loaded at `1200:0000`.
+- `C=0, H=0, R=2..5` (up to 4096 B): Resident `INT C6h` handler (`resident.asm`), loaded at `1200:0000`.
 - `C=35, H=0, R=1`: Directory sector (16 entries x 16 bytes each).
   - `[0..5]`: Filename (6 bytes, uppercase, space-padded)
   - `[6..8]`: Extension (3 bytes, uppercase, space-padded)
   - `[9]`: Attribute (`0x80` = tokenized BASIC program)
   - `[10]`: Start cluster (1-based cylinder mapping in v0.1)
   - First byte `0x00` = deleted entry, `0xFF` = end of directory.
-- `C=n, H=0, R=1` (`n >= 1`): Single-cluster file data (max 1024 B in v0.1), EOF marked by `0x1A`.
+- `C=n, H=0, R=1..4` (`n >= 1`): Up to 4 sectors (4096 B) of file data, EOF marked by `0x1A`.
 
 ## Resident Header (`1200:0000`)
 Recognized by `basic_cold_main()` `scan_segment(0x1200)`:
@@ -36,7 +36,8 @@ Recognized by `basic_cold_main()` `scan_segment(0x1200)`:
 - `0060:152Ch..1534h`: primary 9-byte filename (`6+3` uppercase)
 - `0060:154Ch..1554h`: target 9-byte filename for `NAME` (`DI=08h`)
 - `0060:2400h..27FFh`: 1024 B sector scratch buffer
-- `0060:2800h..2BFFh`: 1024 B open-file buffer
+- `0060:2800h..37FFh`: 4096 B open-file buffer
+- `0060:3800h..3806h`: open-file state variables
 
 ## `INT C6h` Selector Contract
 Entry: `DS=ES=0060h`, `DI` = selector. Returns status in `AH` (`00h` = success).
@@ -51,21 +52,36 @@ Entry: `DS=ES=0060h`, `DI` = selector. Returns status in `AH` (`00h` = success).
 | `06h` | Read byte | none | `AX=00XXh` byte, or `AX=371Ah` at EOF |
 | `07h` | Write byte | `AL`=byte | `AX=0` or `AH=3Dh` (disk full) |
 | `08h` | Rename file | `0060:152Ch`=old, `0060:154Ch`=new | `AX=0` or `AH=35h`/`36h` |
+| `09h` | Free entries | none | `AX` = free directory entry count (`AH=00h`) |
 | `0Eh` | Read sector | `AL`=drive, `CX`=cyl, `DX`=`(head<<8)\|sec` | Tries `N=3` (1024 B), falls back to `N=1` (256 B); copies 256 B to `0060:[0506h]` |
 | `2Dh` | Start query | none | `AL=FFh`, `AH=00h` (normal prompt) |
 | `2Eh` | Load hook | none | `AX=0` |
 
+## Text Display, Color, Kanji & Box-Drawing Specification
+To support rich text UIs such as `MENU.BAS` (cyan frame, Japanese Kanji labels, inverted highlight bar):
+- **PC-98 TVRAM Text Attributes** (`COLOR fg`, first slot):
+  - Bits `0..2` (`colour & 7`): GRB color → TVRAM attr bits `5..7` (`0`=black, `1`=blue, `2`=red, `3`=magenta, `4`=green, `5`=cyan, `6`=yellow, `7`=white).
+  - Bit `3` (`colour & 8`): Blink → TVRAM attr bit `1` (`0x02`).
+  - Bit `4` (`colour & 16`): Reverse video → TVRAM attr bit `2` (`0x04`). E.g. `COLOR 23` (`16+7`) produces `0xE5` (black text on white bar).
+  - Bit `0` (`0x01`, ST) is always set (non-secret / visible).
+- **Kanji Shift Sequences**: `ESC K` (`1B 4B`) enters JIS X 0208 2-byte Kanji mode; `ESC H` (`1B 48`) returns to ANK mode.
+  - Full-width Kanji writes left cell `(ten << 8) | (ku - 0x20)` and right cell `(ten << 8) | ((ku - 0x20) | 0x80)` so PC-98 GDC / NP21W / Unicorn render both halves.
+  - Half-width keisen / box-drawing characters (`ku = 0x29..0x2B`) write a single cell.
+- **Bell (`\a` / `0x07`)**: `BEEP` emits `\a` without writing a literal `0x07` glyph cell to TVRAM.
+- **Sample `MENU.BAS`** (cluster 4): clean-room interactive utility menu using cyan box borders (`COLOR 5`), JIS Kanji titles (`ESC K`/`ESC H`), reverse highlight bar (`COLOR 23`), and cursor positioning (`LOCATE`).
+
 ## BASIC Statements
 - `FILES ["drive:"]` (`0xA0`/`0xB3`)
-- `LOAD "name"` (`0xB1`)
+- `LOAD "name"` (`0xB1`), `MERGE "name"` (`0xB5`), `CHAIN "name"` (`0x8B`)
 - `SAVE "name"` (`0xD3`)
 - `KILL "name"` (`0xAA`)
 - `NAME "old" AS "new"` (`0xB8`)
-- `NEW` (`0xB9`)
+- `NEW` (`0xB9`), `DELETE [lo][-hi]` (`0x90`)
+- `TRON` (`0xD7`), `TROFF` (`0xD8`), `BEEP` (`0x83`), `WAIT port,mask[,xor]` (`0xDF`)
 - `RUN` (`0xC8`), `LIST` (`0xE3`)
 
 ## Known Limitations (v0.1)
-- Single-cluster files (max 1024 B); FAT chain traversal is not yet implemented.
+- Single-cluster files (max 4096 B); FAT chain traversal is not yet implemented.
 - Directory scan uses `C=35, H=0, R=1` for write/rename/kill.
 - `SAVE` writes tokenized format (`0x80`); ASCII `SAVE "name",A` is not yet implemented.
 - Sequential/random data file I/O (`OPEN`/`CLOSE`/`PRINT#`/`INPUT#`/`FIELD`/`GET`/`PUT`) is not yet implemented.
