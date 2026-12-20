@@ -287,27 +287,6 @@ static int disk_load_protected_program(const char *name)
     wa[fcb + 0x23] = 0;
     result = disk_resident_call(0, (uint16_t)fcb, 0, 0);
     if (result & 0xFF00u) return 0;
-    if (wa[fcb + 0x0F] == 0x01) {
-        uint16_t start = 0, length = 0;
-        unsigned char __far *target;
-        for (i = 0; i < 4; i++) {
-            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
-            if (result & 0xFF00u) return 0;
-            if (i < 2) start |= (uint16_t)(uint8_t)result << (8 * i);
-            else length |= (uint16_t)(uint8_t)result << (8 * (i - 2));
-        }
-        if (length < start) return 0;
-        length = (uint16_t)(length - start);
-        target = (unsigned char __far *)(((uint32_t)basic_get_def_segment() << 16) | start);
-        for (i = 0; i < length; i++) {
-            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
-            if (result & 0xFF00u) return 0;
-            target[i] = (uint8_t)result;
-        }
-        result = disk_resident_call(0, (uint16_t)fcb, 0, 1);
-        return (result & 0xFF00u) ? 0 : 2;
-    }
-    protected_file = wa[fcb + 0x0F] == 0xA0;
     if (wa[fcb + 0x0F] == 0x00) {
         /* ASCII BASIC file: read lines into basic_linebuf and tokenize via REPL */
         unsigned int li = 0;
@@ -332,39 +311,17 @@ static int disk_load_protected_program(const char *name)
         result = disk_resident_call(0, (uint16_t)fcb, 0, 1);
         return (result & 0xFF00u) ? 0 : 1;
     }
-    if (!protected_file && wa[fcb + 0x0F] != 0x80) return 0;
-    for (;;) {
-        unsigned int length, j;
-        uint8_t first;
-        result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
-        first = (uint8_t)result;
-        if (first == 0x1A && (result >> 8) == 0x37) break;
-        if (result & 0xFF00u) return 0;
-        result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
-        if (first == 0x1A && (result >> 8) == 0x37) break;
-        if (result & 0xFF00u) return 0;
-        if (protected_file) {
-            first = (uint8_t)((first << 1) | (first >> 7));
-            result = (uint8_t)(((uint8_t)result << 1) | ((uint8_t)result >> 7));
-        }
-        length = first | ((unsigned int)(uint8_t)result << 8);
-        if (length == 0) break;
-        if (pos > cap - 2 || length < 5 || length > cap - pos - 2) return 0;
-        dst[pos++] = (uint8_t)length;
-        dst[pos++] = (uint8_t)(length >> 8);
-        for (j = 2; j < length; j++) {
-            uint8_t ch;
-            result = disk_resident_call(0, (uint16_t)fcb, 0, 6);
-            if (result & 0xFF00u) return 0;
-            ch = (uint8_t)result;
-            dst[pos++] = protected_file ? (uint8_t)((ch << 1) | (ch >> 7)) : ch;
-        }
+    {
+        static struct BasicDiskIoRequest req;
+        req.op = 12;
+        req.fcb = (uint16_t)fcb;
+        req.cap = (uint16_t)cap;
+        req.len = basic_get_def_segment();
+        req.buf = dst;
+        req.c6_fn = basic_disk_c6_far_ptr();
+        if (!basic_kanji_ext_call(5, &req)) return 0;
+        return (int)req.mode;
     }
-    dst[pos++] = 0;
-    dst[pos] = 0;
-    result = disk_resident_call(0, (uint16_t)fcb, 0, 1);
-    if (result & 0xFF00u) return 0;
-    return 1;
 #else
     (void)name;
     return 0;

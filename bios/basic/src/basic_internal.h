@@ -150,6 +150,26 @@ struct BasicRndRequest {
     int status;             /* out: 0 ok, 1 error */
 };
 
+typedef uint16_t (__far *basic_disk_c6_far_fn)(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
+
+struct BasicDiskIoRequest {
+    uint8_t op;             /* 0=getc, 1=read_line, 2=read_field, 3=close, 4=open, 5=kill, 6=name, 7=select */
+    uint8_t is_string;
+    uint8_t err;
+    uint8_t eof;
+    uint8_t mode;
+    uint8_t fileno;
+    uint16_t fcb;
+    int16_t pushback;
+    int16_t byte_out;
+    uint16_t len;
+    uint16_t cap;
+    unsigned char __far *buf;
+    const char __far *fname;
+    const char __far *fname2;
+    basic_disk_c6_far_fn c6_fn;
+};
+
 const unsigned char __far *basic_prog_base(void);
 unsigned int basic_prog_cap(void);
 unsigned int basic_prog_used(void);
@@ -159,6 +179,9 @@ uint16_t basic_disk_c6(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t di);
 #pragma aux basic_disk_c6 parm [ax] [bx] [cx] [di] value [ax] modify [ax bx cx dx si di];
 uint16_t basic_disk_c6_dx(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t dx, uint16_t di);
 #pragma aux basic_disk_c6_dx parm [ax] [bx] [cx] [dx] [di] value [ax] modify [ax bx cx dx si di];
+basic_disk_c6_far_fn basic_disk_c6_far_ptr(void);
+int ow_cold_disk_io(void *rq);
+#pragma aux ow_cold_disk_io = "db 09Ah" "dw 04034h" "dw 0F800h" parm [ax] value [ax] modify [ax];
 uint16_t basic_disk_b4(uint16_t bp_in);
 #pragma aux basic_disk_b4 parm [ax] value [ax] modify [ax bx cx dx si di];
 #endif
@@ -173,6 +196,7 @@ void basic_repl_line(void);
 void basic_command_error(unsigned int code);
 void basic_clear_vars(void);
 void core_list(void);
+int basic_kanji_ext_call(int svc_no, void *rq);
 void core_list_one(unsigned int target);
 int core_run(void);
 int core_run_from(unsigned int line);
