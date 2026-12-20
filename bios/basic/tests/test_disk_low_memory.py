@@ -350,6 +350,24 @@ class DiskLowMemoryTests(unittest.TestCase):
             _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
         self.assertIn(b' 200  0  2  200 \nOk\n', output, repr(output))
 
+    def test_type_command_with_paging(self):
+        lines = ''.join(f'LINE {i:02d}\r\n' for i in range(1, 26)).encode('ascii')
+        c6 = self._disk_io_c6_handler()
+        for keys in ('TYPE "DOC.TXT"\r ', 'TYPE "DOC.TXT",N\r'):
+            cfg = {
+                'entry': 3, 'resident': True, 'startup_command': 'PRINT 1',
+                'seg0': {'0500': 16, '0501': 4, '0B0A': 0x00, '0B0B': 0x80},
+                'patches': [
+                    (0x12100, c6),
+                    (0x50100, (0).to_bytes(2, 'little') + b'\x00\x00' + len(lines).to_bytes(2, 'little') + lines),
+                ],
+                'keys': keys,
+            }
+            with open(harness.BANK, 'rb') as file:
+                _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+            self.assertIn(b'LINE 20\nLINE 21\n', output, repr(output))
+            self.assertIn(b'LINE 25\nOk\n', output, repr(output))
+
 
 if __name__ == '__main__':
     unittest.main()

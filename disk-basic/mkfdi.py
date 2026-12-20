@@ -111,6 +111,16 @@ def build_fdi(ipl_path: Path, resident_path: Path, out_path: Path) -> None:
     demo_off = ((2 * HEADS + 0) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
     data[demo_off : demo_off + len(demo_prog)] = demo_prog
 
+    # Write clean-room README.TXT at cluster 3 (C=3, H=0, R=1)
+    readme_text = (
+        b"M26 DISK-BASIC (Misato standard basic)\r\n"
+        b"Clean-room PC-98 DISK-BASIC floppy image.\r\n"
+        b"Try: FILES, TYPE \"README.TXT\", RUN \"HELLO.BAS\", RUN \"MENU.BAS\".\r\n"
+        b"\x1a"
+    )
+    readme_off = ((3 * HEADS + 0) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
+    data[readme_off : readme_off + len(readme_text)] = readme_text
+
     # Write clean-room MENU.BAS at cluster 4 (C=4, H=0, R=1)
     # Uses ESC K / ESC H (JIS X 0208), COLOR 5 (cyan), COLOR 23 (reverse white), LOCATE.
     def jis_esc(text: str) -> bytes:
