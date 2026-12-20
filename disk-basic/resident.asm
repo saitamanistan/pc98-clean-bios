@@ -139,8 +139,9 @@ fn_read_block_jmp:
     jmp fn_read_block
 
 ; Helper: return INT 1Bh device code (90h + drive-1) in AL
+; Reads 0060:152Bh directly so callers like program.c (which set [152Bh] without DI=05h) work.
 get_dev:
-    mov al, byte ptr ds:[3806h]
+    mov al, byte ptr ds:[152Bh]
     cmp al, 2
     je short dev_fdd2
     mov al, 90h
