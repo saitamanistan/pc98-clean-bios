@@ -27,7 +27,7 @@ KEYMAP = {
     "z": 0x29, ".": 0x31, "-": 0x0B, ",": 0x30, " ": 0x34, "\n": 0x1C,
 }
 SHIFT_KEYMAP = {
-    '"': 0x02, "!": 0x01, "*": 0x27, "?": 0x32, "(": 0x08, ")": 0x09,
+    '"': 0x02, "!": 0x01, "*": 0x27, "?": 0x32, "(": 0x08, ")": 0x09, "$": 0x04,
 }
 
 
@@ -198,7 +198,15 @@ def main() -> int:
         tv = send(lib, m, "run\n")
         assert 'run\nHELLO FROM CLEAN-ROOM DISK-BASIC!' in tv.split('load "asc.bas"\n')[-1], f"ASCII LOAD failed:\n{tv}"
 
-        print("PASS: boot, banner, FILES, wildcard, DSKF, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
+        # WRITE, COMMON, and DSKI$ tests
+        tv = send(lib, m, 'write 1,"hi"\n')
+        assert ' 1 ,"hi"' in tv.split('write 1,"hi"\n')[-1], f"WRITE failed:\n{tv}"
+        tv = send(lib, m, "common a\n")
+        assert "common a\nOk" in tv, f"COMMON failed:\n{tv}"
+        tv = send(lib, m, "print left$(dski$(1,35,0,1),6)\n")
+        assert "HELLO" in tv.split("print left$(dski$(1,35,0,1),6)\n")[-1], f"DSKI$ failed:\n{tv}"
+
+        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
         return 0
     finally:
         lib.pc98_destroy(m)

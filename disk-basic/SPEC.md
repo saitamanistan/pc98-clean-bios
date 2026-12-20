@@ -76,12 +76,14 @@ To support rich text UIs such as `MENU.BAS` (cyan frame, Japanese Kanji labels, 
 ## BASIC Statements & Functions
 - `FILES ["[d:]pattern"]` (`0xA0`/`0xB3`) with `*` / `?` wildcard matching
 - `DSKF(drive)` (`0xFF 0x1D`): returns free directory entry count via `INT C6h DI=09h`
+- `DSKI$(drive,cyl,head,sec)` (`0xFF 0x41`): reads a 255-byte prefix of the logical sector via `INT C6h DI=0Eh`
 - `LOAD "name"` (`0xB1`): tokenized (`0x80`), protected (`0xA0`), or ASCII (`0x00`)
-- `MERGE "name"` (`0xB5`), `CHAIN "name"` (`0x8B`)
+- `MERGE "name"` (`0xB5`), `CHAIN "name"` (`0x8B`), `COMMON` (`0x8A`)
 - `SAVE "name"[,A]` (`0xD3`): tokenized (`0x80`) or ASCII listing (`0x00` with `,A`)
 - `KILL "name"` (`0xAA`)
 - `NAME "old" AS "new"` (`0xB8`)
 - `NEW` (`0xB9`), `DELETE [lo][-hi]` (`0x90`)
+- `WRITE expr[,expr...]` (`0xE2`)
 - `TRON` (`0xD7`), `TROFF` (`0xD8`), `BEEP` (`0x83`), `WAIT port,mask[,xor]` (`0xDF`)
 - `RUN` (`0xC8`), `LIST` (`0xE3`)
 

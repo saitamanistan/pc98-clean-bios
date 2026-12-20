@@ -1268,6 +1268,42 @@ static struct BasicString string_function(unsigned char fn) {
     if (fn == 0x3c) {                  /* STR$ */
         x = expr(); function_close(); return make_number_string(x);
     }
+    if (fn == 0x41) {                  /* DSKI$(drive, cyl, head, sec) */
+        int drv, cyl, head, sec;
+        drv = expr_int();
+        if (!function_comma()) return alloc_string(0);
+        cyl = expr_int();
+        if (!function_comma()) return alloc_string(0);
+        head = expr_int();
+        if (!function_comma()) return alloc_string(0);
+        sec = expr_int();
+        if (!function_close() || err) return alloc_string(0);
+        if (drv < 1 || drv > 9 || cyl < 0 || cyl > 255 ||
+            head < 0 || head > 1 || sec < 1 || sec > 26) {
+            err = ERR_ILLEGAL_FUNCTION;
+            return alloc_string(0);
+        }
+#ifdef __WATCOMC__
+        {
+            volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+            volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
+            uint16_t buf_off = words[0x0506 / 2];
+            uint16_t drv_tbl = words[0x0508 / 2];
+            uint16_t rc;
+            if (!buf_off || !drv_tbl) { err = RAISED_ERROR | 53; return alloc_string(0); }
+            rc = basic_disk_c6((uint16_t)drv, 0, 0x8000, 0x0005);
+            if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return alloc_string(0); }
+            rc = basic_disk_c6_dx((uint16_t)drv, drv_tbl, (uint16_t)cyl,
+                                  (uint16_t)(((head & 1) << 8) | (sec & 0xFF)), 0x000E);
+            if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return alloc_string(0); }
+            out = alloc_string(255);
+            for (i = 0; i < 255; i++) out.data[i] = wa[buf_off + i];
+            return out;
+        }
+#else
+        return alloc_string(0);
+#endif
+    }
     if (fn == 0x44) {                  /* INPUT$ */
         countf = expr();
         skip_ws();
@@ -1460,7 +1496,7 @@ int is_string_function_token(void) {
     return fn == 0x01 || fn == 0x1c || fn == 0x24 || fn == 0x28 || fn == 0x2d ||
            fn == 0x2f || fn == 0x30 || fn == 0x31 || fn == 0x33 ||
            fn == 0x36 || fn == 0x3c || fn == 0x3d || fn == 0x3e ||
-           fn == 0x44 || fn == 0x49 || fn == 0x4a;
+           fn == 0x41 || fn == 0x44 || fn == 0x49 || fn == 0x4a;
 }
 
 int is_string_variable_token(void)
@@ -4781,6 +4817,38 @@ static int exec_line(void) {
         if (c == 0xDF) { adv(); if (st_wait()) return 1; continue; } /* WAIT */
         if (c == 0xB5) { adv(); if (st_merge()) return 1; continue; } /* MERGE */
         if (c == 0x8B) { adv(); return st_chain(); } /* CHAIN */
+        if (c == 0x8A) { /* COMMON var[,var...] */
+            adv();
+            while (*txt && *txt != ':' && *txt != 0x8F) adv();
+            continue;
+        }
+        if (c == 0xE2) { /* WRITE expr[,expr...] */
+            int first = 1;
+            adv();
+            for (;;) {
+                skip_ws();
+                if (rd() == 0 || rd() == ':') break;
+                if (!first) print_putc(',');
+                first = 0;
+                if (rd() == '"' || is_string_function_token() || is_string_variable_token()) {
+                    struct BasicString s = string_value();
+                    unsigned int si;
+                    if (err) return 1;
+                    print_putc('"');
+                    for (si = 0; si < s.len; si++) print_putc((int)s.data[si]);
+                    print_putc('"');
+                } else {
+                    mbf32_t v = expr();
+                    if (err) return 1;
+                    out_real(v);
+                }
+                skip_ws();
+                if (rd() != ',') break;
+                adv();
+            }
+            print_putc('\n');
+            continue;
+        }
         if (c == 0xC6) { int r; adv(); r = st_return(); if (r == 1) return 1; return 0; }  /* RETURN */
         err = RAISED_ERROR | 2; return 1;   /* unsupported statement in v1 */
     }
