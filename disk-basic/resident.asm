@@ -170,7 +170,7 @@ rw_dir_sec:
     push dx
     mov bp, 2400h
     mov dh, 00h
-    mov cx, 0123h                   ; C=35, N=1 (256B fallback for N88-BASIC d88)
+    mov cx, 0123h                   ; C=35, N=1 (256B fallback for NEC-BASIC for PC98 d88)
     mov bx, 256
     call get_dev
     mov ah, 56h
@@ -409,7 +409,7 @@ open_found:
     mov bx, 4096
     int 1Bh
     jnc short open_read_ok
-    ; Fallback: genuine N88-BASIC 2HD disk (N=1, 256B sectors, C=cluster/2, H=cluster%2)
+    ; Fallback: genuine NEC-BASIC for PC98 2HD disk (N=1, 256B sectors, C=cluster/2, H=cluster%2)
     ; Read logical sectors R=1..16 one by one into 0060:2800h..37FFh.
     mov bp, 2800h
     mov dl, 1                       ; R = 1..16
@@ -915,7 +915,7 @@ rb_done:
 
 fn_read_sector:
     ; Try 2HD 1024B sector (N=3) first, then fall back to 256B (N=1) for
-    ; genuine N88-BASIC disks mounted in FDD2.
+    ; genuine NEC-BASIC for PC98 disks mounted in FDD2.
     push cx
     push dx
     push si
