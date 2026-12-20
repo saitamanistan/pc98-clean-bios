@@ -169,6 +169,10 @@ jobs:
 
       - name: Create or update GitHub Release
         env:
+          PLATFORM_NOTES: >-
+            **Supported platforms: macOS (Mac), Windows, and Linux.**
+            Build and test ROMs on macOS or Linux (Ubuntu/Debian).
+            On Windows, download the native GUI ZIP or use WSL to build ROMs.
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -202,7 +206,7 @@ jobs:
               gh release upload "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" --clobber
             else
               gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
-                --title "${RELEASE_TAG}" --generate-notes
+                --title "${RELEASE_TAG}" --notes "$PLATFORM_NOTES" --generate-notes
             fi
             exit 0
           fi
@@ -213,22 +217,23 @@ jobs:
             echo "release ${RELEASE_TAG} already exists; leaving it alone"
           elif git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
-              --title "${RELEASE_TAG}" --generate-notes
+              --title "${RELEASE_TAG}" --notes "$PLATFORM_NOTES" --generate-notes
           else
             gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
               --target "${GITHUB_SHA}" \
-              --title "${RELEASE_TAG}" --generate-notes
+              --title "${RELEASE_TAG}" --notes "$PLATFORM_NOTES" --generate-notes
           fi
 
+          ROLLING_NOTES="$(printf '%s\n\nAutomated build from master (%s).' "$PLATFORM_NOTES" "$GITHUB_SHA")"
           # Rolling prerelease that always follows master.
           git tag -f master "${GITHUB_SHA}"
           git push -f origin "refs/tags/master"
           if gh release view master >/dev/null 2>&1; then
             gh release upload master "${ZIP_FILE}" "${WIN_ZIP_FILE}" --clobber
-            gh release edit master --notes "Automated build from master (${GITHUB_SHA})."
+            gh release edit master --notes "$ROLLING_NOTES"
           else
             gh release create master "${ZIP_FILE}" "${WIN_ZIP_FILE}" \
               --prerelease \
               --title "master (latest)" \
-              --notes "Automated build from master (${GITHUB_SHA})."
+              --notes "$ROLLING_NOTES"
           fi

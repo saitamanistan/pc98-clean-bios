@@ -1,9 +1,13 @@
 # pc98-clean-bios
 
-A clean-room implementation of the PC-98 BIOS, written in C
-(gcc-ia16), with assembly used only as inline asm where the
-hardware ABI fixes the code shape (entry points, bank switching,
-interrupt prologues).
+A clean-room implementation of the PC-98 BIOS in C and assembly,
+built with Open Watcom V2.
+
+**Supported platforms: macOS (Mac), Windows, and Linux.**
+
+- [macOS](#building-roms-on-macos) — Build and test the ROMs locally with Clang and Open Watcom.
+- [Windows](#building-from-windows-powershell) — Run the native Windows GUI from the release ZIP. Use WSL to build the ROMs.
+- [Linux](#building-and-running-on-linux--wsl-ubuntu--debian) — Build and test the ROMs on Ubuntu or Debian.
 
 Copyright (C) 2026 Kazuhiko Hotta (@saitamanistan)
 SPDX-License-Identifier: GPL-2.0-or-later
