@@ -254,9 +254,15 @@ data_service(struct BasicDataRequest __far *r)
     r->val_pending = 0;
     for (;;) {
         if (pos) {
+            const unsigned char __far *orig = pos;
             q = pos;
             while (*q == ' ' || *q == '\t' || (*q >= 1 && *q <= 0x0A)) q++;
             if (*q && *q != ':') { pos = q; break; }
+            if (orig[-1] == ',') {
+                r->is_string = 1; r->text = q; r->len = 0;
+                r->rec = rec; r->pos = 0; r->status = 1;
+                return 0;
+            }
             pos = 0;
         }
         if (!rec) { r->rec = 0; r->pos = 0; return 0; }
