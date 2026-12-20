@@ -37,6 +37,11 @@ jobs:
       - name: Build clean-room DISK-BASIC image
         run: make -C disk-basic
 
+      - name: Build emulator harnesses
+        run: |
+          make -C unicorn-harness/core libunicorn_pc98.so
+          make -C unicorn-harness/diff
+
       - name: Run test suite
         run: make test
 
