@@ -44,6 +44,9 @@ if getattr(sys, "frozen", False):
     ROOT = sys._MEIPASS
 else:
     ROOT = os.path.dirname(os.path.dirname(HERE))
+# Qt on macOS resolves the generic monospace family to the proportional UI font.
+_FIXED_STYLE = "font-family: Menlo;" if sys.platform == "darwin" else "font-family: monospace;"
+
 _CORE_LIB_NAME = ("libunicorn_pc98.dll" if sys.platform == "win32"
                   else "libunicorn_pc98.so")
 CORE_LIB = os.path.join(ROOT, "unicorn-harness", "core", _CORE_LIB_NAME)
@@ -1047,13 +1050,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             "padding: 4px 10px; border-radius: 4px; }"
             "QPushButton:hover { background-color: #323b4d; }"
             "QLineEdit, QPlainTextEdit, QListWidget, QTreeWidget { background-color: #11151c; "
-            "border: 1px solid #30394a; color: #dbe2ea; font-family: monospace; }"
+            "border: 1px solid #30394a; color: #dbe2ea; " + _FIXED_STYLE + " }"
             "QDockWidget::title { background: #202633; padding: 5px 8px; font-weight: bold; }"
             "QTabBar::tab { background: #202633; padding: 6px 12px; font-size: 12px; "
             "border: 1px solid #30394a; min-width: 64px; }"
             "QTabBar::tab:selected { background: #2c3547; color: #ffffff; border-bottom: 2px solid #4ea1ff; }"
             "QToolTip { background-color: #1e2633; color: #f0f4f8; border: 1px solid #4ea1ff; "
-            "padding: 3px 6px; font-family: monospace; font-size: 11px; }"
+            "padding: 3px 6px; " + _FIXED_STYLE + " font-size: 11px; }"
         )
 
         self._exec_bps = set()
@@ -1311,7 +1314,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.crt_mode_lbl = QtWidgets.QLabel()
         self.crt_mode_lbl.setStyleSheet(
-            "color: #9aa5b4; font-family: monospace; font-size: 11px; padding: 2px 4px;"
+            "color: #9aa5b4; " + _FIXED_STYLE + " font-size: 11px; padding: 2px 4px;"
         )
         layout.addWidget(self.crt_mode_lbl)
         layout.addWidget(self._build_special_keys_bar())
@@ -2265,14 +2268,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.regs_lbl = QtWidgets.QLabel()
         self.regs_lbl.setStyleSheet(
-            "font-family: monospace; font-size: 12px; background: #11151c; "
+            _FIXED_STYLE + " font-size: 12px; background: #11151c; "
             "border: 1px solid #30394a; padding: 6px;"
         )
         vbox.addWidget(self.regs_lbl)
 
         self.disasm_list = QtWidgets.QListWidget()
         self.disasm_list.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.disasm_list.setStyleSheet("font-family: monospace; font-size: 12px;")
+        self.disasm_list.setStyleSheet(_FIXED_STYLE + " font-size: 12px;")
         self.disasm_list.itemDoubleClicked.connect(self._toggle_bp_item)
         vbox.addWidget(self.disasm_list, 1)
 
@@ -2653,7 +2656,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.heatmap_hex_view.setMouseTracking(True)
         self.heatmap_hex_view.viewport().setMouseTracking(True)
         self.heatmap_hex_view.viewport().installEventFilter(self)
-        self.heatmap_hex_view.setStyleSheet("font-family: monospace; font-size: 11px; background: #11151c;")
+        self.heatmap_hex_view.setStyleSheet(_FIXED_STYLE + " font-size: 11px; background: #11151c;")
         ml.addWidget(self.heatmap_hex_view, 1)
         self.setDockOptions(
             QtWidgets.QMainWindow.AllowTabbedDocks
@@ -2688,7 +2691,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         # same advances and nearly the same look on both platforms.
         fixed_font = QtGui.QFont()
         _fixed_families = QtGui.QFontDatabase.families()
-        for _family in ("Courier New", "Liberation Mono",
+        for _family in ("Menlo", "Courier New", "Liberation Mono",
                         "DejaVu Sans Mono", "Consolas", "Monospace"):
             if _family in _fixed_families:
                 fixed_font.setFamily(_family)
@@ -3016,7 +3019,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     @staticmethod
     def _rhythm_box_style(level_norm):
-        base = "font-family: monospace; font-size: 11px; font-weight: bold; border-radius: 3px; padding: 2px 4px;"
+        base = _FIXED_STYLE + " font-size: 11px; font-weight: bold; border-radius: 3px; padding: 2px 4px;"
         if level_norm <= 0.02:
             return base + " background: #1b2028; color: #5b6575; border: 1px solid #2d3542;"
         t = max(0.0, min(1.0, level_norm))

@@ -2,6 +2,10 @@
 
 This document describes the standard release process for `pc98-clean-bios` based on [`.github/workflows/release.yml`](../.github/workflows/release.yml) and `tools/bump_version.py`.
 
+The release notes for new versions and the rolling `master` build list
+**macOS (Mac), Windows, and Linux**. The Windows GUI is a native download.
+ROM builds run on macOS, Linux, and Windows through WSL.
+
 ## 1. Bump Version on `develop`
 
 1. Sync `develop` with `origin/develop`:
