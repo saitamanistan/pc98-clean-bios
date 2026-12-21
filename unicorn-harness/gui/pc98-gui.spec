@@ -17,15 +17,19 @@
 # bundle root, which back_console finds through sys._MEIPASS.
 
 import os
+import sys
 
 GUI_DIR = os.path.dirname(os.path.abspath(SPEC))
 ROOT = os.path.dirname(os.path.dirname(GUI_DIR))
 
-CORE_DLL = os.path.join(ROOT, "unicorn-harness", "core", "libunicorn_pc98.dll")
+IS_MAC = sys.platform == "darwin"
+CORE_NAME = "libunicorn_pc98.so" if IS_MAC else "libunicorn_pc98.dll"
+CORE_DLL = os.path.join(ROOT, "unicorn-harness", "core", CORE_NAME)
 if not os.path.exists(CORE_DLL):
     raise SystemExit(
-        "libunicorn_pc98.dll not found; build it first: "
-        "make -C unicorn-harness/core -f Makefile.mingw")
+        f"{CORE_NAME} not found; build it first: "
+        + ("make -C unicorn-harness/core libunicorn_pc98.so"
+           if IS_MAC else "make -C unicorn-harness/core -f Makefile.mingw"))
 
 # dist/ is a build product and is not in git, so a fresh CI
 # checkout has no ROM tree to bundle.  Include it when a local
@@ -45,11 +49,12 @@ _ICON_ICO = os.path.join(_ASSETS_DIR, "app_icon.ico")
 # cannot resolve it from libunicorn_pc98.dll either, so bundle
 # it explicitly at the location the package loader searches.
 import importlib.util
+_UC_LIB_NAME = "libunicorn.2.dylib" if IS_MAC else "unicorn.dll"
 _UC_DLL = os.path.join(
     os.path.dirname(importlib.util.find_spec("unicorn").origin),
-    "lib", "unicorn.dll")
+    "lib", _UC_LIB_NAME)
 if not os.path.exists(_UC_DLL):
-    raise SystemExit("unicorn.dll not found in the unicorn package")
+    raise SystemExit(f"{_UC_LIB_NAME} not found in the unicorn package")
 
 a = Analysis(
     [os.path.join(GUI_DIR, "back_console.py")],
