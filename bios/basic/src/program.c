@@ -247,6 +247,23 @@ static __attribute__((noinline)) const unsigned char *skip_sp(const unsigned cha
 #define disk_resident_call basic_disk_c6
 #endif
 
+int basic_disk_ext_call(struct BasicDiskIoRequest *req)
+{
+#ifdef __WATCOMC__
+    volatile uint32_t __far *sig = (volatile uint32_t __far *)0x14000000UL;
+    int (__far *gate)(struct BasicDiskIoRequest __far *) =
+        (int (__far *)(struct BasicDiskIoRequest __far *))0x14000004UL;
+    if (*sig != 0x4436324DUL) {
+        req->err = 2;
+        return 0;
+    }
+    return gate((struct BasicDiskIoRequest __far *)basic_near_far(req));
+#else
+    req->err = 2;
+    return 0;
+#endif
+}
+
 /* Protected BASIC record files use the resident disk byte service.  This
    path is limited to the file form observed on the local test disk. */
 static int disk_load_protected_program(const char *name)
@@ -262,13 +279,13 @@ static int disk_load_protected_program(const char *name)
     req.len = basic_get_def_segment();
     req.buf = dst;
     req.c6_fn = basic_disk_c6_far_ptr();
-    if (!basic_kanji_ext_call(5, &req)) return 0;
+    if (!basic_disk_ext_call(&req)) return 0;
     if (req.mode == 3) {
         fcb = req.fcb;
         *(unsigned int __far *)dst = 0;
         req.op = 17;
         req.buf = (unsigned char __far *)basic_near_far(basic_linebuf);
-        while (basic_kanji_ext_call(5, &req) && req.mode) {
+        while (basic_disk_ext_call(&req) && req.mode) {
             if (req.len) basic_repl_line();
             if (req.mode == 2) break;
         }

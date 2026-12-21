@@ -39,6 +39,18 @@ ipl_main:
     int 1Bh
     jc short ipl_fail
 
+    ; Load disk_ext.bin from C=0, H=1, R=1..8 (8 sectors = 8192 bytes) to 1400:0000
+    mov ax, 1400h
+    mov es, ax
+    xor bp, bp              ; ES:BP = 1400:0000 buffer
+    mov ah, 06h             ; INT 1Bh AH=06h READ DATA (MFM)
+    mov al, 90h             ; FDD0 2HD
+    mov bx, 8192            ; 8 x 1024-byte sectors
+    mov dx, 0101h           ; DH=1 (head 1), DL=1 (start sector 1)
+    mov cx, 0300h           ; CH=3 (1024 bytes/sector), CL=0 (cyl 0)
+    int 1Bh
+    jc short ipl_fail
+
     ; Initialize resident work area defaults at 0060:0504..050F
     mov ax, 0060h
     mov es, ax
