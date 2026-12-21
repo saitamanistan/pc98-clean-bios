@@ -5,7 +5,9 @@
 WATCOM_DEFAULT := $(abspath $(CURDIR)/../.tools/watcom)
 WATCOM_BIN ?= $(if $(wildcard $(WATCOM_DEFAULT)/binl64/wasm),$(WATCOM_DEFAULT)/binl64,)
 WASM_CMD  := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wasm
+WCC_CMD   := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wcc
 WLINK_CMD := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
+WATCOM_H  := $(abspath $(CURDIR)/../.tools/watcom/h)
 PYTHON    ?= python3
 
 all: disk-basic.fdi
@@ -22,13 +24,22 @@ resident.obj: resident.asm
 resident.bin: resident.obj
 	$(WLINK_CMD) FORMAT RAW BIN OPTION NODEFAULTLIBS OPTION QUIET NAME $@ FILE $<
 
-disk-basic.fdi: ipl.bin resident.bin mkfdi.py
-	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --out $@
+disk_ext_gate.obj: disk_ext_gate.asm
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
+
+disk_ext.obj: disk_ext.c ../bios/basic/src/basic_internal.h
+	$(WCC_CMD) -q -za99 -0 -os -ms -zl -s -I../bios/basic/src -I$(WATCOM_H) $< -fo=$@
+
+disk_ext.bin: disk_ext_gate.obj disk_ext.obj disk_ext.lnk
+	$(WLINK_CMD) @disk_ext.lnk
+
+disk-basic.fdi: ipl.bin resident.bin disk_ext.bin mkfdi.py
+	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --disk-ext disk_ext.bin --out $@
 
 test: disk-basic.fdi
 	../.venv/bin/python tests/test_disk_basic.py
 
 clean:
-	rm -f *.obj *.bin *.fdi
+	rm -f *.obj *.bin *.fdi *.map
 
 .PHONY: all test clean

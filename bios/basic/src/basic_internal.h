@@ -228,6 +228,7 @@ uint16_t basic_get_def_segment(void);
 void basic_repl_line(void);
 void basic_command_error(unsigned int code);
 void basic_clear_vars(void);
+int basic_disk_ext_call(struct BasicDiskIoRequest *req);
 extern int basic_preserve_vars;
 void core_list(void);
 int basic_kanji_ext_call(int svc_no, void *rq);

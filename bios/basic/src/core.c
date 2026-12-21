@@ -784,7 +784,7 @@ static int disk_req_call(uint8_t op)
     disk_req.op = op;
     disk_req.err = 0;
     disk_req.c6_fn = basic_disk_c6_far_ptr();
-    if (!kanji_ext_call(5, &disk_req)) {
+    if (!basic_disk_ext_call(&disk_req)) {
         if (disk_req.err) err = RAISED_ERROR | (int)disk_req.err;
         return 0;
     }

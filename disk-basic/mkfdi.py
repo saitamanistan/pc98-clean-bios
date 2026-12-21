@@ -18,15 +18,19 @@ DATA_SIZE = CYLINDERS * HEADS * SECTORS_PER_TRACK * BYTES_PER_SECTOR
 
 
 RESIDENT_MAX_BYTES = 4 * BYTES_PER_SECTOR
+DISK_EXT_MAX_BYTES = 8 * BYTES_PER_SECTOR
 
 
-def build_fdi(ipl_path: Path, resident_path: Path, out_path: Path) -> None:
+def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path: Path) -> None:
     ipl = ipl_path.read_bytes()
     resident = resident_path.read_bytes()
+    disk_ext = disk_ext_path.read_bytes()
     if len(ipl) > BYTES_PER_SECTOR:
         raise ValueError(f"IPL too large: {len(ipl)} > {BYTES_PER_SECTOR}")
     if len(resident) > RESIDENT_MAX_BYTES:
         raise ValueError(f"resident too large: {len(resident)} > {RESIDENT_MAX_BYTES}")
+    if len(disk_ext) > DISK_EXT_MAX_BYTES:
+        raise ValueError(f"disk_ext too large: {len(disk_ext)} > {DISK_EXT_MAX_BYTES}")
 
     header = bytearray(FDI_HEADER_SIZE)
     struct.pack_into(
@@ -48,6 +52,9 @@ def build_fdi(ipl_path: Path, resident_path: Path, out_path: Path) -> None:
     data[0 : len(ipl)] = ipl
     # C=0, H=0, R=2 -> offset 0x0400
     data[BYTES_PER_SECTOR : BYTES_PER_SECTOR + len(resident)] = resident
+    # C=0, H=1, R=1 -> offset 0x2000 (8 * 1024)
+    ext_off = SECTORS_PER_TRACK * BYTES_PER_SECTOR
+    data[ext_off : ext_off + len(disk_ext)] = disk_ext
 
     # Place a Clean-Room sample directory at C=35, H=0, R=1 (16-byte entries)
     dir_off = ((35 * HEADS + 0) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
@@ -176,7 +183,7 @@ def build_fdi(ipl_path: Path, resident_path: Path, out_path: Path) -> None:
     out_path.write_bytes(header + data)
     print(
         f"Wrote {out_path} ({len(header) + len(data)} bytes: "
-        f"IPL={len(ipl)}B, resident={len(resident)}B)"
+        f"IPL={len(ipl)}B, resident={len(resident)}B, disk_ext={len(disk_ext)}B)"
     )
 
 
@@ -184,9 +191,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ipl", type=Path, required=True)
     ap.add_argument("--resident", type=Path, required=True)
+    ap.add_argument("--disk-ext", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
-    build_fdi(args.ipl, args.resident, args.out)
+    build_fdi(args.ipl, args.resident, args.disk_ext, args.out)
 
 
 if __name__ == "__main__":

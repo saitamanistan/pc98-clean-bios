@@ -459,6 +459,10 @@ def run_cold(bank, syms, cfg):
     for off, val in cfg.get("seg0", {}).items():
         uc.mem_write(int(off, 16), bytes([val]))
     if cfg.get("resident"):
+        disk_ext_path = os.path.join(os.path.dirname(BANK), "..", "..", "disk-basic", "disk_ext.bin")
+        if os.path.exists(disk_ext_path):
+            with open(disk_ext_path, "rb") as disk_ext_f:
+                uc.mem_write(0x14000, disk_ext_f.read())
         # segment 1000h: registration table for INT B4h + its handler
         uc.mem_write(0x10000, struct.pack("<HHHH", 1, 0, 0xB4, 0x0100))
         uc.mem_write(0x10100, B4_HANDLER)
