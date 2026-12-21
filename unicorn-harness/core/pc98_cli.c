@@ -752,11 +752,20 @@ int main(int argc, char **argv)
     }
 
     if (!banks_dir) {
-        FILE *tf = pc98_fopen_utf8("build/banks/pc98bank7.bin", "rb");
-        if (tf) {
-            fclose(tf);
-            banks_dir = "build/banks";
-        } else {
+        static const char *const candidates[] = {"dist/roms", "build/banks", NULL};
+        int ci;
+        for (ci = 0; candidates[ci]; ci++) {
+            char probe[4096];
+            FILE *tf;
+            snprintf(probe, sizeof(probe), "%s/pc98bank7.bin", candidates[ci]);
+            tf = pc98_fopen_utf8(probe, "rb");
+            if (tf) {
+                fclose(tf);
+                banks_dir = candidates[ci];
+                break;
+            }
+        }
+        if (!banks_dir) {
             print_usage(argv[0]);
             return 2;
         }
@@ -837,10 +846,19 @@ int main(int argc, char **argv)
     }
 
     if (!font_path) {
-        FILE *tf = pc98_fopen_utf8("build/font/pc98font.bin", "rb");
-        if (tf) {
-            fclose(tf);
-            font_path = "build/font/pc98font.bin";
+        static const char *const font_candidates[] = {
+            "dist/roms/pc98font.bin",
+            "build/font/pc98font.bin",
+            NULL
+        };
+        int fi;
+        for (fi = 0; font_candidates[fi]; fi++) {
+            FILE *tf = pc98_fopen_utf8(font_candidates[fi], "rb");
+            if (tf) {
+                fclose(tf);
+                font_path = font_candidates[fi];
+                break;
+            }
         }
     }
 
