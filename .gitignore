@@ -2,8 +2,11 @@
 *.img
 *.bin
 build/
+build-gui/
 /docs/agent/
 dist/
+dist-gui/
+test-roms/
 .tools/
 .venv/
 .venv-win/
