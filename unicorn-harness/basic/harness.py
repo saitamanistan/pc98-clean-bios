@@ -460,7 +460,7 @@ def run_cold(bank, syms, cfg):
         uc.mem_write(int(off, 16), bytes([val]))
     if cfg.get("resident"):
         disk_ext_path = os.path.join(os.path.dirname(BANK), "..", "..", "disk-basic", "disk_ext.bin")
-        if os.path.exists(disk_ext_path):
+        if not cfg.get("no_disk_ext") and os.path.exists(disk_ext_path):
             with open(disk_ext_path, "rb") as disk_ext_f:
                 uc.mem_write(0x14000, disk_ext_f.read())
         # segment 1000h: registration table for INT B4h + its handler
@@ -478,6 +478,11 @@ def run_cold(bank, syms, cfg):
                 "83ff2d740d83ff00740c83ff06741831c0cfb80300cf807f01497507c647"
                 "0fa031c0cfb80040cf531ebb00508edb8b1e00018a870201ff06000130e4"
                 "3c1a7502b4371f5bcf")
+            if cfg.get("c6_clobber_152c"):
+                # Emulate commercial DISK-BASIC DI=0005h doing `mov word ptr [152Bh], ax`,
+                # which writes AH=00h into 0060:152Ch (first byte of filename).
+                handler = bytes.fromhex("83ff057506a32b1531c0cf") + handler
+                # Adjust nothing: all internal branches in `handler` are relative.
             if "disk_binary_hex" in cfg:
                 handler = handler.replace(bytes.fromhex("c6470fa0"),
                                           bytes.fromhex("c6470f01"))
