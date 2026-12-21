@@ -32,12 +32,12 @@ static void mbf_call(int service, struct BasicMbfRequest *request)
         return request.left.result; \
     }
 
+// MBF_BINARY(mbf32_cmp, ...) and MBF_UNARY(mbf32_from_i32, ...) are
+// implemented in resident 8086 assembly (mbf32_fast.asm).
 MBF_BINARY(mbf32_add, BASIC_NUM_SVC_MBF32_ADD, mbf32_t, narrow, mbf32_t, narrow)
 MBF_BINARY(mbf32_sub, BASIC_NUM_SVC_MBF32_SUB, mbf32_t, narrow, mbf32_t, narrow)
 MBF_BINARY(mbf32_mul, BASIC_NUM_SVC_MBF32_MUL, mbf32_t, narrow, mbf32_t, narrow)
 MBF_BINARY(mbf32_div, BASIC_NUM_SVC_MBF32_DIV, mbf32_t, narrow, mbf32_t, narrow)
-MBF_BINARY(mbf32_cmp, BASIC_NUM_SVC_MBF32_CMP, mbf32_t, narrow, int, comparison)
-MBF_UNARY(mbf32_from_i32, BASIC_NUM_SVC_MBF32_FROM_I32, int32_t, signed32, mbf32_t, narrow)
 MBF_UNARY(mbf32_from_u32, BASIC_NUM_SVC_MBF32_FROM_U32, uint32_t, narrow, mbf32_t, narrow)
 MBF_UNARY(mbf32_to_i32, BASIC_NUM_SVC_MBF32_TO_I32, mbf32_t, narrow, int32_t, signed32)
 MBF_UNARY(mbf32_to_u32, BASIC_NUM_SVC_MBF32_TO_U32, mbf32_t, narrow, uint32_t, narrow)
