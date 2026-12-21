@@ -161,6 +161,14 @@ class TextGdcAreaTest(unittest.TestCase):
             px1 = (col * 8 + 1) * 3
             self.assertEqual(bytes(rgb[px0:px0 + 3]), fg_rgb)
             self.assertEqual(bytes(rgb[px1:px1 + 3]), b"\x00\x00\x00")
+        # Reverse video (0xE5 = white + RV bit 2): lit dot becomes black, unlit becomes white.
+        mem[0xA0000 + 8 * 2] = 65
+        mem[0xA2000 + 8 * 2] = 0xE5
+        lib.gfx_render_rgb24(gfx, mem, font, len(font), rgb, len(rgb), 1)
+        px0 = (8 * 8) * 3
+        px1 = (8 * 8 + 1) * 3
+        self.assertEqual(bytes(rgb[px0:px0 + 3]), b"\x00\x00\x00")
+        self.assertEqual(bytes(rgb[px1:px1 + 3]), b"\xff\xff\xff")
 
 
 if __name__ == "__main__":
