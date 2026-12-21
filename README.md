@@ -54,6 +54,33 @@ uv run pc98-gui
 uv run pc98-gui --freedos
 ```
 
+### CLI Mode (`pc98-cli`)
+
+Build the standalone C CLI (`unicorn-harness/core/pc98-cli`) for headless, SSH, or lightweight interactive runs:
+
+```sh
+make -C unicorn-harness/core pc98-cli
+
+# 80x25 text console (TVRAM diff rendering + PC-98 cursor)
+./unicorn-harness/core/pc98-cli --banks build/banks --display text
+
+# Terminal graphics (640x400 Sixel output, e.g. Windows Terminal / WezTerm)
+./unicorn-harness/core/pc98-cli --banks build/banks --display term-gfx
+
+# Lightweight SDL2 window (auto-detected when libsdl2-dev is installed; otherwise launches pc98-gui)
+./unicorn-harness/core/pc98-cli --banks build/banks --display window
+```
+
+`build/font/pc98font.bin` is loaded automatically when present (override with `--font`).
+Interactive controls: `Ctrl+R` reboots the CPU; `Ctrl+]` quits (`text` / `term-gfx`).
+
+![pc98-cli Sixel output in Windows Terminal](docs/images/pc98-cli-sixel.png)
+
+| Mode | Characteristics | Best for |
+| --- | --- | --- |
+| **CLI (`pc98-cli`)** | Lightweight standalone C binary; supports `none`, `text` (80×25), `term-gfx` (640×400 Sixel), and minimal `window` (SDL2) | Headless/CI tests, SSH sessions, quick BIOS/BASIC checks |
+| **GUI (`pc98-gui`)** | Full PySide6 Back Console with debugger, memory/I/O heatmaps, OPNA sound, media manager, display filters, and MCP server | Interactive debugging, software testing, desktop use |
+
 ### Quick Image (FreeDOS(98))
 
 Create a bootable FreeDOS(98) 2HD floppy image (`.img`) or Anex86 hard disk image (`.hdi`), optionally bundling PC-98 tools into `A:\BIN\`:
