@@ -93,11 +93,11 @@ TOOLS = [
     },
     {
         "name": "pc98_control",
-        "description": "Control execution: boot, pause, reset, step_into, or step_over.",
+        "description": "Control execution: boot, pause, reset, reload_app, step_into, or step_over.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["boot", "pause", "reset", "step_into", "step_over"]},
+                "action": {"type": "string", "enum": ["boot", "pause", "reset", "reload_app", "step_into", "step_over"]},
             },
             "required": ["action"],
         },
