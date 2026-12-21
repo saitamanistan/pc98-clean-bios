@@ -268,6 +268,35 @@ basic_disk_c6_far_ptr_:
     mov ax, offset basic_disk_c6_far_
     ret
 
+; Bank 2 wrapper: pages Bank 7 in around basic_disk_c6_ and restores Bank 2.
+; Used ONLY by the Bank 2 fallback (commercial disks without M26D disk_ext)
+; so disk_ext callers on Bank 7 keep using unswitched basic_disk_c6_far_.
+public basic_disk_c6_b2_far_
+basic_disk_c6_b2_far_:
+    push di
+    mov di, cx
+    mov cx, bx
+    mov bx, dx
+    push ax
+    mov dx, 043Fh
+    mov al, 0EEh
+    out dx, al
+    pop ax
+    call basic_disk_c6_
+    push ax
+    mov dx, 043Fh
+    mov al, 0E4h
+    out dx, al
+    pop ax
+    pop di
+    retf
+
+public basic_disk_c6_b2_far_ptr_
+basic_disk_c6_b2_far_ptr_:
+    mov dx, cs
+    mov ax, offset basic_disk_c6_b2_far_
+    ret
+
 ; Call resident INT B4h with DS=ES=SS=0060h so stack-relative work stays
 ; inside the resident data segment instead of the relocated interpreter stack.
 public basic_disk_b4_
