@@ -1624,7 +1624,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                                         bits = font[foff];
                                 }
                             }
-                        } else if (ch_hi == 0) {
+                        } else {
                             uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
                             if (foff < font_len)
                                 bits = font[foff];

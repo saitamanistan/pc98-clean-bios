@@ -19,7 +19,7 @@ CORE_LINK := -Wl,-z,max-page-size=0x10000
 endif
 
 LIB := libunicorn_pc98.so
-CLI := unicorn-pc98
+CLI := pc98-cli
 
 all: $(LIB) $(CLI)
 
@@ -42,8 +42,19 @@ pc98_opna.o: pc98_opna.cpp pc98_opna.h $(wildcard $(YMFM)/*.h)
 $(YMFM_OBJS): %.o: %.cpp $(wildcard $(YMFM)/*.h) $(YMFM)/ymfm_fm.ipp
 	$(CXX) $(CXXFLAGS) -Wno-unused-parameter -std=c++17 -fPIC -c -o $@ $<
 
+SDL2_CFLAGS := $(shell pkg-config --cflags sdl2 2>/dev/null)
+SDL2_LIBS := $(shell pkg-config --libs sdl2 2>/dev/null)
+ifneq ($(strip $(SDL2_LIBS)),)
+CLI_CFLAGS := -DHAVE_SDL2 $(SDL2_CFLAGS)
+CLI_LIBS := $(SDL2_LIBS)
+else
+CLI_CFLAGS :=
+CLI_LIBS :=
+endif
+
 $(CLI): pc98_cli.c $(LIB)
-	$(CC) $(CFLAGS) -I$(UC_INC) -o $@ pc98_cli.c $(LIB) $(UC_LIB_FILE) -lm -Wl,-rpath,'$$ORIGIN' -Wl,-rpath,$(UC_LIB_DIR)
+	$(CC) $(CFLAGS) $(CLI_CFLAGS) -I$(UC_INC) -o $@ pc98_cli.c $(LIB) $(UC_LIB_FILE) $(CLI_LIBS) -lm -Wl,-rpath,'$$ORIGIN' -Wl,-rpath,$(UC_LIB_DIR)
+	ln -sf $(CLI) unicorn-pc98
 
 clean:
-	rm -f $(LIB) $(CLI) $(CORE_OBJS)
+	rm -f $(LIB) $(CLI) unicorn-pc98 $(CORE_OBJS)
