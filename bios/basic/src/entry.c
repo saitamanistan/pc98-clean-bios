@@ -236,7 +236,6 @@ static void no_program_prompt(void)
         ? "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)\n"
         : "M26-BASIC Ver 0.1.21 (Misato standard basic)\n");
     mdl_set_text_color(7); /* white */
-    out_text(banner + 45);
     out_free_bytes();
     core_repl();
     mdl_halt();
