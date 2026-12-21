@@ -13,7 +13,7 @@ UC_LIB_FILE := $(shell $(PYTHON) -c "import unicorn, os, glob; d=os.path.join(os
 ifeq ($(shell uname -s),Darwin)
 UC_LIB_DIR := $(if $(LIBUNICORN_PATH),$(LIBUNICORN_PATH),$(UC_LIB_DIR))
 UC_LIB_FILE := $(UC_LIB_DIR)/libunicorn.2.dylib
-CORE_LINK := $(UC_LIB_FILE) -Wl,-rpath,$(UC_LIB_DIR)
+CORE_LINK := $(UC_LIB_FILE) -Wl,-rpath,$(UC_LIB_DIR) -Wl,-rpath,@loader_path/../../unicorn/lib
 else
 CORE_LINK := -Wl,-z,max-page-size=0x10000
 endif

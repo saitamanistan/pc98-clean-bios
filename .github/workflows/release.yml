@@ -179,10 +179,7 @@ jobs:
         run: pip install PySide6 capstone "unicorn==2.1.4" pyinstaller
 
       - name: Build the core shared library
-        run: |
-          set -eu
-          make -C unicorn-harness/core PYTHON="$(which python)" libunicorn_pc98.so
-          install_name_tool -add_rpath "@loader_path/../../unicorn/lib" unicorn-harness/core/libunicorn_pc98.so
+        run: make -C unicorn-harness/core PYTHON="$(which python)" libunicorn_pc98.so
 
       - name: Build the executable
         run: python -m PyInstaller unicorn-harness/gui/pc98-gui.spec --distpath dist-gui --workpath build-gui
