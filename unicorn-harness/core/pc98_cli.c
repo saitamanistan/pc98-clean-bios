@@ -632,7 +632,7 @@ static void print_usage(const char *prog)
         "  --fd IMG                 Raw floppy image (BPB auto-detected)\n"
         "  --ide-rom PATH           IDE option ROM binary (mapped at D8000h)\n"
         "  --font PATH              CG font binary (pc98font.bin)\n"
-        "  --display MODE           Output mode: none (default), text, term-gfx, window\n"
+        "  --display MODE           Output mode: text (default), term-gfx, window, none\n"
         "  --ext-mib N              Extended RAM in MiB (default 0)\n"
         "  --a20 / --no-a20         Enable/disable A20 gate model (default ON)\n"
         "  --timer-irq / --no-timer-irq  Enable/disable PIT IRQ0 timer (default OFF)\n"
@@ -664,7 +664,7 @@ int main(int argc, char **argv)
     const char *wait_text = NULL;
     const char *inject_keys = NULL;
     const char *inject_scancodes = NULL;
-    const char *display_mode = "none";
+    const char *display_mode = "text";
     uint64_t max_insns = 6000000ULL;
     uint64_t slice_insns = 1000000ULL;
     int dump_tvram = 0;
