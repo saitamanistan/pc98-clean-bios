@@ -752,8 +752,14 @@ int main(int argc, char **argv)
     }
 
     if (!banks_dir) {
-        print_usage(argv[0]);
-        return 2;
+        FILE *tf = pc98_fopen_utf8("build/banks/pc98bank7.bin", "rb");
+        if (tf) {
+            fclose(tf);
+            banks_dir = "build/banks";
+        } else {
+            print_usage(argv[0]);
+            return 2;
+        }
     }
 
     if (strcmp(display_mode, "none") != 0 &&
