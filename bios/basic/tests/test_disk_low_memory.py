@@ -83,6 +83,45 @@ class DiskLowMemoryTests(unittest.TestCase):
             _, output = harness.run_cold(file.read(), harness.symbols(), cfg)
         self.assertTrue(output.startswith(b' 7 \n'), repr(output[:120]))
 
+    def test_resident_fallback_without_disk_ext(self):
+        """Commercial disks lack M26D disk_ext at 1400:0000; ROM Bank 2 must handle RUN."""
+        cfg = {
+            'entry': 3, 'resident': True, 'no_disk_ext': True,
+            'startup_command': 'RUN "ORG"',
+            'disk_file_source': '10 PRINT 7\n20 END\n',
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            machine, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertTrue(output.startswith(b' 7 \n'), repr(output[:120]))
+        self.assertEqual(bytes(machine.mem_read(0x600 + 0x152C, 9)), b'ORG      ')
+
+    def test_resident_preserves_152c_across_select_drive(self):
+        """Preserve 0060:152Ch when INT C6h DI=0005h writes word [152Bh] = AX."""
+        cfg = {
+            'entry': 3, 'resident': True, 'no_disk_ext': True, 'c6_clobber_152c': True,
+            'startup_command': 'RUN "ORG"',
+            'disk_file_source': '10 PRINT 7\n20 END\n',
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            machine, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertTrue(output.startswith(b' 7 \n'), repr(output[:120]))
+        self.assertEqual(bytes(machine.mem_read(0x600 + 0x152C, 9)), b'ORG      ')
+
+    def test_dotless_6x3_filename_without_disk_ext(self):
+        """Dotless 7-9 char N88-BASIC filenames like MOTIV400/DISPCOLOR must parse."""
+        cfg = {
+            'entry': 3, 'resident': True, 'no_disk_ext': True,
+            'startup_command': 'RUN "MOTIV400"',
+            'disk_file_source': '10 PRINT 7\n20 END\n',
+            'seg0': {'0500': 16, '0501': 4},
+        }
+        with open(harness.BANK, 'rb') as file:
+            machine, output = harness.run_cold(file.read(), harness.symbols(), cfg)
+        self.assertTrue(output.startswith(b' 7 \n'), repr(output[:120]))
+        self.assertEqual(bytes(machine.mem_read(0x600 + 0x152C, 9)), b'MOTIV400 ')
+
     def test_plain_line_length_1a_is_not_end_of_file(self):
         cfg = {
             'entry': 3, 'resident': True, 'startup_command': 'RUN "TEST"',

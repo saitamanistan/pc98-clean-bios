@@ -126,6 +126,50 @@ class TextGdcAreaTest(unittest.TestCase):
         finally:
             lib.gfx_destroy(g)
 
+    def test_text_color_palette_and_color4_not_reverse(self):
+        """Verify all PC-98 text color attributes render exact RGB pixels (COLOR 4 = green, not reverse)."""
+        lib = _load_lib()
+        lib.gfx_create.restype = ctypes.c_void_p
+        lib.gfx_destroy.argtypes = [ctypes.c_void_p]
+        lib.gfx_render_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        lib.gfx_render_rgb24.restype = ctypes.c_uint32
+        gfx = lib.gfx_create()
+        self.addCleanup(lib.gfx_destroy, gfx)
+        mem = (ctypes.c_uint8 * 0x100000)()
+        font = (ctypes.c_uint8 * 0x1800)()
+        rgb = (ctypes.c_uint8 * (640 * 400 * 3))()
+        # Leftmost pixel lit, second pixel unlit in char 'A'.
+        font[0x800 + 65 * 16] = 0x80
+        expected = {
+            1: (0x21, b"\x00\x00\xff"),  # blue
+            2: (0x41, b"\xff\x00\x00"),  # red
+            3: (0x61, b"\xff\x00\xff"),  # magenta
+            4: (0x81, b"\x00\xff\x00"),  # green (NOT 0xE5 white reverse)
+            5: (0xA1, b"\x00\xff\xff"),  # cyan
+            6: (0xC1, b"\xff\xff\x00"),  # yellow
+            7: (0xE1, b"\xff\xff\xff"),  # white
+        }
+        for col, (attr, _) in expected.items():
+            mem[0xA0000 + col * 2] = 65
+            mem[0xA2000 + col * 2] = attr
+        lib.gfx_render_rgb24(gfx, mem, font, len(font), rgb, len(rgb), 1)
+        for col, (_, fg_rgb) in expected.items():
+            px0 = (col * 8) * 3
+            px1 = (col * 8 + 1) * 3
+            self.assertEqual(bytes(rgb[px0:px0 + 3]), fg_rgb)
+            self.assertEqual(bytes(rgb[px1:px1 + 3]), b"\x00\x00\x00")
+        # Reverse video (0xE5 = white + RV bit 2): lit dot becomes black, unlit becomes white.
+        mem[0xA0000 + 8 * 2] = 65
+        mem[0xA2000 + 8 * 2] = 0xE5
+        lib.gfx_render_rgb24(gfx, mem, font, len(font), rgb, len(rgb), 1)
+        px0 = (8 * 8) * 3
+        px1 = (8 * 8 + 1) * 3
+        self.assertEqual(bytes(rgb[px0:px0 + 3]), b"\x00\x00\x00")
+        self.assertEqual(bytes(rgb[px1:px1 + 3]), b"\xff\xff\xff")
+
 
 if __name__ == "__main__":
     unittest.main()

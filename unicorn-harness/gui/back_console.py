@@ -4075,6 +4075,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self.on_stop()
             elif act == "reset":
                 self.on_reset()
+            elif act == "reload_app":
+                QtCore.QTimer.singleShot(150, self.on_reload_app)
+                return {"ok": True, "reloading": True}
             elif act == "step_into":
                 self.running = False
                 self.lib.pc98_step_into(self.machine)

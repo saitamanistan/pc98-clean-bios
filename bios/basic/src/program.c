@@ -247,6 +247,8 @@ static __attribute__((noinline)) const unsigned char *skip_sp(const unsigned cha
 #define disk_resident_call basic_disk_c6
 #endif
 
+extern uint16_t (__far *basic_disk_c6_b2_far_ptr(void))(uint16_t, uint16_t, uint16_t, uint16_t);
+
 int basic_disk_ext_call(struct BasicDiskIoRequest *req)
 {
 #ifdef __WATCOMC__
@@ -254,8 +256,8 @@ int basic_disk_ext_call(struct BasicDiskIoRequest *req)
     int (__far *gate)(struct BasicDiskIoRequest __far *) =
         (int (__far *)(struct BasicDiskIoRequest __far *))0x14000004UL;
     if (*sig != 0x4436324DUL) {
-        req->err = 2;
-        return 0;
+        req->c6_fn = basic_disk_c6_b2_far_ptr();
+        return basic_kanji_ext_call(5, req);
     }
     return gate((struct BasicDiskIoRequest __far *)basic_near_far(req));
 #else

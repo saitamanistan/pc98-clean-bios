@@ -587,7 +587,8 @@ void post_main(uint16_t seg)
         uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
         uint16_t kb, equip, pos;
 
-        post_puts_cs(0,   "M26-BIOS  Ver " BIOS_VERSION);
+        pos = post_puts_cs(0, "M26-BIOS  Ver " BIOS_VERSION);
+        while (pos) attr[--pos] = 0xA1; /* cyan */
         post_puts_cs(80,  "Copyright (C) 2026 @saitamanistan");
         post_puts_cs(160, "MEMORY ");
         for (kb = 64; kb <= 640; kb += 64) {
