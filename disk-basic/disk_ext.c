@@ -5,6 +5,9 @@
 #include <stddef.h>
 #include "basic_internal.h"
 
+static uint16_t disk_int_c6_dx(uint16_t ax, uint16_t bx, uint16_t cx, uint16_t dx, uint16_t di);
+#pragma aux disk_int_c6_dx = "int 0C6h" parm [ax] [bx] [cx] [dx] [di] value [ax] modify [ax bx cx dx si di];
+
 static int disk_parse_name_at(const char __far *name, uint16_t dest_off, unsigned char *drive_out)
 {
     volatile uint8_t __far *wa = (volatile uint8_t __far *)0x00600000UL;
@@ -590,6 +593,82 @@ int disk_ext_service(struct BasicDiskIoRequest __far *r)
             if (li < 254) r->buf[li++] = ch;
         }
     }
+    if (r->op == 19) {
+        volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
+        volatile uint8_t __far *p;
+        uint16_t buf_off = words[0x0506 / 2];
+        uint16_t rc, i;
+        if (!buf_off) { r->err = 53; return 0; }
+        rc = disk_int_c6_dx(r->len, 0, r->cap, r->fcb, 0x000B);
+        if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
+        p = (volatile uint8_t __far *)0x00600000UL + buf_off;
+        for (i = 0; i < 255; i++) r->buf[i] = p[i];
+        return 1;
+    }
+    if (r->op == 20) {
+        uint16_t rc = disk_int_c6_dx(r->len, 0, 0x8000, 0, 0x0005);
+        if (!(rc & 0xFF00u)) rc = disk_int_c6_dx(0, 0, 0, 0, 0x0009);
+        if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
+        r->cap = rc;
+        return 1;
+    }
     r->err = 2;
+    return 0;
+}
+
+int disk_rnd_service(struct BasicRndRequest __far *r)
+{
+    unsigned int i, j, cnt = *r->field_cnt;
+    r->status = 0;
+    if (r->op == 0) {
+        *r->field_cnt = 0;
+        return 1;
+    }
+    if (r->op == 1) {
+        unsigned int off = 0;
+        for (i = 0; i < cnt; i++) off += r->fields[i].len;
+        if (cnt >= RND_MAX_FIELDS || off + r->width > RND_REC_SIZE) {
+            r->status = 1;
+            return 0;
+        }
+        r->fields[cnt].a = r->a;
+        r->fields[cnt].b = r->b;
+        r->fields[cnt].off = (unsigned char)off;
+        r->fields[cnt].len = (unsigned char)r->width;
+        *r->field_cnt = (unsigned char)(cnt + 1);
+        return 1;
+    }
+    if (r->op == 2 || r->op == 3) {
+        unsigned int copy = r->src_len < r->dst_len ? r->src_len : r->dst_len;
+        unsigned int pad = r->dst_len - copy;
+        if (r->op == 3) {
+            for (i = 0; i < pad; i++) r->dst[i] = ' ';
+            for (i = 0; i < copy; i++) r->dst[pad + i] = r->src[i];
+        } else {
+            for (i = 0; i < copy; i++) r->dst[i] = r->src[i];
+            for (i = copy; i < r->dst_len; i++) r->dst[i] = ' ';
+        }
+        for (i = 0; i < cnt; i++) {
+            if (r->fields[i].a == r->a && r->fields[i].b == r->b) {
+                for (j = 0; j < r->fields[i].len; j++)
+                    r->buf[r->fields[i].off + j] = (j < r->dst_len) ? r->dst[j] : ' ';
+            }
+        }
+        return 1;
+    }
+    if (r->op == 4 || r->op == 5) {
+        unsigned int rec = r->width ? r->width : *r->rec_pos;
+        unsigned char __far *slot;
+        if (rec < 1 || rec > RND_MAX_RECS) { r->status = 1; return 0; }
+        slot = r->store + (rec - 1) * RND_REC_SIZE;
+        if (r->op == 5) {
+            for (i = 0; i < RND_REC_SIZE; i++) slot[i] = r->buf[i];
+        } else {
+            for (i = 0; i < RND_REC_SIZE; i++) r->buf[i] = slot[i];
+        }
+        *r->rec_pos = rec + 1;
+        return 1;
+    }
+    r->status = 1;
     return 0;
 }
