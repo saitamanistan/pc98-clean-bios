@@ -264,6 +264,23 @@ int basic_disk_ext_call(struct BasicDiskIoRequest *req)
 #endif
 }
 
+int basic_rnd_ext_call(struct BasicRndRequest *req)
+{
+#ifdef __WATCOMC__
+    volatile uint32_t __far *sig = (volatile uint32_t __far *)0x14000000UL;
+    int (__far *gate)(struct BasicRndRequest __far *) =
+        (int (__far *)(struct BasicRndRequest __far *))0x14000008UL;
+    if (*sig != 0x4436324DUL) {
+        req->status = 1;
+        return 0;
+    }
+    return gate((struct BasicRndRequest __far *)basic_near_far(req));
+#else
+    req->status = 1;
+    return 0;
+#endif
+}
+
 /* Protected BASIC record files use the resident disk byte service.  This
    path is limited to the file form observed on the local test disk. */
 static int disk_load_protected_program(const char *name)

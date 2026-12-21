@@ -637,65 +637,6 @@ draw_service(struct BasicDrawMacroRequest __far *r)
     return 1;
 }
 
-/* ---- Random file I/O service (service 4: FIELD/LSET/RSET/GET/PUT) ---- */
-static int KEXT_SECTION
-rnd_service(struct BasicRndRequest __far *r)
-{
-    unsigned int i, j, cnt = *r->field_cnt;
-    r->status = 0;
-    if (r->op == 0) {
-        *r->field_cnt = 0;
-        return 1;
-    }
-    if (r->op == 1) {
-        unsigned int off = 0;
-        for (i = 0; i < cnt; i++) off += r->fields[i].len;
-        if (cnt >= RND_MAX_FIELDS || off + r->width > RND_REC_SIZE) {
-            r->status = 1;
-            return 0;
-        }
-        r->fields[cnt].a = r->a;
-        r->fields[cnt].b = r->b;
-        r->fields[cnt].off = (unsigned char)off;
-        r->fields[cnt].len = (unsigned char)r->width;
-        *r->field_cnt = (unsigned char)(cnt + 1);
-        return 1;
-    }
-    if (r->op == 2 || r->op == 3) {
-        unsigned int copy = r->src_len < r->dst_len ? r->src_len : r->dst_len;
-        unsigned int pad = r->dst_len - copy;
-        if (r->op == 3) {
-            for (i = 0; i < pad; i++) r->dst[i] = ' ';
-            for (i = 0; i < copy; i++) r->dst[pad + i] = r->src[i];
-        } else {
-            for (i = 0; i < copy; i++) r->dst[i] = r->src[i];
-            for (i = copy; i < r->dst_len; i++) r->dst[i] = ' ';
-        }
-        for (i = 0; i < cnt; i++) {
-            if (r->fields[i].a == r->a && r->fields[i].b == r->b) {
-                for (j = 0; j < r->fields[i].len; j++)
-                    r->buf[r->fields[i].off + j] = (j < r->dst_len) ? r->dst[j] : ' ';
-            }
-        }
-        return 1;
-    }
-    if (r->op == 4 || r->op == 5) {
-        unsigned int rec = r->width ? r->width : *r->rec_pos;
-        unsigned char __far *slot;
-        if (rec < 1 || rec > RND_MAX_RECS) { r->status = 1; return 0; }
-        slot = r->store + (rec - 1) * RND_REC_SIZE;
-        if (r->op == 5) {
-            for (i = 0; i < RND_REC_SIZE; i++) slot[i] = r->buf[i];
-        } else {
-            for (i = 0; i < RND_REC_SIZE; i++) r->buf[i] = slot[i];
-        }
-        *r->rec_pos = rec + 1;
-        return 1;
-    }
-    r->status = 1;
-    return 0;
-}
-
 static void list_put(struct BasicListRequest __far *r, int ch)
 {
     if (r->len < r->cap) r->out[r->len++] = (unsigned char)ch;
@@ -1050,8 +991,6 @@ int basic_kanji_data_gate(int service, void __far *request)
         return renum_service((struct BasicRenumRequest __far *)request);
     if (service == 3)
         return draw_service((struct BasicDrawMacroRequest __far *)request);
-    if (service == 4)
-        return rnd_service((struct BasicRndRequest __far *)request);
     if (service == 7)
         return dbl_math_service((struct BasicDblMathRequest __far *)request);
     if (service == 8)

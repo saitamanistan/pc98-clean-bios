@@ -1486,20 +1486,13 @@ static struct BasicString string_function(unsigned char fn) {
             return alloc_string(0);
         }
 #ifdef __WATCOMC__
-        {
-            volatile uint16_t __far *words = (volatile uint16_t __far *)0x00600000UL;
-            volatile uint8_t __far *p;
-            uint16_t buf_off = words[0x0506 / 2];
-            uint16_t rc;
-            if (!buf_off) { raise_err(53); return alloc_string(0); }
-            rc = basic_disk_c6_dx((uint16_t)a[0], 0, (uint16_t)a[1],
-                                  (uint16_t)(((a[2] & 1) << 8) | (a[3] & 0xFF)), 0x000B);
-            if (rc & 0xFF00u) { raise_err((int)(rc >> 8)); return alloc_string(0); }
-            p = (volatile uint8_t __far *)0x00600000UL + buf_off;
-            out = alloc_string(255);
-            for (i = 0; i < 255; i++) out.data[i] = p[i];
-            return out;
-        }
+        out = alloc_string(255);
+        disk_req.len = (uint16_t)a[0];
+        disk_req.cap = (uint16_t)a[1];
+        disk_req.fcb = (uint16_t)(((a[2] & 1) << 8) | (a[3] & 0xFF));
+        disk_req.buf = (unsigned char __far *)out.data;
+        if (!disk_req_call(19)) return alloc_string(0);
+        return out;
 #else
         return alloc_string(0);
 #endif
@@ -2009,13 +2002,9 @@ static mbf32_t numeric_function(unsigned char fn) {
         int drv = (int)mbf32_to_i32(x);
         if (drv < 1 || drv > 9) { err = ERR_ILLEGAL_FUNCTION; return MBF32_ZERO; }
 #ifdef __WATCOMC__
-        {
-            uint16_t rc = basic_disk_c6((uint16_t)drv, 0, 0x8000, 0x0005);
-            if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return MBF32_ZERO; }
-            rc = basic_disk_c6(0, 0, 0, 0x0009);
-            if (rc & 0xFF00u) { err = RAISED_ERROR | (int)((rc >> 8) & 0xFFu); return MBF32_ZERO; }
-            return mbf32_from_i32((long)(rc & 0xFFu));
-        }
+        disk_req.len = (uint16_t)drv;
+        if (!disk_req_call(20)) return MBF32_ZERO;
+        return mbf32_from_i32((long)(disk_req.cap & 0xFFu));
 #else
         return MBF32_ZERO;
 #endif
@@ -4930,7 +4919,7 @@ static struct BasicRndRequest rnd_rq;
 static int rnd_call(int op) {
     rnd_rq.op = op; rnd_rq.buf = rnd_buf; rnd_rq.store = &rnd_store[0][0];
     rnd_rq.fields = rnd_fields; rnd_rq.field_cnt = &rnd_field_cnt; rnd_rq.rec_pos = &rnd_rec_pos;
-    kanji_ext_call(4, &rnd_rq);
+    basic_rnd_ext_call(&rnd_rq);
     if (rnd_rq.status) return raise_fc();
     return 0;
 }
@@ -5329,7 +5318,7 @@ static int st_files(void) {
     char pat[40];
     pat[0] = 0;
     skip_ws();
-    if (rd() == '"' || is_string_function_token() || is_string_variable_token()) {
+    if (is_str_arg()) {
         if (!copy_str40(pat)) return 1;
     }
     while (*txt && *txt != ':' && *txt != 0x8F) adv();
