@@ -801,6 +801,10 @@ class Pc98Screen(QtWidgets.QWidget):
         self.setMouseTracking(True)
         self.pixel_1to1 = True
         self.aspect_4_3 = False
+        self.display_filter = "auto"  # "auto" | "sharp" | "smooth" | "soft"
+        self.crt_scanlines = False
+        self._scanline_pixmap = None
+        self._scanline_size = None
         self._frame = None
         self._image = QtGui.QImage()
         self._last_mouse_pos = None
@@ -858,12 +862,62 @@ class Pc98Screen(QtWidgets.QWidget):
         target.moveCenter(self.rect().center())
         return target
 
+    def _get_scanline_pixmap(self, target_size):
+        size = (target_size.width(), target_size.height())
+        if self._scanline_pixmap is not None and self._scanline_size == size:
+            return self._scanline_pixmap
+        if size[0] <= 0 or size[1] <= 0:
+            return None
+        pm = QtGui.QPixmap(size[0], size[1])
+        pm.fill(QtCore.Qt.transparent)
+        p = QtGui.QPainter(pm)
+        line_color = QtGui.QColor(0, 0, 0, 72)
+        for y in range(1, size[1], 2):
+            p.fillRect(0, y, size[0], 1, line_color)
+        p.end()
+        self._scanline_pixmap = pm
+        self._scanline_size = size
+        return pm
+
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtCore.Qt.black)
         if not self._image.isNull():
-            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, self.aspect_4_3)
-            painter.drawImage(self.target_rect(), self._image)
+            rect = self.target_rect()
+            mode = self.display_filter
+            if mode == "auto":
+                smooth = self.aspect_4_3
+            else:
+                smooth = mode in ("smooth", "soft_light", "soft", "bloom")
+            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, smooth)
+            if mode == "soft_light":
+                soft_img = self._image.scaled(
+                    560, 350, QtCore.Qt.IgnoreAspectRatio,
+                    QtCore.Qt.SmoothTransformation)
+                painter.drawImage(rect, soft_img)
+            elif mode == "soft":
+                # Lightweight soft-focus blur via small smooth intermediate pass.
+                soft_img = self._image.scaled(
+                    480, 300, QtCore.Qt.IgnoreAspectRatio,
+                    QtCore.Qt.SmoothTransformation)
+                painter.drawImage(rect, soft_img)
+            elif mode == "bloom":
+                painter.drawImage(rect, self._image)
+                glow_img = self._image.scaled(
+                    320, 200, QtCore.Qt.IgnoreAspectRatio,
+                    QtCore.Qt.SmoothTransformation)
+                painter.save()
+                painter.setOpacity(0.28)
+                painter.setCompositionMode(QtGui.QPainter.CompositionMode_Plus)
+                painter.drawImage(rect, glow_img)
+                painter.restore()
+            else:
+                painter.drawImage(rect, self._image)
+            if self.crt_scanlines:
+                pm = self._get_scanline_pixmap(rect.size())
+                if pm is not None:
+                    painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, False)
+                    painter.drawPixmap(rect.topLeft(), pm)
 
 
 class OpnaAudioOutput(QtCore.QObject):
@@ -1032,6 +1086,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.scanlines_200 = False
         self.aspect_4_3 = False
+        self.display_filter = "auto"
+        self.crt_scanlines = False
         self.pixel_1to1 = True
         self._last_media_dir = ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
@@ -1850,6 +1906,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.screen_lbl.aspect_4_3 = bool(checked)
         self.screen_lbl.update()
 
+    def _set_display_filter(self, mode):
+        self.display_filter = mode
+        self.screen_lbl.display_filter = mode
+        self.screen_lbl.update()
+
+    def _on_toggle_crt_scanlines(self, checked):
+        self.crt_scanlines = bool(checked)
+        self.screen_lbl.crt_scanlines = bool(checked)
+        self.screen_lbl.update()
+
     def _resume_past_bp(self):
         regs = Pc98Regs()
         self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
@@ -2473,6 +2539,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._act_aspect_4_3.setCheckable(True)
         self._act_aspect_4_3.setChecked(self.aspect_4_3)
         self._act_aspect_4_3.toggled.connect(self._on_toggle_aspect_4_3)
+        m_filter = m_view.addMenu("Display Filter")
+        filter_grp = QtGui.QActionGroup(self)
+        self._display_filter_actions = {}
+        for label, mode in (
+            ("Auto (Smooth on 4:3)", "auto"),
+            ("Sharp (Nearest)", "sharp"),
+            ("Smooth (Bilinear)", "smooth"),
+            ("Soft Focus (Light)", "soft_light"),
+            ("Soft Focus (Medium)", "soft"),
+            ("CRT Bloom (Glow)", "bloom"),
+        ):
+            act_f = m_filter.addAction(label)
+            act_f.setCheckable(True)
+            act_f.setChecked(mode == self.display_filter)
+            act_f.triggered.connect(
+                lambda checked=False, m=mode: self._set_display_filter(m))
+            filter_grp.addAction(act_f)
+            self._display_filter_actions[mode] = act_f
+        self._act_crt_scanlines = m_view.addAction("CRT Scanlines (Overlay)")
+        self._act_crt_scanlines.setCheckable(True)
+        self._act_crt_scanlines.setChecked(self.crt_scanlines)
+        self._act_crt_scanlines.toggled.connect(self._on_toggle_crt_scanlines)
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())
