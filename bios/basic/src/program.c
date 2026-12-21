@@ -254,8 +254,7 @@ int basic_disk_ext_call(struct BasicDiskIoRequest *req)
     int (__far *gate)(struct BasicDiskIoRequest __far *) =
         (int (__far *)(struct BasicDiskIoRequest __far *))0x14000004UL;
     if (*sig != 0x4436324DUL) {
-        req->err = 2;
-        return 0;
+        return basic_kanji_ext_call(5, req);
     }
     return gate((struct BasicDiskIoRequest __far *)basic_near_far(req));
 #else
