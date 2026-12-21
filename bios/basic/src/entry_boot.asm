@@ -258,17 +258,7 @@ basic_disk_c6_far_:
     mov di, cx
     mov cx, bx
     mov bx, dx
-    push ax
-    mov dx, 043Fh
-    mov al, 0EEh
-    out dx, al
-    pop ax
     call basic_disk_c6_
-    push ax
-    mov dx, 043Fh
-    mov al, 0E4h
-    out dx, al
-    pop ax
     pop di
     retf
 
