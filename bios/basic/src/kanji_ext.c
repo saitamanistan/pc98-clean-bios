@@ -27,6 +27,10 @@
  * the scanner flags it (BasicDataRequest.val_pending) and
  * the resident gate completes the number on the way back,
  * so the numeric evaluator is not duplicated.
+ *
+ * ARCHITECTURAL RULE: Do NOT add DISK-BASIC-only I/O or command
+ * implementations here in Bank 2. Implement DISK-BASIC extensions in
+ * disk-basic/disk_ext.c (loaded at 1400:0000 from disk-basic.fdi).
  */
 #include <stdint.h>
 #include <stddef.h>

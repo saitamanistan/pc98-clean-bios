@@ -13,7 +13,13 @@
    0Fh/10h-1Ah/1Ch/0Ch, line references 0Eh, function prefix FFh,
    MBF float literals 1Dh/1Fh (LIST prints them; RUN rejects them).
    Everything else halts with an error marker (honest v1 scope).
-   No hardware access here: output goes through the MDL only. */
+   No hardware access here: output goes through the MDL only.
+
+   ARCHITECTURAL RULE: Do NOT add DISK-BASIC-only command or I/O
+   implementations to core.c (the 64 KiB ROM-BASIC image is tight).
+   Implement DISK-BASIC extensions in disk-basic/disk_ext.c (loaded
+   at 1400:0000 from disk-basic.fdi) and keep only minimal dispatch
+   hooks here. */
 #include "mdl.h"
 #include "tokenizer.h"
 #include "basic_internal.h"
@@ -5052,25 +5058,29 @@ static int exec_line(void) {
             while (rd()) adv();
             return 0;                                            /* REM */
         }
-        if (c == 'B' && txt[1] == 4) {
-            if (txt[2] == 'L' && txt[3] == 'O' && txt[4] == 'A' && txt[5] == 'D') {
-                txt += 6;
-                if (st_bload_bsave(1)) return 1;
+        if (c >= 'A' && c <= 'Z') {
+            if (c == 'B' && txt[1] == 4) {
+                if (txt[2] == 'L' && txt[3] == 'O' && txt[4] == 'A' && txt[5] == 'D') {
+                    txt += 6;
+                    if (st_bload_bsave(1)) return 1;
+                    continue;
+                }
+                if (txt[2] == 'S' && txt[3] == 'A' && txt[4] == 'V' && txt[5] == 'E') {
+                    txt += 6;
+                    if (st_bload_bsave(0)) return 1;
+                    continue;
+                }
+            }
+            if (c == 'T' && txt[1] == 3 && txt[2] == 'Y' && txt[3] == 'P' &&
+                txt[4] == 'E' && txt[5] != 0xF1 && txt[5] != '(') {
+                txt += 5;
+                if (st_type()) return 1;
                 continue;
             }
-            if (txt[2] == 'S' && txt[3] == 'A' && txt[4] == 'V' && txt[5] == 'E') {
-                txt += 6;
-                if (st_bload_bsave(0)) return 1;
-                continue;
-            }
-        }
-        if (c == 'T' && txt[1] == 3 && txt[2] == 'Y' && txt[3] == 'P' &&
-            txt[4] == 'E' && txt[5] != 0xF1 && txt[5] != '(') {
-            txt += 5;
-            if (st_type()) return 1;
+            st_let();
+            if (err) return 1;
             continue;
-        }
-        if (c >= 'A' && c <= 'Z') { st_let(); if (err) return 1; continue; } /* bare assign */
+        } /* bare assign */
         if (c == 0xA8) { int r; FAST_ADV(); r = st_if(); if (r == 1) return 1; if (r == 2) return 0; continue; }      /* IF */
         if (c == 0xE1) { int r; FAST_ADV(); r = st_wend(); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WEND */
         if (c == 0xE0) { int r; unsigned char __far *w = txt; adv(); r = st_while(w); if (r == 1) return 1; if (r == 2) return 0; continue; } /* WHILE */
