@@ -48,16 +48,20 @@ BENCH_JSON = ROOT / "dist" / "basic_bench.json"
 
 def measure_one(bank_bytes: bytes, syms: dict, keys: str, expected: bytes) -> tuple[int, float]:
     count = [0]
+    active = [False]
     orig_emu = harness.Uc.emu_start
 
     def counted_emu(self, *args, **kwargs):
         def _code_hook(_uc, _addr, _size, _data):
-            count[0] += 1
+            if active[0]:
+                count[0] += 1
 
         def _out_hook(uc, _access, _addr, _size, value, _data):
-            if value >= len(expected):
+            if value >= 4:
                 buf = bytes(uc.mem_read(harness.OUT_BUF, value))
-                if expected in buf:
+                if not active[0] and b"RUN\n" in buf:
+                    active[0] = True
+                if active[0] and expected in buf:
                     uc.emu_stop()
 
         h1 = self.hook_add(UC_HOOK_CODE, _code_hook)

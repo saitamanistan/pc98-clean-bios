@@ -7,7 +7,7 @@ WATCOM_BIN ?= $(if $(wildcard $(WATCOM_DEFAULT)/binl64/wasm),$(WATCOM_DEFAULT)/b
 WASM_CMD  := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wasm
 WCC_CMD   := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wcc
 WLINK_CMD := $(if $(WATCOM_BIN),$(WATCOM_BIN)/,)wlink
-WATCOM_H  := $(abspath $(CURDIR)/../.tools/watcom/h)
+WATCOM_H  ?= $(abspath $(if $(WATCOM_BIN),$(WATCOM_BIN)/../h,$(CURDIR)/../.tools/watcom/h))
 PYTHON    ?= python3
 
 all: disk-basic.fdi
