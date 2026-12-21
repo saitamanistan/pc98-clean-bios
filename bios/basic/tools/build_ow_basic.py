@@ -27,6 +27,7 @@ OBJS = [
     "kwtab.obj",
     "mdl_harness.obj" if TARGET == "basic_harness" else "mdl_qemu.obj",
     "mbf_bank.obj",
+    "mbf32_fast.obj",
     "try_int_atom.obj",
     "resident_table.obj",
     "rt_all.obj",
@@ -43,7 +44,7 @@ def write_syms_inc(rodata_lma, rodata_vma, rodata_end, bss_start, bss_end, rom_e
         f.write(f"ROM_END    equ 0{rom_end:04x}h\n")
 
 def assemble_all():
-    for name in ("dgroup_pad", "dgroup_end", "resident_table", "try_int_atom", "rt_all", "entry_boot", "mdl_harness_entry"):
+    for name in ("dgroup_pad", "dgroup_end", "resident_table", "try_int_atom", "rt_all", "entry_boot", "mdl_harness_entry", "mbf32_fast"):
         subprocess.check_call([WASM, "-0", "-ms", "-q", f"-I{DIR}", f"-fo={DIR}/{name}.obj", f"{DIR}/{name}.asm"])
 
 def write_lnk():

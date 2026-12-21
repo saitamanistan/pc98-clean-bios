@@ -24,10 +24,11 @@ KEYMAP = {
     "k": 0x24, "l": 0x25, "m": 0x2F, "n": 0x2E, "o": 0x18,
     "p": 0x19, "q": 0x10, "r": 0x13, "s": 0x1E, "t": 0x14,
     "u": 0x16, "v": 0x2C, "w": 0x11, "x": 0x2A, "y": 0x15,
-    "z": 0x29, ".": 0x31, "-": 0x0B, ",": 0x30, " ": 0x34, "\n": 0x1C,
+    "z": 0x29, ".": 0x31, "-": 0x0B, ",": 0x30, " ": 0x34, "\n": 0x1C, ":": 0x27, ";": 0x26,
 }
 SHIFT_KEYMAP = {
     '"': 0x02, "!": 0x01, "*": 0x27, "?": 0x32, "(": 0x08, ")": 0x09, "$": 0x04,
+    "#": 0x03, "=": 0x0B, "&": 0x06,
 }
 
 
@@ -207,7 +208,39 @@ def main() -> int:
         tv = send(lib, m, "print left$(dski$(1,35,0,1),6)\n")
         assert "HELLO" in tv.split("print left$(dski$(1,35,0,1),6)\n")[-1], f"DSKI$ failed:\n{tv}"
 
-        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU")
+        # TYPE, OPEN/LOF/LOC/LINE INPUT #/CLOSE, and double-precision math E2E tests
+        tv = send(lib, m, 'type "readme.txt"\n')
+        assert "M26 DISK-BASIC (Misato standard basic)" in tv, f"TYPE failed:\n{tv}"
+        tv = send(lib, m, 'open "readme.txt" for input as #1\n')
+        assert 'open "readme.txt" for input as #1\nOk' in tv, f"OPEN failed:\n{tv}"
+        tv = send(lib, m, "print lof(1);loc(1)\n")
+        assert " 148  0" in tv, f"LOF/LOC failed:\n{tv}"
+        tv = send(lib, m, "line input #1, a$ : print a$ : close #1\n")
+        assert "M26 DISK-BASIC (Misato standard basic)" in tv.split("close #1\n")[-1], f"LINE INPUT #1 failed:\n{tv}"
+        tv = send(lib, m, "a#=1:print sin(a#)\n")
+        assert ".8414709848078965" in tv, f"Double-precision SIN(a#) failed:\n{tv}"
+
+        # Real-ROM OPEN FOR OUTPUT / PRINT # / INPUT # / EOF(1) round-trip
+        send(lib, m, 'open "log.txt" for output as #1 : print #1,"l1" : print #1,"l2" : close #1\n')
+        tv = send(lib, m, 'open "log.txt" for input as #1 : input #1,x$ : input #1,y$ : print x$;y$;eof(1) : close #1\n')
+        assert "l1l2-1" in tv, f"OUTPUT/INPUT#/EOF failed:\n{tv}"
+
+        # Real-ROM BSAVE / BLOAD round-trip
+        send(lib, m, "def seg=&h2000 : poke 0,90 : poke 1,165\n")
+        send(lib, m, 'bsave "mem.bin",0,2\n')
+        send(lib, m, "poke 0,0 : poke 1,0\n")
+        send(lib, m, 'bload "mem.bin"\n')
+        tv = send(lib, m, "print peek(0);peek(1)\n")
+        assert " 90  165" in tv, f"BSAVE/BLOAD failed:\n{tv}"
+
+        # Real-ROM DRAW + HELP
+        send(lib, m, 'screen 3:cls:draw "bm10,10c7q10,10"\n')
+        tv = send(lib, m, "print point(10,10);point(20,20);point(15,15)\n")
+        assert " 7  7  0" in tv, f"Real-ROM DRAW failed:\n{tv}"
+        tv = send(lib, m, "help on:help stop:help off\n")
+        assert "help on:help stop:help off\nOk" in tv, f"HELP failed:\n{tv}"
+
+        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU, TYPE, OPEN/LOF/LOC/LINE INPUT #, DBL MATH, OUTPUT/APPEND/EOF, BSAVE/BLOAD, DRAW, HELP")
         return 0
     finally:
         lib.pc98_destroy(m)
