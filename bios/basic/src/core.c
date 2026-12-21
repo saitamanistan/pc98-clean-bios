@@ -1493,16 +1493,13 @@ static struct BasicString string_function(unsigned char fn) {
             if (i < 3 && !function_comma()) return alloc_string(0);
         }
         if (!function_close() || err) return alloc_string(0);
-        if (a[0] < 1 || a[0] > 9 || a[1] < 0 || a[1] > 255 ||
-            a[2] < 0 || a[2] > 1 || a[3] < 1 || a[3] > 26) {
-            err = ERR_ILLEGAL_FUNCTION;
-            return alloc_string(0);
-        }
 #ifdef __WATCOMC__
         out = alloc_string(255);
         disk_req.len = (uint16_t)a[0];
         disk_req.cap = (uint16_t)a[1];
         disk_req.fcb = (uint16_t)(((a[2] & 1) << 8) | (a[3] & 0xFF));
+        disk_req.is_string = (uint8_t)a[2];
+        disk_req.fileno = (uint8_t)a[3];
         disk_req.buf = (unsigned char __far *)out.data;
         if (!disk_req_call(19)) return alloc_string(0);
         return out;
@@ -2728,13 +2725,6 @@ mbf32_t expr(void)
         : 0;
     if (try_int_expr(&iv)) {
         last_expr_is_double = 0;
-        if (iv == 0) return MBF32_ZERO;
-        if ((unsigned long)iv <= 255UL) {
-            unsigned int u = (unsigned int)iv;
-            unsigned int e = 0x88;
-            while (!(u & 0x80u)) { u <<= 1; e--; }
-            return ((uint32_t)e << 24) | ((uint32_t)(u & 0x7Fu) << 16);
-        }
         return mbf32_from_i32(iv);
     }
     if (cached && *cached == offset) goto single;

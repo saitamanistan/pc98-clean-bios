@@ -5,3 +5,4 @@ Deterministic x86 instruction counts measured by `bios/basic/tools/bench_basic.p
 | Date | Version | Commit | `int_for` | `goto_loop` | `float_for` | `str_chr` | Total insns | vs prev |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 2026-12-21 | 0.1.20 | `f385134` | 424,837 | 471,184 | 700,464 | 1,064,084 | 2,660,569 | baseline |
+| 2026-12-21 | 0.1.20 | `8619bde` | 424,069 | 470,961 | 651,878 | 964,547 | 2,511,455 | -5.60% |

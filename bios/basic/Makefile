@@ -49,10 +49,10 @@ src/kanji_ext.obj src/mdl_harness.obj src/mdl_qemu.obj: src/cold_using.h
 src/core.obj src/tokenizer.obj: src/tokenizer.h
 src/core.obj src/c4.obj src/list.obj src/program.obj src/entry.obj src/mdl_harness.obj src/mdl_qemu.obj: src/mdl.h
 
-basic.bin: $(OW_CORE_OBJS) src/mdl_qemu.obj src/dgroup_pad.asm src/dgroup_end.asm src/resident_table.asm src/entry_boot.asm src/try_int_atom.asm src/rt_all.asm tools/build_ow_basic.py
+basic.bin: $(OW_CORE_OBJS) src/mdl_qemu.obj src/dgroup_pad.asm src/dgroup_end.asm src/resident_table.asm src/entry_boot.asm src/try_int_atom.asm src/rt_all.asm src/mbf32_fast.asm tools/build_ow_basic.py
 	OW_WASM=$(WASM_CMD) OW_WLINK=$(WLINK_CMD) python3 tools/build_ow_basic.py basic
 
-basic_harness.bin: $(OW_CORE_OBJS) src/mdl_harness.obj src/dgroup_pad.asm src/dgroup_end.asm src/resident_table.asm src/entry_boot.asm src/mdl_harness_entry.asm src/try_int_atom.asm src/rt_all.asm tools/build_ow_basic.py
+basic_harness.bin: $(OW_CORE_OBJS) src/mdl_harness.obj src/dgroup_pad.asm src/dgroup_end.asm src/resident_table.asm src/entry_boot.asm src/mdl_harness_entry.asm src/try_int_atom.asm src/rt_all.asm src/mbf32_fast.asm tools/build_ow_basic.py
 	OW_WASM=$(WASM_CMD) OW_WLINK=$(WLINK_CMD) python3 tools/build_ow_basic.py basic_harness
 
 basic_cold.bin: src/cold_entry.obj src/cold.obj src/cold_tokenizer.obj src/rt_all.obj src/dos_entry.obj cold.lnk

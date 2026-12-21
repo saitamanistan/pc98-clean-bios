@@ -598,6 +598,11 @@ int disk_ext_service(struct BasicDiskIoRequest __far *r)
         volatile uint8_t __far *p;
         uint16_t buf_off = words[0x0506 / 2];
         uint16_t rc, i;
+        if (r->len < 1 || r->len > 9 || r->cap > 255 ||
+            r->is_string > 1 || r->fileno < 1 || r->fileno > 26) {
+            r->err = 5;
+            return 0;
+        }
         if (!buf_off) { r->err = 53; return 0; }
         rc = disk_int_c6_dx(r->len, 0, r->cap, r->fcb, 0x000B);
         if (rc & 0xFF00u) { r->err = (uint8_t)(rc >> 8); return 0; }
