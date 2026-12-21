@@ -86,8 +86,8 @@ mbf32_from_i32_:
     test    dh, 80h
     jz      from_pos
     neg     ax
+    adc     dx, 0
     neg     dx
-    sbb     dx, 0
 from_pos:
     mov     bl, 160
 from_norm:
@@ -117,6 +117,71 @@ from_pack:
 from_done:
     mov     dh, bl
 from_exit:
+    pop     cx
+    pop     bx
+    ret
+
+; int32_t mbf32_to_i32(mbf32_t x)
+public mbf32_to_i32_
+mbf32_to_i32_:
+    push    bx
+    push    cx
+    cmp     dh, 129
+    jae     to_nz
+    xor     dx, dx
+    xor     ax, ax
+    jmp     short to_exit
+to_nz:
+    mov     bl, dh
+    sub     bl, 129
+    cmp     bl, 31
+    jb      to_in_range
+    test    dl, 80h
+    jnz     to_min
+    mov     dx, 7FFFh
+    mov     ax, 0FFFFh
+    jmp     short to_exit
+to_min:
+    mov     dx, 8000h
+    xor     ax, ax
+    jmp     short to_exit
+to_in_range:
+    mov     ch, dl
+    or      dl, 80h
+    xor     dh, dh
+    cmp     bl, 23
+    ja      to_shl
+    mov     cl, 23
+    sub     cl, bl
+    cmp     cl, 16
+    jb      to_shr_loop
+    mov     ax, dx
+    xor     dx, dx
+    sub     cl, 16
+to_shr_loop:
+    or      cl, cl
+    jz      to_sign
+    shr     dx, 1
+    rcr     ax, 1
+    dec     cl
+    jmp     short to_shr_loop
+to_shl:
+    mov     cl, bl
+    sub     cl, 23
+to_shl_loop:
+    or      cl, cl
+    jz      to_sign
+    shl     ax, 1
+    rcl     dx, 1
+    dec     cl
+    jmp     short to_shl_loop
+to_sign:
+    test    ch, 80h
+    jz      to_exit
+    neg     ax
+    adc     dx, 0
+    neg     dx
+to_exit:
     pop     cx
     pop     bx
     ret
