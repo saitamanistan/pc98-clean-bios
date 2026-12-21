@@ -399,6 +399,15 @@ def cmd_build(args: argparse.Namespace, env: dict[str, str]) -> int:
             shutil.copy2(image, rom_dir / image.name)
         print(f"ROM images collected in {rom_dir.relative_to(ROOT)}/")
 
+    if not args.dry_run and VENV_PYTHON.is_file() and (ROOT / "bios" / "basic" / "tools" / "bench_basic.py").is_file():
+        if "banks" in targets or "basic" in targets:
+            subprocess.run(
+                [str(VENV_PYTHON), str(ROOT / "bios" / "basic" / "tools" / "bench_basic.py"), "--brief"],
+                cwd=str(ROOT),
+                env=env,
+                check=False,
+            )
+
     elapsed = time.monotonic() - t0
     print(f"Build complete in {elapsed:.1f}s.", flush=True)
     return 0

@@ -18,7 +18,7 @@
 HOST_PYTHON ?= python3
 DEV := $(HOST_PYTHON) tools/dev.py
 
-.PHONY: all build setup doctor test clean distclean help version-check bump
+.PHONY: all build setup doctor test clean distclean help version-check bump bench bench-record
 
 all: build
 
@@ -33,6 +33,12 @@ doctor:
 
 test:
 	$(DEV) test $(if $(JOBS),--jobs $(JOBS)) -- $(ARGS)
+
+bench:
+	.venv/bin/python bios/basic/tools/bench_basic.py
+
+bench-record:
+	.venv/bin/python bios/basic/tools/bench_basic.py --record
 
 bump:
 	$(HOST_PYTHON) tools/bump_version.py $(VERSION)
