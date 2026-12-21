@@ -231,14 +231,12 @@ static void no_program_prompt(void)
     WA8(0x0504) = read_file_count();
     if (IVT16(0x02d0) != (uint16_t)int_default || IVT16(0x02d2) != 0x9000)
         resident_b4();
-    if (IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000) {
-        mdl_set_text_color(5); /* cyan */
-        out_text("M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)\n");
-        mdl_set_text_color(7); /* white */
-        out_text("Copyright (C) 2026 @saitamanistan\n");
-    } else {
-        out_text(banner);
-    }
+    mdl_set_text_color(5); /* cyan */
+    out_text((IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000)
+        ? "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)\n"
+        : "M26-BASIC Ver 0.1.21 (Misato standard basic)\n");
+    mdl_set_text_color(7); /* white */
+    out_text(banner + 45);
     out_free_bytes();
     core_repl();
     mdl_halt();
