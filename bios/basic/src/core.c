@@ -320,12 +320,19 @@ static struct {
     unsigned int else_off;
 } else_cache[ELSE_CACHE_SLOTS];
 
+#define LINE_CACHE_SLOTS 4
+static struct {
+    unsigned int no;
+    const unsigned char __far *rec;
+} line_cache[LINE_CACHE_SLOTS];
+
 static void clear_caches(void)
 {
     int i;
     for (i = 0; i < EXPR_CACHE_SLOTS; i++) expr_cache[i] = 0;
     for (i = 0; i < VAR_CACHE_SLOTS; i++) var_cache[i].offset = 0;
     for (i = 0; i < ELSE_CACHE_SLOTS; i++) else_cache[i].if_off = 0;
+    for (i = 0; i < LINE_CACHE_SLOTS; i++) line_cache[i].rec = 0;
     while_pair.while_token = 0;
 }
 static unsigned char numeric_format_buffer[32];
@@ -2721,6 +2728,13 @@ mbf32_t expr(void)
         : 0;
     if (try_int_expr(&iv)) {
         last_expr_is_double = 0;
+        if (iv == 0) return MBF32_ZERO;
+        if ((unsigned long)iv <= 255UL) {
+            unsigned int u = (unsigned int)iv;
+            unsigned int e = 0x88;
+            while (!(u & 0x80u)) { u <<= 1; e--; }
+            return ((uint32_t)e << 24) | ((uint32_t)(u & 0x7Fu) << 16);
+        }
         return mbf32_from_i32(iv);
     }
     if (cached && *cached == offset) goto single;
@@ -3906,6 +3920,11 @@ static int while_sp;
 
 const unsigned char __far *find_line(unsigned int no) {
     const unsigned char __far *p = basic_prog_base();
+    unsigned int slot = no & (LINE_CACHE_SLOTS - 1);
+    if (line_cache[slot].rec && line_cache[slot].no == no &&
+        (unsigned int)((unsigned long)line_cache[slot].rec >> 16) == g_prog_seg) {
+        return line_cache[slot].rec;
+    }
     if (cur_rec && (unsigned int)((unsigned long)cur_rec >> 16) == g_prog_seg) {
         unsigned int cur_no = (unsigned int)cur_rec[2] | ((unsigned int)cur_rec[3] << 8);
         if (no >= cur_no) p = cur_rec;
@@ -3915,7 +3934,11 @@ const unsigned char __far *find_line(unsigned int no) {
         unsigned int ln = (unsigned int)p[2] | ((unsigned int)p[3] << 8);
         if (link == 0) return 0;
         if ((link & 0xFF) == 0x1A && ln == 0) return 0;   /* file EOF */
-        if (ln == no) return p;
+        if (ln == no) {
+            line_cache[slot].no = no;
+            line_cache[slot].rec = p;
+            return p;
+        }
         if (ln > no) return 0;
         p += link;
     }
@@ -3923,7 +3946,7 @@ const unsigned char __far *find_line(unsigned int no) {
 
 /* line-reference operand (0Eh + u16); returns 1 when present */
 int read_lineref(unsigned int *out) {
-    skip_ws();
+    FAST_SKIP_WS();
     if (rd() != 0x0E) return 0;
     adv();
     unsigned int lo = (unsigned int)adv();
@@ -5362,6 +5385,7 @@ static int st_new(void) {
     *(unsigned int __far *)basic_prog_base() = 0;
     cont_rec = 0;
     cont_txt = 0;
+    clear_caches();
     return 0;
 }
 
