@@ -1320,7 +1320,9 @@ static int graphics_row_offset(const gfx_dev *g, unsigned row)
              * (`remain & (1 << 14)`) and matches the BIOS AH=42h
              * programming, which writes 80 + IM=1 for 400-line areas
              * and 40 + IM=0 for 200-line areas. */
-            unsigned stride = ((area[3] & 0x40u) || g->gdc_pitch >= 80u)
+            unsigned stride = ((area[3] & 0x40u) ||
+                               (g->gdc_pitch == 80u && gdc_clock_eff(g) == 3u &&
+                                g->gdc_lr == 0u && g->gdc_display_zoom == 0u))
                                   ? g->gdc_pitch
                                   : g->gdc_pitch * 2u;
             stride &= ~1u;
@@ -1329,7 +1331,9 @@ static int graphics_row_offset(const gfx_dev *g, unsigned row)
         remaining -= lines;
     }
     if (row == remaining) {
-        unsigned stride = ((g->gdc_pram[3] & 0x40u) || g->gdc_pitch >= 80u)
+        unsigned stride = ((g->gdc_pram[3] & 0x40u) ||
+                           (g->gdc_pitch == 80u && gdc_clock_eff(g) == 3u &&
+                            g->gdc_lr == 0u && g->gdc_display_zoom == 0u))
                               ? g->gdc_pitch
                               : g->gdc_pitch * 2u;
         stride &= ~1u;
@@ -1345,13 +1349,13 @@ static unsigned gfx_vertical_repeat(const gfx_dev *g)
     for (unsigned slot = 0; slot < 4u; slot++)
         lines += pram_lines(g->gdc_pram + slot * 4u);
     /* Port 68h commands 08h/09h clear/set the 200LINE flip-flop;
-     * Graphic GDC CSRFORM (4Bh) LR=1 sets 2 scanlines per row.
-     * PRAM IM=0 (bit 6 clear) with PITCH=40 also indicates a 200-line
-     * word-pitch display even when scrolling splits lines != 200. */
+     * Graphic GDC CSRFORM (4Bh) LR=1 sets 2 scanlines per row. */
     if (zoom == 1u && g->gdc_lr > 0u)
         return (unsigned)g->gdc_lr + 1u;
     if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u ||
-                       ((g->gdc_pram[3] & 0x40u) == 0u &&
+                       (g->machine_model != 0 &&
+                        gdc_clock_eff(g) != 3u &&
+                        (g->gdc_pram[3] & 0x40u) == 0u &&
                         g->gdc_pitch == 40u && lines > 0u)))
         return 2u;
     return zoom;
