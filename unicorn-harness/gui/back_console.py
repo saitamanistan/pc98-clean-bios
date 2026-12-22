@@ -4082,6 +4082,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("opna/mute", self.opna_mute.isChecked())
         s.setValue("opna/buffer_ms", self.opna_buffer_ms)
         s.setValue("hardware/machine_model", getattr(self, "machine_model", 2))
+        s.setValue("hardware/cpu_ips_limit", getattr(self, "cpu_ips_limit", 0))
         s.sync()
 
     def _restore_ui_settings(self):
@@ -4113,6 +4114,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._set_opna_buffer_ms(int(s.value("opna/buffer_ms", 80, type=int)))
         mm = int(s.value("hardware/machine_model", 2, type=int))
         self._set_machine_model(mm, reboot=False)
+        ips = s.value("hardware/cpu_ips_limit", None)
+        if ips is not None:
+            self._set_cpu_ips_limit(int(ips))
 
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
