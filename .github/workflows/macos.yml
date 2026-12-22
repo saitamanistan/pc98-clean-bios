@@ -1,6 +1,11 @@
 name: macOS ROMs
 on:
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'tools/rhythm_rom/**'
+      - '*.md'
   workflow_dispatch:
   push:
     branches: [master, develop]
@@ -11,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["macos-15-intel"]') || fromJSON('["macos-15", "macos-15-intel"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
