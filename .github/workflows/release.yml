@@ -31,6 +31,12 @@ jobs:
       - name: Set up toolchain and Python environment
         run: make setup
 
+      - name: Cache font vendor archives
+        uses: actions/cache@v4
+        with:
+          path: bios/font/vendor
+          key: font-vendor-${{ hashFiles('bios/font/Makefile') }}
+
       - name: Build ROMs and fonts
         run: |
           make build

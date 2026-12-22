@@ -22,7 +22,8 @@ FONT8X8 = font8x8_basic.h
 FONT8X8_URL = https://raw.githubusercontent.com/dhepper/font8x8/master/$(FONT8X8)
 FONT8X8_SHA256 = 49d8df366296b203ca3211bc0672cf2a762135bf12710735b6292756b19dffd5
 UNIFONT = unifont_jp-18.0.02.bdf.gz
-UNIFONT_URL = https://ftp.gnu.org/gnu/unifont/unifont-18.0.02/$(UNIFONT)
+UNIFONT_URL = https://ftpmirror.gnu.org/unifont/unifont-18.0.02/$(UNIFONT)
+UNIFONT_FALLBACK_URL = https://ftp.gnu.org/gnu/unifont/unifont-18.0.02/$(UNIFONT)
 UNIFONT_SHA256 = 5d591bdd0373d95762142bdf29e26935bce750d1ea2db626607f402c1bf2437a
 VENDOR = vendor
 BDF_DIR = $(VENDOR)/shinonome-0.9.11/bdf
@@ -48,7 +49,7 @@ $(BDF_DIR)/shnmk16.bdf: $(VENDOR)/$(ARCHIVE)
 
 $(VENDOR)/$(UNIFONT):
 	mkdir -p $(VENDOR)
-	curl -fL -o $@ $(UNIFONT_URL)
+	curl -fL --connect-timeout 15 --retry 2 -o $@ $(UNIFONT_URL) || curl -fL --connect-timeout 20 --retry 2 -o $@ $(UNIFONT_FALLBACK_URL)
 	echo "$(UNIFONT_SHA256)  $@" | sha256sum -c -
 
 $(UNIFONT_BDF): $(VENDOR)/$(UNIFONT)
