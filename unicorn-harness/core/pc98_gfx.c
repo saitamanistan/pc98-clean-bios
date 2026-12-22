@@ -1320,15 +1320,18 @@ static int graphics_row_offset(const gfx_dev *g, unsigned row)
              * (`remain & (1 << 14)`) and matches the BIOS AH=42h
              * programming, which writes 80 + IM=1 for 400-line areas
              * and 40 + IM=0 for 200-line areas. */
-            unsigned stride = (area[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
+            unsigned stride = ((area[3] & 0x40u) || g->gdc_pitch >= 80u)
+                                  ? g->gdc_pitch
+                                  : g->gdc_pitch * 2u;
             stride &= ~1u;
             return (int)((pram_start(area) * 2u + remaining * stride) & 0x7FFFu);
         }
         remaining -= lines;
     }
     if (row == remaining) {
-        unsigned stride = (g->gdc_pram[3] & 0x40u) ? g->gdc_pitch
-                                                   : g->gdc_pitch * 2u;
+        unsigned stride = ((g->gdc_pram[3] & 0x40u) || g->gdc_pitch >= 80u)
+                              ? g->gdc_pitch
+                              : g->gdc_pitch * 2u;
         stride &= ~1u;
         return (int)((pram_start(g->gdc_pram) * 2u + row * stride) & 0x7FFFu);
     }
@@ -1342,10 +1345,14 @@ static unsigned gfx_vertical_repeat(const gfx_dev *g)
     for (unsigned slot = 0; slot < 4u; slot++)
         lines += pram_lines(g->gdc_pram + slot * 4u);
     /* Port 68h commands 08h/09h clear/set the 200LINE flip-flop;
-     * Graphic GDC CSRFORM (4Bh) LR=1 sets 2 scanlines per row. */
+     * Graphic GDC CSRFORM (4Bh) LR=1 sets 2 scanlines per row.
+     * PRAM IM=0 (bit 6 clear) with PITCH=40 also indicates a 200-line
+     * word-pitch display even when scrolling splits lines != 200. */
     if (zoom == 1u && g->gdc_lr > 0u)
         return (unsigned)g->gdc_lr + 1u;
-    if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u))
+    if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u ||
+                       ((g->gdc_pram[3] & 0x40u) == 0u &&
+                        g->gdc_pitch == 40u && lines > 0u)))
         return 2u;
     return zoom;
 }
@@ -1603,7 +1610,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                         uint8_t krow = (uint8_t)(lo7 + 0x20u);
                         int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
                         if (krow >= 0x21u && krow <= 0x7Cu &&
-                            hi7 >= 0x21u && hi7 <= 0x7Eu) {
+                            hi7 >= ((lo7 == 0x56u || lo7 == 0x57u) ? 0x20u : 0x21u) &&
+                            hi7 <= 0x7Eu) {
                             cell_is_right = ((ch_lo | ch_hi) & 0x80u) != 0;
                             cell_lo7 = lo7;
                             cell_hi7 = hi7;
@@ -1632,13 +1640,15 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                             uint8_t krow = (uint8_t)(cell_lo7 + 0x20u);
                             int half = (cell_lo7 == 0x09u || cell_lo7 == 0x0Au || cell_lo7 == 0x0Bu);
                             if (!(half && cell_is_right)) {
-                                if ((cell_lo7 == 0x56u || cell_lo7 == 0x57u) && g && g->gaiji) {
-                                    uint32_t goff =
-                                        (uint32_t)(krow - 0x76u) * 0xC00u +
-                                        (uint32_t)(cell_hi7 - 0x20u) * 32u +
-                                        (cell_is_right ? 16u : 0u) + py;
-                                    if (goff < g->gaiji_len)
-                                        bits = g->gaiji[goff];
+                                if (cell_lo7 == 0x56u || cell_lo7 == 0x57u) {
+                                    if (g && g->gaiji) {
+                                        uint32_t goff =
+                                            (uint32_t)(krow - 0x76u) * 0xC00u +
+                                            (uint32_t)(cell_hi7 - 0x20u) * 32u +
+                                            (cell_is_right ? 16u : 0u) + py;
+                                        if (goff < g->gaiji_len)
+                                            bits = g->gaiji[goff];
+                                    }
                                 } else {
                                     uint32_t foff = 0x1800u +
                                         (uint32_t)(krow - 0x21u) * 0xC00u +
