@@ -1191,7 +1191,7 @@ static void ide_write_reg(ide_t *ide, uc_engine *uc, uint32_t port, uint8_t valu
         } else if ((value == 0xC8 || value == 0xCA) && d->present) {
             ide_exec_dma(ide, uc, value == 0xCA);
         } else {
-            d->status = 0x00;
+            d->status = d->present ? 0x41 : 0x00;
         }
     }
 }
@@ -1201,7 +1201,14 @@ static uint8_t ide_read_reg(const ide_t *ide, uint32_t port)
     const ide_drive_t *d = ide_selected_const(ide);
     if (port == 0x64E)
         return d->present ? d->status : 0xFFu;
-    return d->present ? 0x00 : 0xFF;
+    if (!d->present)
+        return 0xFFu;
+    if (port == 0x644) return ide->reg_644;
+    if (port == 0x646) return ide->reg_646;
+    if (port == 0x648) return ide->reg_648;
+    if (port == 0x64A) return ide->reg_64a;
+    if (port == 0x64C) return ide->device;
+    return 0x00;
 }
 
 static uint16_t ide_read_data_word(ide_t *ide)
