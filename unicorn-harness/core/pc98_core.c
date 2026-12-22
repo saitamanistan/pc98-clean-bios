@@ -2874,12 +2874,13 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
 
     if (port == 0x77 || port == 0x3FDFu) {
         uint8_t chn = (uint8_t)((b >> 6) & 3u);
-        if (chn == 0u) {
-            m->pit_access = (uint8_t)((b >> 4) & 3u);
+        uint8_t acc = (uint8_t)((b >> 4) & 3u);
+        if (chn == 0u && acc != 0u) {
+            m->pit_access = acc;
             m->pit_has_latch = 0;
-        } else if (chn == 1u) {
+        } else if (chn == 1u && acc != 0u) {
             m->pit1_ctrl = b;
-            m->pit1_access = (uint8_t)((b >> 4) & 3u);
+            m->pit1_access = acc;
             m->pit1_wr_lo = 1;
         }
         /* channel 2 is the RS-232C baud-rate source; unused here. */
