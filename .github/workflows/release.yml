@@ -32,7 +32,9 @@ jobs:
         run: make setup
 
       - name: Build ROMs and fonts
-        run: make build
+        run: |
+          make build
+          python3 tools/build_rhythm_rom.py --verify
 
       - name: Build clean-room DISK-BASIC image
         run: make -C disk-basic
@@ -43,7 +45,9 @@ jobs:
           make -C unicorn-harness/diff
 
       - name: Run test suite
-        run: make test
+        run: |
+          make test
+          python3 -m unittest -v tests/test_rhythm_rom.py
 
       - name: Run clean-room DISK-BASIC tests
         run: make -C disk-basic test
