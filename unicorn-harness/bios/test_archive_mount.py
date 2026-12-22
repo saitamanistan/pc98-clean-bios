@@ -10,6 +10,7 @@ if GUI_DIR not in sys.path:
     sys.path.insert(0, GUI_DIR)
 
 import archive_mount  # noqa: E402
+import fat_pack  # noqa: E402
 
 
 class TestArchiveMount(unittest.TestCase):
@@ -85,6 +86,30 @@ class TestArchiveMount(unittest.TestCase):
         sess.cleanup_all()
         self.assertFalse(os.path.isdir(d1_new))
         self.assertFalse(os.path.isdir(d2))
+
+    def test_pack_dir_to_fdd_and_hdd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            os.makedirs(os.path.join(src, "SUB"))
+            with open(os.path.join(src, "README.TXT"), "wb") as f:
+                f.write(b"hello pc98")
+            with open(os.path.join(src, "SUB", "TEST.BIN"), "wb") as f:
+                f.write(b"\x01\x02\x03\x04")
+
+            hdm = os.path.join(tmp, "out.hdm")
+            fat_pack.pack_dir_to_fdd(src, hdm)
+            self.assertEqual(os.path.getsize(hdm), 1261568)
+            hdm_data = open(hdm, "rb").read()
+            self.assertIn(b"README  TXT", hdm_data)
+            self.assertIn(b"hello pc98", hdm_data)
+            self.assertIn(b"TEST    BIN", hdm_data)
+
+            hdi = os.path.join(tmp, "out.hdi")
+            fat_pack.pack_dir_to_hdd(src, hdi)
+            self.assertGreater(os.path.getsize(hdi), 4096 + 17 * 512)
+            hdi_data = open(hdi, "rb").read()
+            self.assertIn(b"README  TXT", hdi_data)
+            self.assertIn(b"hello pc98", hdi_data)
 
 
 if __name__ == "__main__":

@@ -136,6 +136,7 @@ PC98_IO_PORT_NAMES = {
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import archive_mount  # noqa: E402
+import fat_pack  # noqa: E402
 import fat_reader  # noqa: E402
 import mcp_server  # noqa: E402
 
@@ -2136,12 +2137,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             )
             return None
         if not candidates:
-            self._archive_session.cleanup_drive(drive_id)
-            QtWidgets.QMessageBox.warning(
-                self, "Archive Load Error",
-                f"No supported {prefix} disk image found in:\n{path}",
-            )
-            return None
+            # No disk image inside: pack extracted files into a virtual FAT image.
+            packed_name = "__archive__.hdm" if drive_id in (1, 2) else "__archive__.hdi"
+            packed_path = os.path.join(tmp_dir, packed_name)
+            try:
+                if drive_id in (1, 2):
+                    fat_pack.pack_dir_to_fdd(tmp_dir, packed_path)
+                else:
+                    fat_pack.pack_dir_to_hdd(tmp_dir, packed_path)
+                return packed_path
+            except Exception as exc:
+                self._archive_session.cleanup_drive(drive_id)
+                QtWidgets.QMessageBox.warning(
+                    self, "Archive Load Error",
+                    f"Failed to pack {prefix} archive into virtual disk:\n{path}\n\n{exc}",
+                )
+                return None
         if len(candidates) == 1:
             return candidates[0]
         rel_items = [os.path.relpath(c, tmp_dir) for c in candidates]
