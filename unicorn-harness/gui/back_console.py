@@ -2523,9 +2523,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         model_grp = QtGui.QActionGroup(self)
         self._machine_model_actions = {}
         for label, mm in (
-            ("PC-9801 (8-color)", 0),
-            ("PC-9821 (16-color)", 1),
-            ("PC-9821 (256-color PEGC)", 2),
+            ("PC-9801/F/E/M (Digital 8-color, legacy)", 0),
+            ("PC-9801VM/VX+ / PC-9821 (Analog 16-color)", 1),
+            ("PC-9821 (256-color PEGC, default)", 2),
         ):
             act_model = m_model.addAction(label)
             act_model.setCheckable(True)
