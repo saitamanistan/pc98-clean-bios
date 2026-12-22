@@ -47,11 +47,11 @@ name = "errdisp_direct_syntax_error"
 entry = 0
 keys = "\rPRINT )\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 PRINT )
@@ -66,11 +66,11 @@ name = "errdisp_direct_missing_operand"
 entry = 0
 keys = "\rPRINT 1+\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 PRINT 1+
