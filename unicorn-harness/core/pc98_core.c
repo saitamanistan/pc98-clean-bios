@@ -1767,7 +1767,7 @@ struct pc98_machine {
         uint64_t time_ns;
         uint32_t divisor;
         uint8_t gate;
-    } beep_events[256];
+    } beep_events[1024];
     uint32_t beep_ev_head;
     uint32_t beep_ev_tail;
     int irq0_in_service;
@@ -2904,10 +2904,10 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 committed = 1;
             }
         }
-        if (committed) {
-            uint32_t next = (m->beep_ev_head + 1u) & 255u;
+        if (committed && (m->pit1_ctrl & 0x0Cu) != 0u) {
+            uint32_t next = (m->beep_ev_head + 1u) & 1023u;
             if (next == m->beep_ev_tail)
-                m->beep_ev_tail = (m->beep_ev_tail + 1u) & 255u;
+                m->beep_ev_tail = (m->beep_ev_tail + 1u) & 1023u;
             m->beep_events[m->beep_ev_head].time_ns = vsync_clock_ns();
             m->beep_events[m->beep_ev_head].divisor = m->pit1_divisor;
             m->beep_events[m->beep_ev_head].gate = (uint8_t)((m->sys_port_c & 0x08u) == 0u);
@@ -2998,9 +2998,9 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         m->sys_port_c = b;
         next_gate = (uint8_t)((m->sys_port_c & 0x08u) == 0u);
         if (next_gate != prev_gate) {
-            uint32_t next = (m->beep_ev_head + 1u) & 255u;
+            uint32_t next = (m->beep_ev_head + 1u) & 1023u;
             if (next == m->beep_ev_tail)
-                m->beep_ev_tail = (m->beep_ev_tail + 1u) & 255u;
+                m->beep_ev_tail = (m->beep_ev_tail + 1u) & 1023u;
             m->beep_events[m->beep_ev_head].time_ns = vsync_clock_ns();
             m->beep_events[m->beep_ev_head].divisor = m->pit1_divisor;
             m->beep_events[m->beep_ev_head].gate = next_gate;
@@ -3017,9 +3017,9 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 m->sys_port_c &= (uint8_t)~(1u << bit);
             next_gate = (uint8_t)((m->sys_port_c & 0x08u) == 0u);
             if (next_gate != prev_gate) {
-                uint32_t next = (m->beep_ev_head + 1u) & 255u;
+                uint32_t next = (m->beep_ev_head + 1u) & 1023u;
                 if (next == m->beep_ev_tail)
-                    m->beep_ev_tail = (m->beep_ev_tail + 1u) & 255u;
+                    m->beep_ev_tail = (m->beep_ev_tail + 1u) & 1023u;
                 m->beep_events[m->beep_ev_head].time_ns = vsync_clock_ns();
                 m->beep_events[m->beep_ev_head].divisor = m->pit1_divisor;
                 m->beep_events[m->beep_ev_head].gate = next_gate;
@@ -5960,11 +5960,15 @@ static void beep_mix_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
 
     now_ns = vsync_clock_ns();
     span_ns = ((uint64_t)frames * 1000000000ull) / 48000ull;
-    if (m->beep_mix_ns == 0u || now_ns < m->beep_mix_ns ||
-        (now_ns - m->beep_mix_ns) > 250000000ull) {
-        start_ns = (now_ns > span_ns) ? (now_ns - span_ns) : 0u;
-    } else {
-        start_ns = m->beep_mix_ns;
+    {
+        uint64_t drift = (now_ns >= m->beep_mix_ns)
+                             ? (now_ns - m->beep_mix_ns)
+                             : (m->beep_mix_ns - now_ns);
+        if (m->beep_mix_ns == 0u || drift > 250000000ull) {
+            start_ns = (now_ns > span_ns) ? (now_ns - span_ns) : 0u;
+        } else {
+            start_ns = m->beep_mix_ns;
+        }
     }
 
     for (i = 0; i < frames; i++) {
@@ -5977,7 +5981,7 @@ static void beep_mix_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
                m->beep_events[m->beep_ev_tail].time_ns <= t_ns) {
             m->beep_ev_gate = m->beep_events[m->beep_ev_tail].gate;
             m->beep_ev_divisor = m->beep_events[m->beep_ev_tail].divisor;
-            m->beep_ev_tail = (m->beep_ev_tail + 1u) & 255u;
+            m->beep_ev_tail = (m->beep_ev_tail + 1u) & 1023u;
         }
         if (!m->beep_ev_gate || m->beep_ev_divisor == 0u ||
             (m->beep_ev_divisor & 0xFF80u) == 0u) {
