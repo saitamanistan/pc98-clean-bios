@@ -135,6 +135,7 @@ PC98_IO_PORT_NAMES = {
 }
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import archive_mount  # noqa: E402
 import fat_reader  # noqa: E402
 import mcp_server  # noqa: E402
 
@@ -1076,6 +1077,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._fdd2_path = args.fdd2
         self._hdd1_path = getattr(args, "hdd1", None)
         self._hdd2_path = getattr(args, "hdd2", None)
+        self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
 
         self.running = False
@@ -2114,6 +2116,48 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         elif chosen == act_wp:
             self._set_fdd_write_protect(act_wp.isChecked(), drive_id)
 
+    def _resolve_media_path(self, drive_id, path, prefix):
+        if not archive_mount.is_archive(path):
+            self._archive_session.cleanup_drive(drive_id)
+            return path
+        allowed = (
+            archive_mount.FDD_IMAGE_EXTS
+            if drive_id in (1, 2)
+            else archive_mount.HDD_IMAGE_EXTS
+        )
+        tmp_dir = self._archive_session.make_drive_dir(drive_id)
+        try:
+            candidates = archive_mount.extract_archive_candidates(path, tmp_dir, allowed)
+        except archive_mount.ArchiveError as exc:
+            self._archive_session.cleanup_drive(drive_id)
+            QtWidgets.QMessageBox.warning(
+                self, "Archive Load Error",
+                f"Failed to extract {prefix} archive:\n{path}\n\n{exc}",
+            )
+            return None
+        if not candidates:
+            self._archive_session.cleanup_drive(drive_id)
+            QtWidgets.QMessageBox.warning(
+                self, "Archive Load Error",
+                f"No supported {prefix} disk image found in:\n{path}",
+            )
+            return None
+        if len(candidates) == 1:
+            return candidates[0]
+        rel_items = [os.path.relpath(c, tmp_dir) for c in candidates]
+        chosen, ok = QtWidgets.QInputDialog.getItem(
+            self,
+            f"Select {prefix} Image from Archive",
+            f"Choose image in {os.path.basename(path)}:",
+            rel_items,
+            0,
+            False,
+        )
+        if not ok or not chosen:
+            self._archive_session.cleanup_drive(drive_id)
+            return None
+        return candidates[rel_items.index(chosen)]
+
     def _swap_dialog(self, drive_id, btn, prefix, filters=None):
         if drive_id in (1, 2) and not self._maybe_save_dirty_fdd(
                 "swapping the floppy", drive_id):
@@ -2123,14 +2167,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
         dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
         dlg.setNameFilters(filters or [
+            "PC-98 Floppy & Archives (*.img *.fdi *.d88 *.nfd *.hdm *.xdf *.zip *.rar *.lzh)",
             "PC-98 Floppy (*.img *.fdi *.d88 *.nfd *.hdm *.xdf)",
+            "Archives (*.zip *.rar *.lzh)",
             "All Files (*)",
         ])
         if dlg.exec() == QtWidgets.QDialog.Accepted:
             files = dlg.selectedFiles()
             if files:
-                path = files[0]
-                self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+                selected_path = files[0]
+                self._last_media_dir = os.path.dirname(selected_path) or self._last_media_dir
+                path = self._resolve_media_path(drive_id, selected_path, prefix)
+                if not path:
+                    return
                 rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode("utf-8"))
                 if rc == 0:
                     if drive_id == 1:
@@ -2161,10 +2210,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if chosen == act_swap:
             self._swap_dialog(
                 drive_id, btn, prefix,
-                filters=["PC-98 HDD (*.hdi *.nhd *.hdd *.img)", "All Files (*)"],
+                filters=[
+                    "PC-98 HDD & Archives (*.hdi *.nhd *.hdd *.img *.zip *.rar *.lzh)",
+                    "PC-98 HDD (*.hdi *.nhd *.hdd *.img)",
+                    "Archives (*.zip *.rar *.lzh)",
+                    "All Files (*)",
+                ],
             )
         elif chosen == act_eject:
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
+                self._archive_session.cleanup_drive(drive_id)
                 if drive_id == 3:
                     self._hdd1_path = None
                 elif drive_id == 4:
@@ -4048,6 +4103,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self.lib.set_machine(None)
                 self.lib.pc98_destroy(self.machine)
                 self.machine = None
+        self._archive_session.cleanup_all()
         super().closeEvent(event)
 
     def mcp_call_tool(self, name, args):
