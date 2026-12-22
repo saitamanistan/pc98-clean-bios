@@ -1614,8 +1614,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                         uint8_t krow = (uint8_t)(lo7 + 0x20u);
                         int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
                         if (krow >= 0x21u && krow <= 0x7Cu &&
-                            hi7 >= ((lo7 == 0x56u || lo7 == 0x57u) ? 0x20u : 0x21u) &&
-                            hi7 <= 0x7Eu) {
+                            ((lo7 == 0x56u || lo7 == 0x57u) ||
+                             (hi7 >= 0x21u && hi7 <= 0x7Eu))) {
                             cell_is_right = ((ch_lo | ch_hi) & 0x80u) != 0;
                             cell_lo7 = lo7;
                             cell_hi7 = hi7;
@@ -1645,7 +1645,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                             int half = (cell_lo7 == 0x09u || cell_lo7 == 0x0Au || cell_lo7 == 0x0Bu);
                             if (!(half && cell_is_right)) {
                                 if (cell_lo7 == 0x56u || cell_lo7 == 0x57u) {
-                                    if (g && g->gaiji) {
+                                    if (g && g->gaiji &&
+                                        cell_hi7 >= 0x20u && cell_hi7 <= 0x7Eu) {
                                         uint32_t goff =
                                             (uint32_t)(krow - 0x76u) * 0xC00u +
                                             (uint32_t)(cell_hi7 - 0x20u) * 32u +

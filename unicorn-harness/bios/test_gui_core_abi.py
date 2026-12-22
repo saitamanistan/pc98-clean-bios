@@ -1345,6 +1345,31 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(bytes(buf[0:3]), b"\xFF\xFF\xFF")
         self.assertEqual(bytes(buf[8 * 3:8 * 3 + 3]), b"\xFF\xFF\xFF")
 
+    def test_gaiji_out_of_range_hi_does_not_fall_back_to_ank(self):
+        self.lib.pc98_load_font.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+        ]
+        self.lib.pc98_render_frame_rgb24.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+        ]
+        self.lib.pc98_render_frame_rgb24.restype = ctypes.c_uint32
+        # Fill ANK 'V' (0x56) and 'W' (0x57) glyphs with solid pixels.
+        font = bytearray(0x2000)
+        for code in (0x56, 0x57):
+            off = 0x800 + code * 16
+            font[off:off + 16] = b"\xFF" * 16
+        fbuf = (ctypes.c_uint8 * len(font)).from_buffer_copy(font)
+        self.lib.pc98_load_font(self.m, fbuf, len(font))
+        # Put gaiji 56 02 / 56 82 (used as blank spacer in Touhou PC-98 HUD).
+        self.lib.pc98_mem_write(self.m, 0xA0000, b"\x56\x02\x56\x82", 4)
+        self.lib.pc98_mem_write(self.m, 0xA2000, b"\xE1\x00\xE1\x00", 4)
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self.assertEqual(
+            self.lib.pc98_render_frame_rgb24(self.m, buf, ctypes.sizeof(buf), 1),
+            640 * 400 * 3,
+        )
+        self.assertEqual(bytes(buf[0:16 * 3]), b"\x00" * (16 * 3))
+
     def test_gvram_csrform_lr1_doubles_scanlines(self):
         self.lib.pc98_render_frame_rgb24.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
