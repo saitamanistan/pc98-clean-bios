@@ -32,7 +32,9 @@ jobs:
         run: make setup
 
       - name: Build ROMs and fonts
-        run: make build
+        run: |
+          make build
+          python3 tools/build_rhythm_rom.py --verify
 
       - name: Build clean-room DISK-BASIC image
         run: make -C disk-basic
@@ -43,7 +45,9 @@ jobs:
           make -C unicorn-harness/diff
 
       - name: Run test suite
-        run: make test
+        run: |
+          make test
+          python3 -m unittest -v tests/test_rhythm_rom.py
 
       - name: Run clean-room DISK-BASIC tests
         run: make -C disk-basic test
@@ -156,11 +160,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: macos-15
             arch: arm64
           - os: macos-15-intel
             arch: x86_64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
