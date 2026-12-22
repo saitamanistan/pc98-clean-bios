@@ -1320,15 +1320,20 @@ static int graphics_row_offset(const gfx_dev *g, unsigned row)
              * (`remain & (1 << 14)`) and matches the BIOS AH=42h
              * programming, which writes 80 + IM=1 for 400-line areas
              * and 40 + IM=0 for 200-line areas. */
-            unsigned stride = (area[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
+            unsigned stride = ((area[3] & 0x40u) ||
+                               (g->gdc_pitch == 80u && gdc_clock_eff(g) == 3u))
+                                  ? g->gdc_pitch
+                                  : g->gdc_pitch * 2u;
             stride &= ~1u;
             return (int)((pram_start(area) * 2u + remaining * stride) & 0x7FFFu);
         }
         remaining -= lines;
     }
     if (row == remaining) {
-        unsigned stride = (g->gdc_pram[3] & 0x40u) ? g->gdc_pitch
-                                                   : g->gdc_pitch * 2u;
+        unsigned stride = ((g->gdc_pram[3] & 0x40u) ||
+                           (g->gdc_pitch == 80u && gdc_clock_eff(g) == 3u))
+                              ? g->gdc_pitch
+                              : g->gdc_pitch * 2u;
         stride &= ~1u;
         return (int)((pram_start(g->gdc_pram) * 2u + row * stride) & 0x7FFFu);
     }
@@ -1345,7 +1350,9 @@ static unsigned gfx_vertical_repeat(const gfx_dev *g)
      * Graphic GDC CSRFORM (4Bh) LR=1 sets 2 scanlines per row. */
     if (zoom == 1u && g->gdc_lr > 0u)
         return (unsigned)g->gdc_lr + 1u;
-    if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u))
+    if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u ||
+                       (lines > 400u && (g->gdc_pram[3] & 0x40u) == 0u &&
+                        g->gdc_pitch == 40u)))
         return 2u;
     return zoom;
 }
