@@ -3100,8 +3100,8 @@ def case_ipl_handoff(banks):
         problems.append("[0584]=%02x want 90" % blk[0x1C])
     if blk[0x1F] != 1:
         problems.append("512-byte load sentinel missing")
-    if blk[0x1E] != 0:
-        problems.append("load reached offset 1022; measured load is 512")
+    if blk[0x1E] != 1:
+        problems.append("N=3 IPL missing second half at offset 1022")
     if (st["SS"], st["SP"]) != (0x0030, 0x00DE):
         problems.append("SS:SP=%04x:%04x want 0030:00de"
                         % (st["SS"], st["SP"]))
