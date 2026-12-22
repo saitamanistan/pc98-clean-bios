@@ -2034,6 +2034,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             argv.extend(["--fdd1", self._fdd1_path])
         if self._fdd2_path:
             argv.extend(["--fdd2", self._fdd2_path])
+        if self._hdd1_path:
+            argv.extend(["--hdd1", self._hdd1_path])
+        if self._hdd2_path:
+            argv.extend(["--hdd2", self._hdd2_path])
         if not self.args.opna:
             argv.append("--no-opna")
         if self.args.no_mcp:
@@ -4060,6 +4064,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         for dock in self._all_docks():
             s.setValue(f"dock/visible/{dock.objectName()}", not dock.isHidden())
         s.setValue("view/scanlines_200", self.scanlines_200)
+        s.setValue("view/display_filter", self.display_filter)
+        s.setValue("view/crt_scanlines", self.crt_scanlines)
         s.setValue("view/pixel_1to1", self.pixel_1to1)
         s.setValue("view/layer_mode", self.layer_mode)
         s.setValue("opna/volume", self.opna_volume.value())
@@ -4083,6 +4089,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 shown = vis.lower() in ("true", "1", "yes") if isinstance(vis, str) else bool(vis)
                 dock.setVisible(shown)
         self._act_scanlines.setChecked(bool(s.value("view/scanlines_200", False, type=bool)))
+        filt = str(s.value("view/display_filter", "auto", type=str))
+        if filt in self._display_filter_actions:
+            self._display_filter_actions[filt].setChecked(True)
+            self._set_display_filter(filt)
+        self._act_crt_scanlines.setChecked(bool(s.value("view/crt_scanlines", False, type=bool)))
         self.btn_1to1.setChecked(bool(s.value("view/pixel_1to1", True, type=bool)))
         layer = int(s.value("view/layer_mode", 0, type=int))
         if 0 <= layer < self.layer_tabs.count():
