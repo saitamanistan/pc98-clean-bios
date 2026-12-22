@@ -1770,6 +1770,7 @@ struct pc98_machine {
     } beep_events[1024];
     uint32_t beep_ev_head;
     uint32_t beep_ev_tail;
+    uint8_t sys_clk_501;
     int irq0_in_service;
     int irq0_pending;
     int timer_suspend;
@@ -4175,11 +4176,12 @@ static uint64_t timer_interval(const pc98_machine_t *m)
     return v ? v : 1ULL;
 }
 
-static uint64_t timer_interval_ns(const pc98_machine_t *m)
+static uint64_t timer_interval_ns(pc98_machine_t *m)
 {
     uint8_t clk = 0;
     uint64_t pit_hz;
     uc_mem_read(m->uc, 0x0501u, &clk, 1);
+    m->sys_clk_501 = clk;
     pit_hz = (clk & 0x80u) ? 1996800ULL : 2457600ULL;
     uint64_t ns = ((uint64_t)m->pit_divisor * 1000000000ULL) / pit_hz;
     return ns ? ns : 1ULL;
@@ -5954,8 +5956,7 @@ static void beep_mix_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
 
     if (!m || !pcm || !frames)
         return;
-    if (m->uc)
-        uc_mem_read(m->uc, 0x0501u, &clk, 1);
+    clk = m->sys_clk_501;
     base_hz = (clk & 0x80u) ? 1996800u : 2457600u;
 
     now_ns = vsync_clock_ns();
