@@ -128,6 +128,21 @@ static void sync_all_planes(gfx_dev *g)
     }
 }
 
+static uint8_t grcg_read_byte(gfx_dev *g, uint32_t off)
+{
+    uint8_t bank = g->draw_bank & 1u;
+    uint8_t match = 0xFFu;
+    int p;
+    if (off >= PLANE_SIZE)
+        return 0xFFu;
+    for (p = 0; p < N_PLANES; p++) {
+        if (g->grcg_mode & (1u << p))
+            continue;
+        match &= (uint8_t)~(g->gvram[bank][p][off] ^ g->grcg_tile[p]);
+    }
+    return match;
+}
+
 static void grcg_write_byte(gfx_dev *g, uint32_t off, uint8_t cpu_val)
 {
     int is_rmw = (g->grcg_mode & 0x40) != 0;
@@ -441,6 +456,15 @@ static void cb_vram_read(uc_engine *uc, uc_mem_type type, uint64_t address,
             egc_store(data, bytes, egc_read(g, off + i, bytes));
             uc_mem_write(g->uc, address + i, data, bytes);
             i += bytes;
+        }
+        g->vram_dirty[plane] = 1;
+        return;
+    }
+    if ((g->grcg_mode & 0xC0u) == 0x80u && g->uc) {
+        int i;
+        for (i = 0; i < size && off + (uint32_t)i < PLANE_SIZE; i++) {
+            uint8_t b = grcg_read_byte(g, off + (uint32_t)i);
+            uc_mem_write(g->uc, address + (uint64_t)i, &b, 1);
         }
         g->vram_dirty[plane] = 1;
         return;
