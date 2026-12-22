@@ -314,44 +314,76 @@ class _FrameWorker(threading.Thread):
         self.latest_frame = None
         self.latest_snapshot = None
         self.stop_pending = False
+        self._frame_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        self._snap_regs = Pc98Regs()
+        self._snap_counters = Pc98AccessCounters()
+        self._snap_crt = Pc98CrtInfo()
+        self._snap_stop = Pc98StopInfo()
+        self._snap_rep = ctypes.c_uint8(0)
+        self._snap_leds = ctypes.c_uint8(0)
+        self._snap_key_flags = (ctypes.c_uint8 * 1)()
+        self._snap_ins_state = (ctypes.c_uint8 * 1)()
+        self._snap_heat_dirty = (ctypes.c_uint8 * 256)()
+        self._snap_io_rw = (ctypes.c_uint8 * 256)()
+        self._snap_io_values = (ctypes.c_uint8 * 256)()
+        self._snap_gdc = (ctypes.c_uint8 * 72)()
+        self._snap_pegc = (ctypes.c_uint8 * 768)()
+        self._snap_opna = (ctypes.c_uint8 * 24)()
+        self._snap_ssg = (ctypes.c_uint8 * 14)()
+        self._snap_adpcm = (ctypes.c_uint8 * 8)()
+        self._snap_rhythm = (ctypes.c_uint8 * 8)()
+        self._snap_pcm86 = (ctypes.c_uint8 * 8)()
 
     def _capture_snapshot(self, window, machine):
-        regs = Pc98Regs()
-        counters = Pc98AccessCounters()
-        crt = Pc98CrtInfo()
-        stop = Pc98StopInfo()
-        rep = ctypes.c_uint8(0)
-        leds = ctypes.c_uint8(0)
-        key_flags = (ctypes.c_uint8 * 1)()
-        ins_state = (ctypes.c_uint8 * 1)()
-        heat_dirty = (ctypes.c_uint8 * 256)()
-        io_rw = (ctypes.c_uint8 * 256)()
-        io_values = (ctypes.c_uint8 * 256)()
-        window.lib.pc98_get_regs(machine, ctypes.byref(regs))
-        window.lib.pc98_get_access_counters(machine, ctypes.byref(counters))
-        window.lib.pc98_last_stop_reason(machine, ctypes.byref(stop))
-        window.lib.pc98_get_crt_info(machine, ctypes.byref(crt))
-        gdc = (ctypes.c_uint8 * 72)()
-        window.lib.pc98_get_gdc_debug(machine, gdc)
-        pegc = (ctypes.c_uint8 * 768)()
+        regs = self._snap_regs
+        counters = self._snap_counters
+        crt = self._snap_crt
+        stop = self._snap_stop
+        rep = self._snap_rep
+        leds = self._snap_leds
+        key_flags = self._snap_key_flags
+        ins_state = self._snap_ins_state
+        heat_dirty = self._snap_heat_dirty
+        io_rw = self._snap_io_rw
+        io_values = self._snap_io_values
+        gdc = self._snap_gdc
+        pegc = self._snap_pegc
+        opna = self._snap_opna
+        ssg = self._snap_ssg
+        adpcm = self._snap_adpcm
+        rhythm = self._snap_rhythm
+        pcm86 = self._snap_pcm86
         pegc_on = 0
-        if hasattr(window.lib, "pc98_get_pegc_state"):
-            pegc_on = window.lib.pc98_get_pegc_state(machine, pegc)
-        opna = (ctypes.c_uint8 * 24)()
-        ssg = (ctypes.c_uint8 * 14)()
-        adpcm = (ctypes.c_uint8 * 8)()
-        rhythm = (ctypes.c_uint8 * 8)()
-        pcm86 = (ctypes.c_uint8 * 8)()
-        window.lib.pc98_get_opna_debug(machine, opna)
-        window.lib.pc98_get_opna_ssg_debug(machine, ssg)
-        window.lib.pc98_get_opna_adpcm_debug(machine, adpcm)
-        window.lib.pc98_get_opna_rhythm_debug(machine, rhythm)
-        window.lib.pc98_get_opna_pcm86_debug(machine, pcm86)
-        window.lib.pc98_kbd_get_state(machine, ctypes.byref(rep), ctypes.byref(leds))
-        window.lib.pc98_mem_read(machine, 0x053A, key_flags, 1)
-        window.lib.pc98_mem_read(machine, INS_MODE_PHYS_ADDR, ins_state, 1)
-        window.lib.pc98_heatmap_diff(machine, window._heat_shadow, heat_dirty)
-        window.lib.pc98_io_map_drain(machine, io_rw, io_values)
+        raw_lib = getattr(window.lib, "_lib", None)
+        use_batch_lock = (
+            raw_lib is not None
+            and hasattr(raw_lib, "pc98_emu_lock")
+            and hasattr(raw_lib, "pc98_emu_unlock")
+        )
+        core = raw_lib if use_batch_lock else window.lib
+        if use_batch_lock:
+            core.pc98_emu_lock(machine)
+        try:
+            core.pc98_get_regs(machine, ctypes.byref(regs))
+            core.pc98_get_access_counters(machine, ctypes.byref(counters))
+            core.pc98_last_stop_reason(machine, ctypes.byref(stop))
+            core.pc98_get_crt_info(machine, ctypes.byref(crt))
+            core.pc98_get_gdc_debug(machine, gdc)
+            if hasattr(core, "pc98_get_pegc_state"):
+                pegc_on = core.pc98_get_pegc_state(machine, pegc)
+            core.pc98_get_opna_debug(machine, opna)
+            core.pc98_get_opna_ssg_debug(machine, ssg)
+            core.pc98_get_opna_adpcm_debug(machine, adpcm)
+            core.pc98_get_opna_rhythm_debug(machine, rhythm)
+            core.pc98_get_opna_pcm86_debug(machine, pcm86)
+            core.pc98_kbd_get_state(machine, ctypes.byref(rep), ctypes.byref(leds))
+            core.pc98_mem_read(machine, 0x053A, key_flags, 1)
+            core.pc98_mem_read(machine, INS_MODE_PHYS_ADDR, ins_state, 1)
+            core.pc98_heatmap_diff(machine, window._heat_shadow, heat_dirty)
+            core.pc98_io_map_drain(machine, io_rw, io_values)
+        finally:
+            if use_batch_lock:
+                core.pc98_emu_unlock(machine)
         return {
             "regs": tuple(getattr(regs, name) for name, _ in Pc98Regs._fields_),
             "counters": tuple(getattr(counters, name)
@@ -423,13 +455,14 @@ class _FrameWorker(threading.Thread):
                                 mode |= 0x100
                             if window.scanlines_200:
                                 mode |= 0x200
-                            buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+                            buf = self._frame_buf
                             n = window.lib.pc98_render_frame_rgb24(
                                 machine, buf, ctypes.sizeof(buf), mode)
                             if n == 640 * 400 * 3:
+                                frame_bytes = ctypes.string_at(buf, n)
                                 with self.frame_lock:
                                     notify = self.latest_frame is None
-                                    self.latest_frame = bytes(buf)
+                                    self.latest_frame = frame_bytes
                                 if notify:
                                     window.frame_available.emit()
                         if window.screen_active:
@@ -932,6 +965,8 @@ class OpnaAudioOutput(QtCore.QObject):
         self.io = None
         self.pending = b""
         self.gain = 4.0
+        self._gain_lut = None
+        self._gain_lut_value = None
         self.pcm = (ctypes.c_int16 * 1920)()
         self.timer = QtCore.QTimer(self)
         self.timer.setTimerType(QtCore.Qt.PreciseTimer)
@@ -962,17 +997,32 @@ class OpnaAudioOutput(QtCore.QObject):
 
     @QtCore.Slot(float)
     def set_gain(self, gain):
-        self.gain = max(0.0, float(gain))
+        new_gain = max(0.0, float(gain))
+        if new_gain != self._gain_lut_value:
+            self._gain_lut = None
+        self.gain = new_gain
+
+    def _get_gain_lut(self):
+        lut = self._gain_lut
+        g = self.gain
+        if lut is None or self._gain_lut_value != g:
+            pos = [32767 if v * g > 32767 else int(v * g) for v in range(32768)]
+            neg = [-32768 if v * g < -32768 else int(v * g) for v in range(-32768, 0)]
+            lut = pos + neg
+            self._gain_lut = lut
+            self._gain_lut_value = g
+        return lut
 
     def _pcm_bytes(self, frames):
-        if self.gain == 1.0:
-            return ctypes.string_at(self.pcm, frames * 4)
         g = self.gain
-        scaled = array.array(
-            "h",
-            (max(-32768, min(32767, int(self.pcm[i] * g))) for i in range(frames * 2)),
-        )
-        return scaled.tobytes()
+        if g == 1.0:
+            return ctypes.string_at(self.pcm, frames * 4)
+        if g == 0.0:
+            return bytes(frames * 4)
+        lut = self._get_gain_lut()
+        src = array.array("H")
+        src.frombytes(ctypes.string_at(self.pcm, frames * 4))
+        return array.array("h", map(lut.__getitem__, src)).tobytes()
 
     @QtCore.Slot()
     def stop(self):
@@ -1106,15 +1156,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.resize(1220, 740)
         self.setStyleSheet(
             "QMainWindow, QWidget { background-color: #181c24; color: #dbe2ea; }"
+            "QMainWindow::separator { background: #3a465c; width: 3px; height: 3px; }"
+            "QMainWindow::separator:hover { background: #4ea1ff; }"
+            "QToolBar { background-color: #1c212b; border-bottom: 1px solid #3c485e; padding: 2px 4px; spacing: 4px; }"
+            "QFrame#CentralArea { border: 1px solid #3c485e; background-color: #141820; }"
             "QPushButton { background-color: #262d3b; border: 1px solid #3a4458; "
             "padding: 4px 10px; border-radius: 4px; }"
             "QPushButton:hover { background-color: #323b4d; }"
+            "QPushButton:checked { background-color: #2a3e5e; border: 1px solid #4ea1ff; color: #ffffff; }"
             "QLineEdit, QPlainTextEdit, QListWidget, QTreeWidget { background-color: #11151c; "
-            "border: 1px solid #30394a; color: #dbe2ea; " + _FIXED_STYLE + " }"
-            "QDockWidget::title { background: #202633; padding: 5px 8px; font-weight: bold; }"
-            "QTabBar::tab { background: #202633; padding: 6px 12px; font-size: 12px; "
-            "border: 1px solid #30394a; min-width: 64px; }"
+            "border: 1px solid #3a465c; color: #dbe2ea; " + _FIXED_STYLE + " }"
+            "QGroupBox { border: 1px solid #3a465c; border-radius: 4px; margin-top: 6px; padding-top: 6px; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #b9c5d6; }"
+            "QDockWidget { border: 1px solid #3c485e; }"
+            "QDockWidget::title { background: #232a38; padding: 5px 8px; font-weight: bold; "
+            "border: 1px solid #3c485e; border-bottom: 1px solid #4a5975; }"
+            "QTabBar::tab { background: #202633; padding: 6px 10px; font-size: 12px; "
+            "border: 1px solid #3a465c; min-width: 64px; }"
             "QTabBar::tab:selected { background: #2c3547; color: #ffffff; border-bottom: 2px solid #4ea1ff; }"
+            "QPushButton#DockTabCloseBtn { background: transparent; border: none; color: #9aa5b4; "
+            "padding: 0px; font-size: 12px; font-weight: bold; border-radius: 3px; }"
+            "QPushButton#DockTabCloseBtn:hover { background-color: #d9534f; color: #ffffff; }"
             "QToolTip { background-color: #1e2633; color: #f0f4f8; border: 1px solid #4ea1ff; "
             "padding: 3px 6px; " + _FIXED_STYLE + " font-size: 11px; }"
         )
@@ -1342,9 +1404,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lbl_status.setStyleSheet("color: #9aa5b4; padding-right: 8px;")
         tb.addWidget(self.lbl_status)
 
+        self._saved_side_panel_docks = None
+        self.btn_side_panel = QtWidgets.QPushButton("Sidebar ▸")
+        self.btn_side_panel.setCheckable(True)
+        self.btn_side_panel.setChecked(True)
+        self.btn_side_panel.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_side_panel.setToolTip("Show/Hide Side Panel (Ctrl+B)")
+        self.btn_side_panel.toggled.connect(self._set_side_panel_visible)
+        tb.addWidget(self.btn_side_panel)
+
 
     def _build_central_screen(self):
-        central = QtWidgets.QWidget()
+        central = QtWidgets.QFrame()
+        central.setObjectName("CentralArea")
         layout = QtWidgets.QVBoxLayout(central)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(6)
@@ -1377,13 +1449,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             "color: #9aa5b4; " + _FIXED_STYLE + " font-size: 11px; padding: 2px 4px;"
         )
         layout.addWidget(self.crt_mode_lbl)
-        layout.addWidget(self._build_special_keys_bar())
+        self.keys_dock = QtWidgets.QDockWidget("Keys", self)
+        self.keys_dock.setObjectName("KeysDock")
+        self.keys_dock.setFeatures(
+            self.keys_dock.features() | QtWidgets.QDockWidget.DockWidgetVerticalTitleBar
+        )
+        self.keys_dock.setWidget(self._build_special_keys_bar())
+        self.keys_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        self.addDockWidget(QtCore.Qt.BottomDockWidgetArea, self.keys_dock)
         self.setCentralWidget(central)
 
     def _build_special_keys_bar(self):
         box = QtWidgets.QWidget()
         vbox = QtWidgets.QVBoxLayout(box)
-        vbox.setContentsMargins(0, 4, 0, 0)
+        vbox.setContentsMargins(6, 4, 6, 6)
         vbox.setSpacing(4)
 
         row1 = [
@@ -2647,8 +2726,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_view.addAction(self.heatmap_dock.toggleViewAction())
         m_view.addAction(self.gdc_dock.toggleViewAction())
         m_view.addAction(self.opna_dock.toggleViewAction())
+        m_view.addAction(self.keys_dock.toggleViewAction())
         m_view.addSeparator()
+        self._act_side_panel = m_view.addAction("Show Side Panel")
+        self._act_side_panel.setCheckable(True)
+        self._act_side_panel.setChecked(True)
+        self._act_side_panel.setShortcut(QtGui.QKeySequence("Ctrl+B"))
+        self._act_side_panel.toggled.connect(self._set_side_panel_visible)
         m_view.addAction("Reset Dock Tabs", self._reset_dock_tabs)
+        for dock in (*self._all_docks(), self.keys_dock):
+            dock.visibilityChanged.connect(lambda _v: self._schedule_dock_tab_close_buttons())
+            dock.dockLocationChanged.connect(lambda _a: self._schedule_dock_tab_close_buttons())
+        for dock in self._all_docks():
+            dock.visibilityChanged.connect(lambda _v: self._sync_side_panel_toggle())
+        self._schedule_dock_tab_close_buttons()
 
     def _build_extra_docks(self):
         # 1. HEX Dump dock (split right of Debugger)
@@ -2809,19 +2900,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         maps_row.addStretch(1)
         ml.addLayout(maps_row)
         hinfo = QtWidgets.QHBoxLayout()
+        self.btn_heatmap_hex_toggle = QtWidgets.QPushButton("HEX ▾")
+        self.btn_heatmap_hex_toggle.setCheckable(True)
+        self.btn_heatmap_hex_toggle.setChecked(True)
+        self.btn_heatmap_hex_toggle.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.btn_heatmap_hex_toggle.setToolTip("Show/Hide Memory HEX dump")
+        self.btn_heatmap_hex_toggle.setStyleSheet("font-size: 10px; padding: 2px 6px;")
+        self.btn_heatmap_hex_toggle.toggled.connect(self._set_heatmap_hex_visible)
         self.heatmap_sel_lbl = QtWidgets.QLabel("Cell: 00000h-00FFFh (+000h)")
         self.heatmap_sel_lbl.setStyleSheet("color: #9aa5b4; font-size: 10px;")
-        btn_hprev = QtWidgets.QPushButton("-100h")
-        btn_hprev.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_hprev.setStyleSheet("font-size: 10px; padding: 2px 6px;")
-        btn_hprev.clicked.connect(lambda: self._step_heatmap_hex(-0x100))
-        btn_hnext = QtWidgets.QPushButton("+100h")
-        btn_hnext.setFocusPolicy(QtCore.Qt.NoFocus)
-        btn_hnext.setStyleSheet("font-size: 10px; padding: 2px 6px;")
-        btn_hnext.clicked.connect(lambda: self._step_heatmap_hex(0x100))
+        self._btn_heatmap_hprev = QtWidgets.QPushButton("-100h")
+        self._btn_heatmap_hprev.setFocusPolicy(QtCore.Qt.NoFocus)
+        self._btn_heatmap_hprev.setStyleSheet("font-size: 10px; padding: 2px 6px;")
+        self._btn_heatmap_hprev.clicked.connect(lambda: self._step_heatmap_hex(-0x100))
+        self._btn_heatmap_hnext = QtWidgets.QPushButton("+100h")
+        self._btn_heatmap_hnext.setFocusPolicy(QtCore.Qt.NoFocus)
+        self._btn_heatmap_hnext.setStyleSheet("font-size: 10px; padding: 2px 6px;")
+        self._btn_heatmap_hnext.clicked.connect(lambda: self._step_heatmap_hex(0x100))
+        hinfo.addWidget(self.btn_heatmap_hex_toggle)
         hinfo.addWidget(self.heatmap_sel_lbl, 1)
-        hinfo.addWidget(btn_hprev)
-        hinfo.addWidget(btn_hnext)
+        hinfo.addWidget(self._btn_heatmap_hprev)
+        hinfo.addWidget(self._btn_heatmap_hnext)
         ml.addLayout(hinfo)
         self.heatmap_hex_view = QtWidgets.QPlainTextEdit()
         self.heatmap_hex_view.setReadOnly(True)
@@ -3027,6 +3126,71 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.opna_dock,
         )
 
+    def _schedule_dock_tab_close_buttons(self):
+        if getattr(self, "_tab_close_timer_pending", False):
+            return
+        self._tab_close_timer_pending = True
+        QtCore.QTimer.singleShot(0, self._install_dock_tab_close_buttons)
+
+    def _install_dock_tab_close_buttons(self):
+        self._tab_close_timer_pending = False
+        layer_tabs = getattr(self, "layer_tabs", None)
+        docks_by_title = {}
+        for d in (*self._all_docks(), getattr(self, "keys_dock", None)):
+            if d is not None:
+                docks_by_title[d.windowTitle()] = d
+        for tb in self.findChildren(QtWidgets.QTabBar, options=QtCore.Qt.FindDirectChildrenOnly):
+            if tb is layer_tabs:
+                continue
+            for i in range(tb.count()):
+                existing = tb.tabButton(i, QtWidgets.QTabBar.RightSide)
+                if existing is not None and existing.objectName() == "DockTabCloseBtn":
+                    continue
+                raw_title = tb.tabText(i).replace("&&", "\0").replace("&", "").replace("\0", "&")
+                dock = docks_by_title.get(raw_title)
+                if dock is None:
+                    continue
+                btn = QtWidgets.QPushButton("×", tb)
+                btn.setObjectName("DockTabCloseBtn")
+                btn.setFixedSize(16, 16)
+                btn.setFocusPolicy(QtCore.Qt.NoFocus)
+                btn.setToolTip(f"Close {dock.windowTitle()}")
+                btn.clicked.connect(lambda _c=False, d=dock: d.close())
+                tb.setTabButton(i, QtWidgets.QTabBar.RightSide, btn)
+
+    def _sync_side_panel_toggle(self):
+        any_open = any(not d.isHidden() and not d.isFloating() for d in self._all_docks())
+        if hasattr(self, "btn_side_panel"):
+            with QtCore.QSignalBlocker(self.btn_side_panel):
+                self.btn_side_panel.setChecked(any_open)
+            self.btn_side_panel.setText("Sidebar ▸" if any_open else "◂ Sidebar")
+        if hasattr(self, "_act_side_panel"):
+            with QtCore.QSignalBlocker(self._act_side_panel):
+                self._act_side_panel.setChecked(any_open)
+
+    def _set_side_panel_visible(self, visible):
+        docks = self._all_docks()
+        if visible:
+            saved = set(self._saved_side_panel_docks or ())
+            if saved:
+                restored = False
+                for d in docks:
+                    if d.objectName() in saved:
+                        d.show()
+                        restored = True
+                if not restored:
+                    self._reset_dock_tabs()
+            else:
+                self._reset_dock_tabs()
+        else:
+            open_names = [d.objectName() for d in docks if not d.isHidden() and not d.isFloating()]
+            if open_names:
+                self._saved_side_panel_docks = open_names
+            for d in docks:
+                if not d.isFloating():
+                    d.hide()
+        self._sync_side_panel_toggle()
+
     def _reset_dock_tabs(self):
         docks = self._all_docks()
         for d in docks:
@@ -3038,6 +3202,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.tabifyDockWidget(prev, d)
             prev = d
         self.heatmap_dock.raise_()
+        self._sync_side_panel_toggle()
+        self._schedule_dock_tab_close_buttons()
 
     def _refresh_gdc_view(self):
         if not self.gdc_dock.isVisible() or not hasattr(self, "frame_worker"):
@@ -3752,8 +3918,26 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._heat_hex_prev = None
         self._refresh_heatmap_hex()
 
+    def _set_heatmap_hex_visible(self, visible):
+        visible = bool(visible)
+        if hasattr(self, "heatmap_hex_view"):
+            self.heatmap_hex_view.setVisible(visible)
+        if hasattr(self, "_btn_heatmap_hprev"):
+            self._btn_heatmap_hprev.setVisible(visible)
+        if hasattr(self, "_btn_heatmap_hnext"):
+            self._btn_heatmap_hnext.setVisible(visible)
+        if hasattr(self, "btn_heatmap_hex_toggle"):
+            with QtCore.QSignalBlocker(self.btn_heatmap_hex_toggle):
+                self.btn_heatmap_hex_toggle.setChecked(visible)
+            self.btn_heatmap_hex_toggle.setText("HEX ▾" if visible else "HEX ▸")
+        if visible:
+            self._heat_hex_prev = None
+            self._refresh_heatmap_hex()
+
     def _refresh_heatmap_hex(self):
         if not hasattr(self, "heatmap_hex_view") or not self.machine:
+            return
+        if self.heatmap_hex_view.isHidden():
             return
         base = self._heat_sel_cell * 0x1000
         self.heatmap_sel_lbl.setText(f"Cell: {base:05X}h-{base + 0xFFF:05X}h (4 KiB)")
@@ -4071,7 +4255,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("dock_state", self.saveState())
         for dock in self._all_docks():
             s.setValue(f"dock/visible/{dock.objectName()}", not dock.isHidden())
+        s.setValue(f"dock/visible/{self.keys_dock.objectName()}", not self.keys_dock.isHidden())
+        if getattr(self, "_saved_side_panel_docks", None):
+            s.setValue("view/side_panel_saved", ",".join(self._saved_side_panel_docks))
+        else:
+            s.remove("view/side_panel_saved")
         s.setValue("view/scanlines_200", self.scanlines_200)
+        s.setValue("view/heatmap_hex_visible", self.btn_heatmap_hex_toggle.isChecked())
         s.setValue("view/display_filter", self.display_filter)
         s.setValue("view/crt_scanlines", self.crt_scanlines)
         s.setValue("view/pixel_1to1", self.pixel_1to1)
@@ -4097,7 +4287,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if vis is not None:
                 shown = vis.lower() in ("true", "1", "yes") if isinstance(vis, str) else bool(vis)
                 dock.setVisible(shown)
+        keys_vis = s.value(f"dock/visible/{self.keys_dock.objectName()}", None)
+        if keys_vis is not None:
+            shown = keys_vis.lower() in ("true", "1", "yes") if isinstance(keys_vis, str) else bool(keys_vis)
+            self.keys_dock.setVisible(shown)
+        saved_raw = str(s.value("view/side_panel_saved", "", type=str))
+        self._saved_side_panel_docks = [x for x in saved_raw.split(",") if x] or None
+        self._sync_side_panel_toggle()
+        self._schedule_dock_tab_close_buttons()
         self._act_scanlines.setChecked(bool(s.value("view/scanlines_200", False, type=bool)))
+        self._set_heatmap_hex_visible(bool(s.value("view/heatmap_hex_visible", True, type=bool)))
         filt = str(s.value("view/display_filter", "auto", type=str))
         if filt in self._display_filter_actions:
             self._display_filter_actions[filt].setChecked(True)
