@@ -7,7 +7,7 @@ resident = true
 startup_command = 'LOAD "TEST"'
 disk_binary_hex = "00 70 03 70 11 22 33"
 mem = [[28672, 1, 17], [28673, 1, 34], [28674, 1, 51]]
-out = '''M26-BASIC Ver 0.1.23 (Misato standard basic)
+out = '''M26-BASIC Ver 0.1.25 (Misato standard basic)
 Copyright (C) 2026 @saitamanistan
 167920 Bytes (163KB) free
 Ok
@@ -62,7 +62,7 @@ entry = 3
 resident = true
 startup_command = "PRINT 1+1"
 log = [45, 46080, 46]
-out = " 2 \nM26-BASIC Ver 0.1.23 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+out = " 2 \nM26-BASIC Ver 0.1.25 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -118,7 +118,7 @@ mem = [
 memstr = [
     [4276, "Disk version\n"]
 ]
-out = '''M26-BASIC Ver 0.1.23 (Misato standard basic)
+out = '''M26-BASIC Ver 0.1.25 (Misato standard basic)
 Copyright (C) 2026 @saitamanistan
 167920 Bytes (163KB) free
 Ok
@@ -181,7 +181,7 @@ mem = [
 memstr = [
     [4276, "Disk version\n"]
 ]
-out = '''M26-BASIC Ver 0.1.23 (Misato standard basic)
+out = '''M26-BASIC Ver 0.1.25 (Misato standard basic)
 Copyright (C) 2026 @saitamanistan
 167920 Bytes (163KB) free
 Ok
@@ -215,11 +215,11 @@ mem = [
     [722, 2, 36864]
 ]
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 3
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 '''
@@ -252,11 +252,11 @@ mem = [
     [722, 2, 36864]
 ]
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 '''
@@ -284,11 +284,11 @@ mem = [
     [6656, 2, 0]
 ]
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 65520B  FREE 63472B
 MEM: CONV 512KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 454640 Bytes (443KB) free
 Ok
 '''
@@ -304,11 +304,11 @@ name = "cold_640kb_free_banner"
 entry = 0
 keys = "\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 65520B  FREE 63472B
 MEM: CONV 640KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 520176 Bytes (507KB) free
 Ok
 '''
@@ -347,11 +347,11 @@ name = "repl_octal_constants_list_and_evaluate"
 entry = 0
 keys = "\r10 PRINT &77;&O177777\rLIST\rRUN\r"
 out = """
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)?\u0020
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT &77;&O177777
@@ -370,11 +370,11 @@ name = "repl_basic"
 entry = 0
 keys = "\r10 PRINT 1+2\rLIST\rRUN\rPRINT 3*4\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT 1+2
@@ -396,11 +396,11 @@ name = "repl_run_clears_variables"
 entry = 0
 keys = "\r10 PRINT A\r20 END\rA=7\rRUN\rPRINT A\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT A
@@ -422,11 +422,11 @@ name = "repl_run_starts_at_existing_line"
 entry = 0
 keys = "\r10 PRINT 10\r20 PRINT 20\r30 END\rRUN 20\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT 10
@@ -444,11 +444,11 @@ name = "repl_run_starts_at_line_ten"
 entry = 0
 keys = "\r8 PRINT 8\r10 PRINT 10\r20 END\rRUN 10\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 8 PRINT 8
@@ -466,11 +466,11 @@ name = "repl_run_missing_line_reports_undefined_line"
 entry = 0
 keys = "\r10 PRINT 10\rRUN 99\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT 10
@@ -486,11 +486,11 @@ name = "repl_run_closes_com1"
 entry = 0
 keys = "\rOPEN \"COM1:\" AS #1\r10 END\rRUN\rPRINT #1,1\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 OPEN "COM1:" AS #1
@@ -510,11 +510,11 @@ name = "repl_edit"
 entry = 0
 keys = "\r20 PRINT 7\r10 PRINT 9\r10 PRINT 5\rLIST\r10\rLIST\rRUN\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 20 PRINT 7
@@ -539,7 +539,7 @@ name = "repl_bs"
 [case.cold]
 entry = 0
 keys = "\rPRINZ\bT 8\rprint 6\r"
-out = "M26-BASIC Ver 0.1.23\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.23 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
+out = "M26-BASIC Ver 0.1.25\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.25 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
 
 [[case]]
 name = "repl_err"
@@ -548,11 +548,11 @@ name = "repl_err"
 entry = 0
 keys = "\rPRINT )\r10 GOTO 99\rRUN\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 PRINT )
@@ -571,11 +571,11 @@ name = "repl_run_clears_previous_variables"
 entry = 0
 keys = "\rA=41\r10 PRINT A+1\rRUN\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 A=41
@@ -593,11 +593,11 @@ name = "repl_str"
 entry = 0
 keys = "\r10 PRINT \"GOTO 100\"\rLIST\rRUN\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT "GOTO 100"
@@ -616,11 +616,11 @@ name = "repl_prog"
 entry = 0
 keys = "\r10 FOR I=1 TO 3\r20 PRINT I*I\r30 NEXT I\r40 REM GOTO 99\rRUN\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 FOR I=1 TO 3
@@ -641,11 +641,11 @@ name = "repl_ctrl_c_breaks_running_loop"
 entry = 0
 keys = "\r10 A=42\r20 GOTO 20\rRUN\r\u0003PRINT A\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 A=42
@@ -665,11 +665,11 @@ name = "repl_stop_statement_breaks_and_keeps_vars"
 entry = 0
 keys = "\r10 A=77\r20 STOP\r30 A=99\rRUN\rPRINT A\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 A=77
@@ -690,11 +690,11 @@ name = "repl_stop_then_cont_resumes"
 entry = 0
 keys = "\r10 A=77\r20 STOP:PRINT A\r30 A=99\r40 PRINT A\rRUN\rPRINT A\rCONT\rPRINT A\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 A=77
@@ -723,11 +723,11 @@ name = "repl_cont_in_for_loop"
 entry = 0
 keys = "\r10 FOR I=1 TO 3\r20 PRINT I\r30 IF I=2 THEN STOP\r40 NEXT I\rRUN\rCONT\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 FOR I=1 TO 3
@@ -751,11 +751,11 @@ name = "repl_cont_after_edit_or_no_stop_fails"
 entry = 0
 keys = "\rCONT\r10 A=1\r20 STOP\r30 PRINT A\rRUN\r30 PRINT A+1\rCONT\r"
 out = '''
-M26-BASIC Ver 0.1.23
+M26-BASIC Ver 0.1.25
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
-M26-BASIC Ver 0.1.23 (Misato standard basic)
+M26-BASIC Ver 0.1.25 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 CONT
