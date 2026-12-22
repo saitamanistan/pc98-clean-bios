@@ -5979,7 +5979,8 @@ static void beep_mix_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
             m->beep_ev_divisor = m->beep_events[m->beep_ev_tail].divisor;
             m->beep_ev_tail = (m->beep_ev_tail + 1u) & 255u;
         }
-        if (!m->beep_ev_gate || m->beep_ev_divisor == 0u) {
+        if (!m->beep_ev_gate || m->beep_ev_divisor == 0u ||
+            (m->beep_ev_divisor & 0xFF80u) == 0u) {
             m->beep_gate = 0;
             m->beep_phase = 0;
             continue;
