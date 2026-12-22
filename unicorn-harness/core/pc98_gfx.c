@@ -128,6 +128,21 @@ static void sync_all_planes(gfx_dev *g)
     }
 }
 
+static uint8_t grcg_read_byte(gfx_dev *g, uint32_t off)
+{
+    uint8_t bank = g->draw_bank & 1u;
+    uint8_t match = 0xFFu;
+    int p;
+    if (off >= PLANE_SIZE)
+        return 0xFFu;
+    for (p = 0; p < N_PLANES; p++) {
+        if (g->grcg_mode & (1u << p))
+            continue;
+        match &= (uint8_t)~(g->gvram[bank][p][off] ^ g->grcg_tile[p]);
+    }
+    return match;
+}
+
 static void grcg_write_byte(gfx_dev *g, uint32_t off, uint8_t cpu_val)
 {
     int is_rmw = (g->grcg_mode & 0x40) != 0;
@@ -441,6 +456,15 @@ static void cb_vram_read(uc_engine *uc, uc_mem_type type, uint64_t address,
             egc_store(data, bytes, egc_read(g, off + i, bytes));
             uc_mem_write(g->uc, address + i, data, bytes);
             i += bytes;
+        }
+        g->vram_dirty[plane] = 1;
+        return;
+    }
+    if ((g->grcg_mode & 0xC0u) == 0x80u && g->uc) {
+        int i;
+        for (i = 0; i < size && off + (uint32_t)i < PLANE_SIZE; i++) {
+            uint8_t b = grcg_read_byte(g, off + (uint32_t)i);
+            uc_mem_write(g->uc, address + (uint64_t)i, &b, 1);
         }
         g->vram_dirty[plane] = 1;
         return;
@@ -1296,15 +1320,22 @@ static int graphics_row_offset(const gfx_dev *g, unsigned row)
              * (`remain & (1 << 14)`) and matches the BIOS AH=42h
              * programming, which writes 80 + IM=1 for 400-line areas
              * and 40 + IM=0 for 200-line areas. */
-            unsigned stride = (area[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
+            unsigned stride = ((area[3] & 0x40u) ||
+                               (g->gdc_pitch == 80u && gdc_clock_eff(g) == 3u &&
+                                g->gdc_lr == 0u && g->gdc_display_zoom == 0u))
+                                  ? g->gdc_pitch
+                                  : g->gdc_pitch * 2u;
             stride &= ~1u;
             return (int)((pram_start(area) * 2u + remaining * stride) & 0x7FFFu);
         }
         remaining -= lines;
     }
     if (row == remaining) {
-        unsigned stride = (g->gdc_pram[3] & 0x40u) ? g->gdc_pitch
-                                                   : g->gdc_pitch * 2u;
+        unsigned stride = ((g->gdc_pram[3] & 0x40u) ||
+                           (g->gdc_pitch == 80u && gdc_clock_eff(g) == 3u &&
+                            g->gdc_lr == 0u && g->gdc_display_zoom == 0u))
+                              ? g->gdc_pitch
+                              : g->gdc_pitch * 2u;
         stride &= ~1u;
         return (int)((pram_start(g->gdc_pram) * 2u + row * stride) & 0x7FFFu);
     }
@@ -1321,7 +1352,11 @@ static unsigned gfx_vertical_repeat(const gfx_dev *g)
      * Graphic GDC CSRFORM (4Bh) LR=1 sets 2 scanlines per row. */
     if (zoom == 1u && g->gdc_lr > 0u)
         return (unsigned)g->gdc_lr + 1u;
-    if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u))
+    if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u ||
+                       (g->machine_model != 0 &&
+                        gdc_clock_eff(g) != 3u &&
+                        (g->gdc_pram[3] & 0x40u) == 0u &&
+                        g->gdc_pitch == 40u && lines > 0u)))
         return 2u;
     return zoom;
 }
@@ -1579,7 +1614,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                         uint8_t krow = (uint8_t)(lo7 + 0x20u);
                         int half = (lo7 == 0x09u || lo7 == 0x0Au || lo7 == 0x0Bu);
                         if (krow >= 0x21u && krow <= 0x7Cu &&
-                            hi7 >= 0x21u && hi7 <= 0x7Eu) {
+                            hi7 >= ((lo7 == 0x56u || lo7 == 0x57u) ? 0x20u : 0x21u) &&
+                            hi7 <= 0x7Eu) {
                             cell_is_right = ((ch_lo | ch_hi) & 0x80u) != 0;
                             cell_lo7 = lo7;
                             cell_hi7 = hi7;
@@ -1608,13 +1644,15 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                             uint8_t krow = (uint8_t)(cell_lo7 + 0x20u);
                             int half = (cell_lo7 == 0x09u || cell_lo7 == 0x0Au || cell_lo7 == 0x0Bu);
                             if (!(half && cell_is_right)) {
-                                if ((cell_lo7 == 0x56u || cell_lo7 == 0x57u) && g && g->gaiji) {
-                                    uint32_t goff =
-                                        (uint32_t)(krow - 0x76u) * 0xC00u +
-                                        (uint32_t)(cell_hi7 - 0x20u) * 32u +
-                                        (cell_is_right ? 16u : 0u) + py;
-                                    if (goff < g->gaiji_len)
-                                        bits = g->gaiji[goff];
+                                if (cell_lo7 == 0x56u || cell_lo7 == 0x57u) {
+                                    if (g && g->gaiji) {
+                                        uint32_t goff =
+                                            (uint32_t)(krow - 0x76u) * 0xC00u +
+                                            (uint32_t)(cell_hi7 - 0x20u) * 32u +
+                                            (cell_is_right ? 16u : 0u) + py;
+                                        if (goff < g->gaiji_len)
+                                            bits = g->gaiji[goff];
+                                    }
                                 } else {
                                     uint32_t foff = 0x1800u +
                                         (uint32_t)(krow - 0x21u) * 0xC00u +
@@ -1624,7 +1662,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                                         bits = font[foff];
                                 }
                             }
-                        } else if (ch_hi == 0) {
+                        } else {
                             uint32_t foff = 0x800u + (uint32_t)ch_lo * 16u + py;
                             if (foff < font_len)
                                 bits = font[foff];

@@ -135,6 +135,8 @@ PC98_IO_PORT_NAMES = {
 }
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import archive_mount  # noqa: E402
+import fat_pack  # noqa: E402
 import fat_reader  # noqa: E402
 import mcp_server  # noqa: E402
 
@@ -801,6 +803,10 @@ class Pc98Screen(QtWidgets.QWidget):
         self.setMouseTracking(True)
         self.pixel_1to1 = True
         self.aspect_4_3 = False
+        self.display_filter = "auto"  # "auto" | "sharp" | "smooth" | "soft"
+        self.crt_scanlines = False
+        self._scanline_pixmap = None
+        self._scanline_size = None
         self._frame = None
         self._image = QtGui.QImage()
         self._last_mouse_pos = None
@@ -858,12 +864,62 @@ class Pc98Screen(QtWidgets.QWidget):
         target.moveCenter(self.rect().center())
         return target
 
+    def _get_scanline_pixmap(self, target_size):
+        size = (target_size.width(), target_size.height())
+        if self._scanline_pixmap is not None and self._scanline_size == size:
+            return self._scanline_pixmap
+        if size[0] <= 0 or size[1] <= 0:
+            return None
+        pm = QtGui.QPixmap(size[0], size[1])
+        pm.fill(QtCore.Qt.transparent)
+        p = QtGui.QPainter(pm)
+        line_color = QtGui.QColor(0, 0, 0, 72)
+        for y in range(1, size[1], 2):
+            p.fillRect(0, y, size[0], 1, line_color)
+        p.end()
+        self._scanline_pixmap = pm
+        self._scanline_size = size
+        return pm
+
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtCore.Qt.black)
         if not self._image.isNull():
-            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, self.aspect_4_3)
-            painter.drawImage(self.target_rect(), self._image)
+            rect = self.target_rect()
+            mode = self.display_filter
+            if mode == "auto":
+                smooth = self.aspect_4_3
+            else:
+                smooth = mode in ("smooth", "soft_light", "soft", "bloom")
+            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, smooth)
+            if mode == "soft_light":
+                soft_img = self._image.scaled(
+                    560, 350, QtCore.Qt.IgnoreAspectRatio,
+                    QtCore.Qt.SmoothTransformation)
+                painter.drawImage(rect, soft_img)
+            elif mode == "soft":
+                # Lightweight soft-focus blur via small smooth intermediate pass.
+                soft_img = self._image.scaled(
+                    480, 300, QtCore.Qt.IgnoreAspectRatio,
+                    QtCore.Qt.SmoothTransformation)
+                painter.drawImage(rect, soft_img)
+            elif mode == "bloom":
+                painter.drawImage(rect, self._image)
+                glow_img = self._image.scaled(
+                    320, 200, QtCore.Qt.IgnoreAspectRatio,
+                    QtCore.Qt.SmoothTransformation)
+                painter.save()
+                painter.setOpacity(0.28)
+                painter.setCompositionMode(QtGui.QPainter.CompositionMode_Plus)
+                painter.drawImage(rect, glow_img)
+                painter.restore()
+            else:
+                painter.drawImage(rect, self._image)
+            if self.crt_scanlines:
+                pm = self._get_scanline_pixmap(rect.size())
+                if pm is not None:
+                    painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, False)
+                    painter.drawPixmap(rect.topLeft(), pm)
 
 
 class OpnaAudioOutput(QtCore.QObject):
@@ -1022,6 +1078,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._fdd2_path = args.fdd2
         self._hdd1_path = getattr(args, "hdd1", None)
         self._hdd2_path = getattr(args, "hdd2", None)
+        self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
 
         self.running = False
@@ -1032,6 +1089,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.layer_mode = 0  # 0=Composite, 1=TVRAM, 2=GVRAM
         self.scanlines_200 = False
         self.aspect_4_3 = False
+        self.display_filter = "auto"
+        self.crt_scanlines = False
         self.pixel_1to1 = True
         self._last_media_dir = ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
@@ -1850,6 +1909,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.screen_lbl.aspect_4_3 = bool(checked)
         self.screen_lbl.update()
 
+    def _set_display_filter(self, mode):
+        self.display_filter = mode
+        self.screen_lbl.display_filter = mode
+        self.screen_lbl.update()
+
+    def _on_toggle_crt_scanlines(self, checked):
+        self.crt_scanlines = bool(checked)
+        self.screen_lbl.crt_scanlines = bool(checked)
+        self.screen_lbl.update()
+
     def _resume_past_bp(self):
         regs = Pc98Regs()
         self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
@@ -1917,6 +1986,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self.lib.set_machine(None)
                 self.lib.pc98_destroy(self.machine)
             self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+            wps = getattr(self, "_watchpoints", {})
+            if wps:
+                new_wps = {}
+                for _old_id, (ws, we) in list(wps.items()):
+                    nid = self.lib.pc98_wp_add(self.machine, ws, we)
+                    if nid >= 0:
+                        new_wps[nid] = (ws, we)
+                self._watchpoints = new_wps
             self.lib.set_machine(self.machine)
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
@@ -1965,6 +2042,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             argv.extend(["--fdd1", self._fdd1_path])
         if self._fdd2_path:
             argv.extend(["--fdd2", self._fdd2_path])
+        if self._hdd1_path:
+            argv.extend(["--hdd1", self._hdd1_path])
+        if self._hdd2_path:
+            argv.extend(["--hdd2", self._hdd2_path])
         if not self.args.opna:
             argv.append("--no-opna")
         if self.args.no_mcp:
@@ -2048,6 +2129,58 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         elif chosen == act_wp:
             self._set_fdd_write_protect(act_wp.isChecked(), drive_id)
 
+    def _resolve_media_path(self, drive_id, path, prefix):
+        if not archive_mount.is_archive(path):
+            self._archive_session.cleanup_drive(drive_id)
+            return path
+        allowed = (
+            archive_mount.FDD_IMAGE_EXTS
+            if drive_id in (1, 2)
+            else archive_mount.HDD_IMAGE_EXTS
+        )
+        tmp_dir = self._archive_session.make_drive_dir(drive_id)
+        try:
+            candidates = archive_mount.extract_archive_candidates(path, tmp_dir, allowed)
+        except archive_mount.ArchiveError as exc:
+            self._archive_session.cleanup_drive(drive_id)
+            QtWidgets.QMessageBox.warning(
+                self, "Archive Load Error",
+                f"Failed to extract {prefix} archive:\n{path}\n\n{exc}",
+            )
+            return None
+        if not candidates:
+            # No disk image inside: pack extracted files into a virtual FAT image.
+            packed_name = "__archive__.hdm" if drive_id in (1, 2) else "__archive__.hdi"
+            packed_path = os.path.join(tmp_dir, packed_name)
+            try:
+                if drive_id in (1, 2):
+                    fat_pack.pack_dir_to_fdd(tmp_dir, packed_path)
+                else:
+                    fat_pack.pack_dir_to_hdd(tmp_dir, packed_path)
+                return packed_path
+            except Exception as exc:
+                self._archive_session.cleanup_drive(drive_id)
+                QtWidgets.QMessageBox.warning(
+                    self, "Archive Load Error",
+                    f"Failed to pack {prefix} archive into virtual disk:\n{path}\n\n{exc}",
+                )
+                return None
+        if len(candidates) == 1:
+            return candidates[0]
+        rel_items = [os.path.relpath(c, tmp_dir) for c in candidates]
+        chosen, ok = QtWidgets.QInputDialog.getItem(
+            self,
+            f"Select {prefix} Image from Archive",
+            f"Choose image in {os.path.basename(path)}:",
+            rel_items,
+            0,
+            False,
+        )
+        if not ok or not chosen:
+            self._archive_session.cleanup_drive(drive_id)
+            return None
+        return candidates[rel_items.index(chosen)]
+
     def _swap_dialog(self, drive_id, btn, prefix, filters=None):
         if drive_id in (1, 2) and not self._maybe_save_dirty_fdd(
                 "swapping the floppy", drive_id):
@@ -2057,14 +2190,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         dlg.setFileMode(QtWidgets.QFileDialog.ExistingFile)
         dlg.setFilter(QtCore.QDir.AllDirs | QtCore.QDir.Files)
         dlg.setNameFilters(filters or [
+            "PC-98 Floppy & Archives (*.img *.fdi *.d88 *.nfd *.hdm *.xdf *.zip *.rar *.lzh)",
             "PC-98 Floppy (*.img *.fdi *.d88 *.nfd *.hdm *.xdf)",
+            "Archives (*.zip *.rar *.lzh)",
             "All Files (*)",
         ])
         if dlg.exec() == QtWidgets.QDialog.Accepted:
             files = dlg.selectedFiles()
             if files:
-                path = files[0]
-                self._last_media_dir = os.path.dirname(path) or self._last_media_dir
+                selected_path = files[0]
+                self._last_media_dir = os.path.dirname(selected_path) or self._last_media_dir
+                path = self._resolve_media_path(drive_id, selected_path, prefix)
+                if not path:
+                    return
                 rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode("utf-8"))
                 if rc == 0:
                     if drive_id == 1:
@@ -2095,10 +2233,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if chosen == act_swap:
             self._swap_dialog(
                 drive_id, btn, prefix,
-                filters=["PC-98 HDD (*.hdi *.nhd *.hdd *.img)", "All Files (*)"],
+                filters=[
+                    "PC-98 HDD & Archives (*.hdi *.nhd *.hdd *.img *.zip *.rar *.lzh)",
+                    "PC-98 HDD (*.hdi *.nhd *.hdd *.img)",
+                    "Archives (*.zip *.rar *.lzh)",
+                    "All Files (*)",
+                ],
             )
         elif chosen == act_eject:
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
+                self._archive_session.cleanup_drive(drive_id)
                 if drive_id == 3:
                     self._hdd1_path = None
                 elif drive_id == 4:
@@ -2379,9 +2523,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         model_grp = QtGui.QActionGroup(self)
         self._machine_model_actions = {}
         for label, mm in (
-            ("PC-9801 (8-color)", 0),
-            ("PC-9821 (16-color)", 1),
-            ("PC-9821 (256-color PEGC)", 2),
+            ("PC-9801/F/E/M (Digital 8-color, legacy)", 0),
+            ("PC-9801VM/VX+ / PC-9821 (Analog 16-color)", 1),
+            ("PC-9821 (256-color PEGC, default)", 2),
         ):
             act_model = m_model.addAction(label)
             act_model.setCheckable(True)
@@ -2473,6 +2617,28 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._act_aspect_4_3.setCheckable(True)
         self._act_aspect_4_3.setChecked(self.aspect_4_3)
         self._act_aspect_4_3.toggled.connect(self._on_toggle_aspect_4_3)
+        m_filter = m_view.addMenu("Display Filter")
+        filter_grp = QtGui.QActionGroup(self)
+        self._display_filter_actions = {}
+        for label, mode in (
+            ("Auto (Smooth on 4:3)", "auto"),
+            ("Sharp (Nearest)", "sharp"),
+            ("Smooth (Bilinear)", "smooth"),
+            ("Soft Focus (Light)", "soft_light"),
+            ("Soft Focus (Medium)", "soft"),
+            ("CRT Bloom (Glow)", "bloom"),
+        ):
+            act_f = m_filter.addAction(label)
+            act_f.setCheckable(True)
+            act_f.setChecked(mode == self.display_filter)
+            act_f.triggered.connect(
+                lambda checked=False, m=mode: self._set_display_filter(m))
+            filter_grp.addAction(act_f)
+            self._display_filter_actions[mode] = act_f
+        self._act_crt_scanlines = m_view.addAction("CRT Scanlines (Overlay)")
+        self._act_crt_scanlines.setCheckable(True)
+        self._act_crt_scanlines.setChecked(self.crt_scanlines)
+        self._act_crt_scanlines.toggled.connect(self._on_toggle_crt_scanlines)
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())
@@ -3906,6 +4072,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         for dock in self._all_docks():
             s.setValue(f"dock/visible/{dock.objectName()}", not dock.isHidden())
         s.setValue("view/scanlines_200", self.scanlines_200)
+        s.setValue("view/display_filter", self.display_filter)
+        s.setValue("view/crt_scanlines", self.crt_scanlines)
         s.setValue("view/pixel_1to1", self.pixel_1to1)
         s.setValue("view/layer_mode", self.layer_mode)
         s.setValue("opna/volume", self.opna_volume.value())
@@ -3914,6 +4082,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("opna/mute", self.opna_mute.isChecked())
         s.setValue("opna/buffer_ms", self.opna_buffer_ms)
         s.setValue("hardware/machine_model", getattr(self, "machine_model", 2))
+        s.setValue("hardware/cpu_ips_limit", getattr(self, "cpu_ips_limit", 0))
         s.sync()
 
     def _restore_ui_settings(self):
@@ -3929,6 +4098,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 shown = vis.lower() in ("true", "1", "yes") if isinstance(vis, str) else bool(vis)
                 dock.setVisible(shown)
         self._act_scanlines.setChecked(bool(s.value("view/scanlines_200", False, type=bool)))
+        filt = str(s.value("view/display_filter", "auto", type=str))
+        if filt in self._display_filter_actions:
+            self._display_filter_actions[filt].setChecked(True)
+            self._set_display_filter(filt)
+        self._act_crt_scanlines.setChecked(bool(s.value("view/crt_scanlines", False, type=bool)))
         self.btn_1to1.setChecked(bool(s.value("view/pixel_1to1", True, type=bool)))
         layer = int(s.value("view/layer_mode", 0, type=int))
         if 0 <= layer < self.layer_tabs.count():
@@ -3940,6 +4114,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._set_opna_buffer_ms(int(s.value("opna/buffer_ms", 80, type=int)))
         mm = int(s.value("hardware/machine_model", 2, type=int))
         self._set_machine_model(mm, reboot=False)
+        ips = s.value("hardware/cpu_ips_limit", None)
+        if ips is not None:
+            self._set_cpu_ips_limit(int(ips))
 
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
@@ -3960,6 +4137,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self.lib.set_machine(None)
                 self.lib.pc98_destroy(self.machine)
                 self.machine = None
+        self._archive_session.cleanup_all()
         super().closeEvent(event)
 
     def mcp_call_tool(self, name, args):
@@ -4118,15 +4296,24 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         if name == "pc98_wp":
             op = args["op"]
+            if not hasattr(self, "_watchpoints"):
+                self._watchpoints = {}
             if op == "add":
                 start = int(args["phys_start"])
                 end = int(args.get("phys_end", start))
-                return {"wp_id": self.lib.pc98_wp_add(self.machine, start, end)}
+                wp_id = self.lib.pc98_wp_add(self.machine, start, end)
+                if wp_id >= 0:
+                    self._watchpoints[wp_id] = (start, end)
+                return {"wp_id": wp_id}
             if op == "remove":
-                rc = self.lib.pc98_wp_remove(self.machine, int(args["wp_id"]))
+                wid = int(args["wp_id"])
+                rc = self.lib.pc98_wp_remove(self.machine, wid)
+                if rc == 0:
+                    self._watchpoints.pop(wid, None)
                 return {"ok": rc == 0}
             if op == "clear":
                 self.lib.pc98_wp_clear(self.machine)
+                self._watchpoints.clear()
                 return {"ok": True}
             if op == "last_hit":
                 hit = Pc98WpHit()

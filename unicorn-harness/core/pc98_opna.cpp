@@ -141,6 +141,7 @@ struct Pcm86 {
     }
 
     void step_sample() {
+        const size_t prev_count = count;
         const bool is_8bit = (dactrl & 0x40u) != 0;
         const uint8_t pan = (dactrl >> 4) & 3u;
         const size_t ch = (pan == 3u) ? 2u : (pan ? 1u : 0u);
@@ -169,7 +170,7 @@ struct Pcm86 {
             cur_l = 0;
             cur_r = 0;
         }
-        if ((fifoctrl & 0x20u) && count <= irq_size)
+        if ((fifoctrl & 0x20u) && prev_count > irq_size && count <= irq_size)
             set_irq(true);
     }
 
@@ -393,7 +394,7 @@ void opna_pcm86_write(pc98_opna_t *opna, uint32_t port, uint8_t value) {
         if (!(value & 0x10u))
             opna->pcm86.set_irq(false);
         opna->pcm86.fifoctrl = value & ~0x18u;
-        if ((opna->pcm86.fifoctrl & 0xA0u) == 0xA0u &&
+        if ((value & 0x10u) && (opna->pcm86.fifoctrl & 0xA0u) == 0xA0u &&
             opna->pcm86.count <= opna->pcm86.irq_size)
             opna->pcm86.set_irq(true);
         break;

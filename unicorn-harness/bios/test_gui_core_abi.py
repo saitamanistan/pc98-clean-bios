@@ -1632,7 +1632,14 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_port_out(self.m, 0x08, 0x0A, 1)
         self.assertNotEqual(self.lib.pc98_port_in(self.m, 0x08, 1) & 0x10, 0)
 
-        # Writing bit 4 = 0 clears the FIFO IRQ flag.
+        # Writing bit 4 = 0 while keeping play + IRQ enabled (0xA0) must clear
+        # the FIFO IRQ flag without immediately re-asserting it while empty.
+        self.lib.pc98_port_out(self.m, 0xA468, 0xA0, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA468, 1) & 0x10, 0)
+        time.sleep(0.005)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xA468, 1) & 0x10, 0)
+
+        # Writing bit 4 = 0 with IRQ disabled (0x80) also keeps it clear.
         self.lib.pc98_port_out(self.m, 0xA468, 0x80, 1)
         self.assertEqual(self.lib.pc98_port_in(self.m, 0xA468, 1) & 0x10, 0)
 

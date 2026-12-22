@@ -702,12 +702,11 @@ void fd_probe_units(void)
 }
 
 /* ---- the POST IPL attempt ----
- * Load exactly 512 bytes to physical 1FE00h from
+ * Load at least 512 bytes to physical 1FE00h from
  * C0/H0/S1 and, on success only, publish the boot device
  * and enter the IPL.  The medium's sector size is read
- * from its ID field, so both measured classes (128-byte
- * sectors: four reads; 1024-byte sectors: one read, half
- * kept) land the same 512 bytes.  Any failure returns
+ * from its ID field. Keep whole sectors: some 1 KiB IPLs
+ * use data beyond the first 512 bytes. Any failure returns
  * nonzero and POST falls through to BASIC. */
 #ifdef __WATCOMC__
 #pragma code_seg()
@@ -733,18 +732,12 @@ int fd_try_ipl(void)
     n = id[3];
     if (n > 3)
         return -5;
-    /* The IPL read stays a hand-rolled single-purpose
-     * loop, not fd_walk: it is one clipped transfer at a
-     * fixed address, and POST code is kept as close to
-     * its measured form as the tree allows. */
+    /* The 1 KiB case crosses 20000h; fdc_xfer handles the DMA boundary. */
     {
         uint16_t got = 0;
         uint8_t r = 1;
         while (got < 512) {
             uint16_t size = (uint16_t)(128u << n);
-            uint16_t keep = (uint16_t)(512 - got);
-            if (keep > size)
-                keep = size;
             {
                 struct fd_xfer_req q;
                 q.unit = 0;
@@ -754,12 +747,12 @@ int fd_try_ipl(void)
                 q.r = r;
                 q.n = n;
                 q.buf = dst + got;
-                q.keep = keep;
+                q.keep = size;
                 q.fdc_write = 0;
                 if (fdc_xfer(&q))
                     return -6;
             }
-            got = (uint16_t)(got + keep);
+            got = (uint16_t)(got + size);
             r++;
         }
     }

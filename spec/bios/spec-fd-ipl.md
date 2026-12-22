@@ -53,7 +53,7 @@ settle is marked UNVERIFIED, never guessed.
 Measured on the genuine set in two medium classes
 (`boot-sequence.md` I-3 / II-A):
 
-- **512 bytes are loaded to physical 1FE00h**, read as whole
+- **The reference firmware loaded 512 bytes to physical 1FE00h**, read as whole
   sectors starting at cylinder 0, head 0, sector 1. The two
   measured classes are a 128-byte-sector class (NP2kai) and
   a raw 2HD image in the fork (presented as N=3, 1024-byte
@@ -61,6 +61,10 @@ Measured on the genuine set in two medium classes
   The 512-byte size is fixed by the sentinels: the byte at
   image offset 510 is present at load+1FEh, the one at
   offset 1022 is absent at load+3FEh.
+  Clean BIOS deliberately extends this measurement for compatibility:
+  load whole sectors until at least 512 bytes are present at 1FE00h.
+  For N=3 this retains all 1024 bytes through 201FFh because some
+  loaders use filenames in the second half of the boot sector.
 - **There is no signature or bootability check** on the
   loaded bytes: a medium class succeeds iff its sectors
   read. A readable data disk is entered, not rejected.
@@ -69,7 +73,7 @@ Measured on the genuine set in two medium classes
   FD measurement supports a 1FC00h FD load — the measured
   1FC00h entry is the fixed-disk class — so per the
   project's source hierarchy the measured rule above is
-  the contract and the model's form is a model-only
+  the entry address contract and the model's form is a model-only
   discrepancy (`boot-sequence.md` I-3).
 
 ## IPL entry contract
@@ -220,7 +224,7 @@ All cases are registered `deferred` to this stage in
   bounded time.
 - MB-4b — a bootable FD suppresses the BASIC fallback.
 - CORE-IPL-HANDOFF — the contracted core on the bare CPU
-  core (512-byte load, CS/DS/BP/IF, [0584h]).
+  core (full 1024-byte N=3 load, CS/DS/BP/IF, [0584h]).
 - CORE-FD-IPL-SNAPSHOT — record-only full entry-state
   snapshot (the table above, leftovers included, asserted
   against nothing).

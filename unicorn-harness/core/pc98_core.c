@@ -1191,7 +1191,7 @@ static void ide_write_reg(ide_t *ide, uc_engine *uc, uint32_t port, uint8_t valu
         } else if ((value == 0xC8 || value == 0xCA) && d->present) {
             ide_exec_dma(ide, uc, value == 0xCA);
         } else {
-            d->status = 0x00;
+            d->status = d->present ? 0x41 : 0x00;
         }
     }
 }
@@ -1201,7 +1201,14 @@ static uint8_t ide_read_reg(const ide_t *ide, uint32_t port)
     const ide_drive_t *d = ide_selected_const(ide);
     if (port == 0x64E)
         return d->present ? d->status : 0xFFu;
-    return d->present ? 0x00 : 0xFF;
+    if (!d->present)
+        return 0xFFu;
+    if (port == 0x644) return ide->reg_644;
+    if (port == 0x646) return ide->reg_646;
+    if (port == 0x648) return ide->reg_648;
+    if (port == 0x64A) return ide->reg_64a;
+    if (port == 0x64C) return ide->device;
+    return 0x00;
 }
 
 static uint16_t ide_read_data_word(ide_t *ide)
@@ -1753,6 +1760,17 @@ struct pc98_machine {
     uint8_t pit1_wr_lo;
     uint32_t beep_phase;
     uint8_t beep_gate;
+    uint8_t beep_ev_gate;
+    uint32_t beep_ev_divisor;
+    uint64_t beep_mix_ns;
+    struct {
+        uint64_t time_ns;
+        uint32_t divisor;
+        uint8_t gate;
+    } beep_events[1024];
+    uint32_t beep_ev_head;
+    uint32_t beep_ev_tail;
+    uint8_t sys_clk_501;
     int irq0_in_service;
     int irq0_pending;
     int timer_suspend;
@@ -2855,23 +2873,27 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         return;
     }
 
-    if (port == 0x77) {
+    if (port == 0x77 || port == 0x3FDFu) {
         uint8_t chn = (uint8_t)((b >> 6) & 3u);
-        if (chn == 0u) {
-            m->pit_access = (uint8_t)((b >> 4) & 3u);
+        uint8_t acc = (uint8_t)((b >> 4) & 3u);
+        if (chn == 0u && acc != 0u) {
+            m->pit_access = acc;
             m->pit_has_latch = 0;
-        } else if (chn == 1u) {
+        } else if (chn == 1u && acc != 0u) {
             m->pit1_ctrl = b;
-            m->pit1_access = (uint8_t)((b >> 4) & 3u);
+            m->pit1_access = acc;
             m->pit1_wr_lo = 1;
         }
         /* channel 2 is the RS-232C baud-rate source; unused here. */
-    } else if (port == 0x73) {
+    } else if (port == 0x73 || port == 0x3FDBu) {
+        int committed = 0;
         if (m->pit1_access == 1u) {
             m->pit1_divisor = b ? b : 0x10000u;
+            committed = 1;
         } else if (m->pit1_access == 2u) {
             uint32_t d = (uint32_t)b << 8;
             m->pit1_divisor = d ? d : 0x10000u;
+            committed = 1;
         } else {
             if (m->pit1_wr_lo) {
                 m->pit1_latch = b;
@@ -2880,9 +2902,19 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 uint32_t d = (uint32_t)m->pit1_latch | ((uint32_t)b << 8);
                 m->pit1_divisor = d ? d : 0x10000u;
                 m->pit1_wr_lo = 1;
+                committed = 1;
             }
         }
-    } else if (port == 0x71) {
+        if (committed && (m->pit1_ctrl & 0x0Cu) != 0u) {
+            uint32_t next = (m->beep_ev_head + 1u) & 1023u;
+            if (next == m->beep_ev_tail)
+                m->beep_ev_tail = (m->beep_ev_tail + 1u) & 1023u;
+            m->beep_events[m->beep_ev_head].time_ns = vsync_clock_ns();
+            m->beep_events[m->beep_ev_head].divisor = m->pit1_divisor;
+            m->beep_events[m->beep_ev_head].gate = (uint8_t)((m->sys_port_c & 0x08u) == 0u);
+            m->beep_ev_head = next;
+        }
+    } else if (port == 0x71 || port == 0x3FD9u) {
         int committed = 0;
         if (m->pit_access == 1) {
             m->pit_divisor = b ? b : 0x10000u;
@@ -2962,14 +2994,38 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     }
 
     if (port == 0x35) {
+        uint8_t prev_gate = (uint8_t)((m->sys_port_c & 0x08u) == 0u);
+        uint8_t next_gate;
         m->sys_port_c = b;
+        next_gate = (uint8_t)((m->sys_port_c & 0x08u) == 0u);
+        if (next_gate != prev_gate) {
+            uint32_t next = (m->beep_ev_head + 1u) & 1023u;
+            if (next == m->beep_ev_tail)
+                m->beep_ev_tail = (m->beep_ev_tail + 1u) & 1023u;
+            m->beep_events[m->beep_ev_head].time_ns = vsync_clock_ns();
+            m->beep_events[m->beep_ev_head].divisor = m->pit1_divisor;
+            m->beep_events[m->beep_ev_head].gate = next_gate;
+            m->beep_ev_head = next;
+        }
     } else if (port == 0x37) {
         if (!(b & 0x80u)) {
+            uint8_t prev_gate = (uint8_t)((m->sys_port_c & 0x08u) == 0u);
+            uint8_t next_gate;
             uint8_t bit = (uint8_t)((b >> 1) & 7u);
             if (b & 1u)
                 m->sys_port_c |= (uint8_t)(1u << bit);
             else
                 m->sys_port_c &= (uint8_t)~(1u << bit);
+            next_gate = (uint8_t)((m->sys_port_c & 0x08u) == 0u);
+            if (next_gate != prev_gate) {
+                uint32_t next = (m->beep_ev_head + 1u) & 1023u;
+                if (next == m->beep_ev_tail)
+                    m->beep_ev_tail = (m->beep_ev_tail + 1u) & 1023u;
+                m->beep_events[m->beep_ev_head].time_ns = vsync_clock_ns();
+                m->beep_events[m->beep_ev_head].divisor = m->pit1_divisor;
+                m->beep_events[m->beep_ev_head].gate = next_gate;
+                m->beep_ev_head = next;
+            }
         }
     } else if (port == 0xF0) {
         m->soft_reset_pending = 1;
@@ -3216,6 +3272,11 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     m->pit1_wr_lo = 1;
     m->beep_phase = 0;
     m->beep_gate = 0;
+    m->beep_ev_gate = 0;
+    m->beep_ev_divisor = 1229u;
+    m->beep_mix_ns = 0;
+    m->beep_ev_head = 0;
+    m->beep_ev_tail = 0;
     m->pit_last_ns = vsync_clock_ns();
     /* Genuine 8255 mouse power-on state (NP21W mouseif_reset): port C
      * high, mode 93h, no latched mickeys, all three buttons released. */
@@ -4115,11 +4176,12 @@ static uint64_t timer_interval(const pc98_machine_t *m)
     return v ? v : 1ULL;
 }
 
-static uint64_t timer_interval_ns(const pc98_machine_t *m)
+static uint64_t timer_interval_ns(pc98_machine_t *m)
 {
     uint8_t clk = 0;
     uint64_t pit_hz;
     uc_mem_read(m->uc, 0x0501u, &clk, 1);
+    m->sys_clk_501 = clk;
     pit_hz = (clk & 0x80u) ? 1996800ULL : 2457600ULL;
     uint64_t ns = ((uint64_t)m->pit_divisor * 1000000000ULL) / pit_hz;
     return ns ? ns : 1ULL;
@@ -5435,6 +5497,11 @@ void pc98_reset_cpu(pc98_machine_t *m)
     m->pit1_wr_lo = 1;
     m->beep_phase = 0;
     m->beep_gate = 0;
+    m->beep_ev_gate = 0;
+    m->beep_ev_divisor = 1229u;
+    m->beep_mix_ns = 0;
+    m->beep_ev_head = 0;
+    m->beep_ev_tail = 0;
     m->soft_reset_pending = 0;
     m->pm_ss_fixup = 0;
     m->clear_old_excp = 0;
@@ -5882,33 +5949,58 @@ static void beep_mix_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
 {
     uint8_t clk = 0;
     uint32_t base_hz;
-    uint64_t inc;
+    uint32_t cur_div = 0;
+    uint64_t inc = 0;
+    uint64_t now_ns, start_ns, span_ns;
     size_t i;
-    int gate;
 
     if (!m || !pcm || !frames)
         return;
-    gate = (m->sys_port_c & 0x08u) == 0u;
-    if (!gate || m->pit1_divisor == 0u) {
-        m->beep_gate = 0;
-        m->beep_phase = 0;
-        return;
-    }
-    if (!m->beep_gate) {
-        m->beep_gate = 1;
-        m->beep_phase = 0;
-    }
-    if (m->uc)
-        uc_mem_read(m->uc, 0x0501u, &clk, 1);
+    clk = m->sys_clk_501;
     base_hz = (clk & 0x80u) ? 1996800u : 2457600u;
-    /* Beep frequency is base_hz / divisor (NP21W beep_hzset); 4x
-     * oversampled square wave per 48 kHz output frame, peak ~2048
-     * (matches NP21W's default beeper volume). */
-    inc = ((uint64_t)base_hz << 32) / ((uint64_t)m->pit1_divisor * 192000ull);
+
+    now_ns = vsync_clock_ns();
+    span_ns = ((uint64_t)frames * 1000000000ull) / 48000ull;
+    {
+        uint64_t drift = (now_ns >= m->beep_mix_ns)
+                             ? (now_ns - m->beep_mix_ns)
+                             : (m->beep_mix_ns - now_ns);
+        if (m->beep_mix_ns == 0u || drift > 250000000ull) {
+            start_ns = (now_ns > span_ns) ? (now_ns - span_ns) : 0u;
+        } else {
+            start_ns = m->beep_mix_ns;
+        }
+    }
+
     for (i = 0; i < frames; i++) {
+        uint64_t t_ns = start_ns + ((uint64_t)i * 1000000000ull) / 48000ull;
         int32_t sum = 0;
         int32_t l, r;
         unsigned k;
+
+        while (m->beep_ev_tail != m->beep_ev_head &&
+               m->beep_events[m->beep_ev_tail].time_ns <= t_ns) {
+            m->beep_ev_gate = m->beep_events[m->beep_ev_tail].gate;
+            m->beep_ev_divisor = m->beep_events[m->beep_ev_tail].divisor;
+            m->beep_ev_tail = (m->beep_ev_tail + 1u) & 1023u;
+        }
+        if (!m->beep_ev_gate || m->beep_ev_divisor == 0u ||
+            (m->beep_ev_divisor & 0xFF80u) == 0u) {
+            m->beep_gate = 0;
+            m->beep_phase = 0;
+            continue;
+        }
+        if (!m->beep_gate) {
+            m->beep_gate = 1;
+            m->beep_phase = 0;
+        }
+        if (cur_div != m->beep_ev_divisor) {
+            cur_div = m->beep_ev_divisor;
+            /* Beep frequency is base_hz / divisor (NP21W beep_hzset); 4x
+             * oversampled square wave per 48 kHz output frame, peak ~2048
+             * (matches NP21W's default beeper volume). */
+            inc = ((uint64_t)base_hz << 32) / ((uint64_t)cur_div * 192000ull);
+        }
         for (k = 0; k < 4u; k++) {
             m->beep_phase += (uint32_t)inc;
             sum += (m->beep_phase & 0x80000000u) ? 1 : -1;
@@ -5919,6 +6011,7 @@ static void beep_mix_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
         pcm[2 * i] = (int16_t)(l < -32768 ? -32768 : (l > 32767 ? 32767 : l));
         pcm[2 * i + 1] = (int16_t)(r < -32768 ? -32768 : (r > 32767 ? 32767 : r));
     }
+    m->beep_mix_ns = start_ns + span_ns;
 }
 
 size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
