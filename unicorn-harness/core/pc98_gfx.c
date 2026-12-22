@@ -1320,20 +1320,15 @@ static int graphics_row_offset(const gfx_dev *g, unsigned row)
              * (`remain & (1 << 14)`) and matches the BIOS AH=42h
              * programming, which writes 80 + IM=1 for 400-line areas
              * and 40 + IM=0 for 200-line areas. */
-            unsigned stride = ((area[3] & 0x40u) ||
-                               (g->gdc_pitch == 80u && gdc_clock_eff(g) == 3u))
-                                  ? g->gdc_pitch
-                                  : g->gdc_pitch * 2u;
+            unsigned stride = (area[3] & 0x40u) ? g->gdc_pitch : g->gdc_pitch * 2u;
             stride &= ~1u;
             return (int)((pram_start(area) * 2u + remaining * stride) & 0x7FFFu);
         }
         remaining -= lines;
     }
     if (row == remaining) {
-        unsigned stride = ((g->gdc_pram[3] & 0x40u) ||
-                           (g->gdc_pitch == 80u && gdc_clock_eff(g) == 3u))
-                              ? g->gdc_pitch
-                              : g->gdc_pitch * 2u;
+        unsigned stride = (g->gdc_pram[3] & 0x40u) ? g->gdc_pitch
+                                                   : g->gdc_pitch * 2u;
         stride &= ~1u;
         return (int)((pram_start(g->gdc_pram) * 2u + row * stride) & 0x7FFFu);
     }
