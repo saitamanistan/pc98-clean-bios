@@ -1351,8 +1351,10 @@ static unsigned gfx_vertical_repeat(const gfx_dev *g)
     if (zoom == 1u && g->gdc_lr > 0u)
         return (unsigned)g->gdc_lr + 1u;
     if (zoom == 1u && ((g->mode_68 & 0x10u) || lines == 200u ||
-                       (lines > 400u && (g->gdc_pram[3] & 0x40u) == 0u &&
-                        g->gdc_pitch == 40u)))
+                       (g->machine_model != 0 &&
+                        gdc_clock_eff(g) != 3u &&
+                        (g->gdc_pram[3] & 0x40u) == 0u &&
+                        g->gdc_pitch == 40u && lines > 0u)))
         return 2u;
     return zoom;
 }
