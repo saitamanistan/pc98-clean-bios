@@ -1986,6 +1986,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self.lib.set_machine(None)
                 self.lib.pc98_destroy(self.machine)
             self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
+            wps = getattr(self, "_watchpoints", {})
+            if wps:
+                new_wps = {}
+                for _old_id, (ws, we) in list(wps.items()):
+                    nid = self.lib.pc98_wp_add(self.machine, ws, we)
+                    if nid >= 0:
+                        new_wps[nid] = (ws, we)
+                self._watchpoints = new_wps
             self.lib.set_machine(self.machine)
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
@@ -4273,15 +4281,24 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         if name == "pc98_wp":
             op = args["op"]
+            if not hasattr(self, "_watchpoints"):
+                self._watchpoints = {}
             if op == "add":
                 start = int(args["phys_start"])
                 end = int(args.get("phys_end", start))
-                return {"wp_id": self.lib.pc98_wp_add(self.machine, start, end)}
+                wp_id = self.lib.pc98_wp_add(self.machine, start, end)
+                if wp_id >= 0:
+                    self._watchpoints[wp_id] = (start, end)
+                return {"wp_id": wp_id}
             if op == "remove":
-                rc = self.lib.pc98_wp_remove(self.machine, int(args["wp_id"]))
+                wid = int(args["wp_id"])
+                rc = self.lib.pc98_wp_remove(self.machine, wid)
+                if rc == 0:
+                    self._watchpoints.pop(wid, None)
                 return {"ok": rc == 0}
             if op == "clear":
                 self.lib.pc98_wp_clear(self.machine)
+                self._watchpoints.clear()
                 return {"ok": True}
             if op == "last_hit":
                 hit = Pc98WpHit()
