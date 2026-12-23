@@ -18,17 +18,21 @@ DATA_SIZE = CYLINDERS * HEADS * SECTORS_PER_TRACK * BYTES_PER_SECTOR
 
 
 RESIDENT_MAX_BYTES = 4 * BYTES_PER_SECTOR
+EXT1200_MAX_BYTES = 4 * BYTES_PER_SECTOR
 DISK_EXT_MAX_BYTES = 8 * BYTES_PER_SECTOR
 
 
-def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path: Path) -> None:
+def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_path: Path, out_path: Path) -> None:
     ipl = ipl_path.read_bytes()
     resident = resident_path.read_bytes()
+    ext1200 = ext1200_path.read_bytes()
     disk_ext = disk_ext_path.read_bytes()
     if len(ipl) > BYTES_PER_SECTOR:
         raise ValueError(f"IPL too large: {len(ipl)} > {BYTES_PER_SECTOR}")
     if len(resident) > RESIDENT_MAX_BYTES:
         raise ValueError(f"resident too large: {len(resident)} > {RESIDENT_MAX_BYTES}")
+    if len(ext1200) > EXT1200_MAX_BYTES:
+        raise ValueError(f"ext1200 too large: {len(ext1200)} > {EXT1200_MAX_BYTES}")
     if len(disk_ext) > DISK_EXT_MAX_BYTES:
         raise ValueError(f"disk_ext too large: {len(disk_ext)} > {DISK_EXT_MAX_BYTES}")
 
@@ -55,6 +59,9 @@ def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path
     # C=0, H=1, R=1 -> offset 0x2000 (8 * 1024)
     ext_off = SECTORS_PER_TRACK * BYTES_PER_SECTOR
     data[ext_off : ext_off + len(disk_ext)] = disk_ext
+    # C=1, H=1, R=1 -> offset 0x6000 (24 * 1024): extension module (segment 1200, offset 1000h)
+    ext1200_off = ((1 * HEADS + 1) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
+    data[ext1200_off : ext1200_off + len(ext1200)] = ext1200
 
     # Place a Clean-Room sample directory at C=35, H=0, R=1 (16-byte entries)
     dir_off = ((35 * HEADS + 0) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
@@ -183,7 +190,8 @@ def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path
     out_path.write_bytes(header + data)
     print(
         f"Wrote {out_path} ({len(header) + len(data)} bytes: "
-        f"IPL={len(ipl)}B, resident={len(resident)}B, disk_ext={len(disk_ext)}B)"
+        f"IPL={len(ipl)}B, resident={len(resident)}B, ext1200={len(ext1200)}B, "
+        f"disk_ext={len(disk_ext)}B)"
     )
 
 
@@ -191,10 +199,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ipl", type=Path, required=True)
     ap.add_argument("--resident", type=Path, required=True)
+    ap.add_argument("--ext1200", type=Path, required=True)
     ap.add_argument("--disk-ext", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
-    build_fdi(args.ipl, args.resident, args.disk_ext, args.out)
+    build_fdi(args.ipl, args.resident, args.ext1200, args.disk_ext, args.out)
 
 
 if __name__ == "__main__":
