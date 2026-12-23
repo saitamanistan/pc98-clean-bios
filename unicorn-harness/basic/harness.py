@@ -464,10 +464,26 @@ def run_cold(bank, syms, cfg):
             with open(disk_ext_path, "rb") as disk_ext_f:
                 uc.mem_write(0x14000, disk_ext_f.read())
         # segment 1000h: registration table for INT B4h + its handler
+        # (the genuine segment-1000 table also lists INT B0h, which is
+        # not implemented in-tree)
         uc.mem_write(0x10000, struct.pack("<HHHH", 1, 0, 0xB4, 0x0100))
         uc.mem_write(0x10100, B4_HANDLER)
-        # segment 1200h: registration table for INT C6h + its handler
-        uc.mem_write(0x12000, struct.pack("<HHHH", 1, cfg.get("resident_reserved", 0), 0xC6, 0x0100))
+        # segment 1200h: one registration table in the genuine form,
+        # listing the resident INT C6h handler at 1200:0100 and, when
+        # the extension module is built, INT C7h at 1200:101F (the
+        # ext1200 image sits at segment offset 1000h and its handler
+        # is at +001Fh inside the module)
+        ext1200_path = os.path.join(os.path.dirname(BANK), "..", "..", "disk-basic", "ext1200.bin")
+        if os.path.exists(ext1200_path):
+            uc.mem_write(0x12000, struct.pack("<HHHHHH", 2,
+                                              cfg.get("resident_reserved", 0),
+                                              0xC6, 0x0100, 0xC7, 0x101F))
+            with open(ext1200_path, "rb") as ext1200_f:
+                uc.mem_write(0x13000, ext1200_f.read())
+        else:
+            uc.mem_write(0x12000, struct.pack("<HHHH", 1,
+                                              cfg.get("resident_reserved", 0),
+                                              0xC6, 0x0100))
         uc.mem_write(0x12100,
                      C6_HANDLER_1600 if cfg.get("resident_calls_1600")
                      else C6_HANDLER)

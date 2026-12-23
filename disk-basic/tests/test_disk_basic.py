@@ -45,6 +45,7 @@ def load_lib() -> ctypes.CDLL:
     lib.pc98_fdc_load_fdi.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_fdc_load_fdi.restype = ctypes.c_int
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_run.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
     lib.pc98_kbd_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_reg_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32)]
@@ -99,7 +100,25 @@ def main() -> int:
         assert lib.pc98_fdc_load_fdi(m, fdi, len(fdi)) == 0, "FDI load failed"
 
         lib.pc98_run(m, 0xF800, 0x0000, 20_000_000)
-        assert rmem(lib, m, 0x318, 4) == bytes.fromhex("08000012"), "IVT[C6h] not registered"
+        assert rmem(lib, m, 0x318, 4) == bytes.fromhex("0c000012"), "IVT[C6h] not registered at 1200:000C"
+
+        # Segment-1200 registration table in the genuine form: one
+        # table listing INT C6h (resident) and INT C7h (extension
+        # module at 1200:1000); the cold-start scan must have installed
+        # IVT[C7h], and the module's M26X signature must be in place.
+        hdr = rmem(lib, m, 0x12000, 12)
+        assert hdr[0:2] == b"\x02\x00" and hdr[4:6] == b"\xc6\x00" and hdr[8:10] == b"\xc7\x00", (
+            f"Bad segment-1200 table: {hdr.hex()}"
+        )
+        c7_off = int.from_bytes(hdr[10:12], "little")
+        assert c7_off == 0x101F, f"Unexpected C7h handler offset: {c7_off:#x}"
+        assert rmem(lib, m, 0x13008, 4) == b"M26X", "Missing M26X signature at 1200:1008"
+        assert rmem(lib, m, 0x31C, 4) == c7_off.to_bytes(2, "little") + b"\x00\x12", (
+            "IVT[C7h] not registered at 1200 by the cold-start scan"
+        )
+
+        # (The INT C7h / gate identify check runs at the end of main():
+        # it hijacks CS:IP, so it must not disturb the console session.)
 
         tv = send(lib, m, "\n")
         assert "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)" in tv, f"Missing credit banner:\n{tv}"
@@ -240,7 +259,26 @@ def main() -> int:
         tv = send(lib, m, "help on:help stop:help off\n")
         assert "help on:help stop:help off\nOk" in tv, f"HELP failed:\n{tv}"
 
-        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU, TYPE, OPEN/LOF/LOC/LINE INPUT #, DBL MATH, OUTPUT/APPEND/EOF, BSAVE/BLOAD, DRAW, HELP")
+        # INT C7h DI=0 identify and the far-call gate slot 0 at 1200:100C
+        # must both answer AX=0100h (version), DX=1200h (segment).
+        # Runs last: it hijacks CS:IP to a stub at 2000:0000.
+        stub = bytes.fromhex(
+            "0e1f"          # push cs / pop ds
+            "bf0000"        # mov di, 0
+            "cdc7"          # int 0C7h
+            "a32000"        # mov [0020h], ax
+            "89162200"      # mov [0022h], dx
+            "9a0c100012"    # call far 1200:100Ch
+            "a32400"        # mov [0024h], ax
+            "89162600"      # mov [0026h], dx
+            "f4"            # hlt
+        )
+        lib.pc98_mem_write(m, 0x20000, stub, len(stub))
+        lib.pc98_run(m, 0x2000, 0x0000, 100_000)
+        res = rmem(lib, m, 0x20020, 8)
+        assert res == bytes.fromhex("00010012" "00010012"), f"ext1200 identify failed: {res.hex()}"
+
+        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU, TYPE, OPEN/LOF/LOC/LINE INPUT #, DBL MATH, OUTPUT/APPEND/EOF, BSAVE/BLOAD, DRAW, HELP, SEG1200 TABLE/C7/GATE")
         return 0
     finally:
         lib.pc98_destroy(m)
