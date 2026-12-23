@@ -15,8 +15,10 @@ DISK mode: valid code, KI/KO code, short input, non-hex input, and out-of-range 
 ## In-tree decision (2026-12-23)
 
 Implemented 2026-12-23 (Issue #230). The body lives in
-the DISK-BASIC resident extension module
-(disk-basic/disk_ext.c, gate slot 1400:000Ch), reached
+the DISK-BASIC 1200 extension module
+(disk-basic/ext1200_kstr.c, M26X gate slot 2 at
+1200:1014h; moved from the 1400h module on 2026-12-23),
+reached
 through the bank-2 kanji service; the interpreter shares
 the KMID$/KEXT$ dispatch branch, as the resident image
 has no room for a dispatch of its own. In ROM mode (no

@@ -111,12 +111,12 @@ kscan_real(const unsigned char __far *data, unsigned int len,
 
 /* JIS$ / KNJ$ / AKCNV$ / KACNV$ forwarding: the four
  * DISK-mode string functions' bodies live in the DISK-BASIC
- * resident extension module (disk-basic/disk_ext.c) behind
- * its 1400:000Ch gate slot, so the request travels unchanged
- * in the BasicKanjiRequest layout; the resident derives its
- * write capacity from fn and slen.  Without the resident
- * module the request reports error 33, Feature not
- * available.  The resident image
+ * 1200 extension module (disk-basic/ext1200_kstr.c) behind
+ * the M26X gate slot 2 at 1200:1014h, so the request travels
+ * unchanged in the BasicKanjiRequest layout; the resident
+ * derives its write capacity from fn and slen.  Without the
+ * 1200 extension module the request reports error 33,
+ * Feature not available.  The resident image
  * has no room for a dispatch of its own beyond the shared
  * kanji call, which is why the forwarding sits here with the
  * other K-functions. */
@@ -124,10 +124,10 @@ static int KEXT_SECTION
 kstr_service(struct BasicKanjiRequest __far *r)
 {
     volatile unsigned long __far *sig =
-        (volatile unsigned long __far *)0x14000000UL;
+        (volatile unsigned long __far *)0x12001008UL;
     int (__far *gate)(struct BasicKanjiRequest __far *) =
-        (int (__far *)(struct BasicKanjiRequest __far *))0x1400000CUL;
-    if (*sig != 0x4436324DUL) {
+        (int (__far *)(struct BasicKanjiRequest __far *))0x12001014UL;
+    if (*sig != 0x5836324DUL) {
         r->error = 33;
         return 0;
     }

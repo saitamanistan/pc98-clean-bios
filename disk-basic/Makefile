@@ -25,10 +25,13 @@ resident.bin: resident.obj
 	$(WLINK_CMD) FORMAT RAW BIN OPTION NODEFAULTLIBS OPTION QUIET NAME $@ FILE $<
 
 ext1200.obj: ext1200.asm
-	$(WASM_CMD) -q -0 -mt $< -fo=$@
+	$(WASM_CMD) -q -0 -ms $< -fo=$@
 
-ext1200.bin: ext1200.obj
-	$(WLINK_CMD) FORMAT RAW BIN OPTION NODEFAULTLIBS OPTION QUIET NAME $@ FILE $<
+ext1200_kstr.obj: ext1200_kstr.c ../bios/basic/src/basic_internal.h
+	$(WCC_CMD) -q -za99 -0 -os -ms -zl -s -I../bios/basic/src -I$(WATCOM_H) $< -fo=$@
+
+ext1200.bin: ext1200.obj ext1200_kstr.obj ext1200.lnk
+	$(WLINK_CMD) @ext1200.lnk
 
 disk_ext_gate.obj: disk_ext_gate.asm
 	$(WASM_CMD) -q -0 -ms $< -fo=$@

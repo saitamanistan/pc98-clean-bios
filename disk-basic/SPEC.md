@@ -38,7 +38,9 @@ at cold start, and the BASIC program segment is fixed at `1600h`.
 - Segment `1400h`: M26D module (`disk_ext`). The genuine specimen
   scans `1400h` but leaves it unused; the placement is
   project-original. Contract unchanged (signature `M26D` at `+00h`,
-  far-call gate slots at `+04h`/`+08h`).
+  far-call gate slots at `+04h`/`+08h`). The kanji string service
+  slot formerly at `+0Ch` was removed on 2026-12-23; those bodies
+  now sit behind the 1200h module's M26X gate slot 2.
 
 ## Resident Header (`1200:0000`)
 The segment-1200 registration table, recognized by
@@ -48,7 +50,7 @@ The segment-1200 registration table, recognized by
 - `+04h` word: interrupt number (`00C6h`)
 - `+06h` word: handler offset (`000Ch`)
 - `+08h` word: interrupt number (`00C7h`)
-- `+0Ah` word: handler offset (`101Fh`)
+- `+0Ah` word: handler offset (`10C2h`)
 
 The genuine specimen's table carries the same entries in the same
 order; its handler offsets are `006Eh` (C6h) and `0EB0h` (C7h). The
@@ -63,10 +65,15 @@ the module load base:
 - `+00h` word: vector count (`0001h`)
 - `+02h` word: reserved (`0000h`)
 - `+04h` word: interrupt number (`00C7h`)
-- `+06h` word: handler offset (`001Fh`)
+- `+06h` word: handler offset (`00C2h`)
 - `+08h` dword: far-call gate signature (`M26X`)
 - `+0Ch` slot 0: identify (returns `AX=0100h` version, `DX=1200h`)
 - `+10h` slot 1: reserved (returns `AX=FFFFh`)
+- `+14h` slot 2: kanji string service (`BasicKanjiRequest`;
+  the `JIS$`/`KNJ$`/`AKCNV$`/`KACNV$` bodies, `ext1200_kstr.c`;
+  moved here from the 1400h module on 2026-12-23)
+- `+18h`/`+5Ah`/`+6Ah`: the kanji string service's conversion
+  tables (in the gate segment, read via far pointers)
 
 `INT C7h` selector contract (entry `DI` = selector, status in `AH`,
 `00h` = success): `00h` = identify (`AX=0100h`, `DX=1200h`); any other

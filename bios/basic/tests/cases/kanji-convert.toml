@@ -3,8 +3,8 @@
 # akcnv-string.md, kacnv-string.md; spec/basic/kanji-strings.md).
 #
 # The four functions are DISK-mode: their bodies live in the
-# DISK-BASIC resident extension (disk-basic/disk_ext.bin, loaded at
-# 1400:0000 by the cold harness when resident = true).  The DISK
+# DISK-BASIC 1200 extension module (disk-basic/ext1200.bin, loaded at
+# 1200:1000 by the cold harness when resident = true).  The DISK
 # cases below boot through the resident handover (entry = 3) and
 # drive one direct-mode line each via startup_command; expectations
 # are numeric (LEN / ASC of single bytes) so they pin the exact
