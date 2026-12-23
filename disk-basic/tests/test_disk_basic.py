@@ -205,6 +205,18 @@ def main() -> int:
         tv = send(lib, m, "print dskf(1)\n")
         assert "print dskf(1)\n 28" in tv or "print dskf(1)\n28" in tv, f"DSKF(1) failed:\n{tv}"
 
+        # Dynamic keyword registration (Issue #284): with disk_ext
+        # loaded from the floppy, the DISK-BASIC keywords tokenize
+        # and LIST back verbatim through the registered table.
+        send(lib, m, "new\n")
+        send(lib, m, "10 a=dskf(1)\n")
+        send(lib, m, "20 b$=dski$(1,0,0,1)\n")
+        send(lib, m, "30 files\n")
+        tv = send(lib, m, "list\n")
+        last_list = tv.split("list\n")[-1]
+        for expected in ("10 A=DSKF(1)", "20 B$=DSKI$(1,0,0,1)", "30 FILES"):
+            assert expected in last_list, f"LIST round-trip missing {expected}:\n{tv}"
+
         # CHAIN test
         tv = send(lib, m, 'chain "hello.bas"\n')
         assert 'chain "hello.bas"\nHELLO FROM CLEAN-ROOM DISK-BASIC!' in tv, f"CHAIN failed:\n{tv}"
