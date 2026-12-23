@@ -28,13 +28,11 @@ src/kwtab.c: tools/tokens.py tools/gen_kwtab.py
 src/%.obj: src/%.c
 	$(WCC_CMD) $(WCC_FLAGS) $< -fo=$@
 
-# The cold PRINT #1 path calls the bank-2 numeric module through the
-# Watcom far-gate helper.  Without traceable stack frames, the 16-bit
-# code generator lets that call corrupt the caller's frame in the
-# logical-operator/IMP case (#25).  Keep the frames for core.c only;
-# the rest of the image keeps the normal optimiser settings.
-src/core.obj: src/core.c
-	$(WCC_CMD) $(WCC_FLAGS) -of+ $< -fo=$@
+# core.obj once had a -of+ (traceable stack frames) special case as
+# a workaround for #25.  That failure was a harness artifact, not a
+# code generator defect: the genuine-diff C machine delivered the
+# keyboard IRQ while IF=0 (#312).  With the harness fixed, core.c
+# builds with the normal rule like every other module.
 
 src/%.obj: src/%.asm
 	$(WASM_CMD) -q -0 -ms -Isrc $< -fo=$@
