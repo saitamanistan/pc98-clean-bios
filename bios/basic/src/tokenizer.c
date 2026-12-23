@@ -23,8 +23,8 @@ int basic_tokenize(const char *s, unsigned char *out, int cap)
     req.source = s;
     req.out = out;
     req.capacity = cap;
-    req.kwtab = kwtab;
-    req.functab = functab;
+    req.kwtab = (const unsigned char __far *)basic_near_far((void *)kwtab);
+    req.functab = (const unsigned char __far *)basic_near_far((void *)functab);
     req.result = -1;
     ow_cold_tokenize(&req);
     return req.result;

@@ -1247,6 +1247,46 @@
    "title": "Primary IDE slave is published and addressable as unit 1"
   },
   {
+   "id": "CORE-IDE-UNIT1-WRITE",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (unit selection)",
+   "title": "IDE unit-1 WRITE lands on the slave in LBA and CHS forms and reads back"
+  },
+  {
+   "id": "CORE-IDE-UNIT1-ABSENT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (Initial fixed-disk class query contract)",
+   "title": "Absent primary slave is unpublished and unit-1 services return AH=60h"
+  },
+  {
+   "id": "CORE-IDE-UNIT1-ONLY",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (unit selection)",
+   "title": "Slave-only primary channel publishes and serves unit 1 only"
+  },
+  {
+   "id": "CORE-IDE-UNIT1-INIT",
+   "layers": {
+    "core": {
+     "expect": "pass"
+    }
+   },
+   "spec": "spec/bios/spec-1b-ide.md (Initial fixed-disk class query contract)",
+   "title": "INITIALIZE re-probes and publishes a slave attached after POST"
+  },
+  {
    "id": "CORE-IDE-CHS-READ",
    "layers": {
     "core": {
