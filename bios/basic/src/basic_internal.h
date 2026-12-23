@@ -12,8 +12,13 @@ struct BasicTokenizeReq {
     const char *source;
     unsigned char *out;
     int capacity;
-    const unsigned char *kwtab;
-    const unsigned char *functab;
+    /* The table pointers are far (converted by the gate with
+       basic_near_far) so the cold bank can run one far lookup for
+       them and for the dynamically registered DISK-BASIC tables
+       in the disk_ext module segment (Issue #284); the cold bank
+       reads those from the module header itself. */
+    const unsigned char __far *kwtab;
+    const unsigned char __far *functab;
     int result;
 };
 

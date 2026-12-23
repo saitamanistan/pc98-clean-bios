@@ -1360,23 +1360,45 @@ static void list_oct_cb(struct BasicListRequest __far *r, unsigned int v)
     } while (shift >= 0);
 }
 
-static void list_tab_cb(struct BasicListRequest __far *r, const unsigned char __far *tab, unsigned char tok)
+static int list_tab_find(struct BasicListRequest __far *r, const unsigned char __far *tab, unsigned char tok)
 {
     const unsigned char __far *k = tab;
     for (;;) {
         unsigned char t = *k++, n = *k++;
-        if (n == 0) { list_put(r, '<'); list_put(r, '?'); list_put(r, '>'); return; }
+        if (n == 0) return 0;
         if (t == tok) {
             unsigned char i;
             for (i = 0; i < n; i++) list_put(r, k[i]);
-            return;
+            return 1;
         }
         k += n;
     }
 }
 
+/* Print a token's name: the ROM table first, then the dynamically
+   registered DISK-BASIC table (Issue #284) when the disk_ext
+   module is loaded; <<?>> when neither knows the token. */
+static void list_name_cb(struct BasicListRequest __far *r, unsigned char tok, int func,
+                         const unsigned char __far *dkw, const unsigned char __far *dfn)
+{
+    const unsigned char __far *tab = func ? r->functab : r->kwtab;
+    const unsigned char __far *dtab = func ? dfn : dkw;
+    if (list_tab_find(r, tab, tok)) return;
+    if (dtab && list_tab_find(r, dtab, tok)) return;
+    list_put(r, '<'); list_put(r, '?'); list_put(r, '>');
+}
+
 static int list_service(struct BasicListRequest __far *r)
 {
+    /* Dynamically registered DISK-BASIC tables (Issue #284), read
+       from the disk_ext module header while M26D is loaded. */
+    const unsigned char __far *dkw = 0;
+    const unsigned char __far *dfn = 0;
+    if (*(volatile uint32_t __far *)0x14000000UL == 0x4436324DUL) {
+        volatile uint16_t __far *hdr = (volatile uint16_t __far *)0x1400000CUL;
+        dkw = (const unsigned char __far *)(0x14000000UL + hdr[0]);
+        dfn = (const unsigned char __far *)(0x14000000UL + hdr[1]);
+    }
     const unsigned char __far *p = r->p;
     unsigned int len = r->total, i = r->pos;
     int raw = (r->pos && i > 0 && p[i - 1] == 0x91) ? 2 : 0;
@@ -1429,11 +1451,11 @@ static int list_service(struct BasicListRequest __far *r)
         }
         if (c == 0xFF) {
             unsigned char nx = (i + 1 < len) ? p[i + 1] : 0;
-            if (nx >= 0x80 && nx <= 0xCF) { list_tab_cb(r, r->functab, (unsigned char)(nx - 0x80)); i += 2; continue; }
+            if (nx >= 0x80 && nx <= 0xCF) { list_name_cb(r, (unsigned char)(nx - 0x80), 1, dkw, dfn); i += 2; continue; }
             list_put(r, 'R'); list_put(r, 'E'); list_put(r, 'M'); raw = 1; i++; continue;
         }
         if (c >= 0x80) {
-            list_tab_cb(r, r->kwtab, c);
+            list_name_cb(r, c, 0, dkw, dfn);
             if (c == 0x91) raw = 2;
             i++; continue;
         }
