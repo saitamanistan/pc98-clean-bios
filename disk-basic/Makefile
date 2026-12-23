@@ -24,6 +24,12 @@ resident.obj: resident.asm
 resident.bin: resident.obj
 	$(WLINK_CMD) FORMAT RAW BIN OPTION NODEFAULTLIBS OPTION QUIET NAME $@ FILE $<
 
+ext1200.obj: ext1200.asm
+	$(WASM_CMD) -q -0 -mt $< -fo=$@
+
+ext1200.bin: ext1200.obj
+	$(WLINK_CMD) FORMAT RAW BIN OPTION NODEFAULTLIBS OPTION QUIET NAME $@ FILE $<
+
 disk_ext_gate.obj: disk_ext_gate.asm
 	$(WASM_CMD) -q -0 -ms $< -fo=$@
 
@@ -33,8 +39,8 @@ disk_ext.obj: disk_ext.c ../bios/basic/src/basic_internal.h
 disk_ext.bin: disk_ext_gate.obj disk_ext.obj disk_ext.lnk
 	$(WLINK_CMD) @disk_ext.lnk
 
-disk-basic.fdi: ipl.bin resident.bin disk_ext.bin mkfdi.py
-	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --disk-ext disk_ext.bin --out $@
+disk-basic.fdi: ipl.bin resident.bin ext1200.bin disk_ext.bin mkfdi.py
+	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --ext1200 ext1200.bin --disk-ext disk_ext.bin --out $@
 
 test: disk-basic.fdi
 	../.venv/bin/python tests/test_disk_basic.py

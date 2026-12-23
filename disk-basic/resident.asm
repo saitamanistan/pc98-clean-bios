@@ -45,13 +45,30 @@
 _TEXT segment byte public 'CODE'
 assume cs:_TEXT
 
-; Header recognized by basic_cold_main()'s scan_segment(1200h):
-;   dw count, reserved, intno, handler_off
+; Segment-1200 registration table, in the genuine form measured from
+; the specimen (basic-handover-protocol.md): one table at the segment
+; base listing INT C6h (this resident) and INT C7h (the extension
+; module, ext1200.asm).  Recognized by basic_cold_main()'s
+; scan_segment(1200h):
+;   dw count, reserved, then count x {dw intno, dw handler_off}
+; The genuine specimen's handler offsets are C6h=006Eh, C7h=0EB0h;
+; the offsets here follow the in-tree code layout instead.
+;
+; The extension module image (ext1200.bin) is loaded at 1200:1000h;
+; its INT C7h handler sits at EXT1200_BASE + EXT1200_C7_OFF within
+; the segment.  If ext1200's handler offset ever changes, update
+; EXT1200_C7_OFF (test_disk_basic.py exercises INT C7h through
+; this table).
+EXT1200_BASE    equ 1000h   ; ext1200 load offset within segment 1200h
+EXT1200_C7_OFF  equ 001Fh   ; int_c7_entry offset within ext1200.bin
+
 header:
-    dw 0001h                ; 1 vector
+    dw 0002h                ; 2 vectors
     dw 0FFFFh               ; reserved
     dw 00C6h                ; INT C6h
-    dw offset int_c6_entry  ; handler offset
+    dw offset int_c6_entry  ; handler offset (000Ch)
+    dw 00C7h                ; INT C7h
+    dw EXT1200_BASE + EXT1200_C7_OFF   ; ext1200 handler offset (101Fh)
 
 int_c6_entry:
     push ds
