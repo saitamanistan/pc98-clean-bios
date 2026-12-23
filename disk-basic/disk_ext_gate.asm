@@ -15,11 +15,14 @@ assume cs:CODE_GATE
     db 'M', '2', '6', 'D'
 
 ; 1400:0004: jump slot for disk_ext_entry_ (BasicDiskIoRequest)
-    jmp disk_ext_entry_
+; (near jumps are forced so each slot is exactly 4 bytes and the
+; slots stay on their fixed offsets +4/+8)
+    jmp near ptr disk_ext_entry_
     nop
 
 ; 1400:0008: jump slot for rnd_ext_entry_ (BasicRndRequest)
-    jmp rnd_ext_entry_
+    jmp near ptr rnd_ext_entry_
+    nop
 
 disk_ext_entry_ proc far
     push ds
@@ -62,6 +65,7 @@ rnd_ext_entry_ proc far
     pop ds
     retf
 rnd_ext_entry_ endp
+
 
 CODE_GATE ends
 end

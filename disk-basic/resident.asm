@@ -60,7 +60,7 @@ assume cs:_TEXT
 ; EXT1200_C7_OFF (test_disk_basic.py exercises INT C7h through
 ; this table).
 EXT1200_BASE    equ 1000h   ; ext1200 load offset within segment 1200h
-EXT1200_C7_OFF  equ 001Fh   ; int_c7_entry offset within ext1200.bin
+EXT1200_C7_OFF  equ 00C2h   ; int_c7_entry offset within ext1200.bin
 
 header:
     dw 0002h                ; 2 vectors
@@ -68,7 +68,7 @@ header:
     dw 00C6h                ; INT C6h
     dw offset int_c6_entry  ; handler offset (000Ch)
     dw 00C7h                ; INT C7h
-    dw EXT1200_BASE + EXT1200_C7_OFF   ; ext1200 handler offset (101Fh)
+    dw EXT1200_BASE + EXT1200_C7_OFF   ; ext1200 handler offset (10C2h)
 
 int_c6_entry:
     push ds

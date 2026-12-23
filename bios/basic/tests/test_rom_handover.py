@@ -53,7 +53,7 @@ class DiskBootHandoverTests(unittest.TestCase):
         }
         uc, _ = harness.run_cold(bank, harness.symbols(), cfg)
         off, seg = struct.unpack("<HH", uc.mem_read(0x31C, 4))
-        self.assertEqual((off, seg), (0x101F, 0x1200))
+        self.assertEqual((off, seg), (0x10C2, 0x1200))
         self.assertEqual(bytes(uc.mem_read(0x13008, 4)), b"M26X")
 
     def test_resident_start_ff_prompts_despite_program_area_data(self):

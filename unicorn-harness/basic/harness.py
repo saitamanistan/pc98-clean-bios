@@ -470,14 +470,14 @@ def run_cold(bank, syms, cfg):
         uc.mem_write(0x10100, B4_HANDLER)
         # segment 1200h: one registration table in the genuine form,
         # listing the resident INT C6h handler at 1200:0100 and, when
-        # the extension module is built, INT C7h at 1200:101F (the
+        # the extension module is built, INT C7h at 1200:10C2 (the
         # ext1200 image sits at segment offset 1000h and its handler
-        # is at +001Fh inside the module)
+        # is at +00C2h inside the module)
         ext1200_path = os.path.join(os.path.dirname(BANK), "..", "..", "disk-basic", "ext1200.bin")
         if os.path.exists(ext1200_path):
             uc.mem_write(0x12000, struct.pack("<HHHHHH", 2,
                                               cfg.get("resident_reserved", 0),
-                                              0xC6, 0x0100, 0xC7, 0x101F))
+                                              0xC6, 0x0100, 0xC7, 0x10C2))
             with open(ext1200_path, "rb") as ext1200_f:
                 uc.mem_write(0x13000, ext1200_f.read())
         else:

@@ -111,7 +111,7 @@ def main() -> int:
             f"Bad segment-1200 table: {hdr.hex()}"
         )
         c7_off = int.from_bytes(hdr[10:12], "little")
-        assert c7_off == 0x101F, f"Unexpected C7h handler offset: {c7_off:#x}"
+        assert c7_off == 0x10C2, f"Unexpected C7h handler offset: {c7_off:#x}"
         assert rmem(lib, m, 0x13008, 4) == b"M26X", "Missing M26X signature at 1200:1008"
         assert rmem(lib, m, 0x31C, 4) == c7_off.to_bytes(2, "little") + b"\x00\x12", (
             "IVT[C7h] not registered at 1200 by the cold-start scan"

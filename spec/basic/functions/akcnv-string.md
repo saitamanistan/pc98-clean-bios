@@ -18,11 +18,29 @@
 - Existing two-byte characters pass through unchanged.
 - `KACNV$(AKCNV$(s))` returns the original for convertible text.
 
-## In-tree decision (2026-12-05)
+## In-tree decision (2026-12-23)
 
-Not implemented in this stage: the entry is Japanese-mode
-(not DISK), but no case pins the conversion, and the
-one-byte -> full-width mapping table needs a specimen or
-a ROM measurement to build from - it is not guessed here.
-A call in-tree falls through to ?SN, as before. Recorded
-as a deferred decision, not an availability claim.
+Implemented 2026-12-23 (Issue #230). The body lives in
+the DISK-BASIC 1200 extension module
+(disk-basic/ext1200_kstr.c, M26X gate slot 2 at
+1200:1014h; moved from the 1400h module on 2026-12-23),
+reached
+through the bank-2 kanji service; the interpreter shares
+the KMID$/KEXT$ dispatch branch, as the resident image
+has no room for a dispatch of its own. In ROM mode (no
+resident module) the call raises error 33, "Feature not
+available": the genuine cold start's default INT C6h
+vector lands on the interpreter error entry with
+AL = 21h (~/qemu-pc98-notes/basic-handover-protocol.md,
+re-traced 2026-12-01). Cases:
+bios/basic/tests/cases/kanji-convert.toml (DISK cases
+plus rom_* cases pinning error 33).
+
+The one-byte -> full-width table is built from the
+public JIS X 0208 / JIS X 0201 standard correspondence
+(never from ROM data). Characters with no full-width
+form pass through unchanged. The graphic-character-mode
+Illegal function call check is NOT implemented: the
+in-tree CONSOLE statement's character-mode parameter is
+parsed but not stored, and the start-up default is
+Japanese mode, so the mode is not observable in-tree yet.
