@@ -29,6 +29,10 @@ jobs:
         with:
           path: .tools/watcom-mac
           key: ow-${{ matrix.os }}-${{ hashFiles('tools/setup-macos.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: bios/font/vendor
+          key: font-vendor-${{ hashFiles('bios/font/Makefile') }}
       - run: make setup
       - run: make build
       - run: make doctor
