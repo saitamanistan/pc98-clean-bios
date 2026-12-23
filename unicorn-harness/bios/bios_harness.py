@@ -3623,6 +3623,194 @@ def case_ide_unit1(banks):
     return "pass", "primary slave published; SENSE/READ address unit 1 while unit 0 stays on the master"
 
 
+def case_ide_unit1_write(banks):
+    """Unit-1 WRITE (class 00h LBA and class 80h CHS) lands on the
+    slave only and reads back through the same forms; the master's
+    sectors are untouched (spec/bios/spec-1b-ide.md, unit
+    selection)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
+    slave = m.ide.attach_slave()
+    slave.words[1] = 100
+    slave.words[3] = 4
+    slave.words[6] = 17
+    guard = bytes([0x3C]) * 512
+    m.ide.sectors[5] = guard
+    slave.sectors[5] = guard
+    slave.sectors[6] = guard
+    run_post(m)
+    problems = []
+    payload = bytes((i ^ 0x5A) & 0xFF for i in range(512))
+    m.uc.mem_write(0x30000 + 0x0200, payload)
+    out, cf = _ide_service_call(m, 0x05, al=0x01, bx=512,
+                                cx=5, dx=0, bp=0x0200)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("unit-1 WRITE AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if slave.sectors.get(5) != payload:
+        problems.append("unit-1 WRITE did not land on the slave")
+    if m.ide.sectors.get(5) != guard or slave.sectors.get(6) != guard:
+        problems.append("unit-1 WRITE touched the master or a neighbour")
+    out, cf = _ide_service_call(m, 0x06, al=0x01, bx=512,
+                                cx=5, dx=0, bp=0x0600)
+    got = bytes(m.uc.mem_read(0x30000 + 0x0600, 512))
+    if (out["AX"] >> 8, cf) != (0, 0) or got != payload:
+        problems.append("unit-1 READ back AH=%02x CF=%d match=%s"
+                        % (out["AX"] >> 8, cf, got == payload))
+    # Class 80h CHS form: cylinder 0, head 1, sector 0 is LBA 17
+    # under the slave geometry (4 heads, 17 sectors/track).
+    payload2 = bytes((i ^ 0xC3) & 0xFF for i in range(512))
+    m.uc.mem_write(0x30000 + 0x0800, payload2)
+    out, cf = _ide_service_call(m, 0x05, al=0x81, bx=512,
+                                cx=0, dx=0x0100, bp=0x0800)
+    if (out["AX"] >> 8, cf) != (0, 0):
+        problems.append("unit-1 CHS WRITE AH=%02x CF=%d, want 00/0"
+                        % (out["AX"] >> 8, cf))
+    if slave.sectors.get(17) != payload2:
+        problems.append("unit-1 CHS WRITE did not land at LBA 17")
+    out, cf = _ide_service_call(m, 0x06, al=0x81, bx=512,
+                                cx=0, dx=0x0100, bp=0x0A00)
+    got = bytes(m.uc.mem_read(0x30000 + 0x0A00, 512))
+    if (out["AX"] >> 8, cf) != (0, 0) or got != payload2:
+        problems.append("unit-1 CHS READ back AH=%02x CF=%d match=%s"
+                        % (out["AX"] >> 8, cf, got == payload2))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "unit-1 WRITE/READ round-trip in LBA and CHS forms; master untouched"
+
+
+def case_ide_unit1_absent(banks):
+    """Master present, slave absent: POST publishes only bit 8 and
+    a zero unit-1 cache, every unit-1 service returns AH=60h/CF=1,
+    and unit 0 keeps working (spec/bios/spec-1b-ide.md, Initial
+    fixed-disk class query contract)."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
+    run_post(m)
+    problems = []
+    equip = m.word(0x055C)
+    if not (equip & 0x0100):
+        problems.append("DISK_EQUIP lacks master bit 8")
+    if equip & 0x0200:
+        problems.append("DISK_EQUIP=%04x advertises an absent slave" % equip)
+    if (m.word(0x05E6), m.word(0x05E8), m.word(0x05EA)) != (0, 0, 0):
+        problems.append("unit-1 cache=%04x/%04x/%04x, want zeros"
+                        % (m.word(0x05E6), m.word(0x05E8), m.word(0x05EA)))
+    if (m.word(0x05F0), m.word(0x05F2), m.word(0x05F4)) != (1505, 8, 17):
+        problems.append("unit-0 cache changed: %04x/%04x/%04x"
+                        % (m.word(0x05F0), m.word(0x05F2), m.word(0x05F4)))
+    for ah, al in ((0x04, 0x01), (0x84, 0x81), (0x06, 0x01), (0x05, 0x01)):
+        out, cf = _ide_service_call(m, ah, al=al, bx=512, cx=0, dx=0,
+                                    bp=0x0200)
+        if (out["AX"] >> 8, cf) != (0x60, 1):
+            problems.append("AH=%02x AL=%02x on absent slave: "
+                            "AH=%02x CF=%d, want 60/1"
+                            % (ah, al, out["AX"] >> 8, cf))
+    out, cf = _ide_service_call(m, 0x04, al=0x00)
+    if (out["AX"] >> 8, cf) != (0x0F, 0):
+        problems.append("unit-0 SENSE after slave probes: AH=%02x CF=%d"
+                        % (out["AX"] >> 8, cf))
+    out, cf = _ide_service_call(m, 0x84, al=0x80)
+    got = (out["AX"] >> 8, out["BX"], out["CX"],
+           (out["DX"] >> 8) & 0xFF, out["DX"] & 0xFF, cf)
+    if got != (0x0F, 512, 1505, 8, 17, 0):
+        problems.append("unit-0 extended SENSE=%r" % (got,))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "absent slave is unpublished and answers 60h; unit 0 unaffected"
+
+
+def case_ide_unit1_only(banks):
+    """Slave present, master absent: POST publishes only bit 9 and
+    the unit-1 cache; unit 1 serves SENSE/extended SENSE/READ and
+    unit 0 reports unavailable."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=False, ide_rom=load_ide_rom())
+    slave = m.ide.attach_slave()
+    slave.words[1] = 100
+    slave.words[3] = 4
+    slave.words[6] = 17
+    slave_data = bytes((0xA5 - i) & 0xFF for i in range(512))
+    slave.sectors[0] = slave_data
+    run_post(m)
+    problems = []
+    equip = m.word(0x055C)
+    if equip & 0x0100:
+        problems.append("DISK_EQUIP=%04x advertises an absent master" % equip)
+    if not (equip & 0x0200):
+        problems.append("DISK_EQUIP lacks slave bit 9")
+    if (m.word(0x05E6), m.word(0x05E8), m.word(0x05EA)) != (100, 4, 17):
+        problems.append("unit-1 cache=%04x/%04x/%04x, want 100/4/17"
+                        % (m.word(0x05E6), m.word(0x05E8), m.word(0x05EA)))
+    if (m.word(0x05F0), m.word(0x05F2), m.word(0x05F4)) != (0, 0, 0):
+        problems.append("unit-0 cache not zero for absent master")
+    out, cf = _ide_service_call(m, 0x04, al=0x01)
+    if (out["AX"] >> 8, cf) != (0x0F, 0):
+        problems.append("SENSE unit 1: AH=%02x CF=%d, want 0f/0"
+                        % (out["AX"] >> 8, cf))
+    out, cf = _ide_service_call(m, 0x04, al=0x00)
+    if (out["AX"] >> 8, cf) != (0x60, 1):
+        problems.append("SENSE unit 0 (absent): AH=%02x CF=%d, want 60/1"
+                        % (out["AX"] >> 8, cf))
+    out, cf = _ide_service_call(m, 0x84, al=0x81)
+    got = (out["AX"] >> 8, out["BX"], out["CX"],
+           (out["DX"] >> 8) & 0xFF, out["DX"] & 0xFF, cf)
+    if got != (0x0F, 512, 100, 4, 17, 0):
+        problems.append("extended SENSE unit 1=%r" % (got,))
+    out, cf = _ide_service_call(m, 0x06, al=0x01, bx=512,
+                                cx=0, dx=0, bp=0x0200)
+    got = bytes(m.uc.mem_read(0x30000 + 0x0200, 512))
+    if (out["AX"] >> 8, cf) != (0, 0) or got != slave_data:
+        problems.append("unit-1 READ AH=%02x CF=%d match=%s"
+                        % (out["AX"] >> 8, cf, got == slave_data))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "slave-only machine publishes and serves unit 1; unit 0 unavailable"
+
+
+def case_ide_unit1_initialize(banks):
+    """INITIALIZE re-probes both units: a slave attached after POST
+    is published by AH=03h (bit 9, 05E6h cache) and then answers
+    SENSE as unit 1."""
+    err = need_banks(banks)
+    if err:
+        return "fail", err
+    m = Machine(banks, ide_present=True, ide_rom=load_ide_rom())
+    run_post(m)
+    problems = []
+    if m.word(0x055C) & 0x0200:
+        problems.append("bit 9 set before the slave was attached")
+    slave = m.ide.attach_slave()
+    slave.words[1] = 100
+    slave.words[3] = 4
+    slave.words[6] = 17
+    out, cf = _ide_service_call(m, 0x03, al=0x00)
+    if (out["AX"], cf) != (0x0000, 0):
+        problems.append("INITIALIZE: AX=%04x CF=%d, want 0000/0"
+                        % (out["AX"], cf))
+    equip = m.word(0x055C)
+    if not (equip & 0x0100) or not (equip & 0x0200):
+        problems.append("DISK_EQUIP=%04x after INITIALIZE, want bits 8+9"
+                        % equip)
+    if (m.word(0x05E6), m.word(0x05E8), m.word(0x05EA)) != (100, 4, 17):
+        problems.append("unit-1 cache=%04x/%04x/%04x after INITIALIZE, "
+                        "want 100/4/17"
+                        % (m.word(0x05E6), m.word(0x05E8), m.word(0x05EA)))
+    out, cf = _ide_service_call(m, 0x04, al=0x01)
+    if (out["AX"] >> 8, cf) != (0x0F, 0):
+        problems.append("SENSE unit 1 after INITIALIZE: AH=%02x CF=%d"
+                        % (out["AX"] >> 8, cf))
+    if problems:
+        return "fail", "; ".join(problems)
+    return "pass", "INITIALIZE publishes a hot-attached slave as unit 1"
+
+
 def case_ide_chs_read(banks):
     """CHS multi-sector READ crosses the final head/track boundary."""
     err = need_banks(banks)
@@ -9008,6 +9196,10 @@ CASE_FUNCS = {
     "CORE-IDE-EXTSENSE": case_ide_extended_sense,
     "CORE-IDE-LBA-READ": case_ide_lba_read,
     "CORE-IDE-UNIT1": case_ide_unit1,
+    "CORE-IDE-UNIT1-WRITE": case_ide_unit1_write,
+    "CORE-IDE-UNIT1-ABSENT": case_ide_unit1_absent,
+    "CORE-IDE-UNIT1-ONLY": case_ide_unit1_only,
+    "CORE-IDE-UNIT1-INIT": case_ide_unit1_initialize,
     "CORE-IDE-CHS-READ": case_ide_chs_read,
     "CORE-IDE-WRITE-ERRORS": case_ide_write_and_errors,
     "CORE-IDE-ATA-ERRORS": case_ide_ata_errors,
