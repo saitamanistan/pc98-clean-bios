@@ -31,6 +31,12 @@ jobs:
       - name: Set up toolchain and Python environment
         run: make setup
 
+      - name: Cache font vendor archives
+        uses: actions/cache@v4
+        with:
+          path: bios/font/vendor
+          key: font-vendor-${{ hashFiles('bios/font/Makefile') }}
+
       - name: Build ROMs and fonts
         run: |
           make build
@@ -151,74 +157,8 @@ jobs:
           name: windows-gui-zip
           path: release-assets/pc98-gui-windows-*.zip
 
-  build-macos-gui:
-    needs: build-and-test
-    if: >-
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            arch: arm64
-          - os: macos-15-intel
-            arch: x86_64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download ROMs artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: roms-zip
-          path: release-assets
-
-      - name: Extract ROMs into dist/roms
-        run: |
-          set -eu
-          zip_file="$(ls release-assets/*.zip | head -n 1)"
-          mkdir -p dist/roms
-          unzip -oq "${zip_file}" -d dist/roms
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Python dependencies
-        run: pip install PySide6 capstone "unicorn==2.1.4" pyinstaller
-
-      - name: Build the core shared library
-        run: make -C unicorn-harness/core PYTHON="$(which python)" libunicorn_pc98.so
-
-      - name: Build the executable
-        run: python -m PyInstaller unicorn-harness/gui/pc98-gui.spec --distpath dist-gui --workpath build-gui
-
-      - name: Smoke test
-        timeout-minutes: 5
-        run: |
-          set -eu
-          QT_QPA_PLATFORM=offscreen ./dist-gui/pc98-gui/pc98-gui --headless-smoke
-
-      - name: Package macOS GUI ZIP
-        run: |
-          set -eu
-          suffix=$(if [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "${GITHUB_REF_NAME}"; else echo "master"; fi)
-          out_zip="release-assets/pc98-gui-macos-${{ matrix.arch }}-${suffix}.zip"
-          rm -f release-assets/*.zip
-          (cd dist-gui && zip -r -y "../${out_zip}" pc98-gui)
-
-      - name: Upload macOS GUI artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-gui-${{ matrix.arch }}-zip
-          path: release-assets/pc98-gui-macos-${{ matrix.arch }}-*.zip
-
   release:
-    needs: [build-and-test, build-windows-gui, build-macos-gui]
+    needs: [build-and-test, build-windows-gui]
     if: >-
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
@@ -242,19 +182,15 @@ jobs:
           name: windows-gui-zip
           path: release-assets
 
-      - name: Download macOS GUI artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: macos-gui-*-zip
-          merge-multiple: true
-          path: release-assets
-
       - name: Create or update GitHub Release
         env:
           PLATFORM_NOTES: >-
             **Supported platforms: macOS (Mac), Windows, and Linux.**
-            Build and test ROMs on macOS or Linux (Ubuntu/Debian).
-            On Windows, download the native GUI ZIP or use WSL to build ROMs.
+            Prebuilt macOS GUI binaries are omitted from releases because
+            GitHub-hosted macOS (Apple Silicon) runners repeatedly stall/fail in
+            CI; macOS remains supported by building from source (`make setup &&
+            make build`). On Windows, download the native GUI ZIP or use WSL to
+            build ROMs.
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
@@ -283,23 +219,11 @@ jobs:
             cp "${WIN_ZIP_FILE}" "${VERSIONED_WIN_ZIP}"
           fi
 
-          MAC_ARM_ZIP_FILE="$(ls release-assets/pc98-gui-macos-arm64-*.zip | head -n 1)"
-          VERSIONED_MAC_ARM_ZIP="release-assets/pc98-gui-macos-arm64-${RELEASE_TAG}.zip"
-          if [ "${MAC_ARM_ZIP_FILE}" != "${VERSIONED_MAC_ARM_ZIP}" ]; then
-            cp "${MAC_ARM_ZIP_FILE}" "${VERSIONED_MAC_ARM_ZIP}"
-          fi
-
-          MAC_X64_ZIP_FILE="$(ls release-assets/pc98-gui-macos-x86_64-*.zip | head -n 1)"
-          VERSIONED_MAC_X64_ZIP="release-assets/pc98-gui-macos-x86_64-${RELEASE_TAG}.zip"
-          if [ "${MAC_X64_ZIP_FILE}" != "${VERSIONED_MAC_X64_ZIP}" ]; then
-            cp "${MAC_X64_ZIP_FILE}" "${VERSIONED_MAC_X64_ZIP}"
-          fi
-
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-              gh release upload "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" "${VERSIONED_MAC_ARM_ZIP}" "${VERSIONED_MAC_X64_ZIP}" --clobber
+              gh release upload "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" --clobber
             else
-              gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" "${VERSIONED_MAC_ARM_ZIP}" "${VERSIONED_MAC_X64_ZIP}" \
+              gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
                 --title "${RELEASE_TAG}" --notes "$PLATFORM_NOTES" --generate-notes
             fi
             exit 0
@@ -310,10 +234,10 @@ jobs:
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             echo "release ${RELEASE_TAG} already exists; leaving it alone"
           elif git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" "${VERSIONED_MAC_ARM_ZIP}" "${VERSIONED_MAC_X64_ZIP}" \
+            gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
               --title "${RELEASE_TAG}" --notes "$PLATFORM_NOTES" --generate-notes
           else
-            gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" "${VERSIONED_MAC_ARM_ZIP}" "${VERSIONED_MAC_X64_ZIP}" \
+            gh release create "${RELEASE_TAG}" "${VERSIONED_ZIP}" "${VERSIONED_WIN_ZIP}" \
               --target "${GITHUB_SHA}" \
               --title "${RELEASE_TAG}" --notes "$PLATFORM_NOTES" --generate-notes
           fi
@@ -323,10 +247,10 @@ jobs:
           git tag -f master "${GITHUB_SHA}"
           git push -f origin "refs/tags/master"
           if gh release view master >/dev/null 2>&1; then
-            gh release upload master "${ZIP_FILE}" "${WIN_ZIP_FILE}" "${MAC_ARM_ZIP_FILE}" "${MAC_X64_ZIP_FILE}" --clobber
+            gh release upload master "${ZIP_FILE}" "${WIN_ZIP_FILE}" --clobber
             gh release edit master --notes "$ROLLING_NOTES"
           else
-            gh release create master "${ZIP_FILE}" "${WIN_ZIP_FILE}" "${MAC_ARM_ZIP_FILE}" "${MAC_X64_ZIP_FILE}" \
+            gh release create master "${ZIP_FILE}" "${WIN_ZIP_FILE}" \
               --prerelease \
               --title "master (latest)" \
               --notes "$ROLLING_NOTES"
