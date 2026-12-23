@@ -11,9 +11,24 @@
 
 DISK-only behavior beyond the headline conversion is unverified pending a clearer manual page or measured reference behavior.
 
-## In-tree decision (2026-12-05)
+## In-tree decision (2026-12-23)
 
-Not implemented in ROM mode: the manual marks the
-function DISK mode and no case pins ROM behaviour, so
-availability is recorded as UNVERIFIED rather than
-guessed. A call in-tree falls through to ?SN, as before.
+Implemented 2026-12-23 (Issue #230). The body lives in
+the DISK-BASIC resident extension module
+(disk-basic/disk_ext.c, gate slot 1400:000Ch), reached
+through the bank-2 kanji service; the interpreter shares
+the KMID$/KEXT$ dispatch branch, as the resident image
+has no room for a dispatch of its own. In ROM mode (no
+resident module) the call raises error 33, "Feature not
+available": the genuine cold start's default INT C6h
+vector lands on the interpreter error entry with
+AL = 21h (~/qemu-pc98-notes/basic-handover-protocol.md,
+re-traced 2026-12-01). Cases:
+bios/basic/tests/cases/kanji-convert.toml (DISK cases
+plus rom_* cases pinning error 33).
+
+The conversion is the exact inverse of AKCNV$'s table
+(JIS X 0208 / JIS X 0201 standard correspondence).
+In-tree decision for inputs the manual does not cover:
+full-width characters with no one-byte equivalent, and
+control codes, pass through unchanged.

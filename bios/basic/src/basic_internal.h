@@ -57,9 +57,15 @@ struct BasicNumericVariable {
    BasicKanjiRequest, service 1 a BasicDataRequest. */
 struct BasicKanjiRequest {
     unsigned char fn;   /* 47h KTYPE, 48h KLEN, 49h KMID$,
-                           4Ah KEXT$, 4Bh KINSTR */
-    unsigned char error;    /* out: 0 ok, 1 generic,
-                               2 illegal function call */
+                           4Ah KEXT$, 4Bh KINSTR; the kanji
+                           service also carries 45h JIS$, 46h
+                           KNJ$, 4Ch AKCNV$, 4Dh KACNV$ to the
+                           DISK-BASIC resident extension;
+                           error 33 = resident not loaded */
+    unsigned char error;    /* out: interpreter error number
+                               (0 ok, 5 illegal function call,
+                               33 feature not available,
+                               1 generic) */
     const unsigned char __far *s;
     unsigned int slen;
     const unsigned char __far *s2;  /* KINSTR pattern */

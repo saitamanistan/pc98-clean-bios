@@ -109,6 +109,31 @@ kscan_real(const unsigned char __far *data, unsigned int len,
     return 0;
 }
 
+/* JIS$ / KNJ$ / AKCNV$ / KACNV$ forwarding: the four
+ * DISK-mode string functions' bodies live in the DISK-BASIC
+ * resident extension module (disk-basic/disk_ext.c) behind
+ * its 1400:000Ch gate slot, so the request travels unchanged
+ * in the BasicKanjiRequest layout; the resident derives its
+ * write capacity from fn and slen.  Without the resident
+ * module the request reports error 33, Feature not
+ * available.  The resident image
+ * has no room for a dispatch of its own beyond the shared
+ * kanji call, which is why the forwarding sits here with the
+ * other K-functions. */
+static int KEXT_SECTION
+kstr_service(struct BasicKanjiRequest __far *r)
+{
+    volatile unsigned long __far *sig =
+        (volatile unsigned long __far *)0x14000000UL;
+    int (__far *gate)(struct BasicKanjiRequest __far *) =
+        (int (__far *)(struct BasicKanjiRequest __far *))0x1400000CUL;
+    if (*sig != 0x4436324DUL) {
+        r->error = 33;
+        return 0;
+    }
+    return gate(r);
+}
+
 static int KEXT_SECTION
 kanji_service(struct BasicKanjiRequest __far *r)
 {
@@ -118,9 +143,11 @@ kanji_service(struct BasicKanjiRequest __far *r)
     r->error = 0;
     r->value = 0;
     r->outlen = 0;
+    if (r->fn == 0x45 || r->fn == 0x46 || r->fn == 0x4c || r->fn == 0x4d)
+        return kstr_service(r);   /* JIS$, KNJ$, AKCNV$, KACNV$ */
     if (r->fn == 0x48) {                    /* KLEN */
         int total = 0;
-        if (r->a1 < 0 || r->a1 > 5) { r->error = 2; return 0; }
+        if (r->a1 < 0 || r->a1 > 5) { r->error = BASIC_ERR_ILLEGAL_FUNCTION; return 0; }
         pos = 0; span = 0;
         while (kscan_next(r->s, r->slen, &pos, &span, &kc)) {
             if (r->a1 == 0) total++;
@@ -135,7 +162,7 @@ kanji_service(struct BasicKanjiRequest __far *r)
     }
     if (r->fn == 0x47) {                    /* KTYPE */
         if (!r->slen || r->a1 < 1 || r->a1 > (int)r->slen) {
-            r->error = 2;
+            r->error = BASIC_ERR_ILLEGAL_FUNCTION;
             return 0;
         }
         pos = 0; span = 0;
@@ -193,7 +220,7 @@ kanji_service(struct BasicKanjiRequest __far *r)
         unsigned int o = 0, body = 0;
         int pairs = 0, pass;
         if (r->fn == 0x4A && r->a1 != 0 && r->a1 != 1) {
-            r->error = 2;
+            r->error = BASIC_ERR_ILLEGAL_FUNCTION;
             return 0;
         }
         for (pass = 0; pass < 2; pass++) {
