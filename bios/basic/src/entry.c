@@ -79,14 +79,14 @@ static void out_dec16(uint16_t v)
 
 static void out_free_bytes(void)
 {
-    uint16_t prog_seg = WA16(0x1410);
-    uint16_t heap_base = (uint16_t)(prog_seg + 0x2000u);
-    uint16_t ram_end = basic_ram_end_seg();
-    uint32_t array_free = (ram_end > heap_base) ? ((uint32_t)(ram_end - heap_base) << 4) : 0UL;
-    uint32_t total = (uint32_t)WA16(0x1580) + 63488UL + array_free;
-    out_dec32(total);
+    /* The arithmetic lives in the bank-2 kanji module
+     * (service 10; the main bank is full). */
+    struct BasicFreeBytesRequest req;
+    req.total = 0;
+    basic_kanji_ext_call(10, &req);
+    out_dec32(req.total);
     out_text(" Bytes (");
-    out_dec32(total >> 10);
+    out_dec32(req.total >> 10);
     out_text("KB) free\n");
 }
 
@@ -349,6 +349,16 @@ void basic_cold_continue(void)
 {
     uint16_t prog_seg;
     mdl_init();
+    /* Issue #307: in DISK mode, reserve the interpreter top
+     * for the resident FEP engine block (bank-2 kanji-module
+     * service 9; the main bank is full).  This must land
+     * before the resident start service runs below. */
+    {
+        struct BasicFepReserveRequest fep_req;
+        fep_req.flags = SYS8(0x0500);
+        fep_req.buffer_end = WA16(0x1404);
+        basic_kanji_ext_call(9, &fep_req);
+    }
 
     WA16(0x0436) = 0;
     WA16(0x0438) = 0;

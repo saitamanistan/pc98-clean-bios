@@ -31,3 +31,11 @@ bios/basic/src/*.lnk
 bios/basic/src/rom_syms.inc
 bios/src/bios/bios_pad.asm
 bios/src/bios/bios_2pass.lnk
+
+# Issue #307 FEP build products (the dictionary is downloaded
+# from the skkdic mirror and generated at build time)
+/disk-basic/dict/
+/disk-basic/FEPDIC.FEP
+/disk-basic/fep_fill.asm
+/disk-basic/fep_order.txt
+/disk-basic/fep_core2.lnk

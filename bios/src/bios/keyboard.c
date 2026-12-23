@@ -159,6 +159,7 @@ void kbd_init(void)
     wa_wr16(WA_KB_HEAD, KB_BUF_BASE);
     wa_wr16(WA_KB_TAIL, KB_BUF_BASE);
     wa_wr8(WA_KB_COUNT, 0);
+    wa_wr8(WA_KB_XFERQ, 0);
     wa_wr8(WA_SHIFT_STS, 0);
     {
         uint16_t a;
@@ -225,6 +226,11 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg)
             if (make == 0x35) {
                 if (wa_rd8(WA_SHIFT_STS) & STS_CTRL)
                     kbd_enqueue(0x00, 0xB5);
+                else if (wa_rd8(WA_KB_XFERQ))
+                    /* The DISK-BASIC FEP resident opted in at its
+                     * start service: it has no hook of its own, so
+                     * a plain XFER must reach the front end. */
+                    kbd_enqueue(0x00, 0x35);
             } else if (make >= 0x40 && make <= 0x50) {
                 const uint8_t __far *num = IMG_PTR(seg, keymap_num,
                                                    const uint8_t);

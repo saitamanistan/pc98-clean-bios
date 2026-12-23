@@ -22,7 +22,7 @@ EXT1200_MAX_BYTES = 4 * BYTES_PER_SECTOR
 DISK_EXT_MAX_BYTES = 8 * BYTES_PER_SECTOR
 
 
-def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_path: Path, out_path: Path) -> None:
+def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_path: Path, out_path: Path, fepeng_path: Path = None, fepblk_path: Path = None, fepdic_path: Path = None) -> None:
     ipl = ipl_path.read_bytes()
     resident = resident_path.read_bytes()
     ext1200 = ext1200_path.read_bytes()
@@ -80,6 +80,44 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
         entry[10] = cluster
         entry[11:16] = b"\xff" * 5
         dir_sec[idx * 16 : (idx + 1) * 16] = entry
+
+    # Issue #307: the FEP engine image, block image and
+    # dictionary ride as ordinary chained files.  Clusters are
+    # allocated from 36 up (the resident's write allocator only
+    # ever picks clusters 1..32 by directory index, and cylinder
+    # 35 is the directory/FAT cylinder); FAT bytes chain cluster
+    # -> cluster and the last cluster carries 0xC0 | sectors
+    # used, the same encoding single-cluster files use.
+    fep_files = []
+    if fepeng_path is not None:
+        fep_files.append((b"FEPENG", b"BIN", fepeng_path.read_bytes()))
+    if fepblk_path is not None:
+        fep_files.append((b"FEPBLK", b"BIN", fepblk_path.read_bytes()))
+    if fepdic_path is not None:
+        fep_files.append((b"FEPDIC", b"FEP", fepdic_path.read_bytes()))
+    fep_fat = {}
+    next_cluster = 36
+    dir_idx = len(sample_entries)
+    for name, ext, blob in fep_files:
+        ncl = (len(blob) + 4095) // 4096
+        first = next_cluster
+        for i in range(ncl):
+            chunk = blob[i * 4096 : (i + 1) * 4096]
+            coff = ((next_cluster * HEADS + 0) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
+            data[coff : coff + len(chunk)] = chunk
+            if i + 1 < ncl:
+                fep_fat[next_cluster] = next_cluster + 1
+            else:
+                fep_fat[next_cluster] = 0xC0 | ((len(chunk) + BYTES_PER_SECTOR - 1) // BYTES_PER_SECTOR)
+            next_cluster += 1
+        entry = bytearray(16)
+        entry[0:6] = name
+        entry[6:9] = ext
+        entry[9] = 0x00
+        entry[10] = first
+        entry[11:16] = b"\xff" * 5
+        dir_sec[dir_idx * 16 : (dir_idx + 1) * 16] = entry
+        dir_idx += 1
     data[dir_off : dir_off + len(dir_sec)] = dir_sec
     # Terminate sector R=2 with 0xFF so FILES stops cleanly
     dir_sec2_off = ((35 * HEADS + 0) * SECTORS_PER_TRACK + 1) * BYTES_PER_SECTOR
@@ -93,6 +131,8 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
     fat[35] = 0xFE  # directory + FAT cylinder
     for _name, _ext, _attr, cl in sample_entries:
         fat[cl] = 0xC4  # single-cluster EOF (4 sectors max)
+    for cl, val in fep_fat.items():
+        fat[cl] = val
     data[fat_off : fat_off + len(fat)] = fat
 
     # Write sample tokenized BASIC program HELLO.BAS at cluster 1 (C=1, H=0, R=1)
@@ -201,9 +241,12 @@ def main() -> None:
     ap.add_argument("--resident", type=Path, required=True)
     ap.add_argument("--ext1200", type=Path, required=True)
     ap.add_argument("--disk-ext", type=Path, required=True)
+    ap.add_argument("--fepeng", type=Path)
+    ap.add_argument("--fepblk", type=Path)
+    ap.add_argument("--fepdic", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
-    build_fdi(args.ipl, args.resident, args.ext1200, args.disk_ext, args.out)
+    build_fdi(args.ipl, args.resident, args.ext1200, args.disk_ext, args.out, args.fepeng, args.fepblk, args.fepdic)
 
 
 if __name__ == "__main__":

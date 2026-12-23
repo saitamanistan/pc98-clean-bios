@@ -1682,6 +1682,53 @@ static int dbl_math_service(struct BasicDblMathRequest __far *r)
 }
 
 /* Called by the far entry at F800:3000. */
+/* Issue #307: the DISK-mode interpreter-top reservation for
+ * the resident FEP engine block, published from
+ * basic_cold_continue before the resident start service runs.
+ * In DISK mode only, lower the published top (0060:1402h and
+ * its 1404h mirror) by 140h paragraphs (5,120 bytes) and
+ * publish the reserved block's segment at 0060:1430h; the
+ * resident sets the presence flag at 0060:1432h once the FEP
+ * engine has loaded.  The block must stay below 9000h (the
+ * ROM bank's RAM copy lives there) and above the DISK
+ * array-heap base (3600h); when it cannot, the cells stay
+ * zero and input runs without the FEP.  Pure cell writes, no
+ * I/O: safe while bank 2 is paged in. */
+static int fep_reserve_service(struct BasicFepReserveRequest __far *r)
+{
+    uint16_t fep_top, fep_seg;
+    if (!(r->flags & 0x40) || !r->buffer_end) return 0;
+    fep_top = r->buffer_end < 0x9000 ? r->buffer_end : 0x9000;
+    fep_seg = (uint16_t)(fep_top - 0x0140);
+    if (fep_seg > 0x3600) {
+        *(volatile uint16_t __far *)0x00601402UL = fep_seg;
+        *(volatile uint16_t __far *)0x00601404UL = fep_seg;
+        *(volatile uint16_t __far *)0x00601430UL = fep_seg;
+    }
+    return 0;
+}
+
+/* The Bytes free computation behind entry.c's out_free_bytes
+ * (the main bank is full).  Mirrors basic_ram_end_seg() and
+ * the out_free_bytes arithmetic exactly; the caller prints
+ * the returned total.  Pure cell reads, no I/O. */
+static int free_bytes_service(struct BasicFreeBytesRequest __far *r)
+{
+    uint16_t prog_seg = *(volatile uint16_t __far *)0x00601410UL;
+    uint16_t heap_base = (uint16_t)(prog_seg + 0x2000u);
+    uint16_t end = *(volatile uint16_t __far *)0x00601402UL;
+    uint32_t array_free;
+    if (!end) {
+        uint8_t k = (uint8_t)(*(volatile uint8_t __far *)0x00000501UL & 7u);
+        end = k ? (uint16_t)(0x2000u * (1u + k)) : 0x9000u;
+    }
+    if (end > 0x9000u) end = 0x9000u;
+    array_free = (end > heap_base) ? ((uint32_t)(end - heap_base) << 4) : 0UL;
+    r->total = (uint32_t)*(volatile uint16_t __far *)0x00601580UL
+        + 63488UL + array_free;
+    return 0;
+}
+
 int basic_kanji_data_gate(int service, void __far *request)
 {
     if (service == 0)
@@ -1700,5 +1747,9 @@ int basic_kanji_data_gate(int service, void __far *request)
         return dbl_math_service((struct BasicDblMathRequest __far *)request);
     if (service == 8)
         return list_service((struct BasicListRequest __far *)request);
+    if (service == 9)
+        return fep_reserve_service((struct BasicFepReserveRequest __far *)request);
+    if (service == 10)
+        return free_bytes_service((struct BasicFreeBytesRequest __far *)request);
     return -1;
 }
