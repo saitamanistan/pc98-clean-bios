@@ -1,0 +1,174 @@
+# Dynamic keyword registration (Issue #284, follow-up of #241).
+#
+# The DISK-BASIC keyword entries live in a packed table inside the
+# disk_ext module (M26D, 1400:0000, offsets at +0Ch/+0Eh) and are
+# registered with the tokenizer / detokenizer only while that module
+# is loaded.  The registered set is the DISK-only vocabulary whose
+# services the DISK side owns: CHAIN, DSKO$, FIELD, FILES, KILL,
+# LSET, MERGE, NAME, RSET and the functions DSKF / DSKI$.
+# Dual-use tokens stay in the ROM table (OPEN / CLOSE / LOAD / SAVE
+# are shared with the ROM-mode cassette and COM subsets, GET / PUT
+# with the ROM graphics GET@ / PUT@), and so do the kanji string
+# functions (their bodies are registered by the 1200-segment
+# extension module, and their ROM-mode error 33 is pinned by
+# kanji-convert.toml).
+#
+# DISK cases (resident = true, the harness loads the real
+# disk_ext.bin at 1400:0000): the keywords tokenize to the same
+# token bytes as before the split and execute through the DISK
+# services.  In the synthetic harness environment DSKI$ and FILES
+# reach the disk service, which reports File not found (no real
+# directory is attached); the real-boot behaviour is pinned by
+# disk-basic/tests/test_disk_basic.py.
+#
+# ROM cases (entry = 0, no resident): the words are not registered,
+# so the tokenizer treats them as ordinary names: DSKF reads a
+# scalar variable (0), DSKI$ a string variable (""), and a bare
+# FILES is not a statement (Syntax error).
+
+[[case]]
+name = "disk_dskf_registered"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT DSKF(1)"
+out = " 0 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_dski_registered"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT LEN(DSKI$(1,0,0,1))"
+out = "File not found\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_files_registered"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "FILES"
+out = "File not found\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_dskf_token_bytes"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "10 A=DSKF(1)"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+mem = [[90118, 1, 241], [90119, 1, 255], [90120, 1, 157]]
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_dski_token_bytes"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "10 B$=DSKI$(1,0,0,1)"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+mem = [[90120, 1, 255], [90121, 1, 193]]
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_files_token_bytes"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "10 FILES"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+mem = [[90116, 1, 160]]
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_field_token_bytes"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "10 FIELD #1,10 AS A$"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+mem = [[90116, 1, 159]]
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_lset_token_bytes"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "10 LSET A$=\"X\""
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+mem = [[90116, 1, 178]]
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_rset_token_bytes"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "10 RSET A$=\"X\""
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n167920 Bytes (163KB) free\nOk\n"
+mem = [[90116, 1, 202]]
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "rom_dskf_unregistered"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT DSKF\r"
+out = "M26-BASIC Ver 0.1.26\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.26 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINT DSKF\n 0 \nOk\n"
+
+[[case]]
+name = "rom_dski_unregistered"
+
+[case.cold]
+entry = 0
+keys = "\rPRINT LEN(DSKI$)\r"
+out = "M26-BASIC Ver 0.1.26\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.26 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINT LEN(DSKI$)\n 0 \nOk\n"
+
+[[case]]
+name = "rom_files_unregistered"
+
+[case.cold]
+entry = 0
+keys = "\rFILES\r"
+out = "M26-BASIC Ver 0.1.26\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.26 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nFILES\nSyntax error\nOk\n"

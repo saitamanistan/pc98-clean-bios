@@ -33,7 +33,9 @@ ext1200_kstr.obj: ext1200_kstr.c ../bios/basic/src/basic_internal.h
 ext1200.bin: ext1200.obj ext1200_kstr.obj ext1200.lnk
 	$(WLINK_CMD) @ext1200.lnk
 
-disk_ext_gate.obj: disk_ext_gate.asm
+disk_kwtab.inc: ../bios/basic/tools/tokens.py ../bios/basic/tools/gen_kwtab.py
+	$(PYTHON) ../bios/basic/tools/gen_kwtab.py ../bios/basic/src/kwtab.c
+disk_ext_gate.obj: disk_ext_gate.asm disk_kwtab.inc
 	$(WASM_CMD) -q -0 -ms $< -fo=$@
 
 disk_ext.obj: disk_ext.c ../bios/basic/src/basic_internal.h

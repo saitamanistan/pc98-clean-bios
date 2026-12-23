@@ -16,9 +16,9 @@ static int upcase(int c) { return (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c; }
    matching s case-insensitively under the reference boundary rule
    (the following char must not be alnum, '$' or '.'; a name ending
    in '$' needs no boundary).  Returns the token/value, or -1. */
-static int tab_lookup(const unsigned char *tab, const char *s, int *len_out) {
+static int tab_lookup(const unsigned char __far *tab, const char *s, int *len_out) {
     int best = -1, bestlen = 0;
-    const unsigned char *k = tab;
+    const unsigned char __far *k = tab;
     while (k[1]) {
         int n = k[1], i, ok = 1;
         if (n > bestlen) {
@@ -42,11 +42,23 @@ static int tab_lookup(const unsigned char *tab, const char *s, int *len_out) {
     return best;
 }
 
+
 /* Tokenize one line body (no line number) into out, 00-terminated;
    returns the byte count including the terminator, or -1 on a
    literal this milestone cannot represent.  Mirrors tokenize_line()
    in tools/tokenize.py. */
 int basic_cold_tokenize(struct BasicTokenizeReq *req) {
+    /* Dynamically registered DISK-BASIC tables (Issue #284): while
+       the disk_ext module (M26D) is loaded at 1400:0000, its header
+       words at +0Ch/+0Eh point at its packed keyword/function
+       tables; consult them after the ROM tables. */
+    const unsigned char __far *disk_kwtab = 0;
+    const unsigned char __far *disk_functab = 0;
+    if (*(volatile uint32_t __far *)0x14000000UL == 0x4436324DUL) {
+        volatile uint16_t __far *hdr = (volatile uint16_t __far *)0x1400000CUL;
+        disk_kwtab = (const unsigned char __far *)(0x14000000UL + hdr[0]);
+        disk_functab = (const unsigned char __far *)(0x14000000UL + hdr[1]);
+    }
     const char *s = req->source;
     unsigned char *out = req->out;
     int cap = req->capacity;
@@ -121,6 +133,8 @@ int basic_cold_tokenize(struct BasicTokenizeReq *req) {
                 i += 4; lineref = 0; continue;
             }
             tok = tab_lookup(req->kwtab, s + i, &len);
+            if (tok < 0 && disk_kwtab)
+                tok = tab_lookup(disk_kwtab, s + i, &len);
             if (tok >= 0) {
                 /* The keyword table has duplicate LOAD/SAVE entries;
                    resolve them to the canonical command tokens. */
@@ -137,6 +151,8 @@ int basic_cold_tokenize(struct BasicTokenizeReq *req) {
                 continue;
             }
             tok = tab_lookup(req->functab, s + i, &len);
+            if (tok < 0 && disk_functab)
+                tok = tab_lookup(disk_functab, s + i, &len);
             if (tok >= 0) {
                 TOKPUT(0xFF); TOKPUT(0x80 + tok); i += len; lineref = 0;
                 continue;
