@@ -354,8 +354,21 @@ def main() -> int:
             w = ((unit & 0xFF) << 8) | ((unit >> 8) - 0x20)
             return [w, w | 0x80]
 
+        row24_chars_before = rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160)
+        row24_attrs_before = rmem(lib, m, 0xA2000 + 24 * 80 * 2, 160)
+
         send(lib, m, 'a$="')
         raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # CTRL+XFER: FEP on
+        row24_c = rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160)
+        row24_a = rmem(lib, m, 0xA2000 + 24 * 80 * 2, 160)
+        # Exact 10-slot BASIC fkey-bar columns: 4,11,18,25,32, 42,49,56,63,70
+        assert row24_c[11 * 2:17 * 2] == bytes.fromhex("46003200115191511f749f74"), (
+            f"F2英数 not aligned at col 11: {row24_c[11*2:17*2].hex()}")
+        assert row24_c[42 * 2:48 * 2] == bytes.fromhex("46003600134e934e246aa46a"), (
+            f"F6確定 not aligned at col 42: {row24_c[42*2:48*2].hex()}")
+        fkey_cols = (4, 11, 18, 25, 32, 42, 49, 56, 63, 70)
+        assert all(row24_a[col * 2] == 0xE5 for col in fkey_cols), (
+            "FEP 10-button reverse attr (0xE5) missing at aligned slot columns")
         send(lib, m, "kyouha")
         expect = (pair(0x2422) + [0x20] + pair(0x242D) + pair(0x2467)
                   + pair(0x2426) + pair(0x244F))
@@ -369,8 +382,21 @@ def main() -> int:
         assert guide_cells(len(expect)) != got, "XFER did not cycle the candidate"
         raw_keys(bytes([0x3A, 0xBA]))               # UP: previous candidate
         assert guide_cells(len(expect)) == got, "UP did not restore the candidate"
-        send(lib, m, " ")                           # SPACE: commit all
+        send(lib, m, " ")                           # SPACE: next candidate (modern FEP)
+        assert guide_cells(len(expect)) != got, "SPACE did not cycle the candidate"
+        raw_keys(bytes([0x3A, 0xBA]))               # UP: back to first candidate
+        assert guide_cells(len(expect)) == got, "UP did not restore candidate after SPACE"
+        raw_keys(bytes([0x3D, 0xBD]))               # DOWN: next candidate
+        assert guide_cells(len(expect)) != got, "DOWN did not cycle the candidate"
+        raw_keys(bytes([0x3A, 0xBA]))               # UP: back to first candidate
+        assert guide_cells(len(expect)) == got, "UP did not restore candidate after DOWN"
+        raw_keys(bytes([0x1C, 0x9C]))               # ENTER: commit conversion
         raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # CTRL+XFER: FEP off
+        assert rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160) == row24_chars_before, (
+            "row 24 function-key chars not restored after FEP off")
+        assert rmem(lib, m, 0xA2000 + 24 * 80 * 2, 160) == row24_attrs_before, (
+            "row 24 function-key attrs not restored after FEP off")
+
         send(lib, m, '"\n')
         tv = send(lib, m, "print len(a$)\n")
         assert "print len(a$)\n 10" in tv, f"LEN probe failed:\n{tv}"
@@ -378,6 +404,142 @@ def main() -> int:
             tv = send(lib, m, f"print asc(mid$(a$,{pos},1))\n")
             assert f"print asc(mid$(a$,{pos},1))\n {want}" in tv, (
                 f"ASC probe at {pos} failed:\n{tv}")
+
+        # Function-key bindings while FEP is active: F3 convert, F6 commit, F10 off
+        send(lib, m, 'b$="')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # CTRL+XFER: FEP on
+        send(lib, m, "nihongo")
+        raw_keys(bytes([0x64, 0xE4]))               # F3: convert
+        nihongo_ok = pair(0x2422) + [0x20] + pair(0x467C) + pair(0x4B5C) + pair(0x386C)
+        assert guide_cells(len(nihongo_ok)) == nihongo_ok, (
+            f"F3 did not convert 'nihongo': {guide_cells(10)}")
+        raw_keys(bytes([0x67, 0xE7]))               # F6: commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10: FEP off
+        assert rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160) == row24_chars_before, (
+            "row 24 not restored after F10 off")
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(b$)\n")
+        assert "print len(b$)\n 10" in tv, f"F6 commit LEN probe failed:\n{tv}"
+
+        # Regression: converting Japanese phrases and resizing clauses must
+        # never write outside segment 1000h's _BSS (SS != DS near-pointer
+        # corruption) and must always return cleanly to ROM BASIC.
+        fep_map = (ROOT / "disk-basic" / "fep_core2.map").read_text()
+        bss_m = re.search(
+            r"^_BSS\s+BSS\s+\S+\s+([0-9a-fA-F]{8})\s+([0-9a-fA-F]{8})",
+            fep_map, re.M)
+        assert bss_m, "_BSS missing from fep_core2.map"
+        bss_start = int(bss_m.group(1), 16)
+        bss_end = bss_start + int(bss_m.group(2), 16)
+        seg1000_before = rmem(lib, m, 0x10000, 0x10000)
+
+        for phrase, extra in (
+            ("nihongo", [bytes([0x35, 0xB5]), bytes([0x3B, 0xBB]),
+                         bytes([0x3C, 0xBC]), bytes([0x35, 0xB5]) * 4,
+                         bytes([0x3A, 0xBA])]),
+            ("kakimasu", [bytes([0x35, 0xB5]), bytes([0x1C, 0x9C])]),
+            ("watashihanihongo", [bytes([0x35, 0xB5]), bytes([0x3C, 0xBC]),
+                                  bytes([0x3B, 0xBB])]),
+        ):
+            raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+            send(lib, m, phrase)
+            for seq in extra:
+                raw_keys(seq)
+            send(lib, m, "\n")                           # ENTER: commit all
+            raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP off
+            send(lib, m, "\n")
+            cs_now = get_reg(lib, m, UC_X86_REG_CS)
+            assert cs_now >= 0xF000, (
+                f"FEP hung/jumped during '{phrase}': CS={cs_now:#06x}")
+            seg1000_after = rmem(lib, m, 0x10000, 0x10000)
+            stray = [
+                i for i in range(0x10000)
+                if seg1000_after[i] != seg1000_before[i]
+                and not (bss_start <= i < bss_end)
+            ]
+            assert not stray, (
+                f"FEP stray writes outside _BSS during '{phrase}': "
+                f"{[hex(x) for x in stray[:12]]}")
+
+        # Verify SKK-JISYO.ML entries that were absent from SKK-JISYO.M
+        for romaji, units in (
+            ("naikaku", (0x4662, 0x3355)),  # 内閣
+            ("hotta", (0x4B59, 0x4544)),    # 堀田
+        ):
+            raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+            send(lib, m, romaji)
+            send(lib, m, " ")                           # SPACE: convert
+            want = pair(0x2422) + [0x20]
+            for u in units:
+                want += pair(u)
+            assert guide_cells(len(want)) == want, (
+                f"SKK-JISYO.ML conversion failed for '{romaji}': "
+                f"{guide_cells(len(want))} != {want}")
+            raw_keys(bytes([0x6B, 0xEB]))               # F10: FEP off
+
+        # KI/KO flat-unit line editor: BS, DEL, and INS in both directions
+        # (ASCII inside kanji, kanji inside ASCII, mixed BS+DEL).
+        send(lib, m, 'c$="')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "hotta")
+        send(lib, m, " ")                           # convert -> 堀田
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        raw_keys(bytes([0x3B, 0xBB]))               # LEFT (onto 田)
+        raw_keys(bytes([0x38, 0xB8]))               # INS on
+        send(lib, m, "x")                           # insert ASCII between kanji
+        raw_keys(bytes([0x38, 0xB8]))               # INS off
+        raw_keys(bytes([0x3C, 0xBC]))               # RIGHT (past 田)
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(c$)\n")
+        assert "print len(c$)\n 13" in tv, f"INS ASCII in kanji failed:\n{tv}"
+
+        send(lib, m, 'd$="aaabbb')
+        raw_keys(bytes([0x3B, 0xBB]) * 3)           # LEFTx3
+        raw_keys(bytes([0x38, 0xB8]))               # INS on
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "a")                           # あ
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        raw_keys(bytes([0x38, 0xB8]))               # INS off
+        raw_keys(bytes([0x3C, 0xBC]) * 3)           # RIGHTx3
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(d$)\n")
+        assert "print len(d$)\n 12" in tv, f"INS kanji in ASCII failed:\n{tv}"
+
+        send(lib, m, 'e$="aaa')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "aaa")                         # あああ
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        raw_keys(bytes([0x3B, 0xBB]) * 2)           # LEFTx2
+        raw_keys(bytes([0x0E, 0x8E]))               # BS
+        raw_keys(bytes([0x39, 0xB9]))               # DEL
+        raw_keys(bytes([0x3C, 0xBC]))               # RIGHT
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(e$)\n")
+        assert "print len(e$)\n 9" in tv, f"mixed BS+DEL failed:\n{tv}"
+
+        # Roamed kanji line: submit incomplete line, UP back to it, append 日本",
+        # and verify re-submission produces clean KI/KO output.
+        send(lib, m, 'print "')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "konnitiha")
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        raw_keys(bytes([0x1C, 0x9C]))               # ENTER (submit without quote)
+        raw_keys(bytes([0x3A, 0xBA]) * 3)           # UP back to print "こんにちは
+        raw_keys(bytes([0x3C, 0xBC]) * 14)          # RIGHT to end
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "nihon")
+        send(lib, m, " ")                           # convert -> 日本
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        send(lib, m, '"\n')
+        # Output row right below the submitted line must contain 日(0x7c26)本(0x5c2b)
+        tv_all = rmem(lib, m, 0xA0000, 24 * 80 * 2)
+        assert bytes.fromhex("267ca67c2b5cab5c") in tv_all, (
+            "roamed kanji line append failed to render 日本 intact")
 
         # INT C7h DI=0 identify and the far-call gate slot 0 at 1200:100C
         # must both answer AX=0100h (version), DX=1200h (segment).

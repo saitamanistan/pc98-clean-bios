@@ -2531,6 +2531,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _build_menubar(self):
         mb = self.menuBar()
+        mb.setFocusPolicy(QtCore.Qt.NoFocus)
         mb.installEventFilter(self)
         self.installEventFilter(self)
         m_file = mb.addMenu("&File")
@@ -3837,15 +3838,31 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def eventFilter(self, obj, event):
         etype = event.type()
-        if obj is self and etype == QtCore.QEvent.ShortcutOverride:
-            if event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
-                event.accept()
-                return True
-        if obj is self.menuBar() and etype in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
-            if event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
+        mb = self.menuBar()
+        is_alt = (
+            etype in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease)
+            and (event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event))
+        )
+        if obj in (self, mb) and etype == QtCore.QEvent.ShortcutOverride and is_alt:
+            event.accept()
+            return True
+        if obj is mb and etype in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+            if is_alt:
                 if not event.isAutoRepeat():
                     self._handle_host_key(event, int(etype == QtCore.QEvent.KeyRelease))
+                if mb.activeAction() is None or not (mb.activeAction().menu() and mb.activeAction().menu().isVisible()):
+                    mb.setActiveAction(None)
+                    self.setFocus(QtCore.Qt.OtherFocusReason)
                 return True
+            active = mb.activeAction()
+            menu_open = bool(active and active.menu() and active.menu().isVisible())
+            if not menu_open:
+                mb.setActiveAction(None)
+                self.setFocus(QtCore.Qt.OtherFocusReason)
+                if not event.isAutoRepeat() and self._handle_host_key(
+                    event, int(etype == QtCore.QEvent.KeyRelease)
+                ):
+                    return True
         for view in (getattr(self, "heatmap_hex_view", None), getattr(self, "hex_view", None)):
             if view is not None and obj is view.viewport():
                 if etype == QtCore.QEvent.MouseMove:

@@ -81,20 +81,29 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
         entry[11:16] = b"\xff" * 5
         dir_sec[idx * 16 : (idx + 1) * 16] = entry
 
-    # Issue #307: the FEP engine image, block image and
-    # dictionary ride as ordinary chained files.  Clusters are
-    # allocated from 36 up (the resident's write allocator only
-    # ever picks clusters 1..32 by directory index, and cylinder
-    # 35 is the directory/FAT cylinder); FAT bytes chain cluster
-    # -> cluster and the last cluster carries 0xC0 | sectors
-    # used, the same encoding single-cluster files use.
+    # Issue #307: the FEP engine image and block image ride as
+    # ordinary chained files on head 0, cylinders 36..43 (R=1..4).
+    # FEPDIC.FEP may be larger than the remaining head-0 cylinders
+    # (e.g. SKK-JISYO.ML, ~611 KiB = 153 clusters), so it is placed
+    # directly across the unused 4 KiB slots of cylinders 36..76
+    # (156 slots total = 624 KiB), leaving the resident loader and
+    # sample files untouched.
+    def fepdic_slot_chs(slot: int) -> tuple[int, int, int]:
+        if slot < 33:
+            return (44 + slot, 0, 1)
+        if slot < 74:
+            return (36 + (slot - 33), 0, 5)
+        if slot < 115:
+            return (36 + (slot - 74), 1, 1)
+        if slot < 156:
+            return (36 + (slot - 115), 1, 5)
+        raise ValueError(f"FEPDIC too large: slot {slot} exceeds 156 slots (624 KiB)")
+
     fep_files = []
     if fepeng_path is not None:
         fep_files.append((b"FEPENG", b"BIN", fepeng_path.read_bytes()))
     if fepblk_path is not None:
         fep_files.append((b"FEPBLK", b"BIN", fepblk_path.read_bytes()))
-    if fepdic_path is not None:
-        fep_files.append((b"FEPDIC", b"FEP", fepdic_path.read_bytes()))
     fep_fat = {}
     next_cluster = 36
     dir_idx = len(sample_entries)
@@ -115,6 +124,25 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
         entry[6:9] = ext
         entry[9] = 0x00
         entry[10] = first
+        entry[11:16] = b"\xff" * 5
+        dir_sec[dir_idx * 16 : (dir_idx + 1) * 16] = entry
+        dir_idx += 1
+    if fepdic_path is not None:
+        blob = fepdic_path.read_bytes()
+        ncl = (len(blob) + 4095) // 4096
+        if ncl > 156:
+            raise ValueError(f"FEPDIC.FEP too large: {len(blob)} bytes ({ncl} clusters > 156)")
+        for slot in range(ncl):
+            chunk = blob[slot * 4096 : (slot + 1) * 4096]
+            cyl, head, sec_base = fepdic_slot_chs(slot)
+            coff = ((cyl * HEADS + head) * SECTORS_PER_TRACK + (sec_base - 1)) * BYTES_PER_SECTOR
+            data[coff : coff + len(chunk)] = chunk
+        fep_fat[44] = 0xFE
+        entry = bytearray(16)
+        entry[0:6] = b"FEPDIC"
+        entry[6:9] = b"FEP"
+        entry[9] = 0x00
+        entry[10] = 44
         entry[11:16] = b"\xff" * 5
         dir_sec[dir_idx * 16 : (dir_idx + 1) * 16] = entry
         dir_idx += 1

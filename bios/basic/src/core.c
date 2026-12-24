@@ -1154,7 +1154,8 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
             if (r == 0xFFFF) { req.key = 0; goto fep_offer; }
             if (r) req.key = (int)r;
         }
-        ed_gate(&req);
+        if (basic_kanji_ext_call(11, &req) != 1)
+            ed_gate(&req);
         *(volatile uint8_t __far *)INS_MODE_CELL = req.insert_mode;
         if (req.echo_char) mdl_putc(req.echo_char);
         while (req.echo_triples) {
@@ -1164,8 +1165,16 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
         if (req.cursor_set) mdl_set_cursor(req.cx, req.cy);
         if (req.redraw_tail) {
             unsigned int i;
-            for (i = req.cur; i < req.len; i++) mdl_putc(req.buf[i]);
-            if (req.tail_clear) mdl_putc(' ');
+            mdl_set_cursor(req.ox, req.oy);
+            mdl_putc(0x1B);
+            mdl_putc('H');
+            for (i = 0; i < req.len; i++) mdl_putc(req.buf[i]);
+            if (req.tail_clear) {
+                mdl_putc(0x1B);
+                mdl_putc('H');
+                mdl_putc(' ');
+                mdl_putc(' ');
+            }
             mdl_set_cursor(req.cx, req.cy);
         }
         if (req.done) {

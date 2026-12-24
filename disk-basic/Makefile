@@ -109,12 +109,12 @@ FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj resident.bin e
 # capped at 24 entries so the largest block fits the resident
 # adapter's 704-byte cache; the check below fails the build if
 # a future dictionary outgrows it.
-dict/SKK-JISYO.M:
+dict/SKK-JISYO.ML:
 	mkdir -p dict
-	curl -fsSL -o $@ https://raw.githubusercontent.com/tats/skkdic/master/SKK-JISYO.M
+	curl -fsSL -o $@ https://raw.githubusercontent.com/tats/skkdic/master/SKK-JISYO.ML
 
-FEPDIC.FEP: fep/build_dict.py dict/SKK-JISYO.M
-	$(PYTHON) fep/build_dict.py --block-entries 24 dict/SKK-JISYO.M $@
+FEPDIC.FEP: fep/build_dict.py dict/SKK-JISYO.ML
+	$(PYTHON) fep/build_dict.py --block-entries 24 dict/SKK-JISYO.ML $@
 	$(PYTHON) -c "import struct; d=open('$@','rb').read(); n=struct.unpack_from('<H',d,10)[0]; bio=struct.unpack_from('<I',d,16)[0]; offs=[struct.unpack_from('<I',d,bio+i*24+16)[0] for i in range(n)]+[len(d)]; m=max(offs[i+1]-offs[i] for i in range(n)); assert m<=704, 'largest dictionary block %d exceeds the 704-byte cache' % m; print('dictionary: %d blocks, largest %d bytes' % (n, m))"
 
 test: disk-basic.fdi

@@ -24,6 +24,9 @@
 ;   +22h  dw offset grammar auxiliaries length word
 ;   +24h  dw offset grammar kana-words table
 ;   +26h  dw offset grammar kana-words length word
+;   +28h  slot: guide-row helper (far jmp to guide_row_helper)
+;           AL=1 save row 24 if not saved, clear & draw hint
+;           AL=0 restore row 24 if saved
 ;
 ; The table data (fep_tables.obj) sits between this header and
 ; the BSS areas; every area's offset is published above, so no
@@ -42,6 +45,7 @@
 ;                          ; (only used in the FEP_SCRATCH_FAR build)
 ;   blk_cand:    384 bytes ; candidate rows (12 x 16 units), the
 ;                          ; engine's f->candidates in this build
+;   blk_guide_save: 320 bytes ; saved TVRAM row 24 (80 chars + 80 attrs)
 ;
 ; Everything from blk_xchg on is BSS: the loader zero-fills it.
 .8086
@@ -80,6 +84,138 @@ assume cs:FEPBLK
     dw offset _fep_grammar_aux_table_len_v
     dw offset _fep_grammar_kana_table
     dw offset _fep_grammar_kana_table_len_v
+    jmp far ptr guide_row_helper ; +28h (5 bytes, same segment)
+
+; Full 10-button function-key bar aligned to the exact BASIC fkey-bar slots
+; (col = i * 7 + (i >= 5 ? 7 : 4): 4, 11, 18, 25, 32, 42, 49, 56, 63, 70;
+; width 6 cols each, reverse attr 0xE5).
+; Entry format: dw start_col, <6-col cells>, 0000h; FFFFh ends table.
+guide_fkeys:
+    dw  4, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F1  (unassigned)
+    dw 11, 'F', '2', 5111h, 741Fh, 0             ; F2英数 (col 11..16)
+    dw 18, 'F', '3', 512Ah, 3914h, 0             ; F3変換 (col 18..23)
+    dw 25, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F4  (unassigned)
+    dw 32, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F5  (unassigned)
+    dw 42, 'F', '6', 4E13h, 6A24h, 0             ; F6確定 (col 42..47)
+    dw 49, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F7  (unassigned)
+    dw 56, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F8  (unassigned)
+    dw 63, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F9  (unassigned)
+    dw 70, 'F', '1', '0', 2A1Dh, ' ', 0          ; F10終  (col 70..75)
+    dw 0FFFFh
+
+guide_row_helper proc far
+    push ax
+    push bx
+    push cx
+    push si
+    push di
+    push ds
+    push es
+    cld
+    or al, al
+    jne short gr_show
+    jmp gr_restore
+
+gr_show:
+    ; AL!=0: save row 24 once if not already saved
+    push cs
+    pop ds
+    cmp byte ptr ds:[offset guide_saved], 0
+    jne short gr_clear
+    mov byte ptr ds:[offset guide_saved], 1
+    push cs
+    pop es
+    mov di, offset blk_guide_save
+    mov ax, 0A000h
+    mov ds, ax
+    mov si, 0F00h
+    mov cx, 80
+    rep movsw
+    mov ax, 0A200h
+    mov ds, ax
+    mov si, 0F00h
+    mov cx, 80
+    rep movsw
+
+gr_clear:
+    ; clear row 24 (space, attr 0xE1)
+    mov ax, 0A000h
+    mov es, ax
+    mov di, 0F00h
+    mov ax, 0020h
+    mov cx, 80
+    rep stosw
+    mov ax, 0A200h
+    mov es, ax
+    mov di, 0F00h
+    mov ax, 00E1h
+    mov cx, 80
+    rep stosw
+    ; draw reverse-attribute (0xE5) buttons at exact BASIC fkey-bar columns
+    push cs
+    pop ds
+    mov si, offset guide_fkeys
+gr_fk_btn:
+    lodsw
+    cmp ax, 0FFFFh
+    je short gr_done
+    shl ax, 1
+    add ax, 0F00h
+    mov di, ax
+gr_fk_cell:
+    lodsw
+    test ax, ax
+    jz short gr_fk_btn
+    mov bx, ax
+    mov ax, 0A000h
+    mov es, ax
+    mov es:[di], bx
+    mov ax, 0A200h
+    mov es, ax
+    mov word ptr es:[di], 00E5h
+    add di, 2
+    cmp bx, 0100h
+    jb short gr_fk_cell
+    ; right half of fullwidth kanji cell
+    or bx, 0080h
+    mov ax, 0A000h
+    mov es, ax
+    mov es:[di], bx
+    mov ax, 0A200h
+    mov es, ax
+    mov word ptr es:[di], 00E5h
+    add di, 2
+    jmp short gr_fk_cell
+
+gr_restore:
+    ; AL=0: restore TVRAM row 24 if saved
+    push cs
+    pop ds
+    cmp byte ptr ds:[offset guide_saved], 0
+    je short gr_done
+    mov byte ptr ds:[offset guide_saved], 0
+    mov si, offset blk_guide_save
+    mov ax, 0A000h
+    mov es, ax
+    mov di, 0F00h
+    mov cx, 80
+    rep movsw
+    mov ax, 0A200h
+    mov es, ax
+    mov di, 0F00h
+    mov cx, 80
+    rep movsw
+
+gr_done:
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop cx
+    pop bx
+    pop ax
+    retf
+guide_row_helper endp
 
 FEPBLK ends
 
@@ -101,6 +237,10 @@ blk_scratch_b:
     db 600 dup(?)
 blk_cand:
     db 384 dup(?)           ; candidate rows (12 x 16 x 2)
+blk_guide_save:
+    db 320 dup(?)           ; saved TVRAM row 24 (80*2 chars + 80*2 attrs)
+guide_saved:
+    db ?                    ; nonzero while blk_guide_save holds row 24
 
 FEPBLKB ends
 end

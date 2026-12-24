@@ -656,22 +656,30 @@ static void insert_specials(fep *f, size_t total)
 
     /* original keystrokes, lower then upper */
     {
-        char letters[512];
+        /* total is capped at FEP_CANDIDATE_MAX_CHARS (16) above and each
+         * romaji_text entry holds at most FEP_ROMAJI_TEXT_MAX - 1 (4) bytes,
+         * so 65 bytes fits the entire span without blowing the interpreter
+         * stack.  Copy with a loop (not near memcpy) because SS != DS. */
+        char letters[FEP_CANDIDATE_MAX_CHARS * (FEP_ROMAJI_TEXT_MAX - 1) + 1];
         size_t letters_len = 0;
 
         letters[0] = '\0';
         for (i = 0; i < total && i < f->input_len; i++) {
             size_t n = f->romaji_text_len[i];
+            size_t k;
 
             if (letters_len + n + 1 >= sizeof letters) {
                 break;
             }
-            memcpy(letters + letters_len, f->romaji_text[i], n);
+            for (k = 0; k < n; k++) {
+                letters[letters_len + k] = f->romaji_text[i][k];
+            }
             letters_len += n;
             letters[letters_len] = '\0';
         }
         if (letters_len > 0) {
-            size_t n = letters_to_chars((const char __far *)FEP_FAR(letters), letters_len,
+            size_t n = letters_to_chars((const char __far *)FEP_FAR(letters),
+                                        letters_len,
                                         specials[special_count],
                                         FEP_CANDIDATE_MAX_CHARS);
             if (n > 0) {
@@ -679,7 +687,7 @@ static void insert_specials(fep *f, size_t total)
             }
 
             {
-                char upper[512];
+                char upper[FEP_CANDIDATE_MAX_CHARS * (FEP_ROMAJI_TEXT_MAX - 1) + 1];
                 size_t k;
 
                 for (k = 0; k <= letters_len; k++) {
@@ -687,8 +695,10 @@ static void insert_specials(fep *f, size_t total)
                     upper[k] =
                         (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
                 }
-                if (!fep_far_streq((const char __far *)FEP_FAR(upper), (const char __far *)FEP_FAR(letters))) {
-                    n = letters_to_chars((const char __far *)FEP_FAR(upper), letters_len,
+                if (!fep_far_streq((const char __far *)FEP_FAR(upper),
+                                   (const char __far *)FEP_FAR(letters))) {
+                    n = letters_to_chars((const char __far *)FEP_FAR(upper),
+                                         letters_len,
                                          specials[special_count],
                                          FEP_CANDIDATE_MAX_CHARS);
                     if (n > 0) {
@@ -833,7 +843,8 @@ static void build_candidates(fep *f, size_t first_len, size_t second_len,
         }
     }
     if (composition_len > 0 && f->candidate_count < dict_cap) {
-        add_candidate(f, (fep_text_ref)FEP_FAR(composition), composition_len);
+        /* composition is static in DGROUP (DS:), not on the stack (SS:). */
+        add_candidate(f, composition, composition_len);
     }
 
     if (oku_count > 0 && exact_count > 2 && !prefer_okurigana) {
@@ -874,7 +885,7 @@ static void build_exact_candidates(fep *f, size_t length)
         size_t candidate_len = 0;
 
         candidate = f->dict->candidate_at(f->dict->ctx, f->input, length, i,
-                                          &candidate_len);
+                                          (size_t __far *)FEP_FAR(&candidate_len));
         if (candidate == NULL || candidate_len == 0) {
             break;
         }
@@ -946,7 +957,7 @@ static size_t count_exact(fep *f, size_t length)
         size_t candidate_len = 0;
         const fep_char *candidate =
             f->dict->candidate_at(f->dict->ctx, f->input, length, count,
-                                  &candidate_len);
+                                  (size_t __far *)FEP_FAR(&candidate_len));
         if (candidate == NULL || candidate_len == 0) {
             break;
         }
@@ -1107,11 +1118,13 @@ static void start_convert(fep *f)
     exact_len = longest_exact(f, limit);
     split_first = particle_split_first(f, limit);
 
-    /* Kana-preferred words keep their reading as candidate 1. */
+    /* Kana-preferred words keep their reading as candidate 1, unless
+     * the dictionary has a longer exact match (e.g. ないかく -> 内閣
+     * must not be truncated to ない + かく). */
     {
         size_t kana_len = kana_only_prefix(f->input, limit);
 
-        if (kana_len > 0) {
+        if (kana_len > 0 && kana_len >= exact_len) {
             exact_len = kana_len;
             split_first = 0;
             f->kana_first = true;

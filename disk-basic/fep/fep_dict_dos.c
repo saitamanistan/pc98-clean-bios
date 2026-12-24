@@ -47,8 +47,7 @@ static uint16_t d_start;     /* dictionary start cluster, 0 = none */
 static uint16_t d_blocks;    /* .fepd block count */
 static pos32 d_bidx;         /* block_index_offset */
 static pos32 d_size;         /* file_size */
-static uint8_t d_chain[32];  /* cluster chain, resolved at open */
-static uint16_t d_ncl;       /* number of clusters in d_chain */
+static uint16_t d_ncl;       /* number of 4 KiB slots (max 156) */
 static uint16_t d_cache_blk; /* block held in the cache, -1 = none */
 static uint16_t d_cache_len;
 static uint8_t d_cache_key[16];
@@ -97,6 +96,33 @@ static uint8_t scratch_r8(uint16_t off)
 
 /* ---- byte reads over the resolved chain ------------------------- */
 
+/* Map logical 4 KiB dictionary slot (0..155) to the physical CHS
+ * layout written by mkfdi.py across cylinders 36..76 (both heads,
+ * all 8 sectors per track, avoiding FEPENG/FEPBLK on cyl 36..43 H=0 R=1..4).
+ * Uses DGROUP statics rather than stack out-pointers because SS != DS. */
+static uint16_t s_cyl, s_head, s_sec;
+
+static void dict_slot_chs(uint16_t slot)
+{
+    if (slot < 33) {
+        s_cyl = (uint16_t)(44 + slot);
+        s_head = 0;
+        s_sec = 1;
+    } else if (slot < 74) {
+        s_cyl = (uint16_t)(36 + (slot - 33));
+        s_head = 0;
+        s_sec = 5;
+    } else if (slot < 115) {
+        s_cyl = (uint16_t)(36 + (slot - 74));
+        s_head = 1;
+        s_sec = 1;
+    } else {
+        s_cyl = (uint16_t)(36 + (slot - 115));
+        s_head = 1;
+        s_sec = 5;
+    }
+}
+
 static int read_bytes(pos32 pos, void __far *dst, uint16_t len)
 {
     uint8_t __far *d = (uint8_t __far *)dst;
@@ -111,8 +137,9 @@ static int read_bytes(pos32 pos, void __far *dst, uint16_t len)
             chunk = len;
         if (ci >= d_ncl)
             return -1;
-        if (fep_disk_read(d_chain[ci], 0,
-                          (uint16_t)((pos.lo >> 10) & 3) + 1,
+        dict_slot_chs(ci);
+        if (fep_disk_read(s_cyl, s_head,
+                          (uint16_t)(s_sec + ((pos.lo >> 10) & 3)),
                           0x0060, 0x2400) != 0)
             return -1;
         for (i = 0; i < chunk; i++)
@@ -195,27 +222,13 @@ int fepd_open(void)
     d_size.lo = rd16(d_hdr, 24);
     d_size.hi = rd16(d_hdr, 26);
 
-    /* Resolve the whole cluster chain with one FAT read. */
+    /* Validate total 4 KiB slot count (max 156 slots = 624 KiB). */
     {
         uint16_t total = (uint16_t)(pos_cluster(d_size) +
                                     ((d_size.lo & 0xFFF) != 0 ? 1 : 0));
-        uint16_t cl = d_start;
 
-        if (total == 0 || total > 32)
+        if (total == 0 || total > 156)
             return -1;
-        if (fep_disk_read(DIR_CYL, 0, FAT_SECTOR, 0x0060, 0x2400) != 0)
-            return -1;
-        for (i = 0; i < total; i++) {
-            uint8_t next;
-
-            d_chain[i] = (uint8_t)cl;
-            next = scratch_r8(cl);
-            if (i + 1 < total) {
-                if (next == 0 || next >= 0xC1)
-                    return -1; /* not a chain link */
-                cl = next;
-            }
-        }
         d_ncl = total;
     }
 
@@ -317,6 +330,8 @@ static int load_block_for(const uint8_t __far *key, uint16_t keylen)
             best = mid;
             lo = (uint16_t)(mid + 1);
         } else {
+            if (mid == fb)
+                break;
             hi = (uint16_t)(mid - 1);
         }
     }
@@ -433,6 +448,8 @@ static int scan_block(const uint8_t __far *key, uint16_t keylen, int want,
         uint8_t cc, j;
         int cmp;
 
+        if (pre > sizeof prev || curlen > sizeof cur)
+            return -1;
         p++;
         memcpy(cur, prev, pre);
         for (j = 0; j < suf; j++)
