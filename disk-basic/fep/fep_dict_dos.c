@@ -104,20 +104,20 @@ static uint16_t s_cyl, s_head, s_sec;
 
 static void dict_slot_chs(uint16_t slot)
 {
-    if (slot < 33) {
-        s_cyl = (uint16_t)(44 + slot);
+    if (slot < 32) {
+        s_cyl = (uint16_t)(45 + slot);
         s_head = 0;
         s_sec = 1;
-    } else if (slot < 74) {
-        s_cyl = (uint16_t)(36 + (slot - 33));
+    } else if (slot < 73) {
+        s_cyl = (uint16_t)(36 + (slot - 32));
         s_head = 0;
         s_sec = 5;
-    } else if (slot < 115) {
-        s_cyl = (uint16_t)(36 + (slot - 74));
+    } else if (slot < 114) {
+        s_cyl = (uint16_t)(36 + (slot - 73));
         s_head = 1;
         s_sec = 1;
     } else {
-        s_cyl = (uint16_t)(36 + (slot - 115));
+        s_cyl = (uint16_t)(36 + (slot - 114));
         s_head = 1;
         s_sec = 5;
     }
@@ -227,7 +227,7 @@ int fepd_open(void)
         uint16_t total = (uint16_t)(pos_cluster(d_size) +
                                     ((d_size.lo & 0xFFF) != 0 ? 1 : 0));
 
-        if (total == 0 || total > 156)
+        if (total == 0 || total > 155)
             return -1;
         d_ncl = total;
     }

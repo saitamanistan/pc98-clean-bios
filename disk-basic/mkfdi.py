@@ -89,15 +89,15 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
     # (156 slots total = 624 KiB), leaving the resident loader and
     # sample files untouched.
     def fepdic_slot_chs(slot: int) -> tuple[int, int, int]:
-        if slot < 33:
-            return (44 + slot, 0, 1)
-        if slot < 74:
-            return (36 + (slot - 33), 0, 5)
-        if slot < 115:
-            return (36 + (slot - 74), 1, 1)
-        if slot < 156:
-            return (36 + (slot - 115), 1, 5)
-        raise ValueError(f"FEPDIC too large: slot {slot} exceeds 156 slots (624 KiB)")
+        if slot < 32:
+            return (45 + slot, 0, 1)
+        if slot < 73:
+            return (36 + (slot - 32), 0, 5)
+        if slot < 114:
+            return (36 + (slot - 73), 1, 1)
+        if slot < 155:
+            return (36 + (slot - 114), 1, 5)
+        raise ValueError(f"FEPDIC too large: slot {slot} exceeds 155 slots (620 KiB)")
 
     fep_files = []
     if fepeng_path is not None:
@@ -130,19 +130,19 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
     if fepdic_path is not None:
         blob = fepdic_path.read_bytes()
         ncl = (len(blob) + 4095) // 4096
-        if ncl > 156:
-            raise ValueError(f"FEPDIC.FEP too large: {len(blob)} bytes ({ncl} clusters > 156)")
+        if ncl > 155:
+            raise ValueError(f"FEPDIC.FEP too large: {len(blob)} bytes ({ncl} clusters > 155)")
         for slot in range(ncl):
             chunk = blob[slot * 4096 : (slot + 1) * 4096]
             cyl, head, sec_base = fepdic_slot_chs(slot)
             coff = ((cyl * HEADS + head) * SECTORS_PER_TRACK + (sec_base - 1)) * BYTES_PER_SECTOR
             data[coff : coff + len(chunk)] = chunk
-        fep_fat[44] = 0xFE
+        fep_fat[45] = 0xFE
         entry = bytearray(16)
         entry[0:6] = b"FEPDIC"
         entry[6:9] = b"FEP"
         entry[9] = 0x00
-        entry[10] = 44
+        entry[10] = 45
         entry[11:16] = b"\xff" * 5
         dir_sec[dir_idx * 16 : (dir_idx + 1) * 16] = entry
         dir_idx += 1

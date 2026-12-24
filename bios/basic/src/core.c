@@ -1154,8 +1154,19 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
             if (r == 0xFFFF) { req.key = 0; goto fep_offer; }
             if (r) req.key = (int)r;
         }
-        if (basic_kanji_ext_call(11, &req) != 1)
-            ed_gate(&req);
+        {
+            int kiko_handled = 0;
+            if (*(volatile uint16_t __far *)0x00601432UL) {
+                uint16_t seg = *(volatile uint16_t __far *)0x00601430UL;
+                if (*(volatile uint8_t __far *)(((uint32_t)seg << 16) | 0x2Du) == 0xE9u) {
+                    int (__far *kiko)(struct BasicColdEditorEdit __far *);
+                    *(uint32_t *)&kiko = ((uint32_t)seg << 16) | 0x2Du;
+                    kiko_handled = kiko((struct BasicColdEditorEdit __far *)&req);
+                }
+            }
+            if (kiko_handled != 1)
+                ed_gate(&req);
+        }
         *(volatile uint8_t __far *)INS_MODE_CELL = req.insert_mode;
         if (req.echo_char) mdl_putc(req.echo_char);
         while (req.echo_triples) {

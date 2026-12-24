@@ -6,6 +6,7 @@ OPTION MAP=fep_blk.map
 NAME fep_blk.bin
 FILE fepblk.obj
 FILE fep_tables.obj
+FILE fep_kiko.obj
 ORDER
   CLNAME CODE
     SEGMENT FEPBLK

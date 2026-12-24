@@ -177,7 +177,7 @@ def main() -> int:
         assert free_main == free_absent, (
             f"Bytes free {free_main} != no-FEP boot {free_absent}")
         top = int.from_bytes(rmem(lib, m, 0x600 + 0x1402, 2), "little")
-        assert top == 0x9000 - 0x1C0, f"Published top {top:#06x} != 0x8e40"
+        assert top == 0x9000 - 0x280, f"Published top {top:#06x} != 0x8d80"
 
         tv = send(lib, m, "files\n")
         for expected in ("HELLO .BAS", "DEMO  .BAS", "README.TXT"):

@@ -59,7 +59,7 @@ disk-basic.fdi: ipl.bin resident.bin ext1200.bin disk_ext.bin FEPENG.BIN FEPBLK.
 # 1C0h paragraphs = 7,168).  fep_layout.py caps the FEPBLK.BIN
 # loader stream (final cluster copied at sector granularity) at
 # this size; the two must move together.
-FEP_BLK_CAP := 7168
+FEP_BLK_CAP := 10240
 
 FEP_CF := -q -za99 -0 -os -ms -zl -s -dFEP_CHAR_16BIT -dFEP_SCRATCH_FAR -dFEP_TABLES_FAR -Ifep -I$(WATCOM_H)
 FEP_HDRS := fep/fep_types.h fep/fep.h fep/dict.h fep/romaji.h fep/grammar.h fep/convert.h
@@ -90,10 +90,12 @@ fep_libc2.obj: fep/fep_libc2.c
 	$(WCC_CMD) $(FEP_CF) -nt=LIB2_TEXT -nc=LIB2C $< -fo=$@
 fep_tables.obj: fep/fep_tables.c fep/fep_types.h
 	$(WCC_CMD) $(FEP_CF) $< -fo=$@
+fep_kiko.obj: fep/fep_kiko.c ../bios/basic/src/basic_internal.h
+	$(WCC_CMD) -q -za99 -0 -os -ms -zl -s -I../bios/basic/src -I$(WATCOM_H) -nt=FEPBLK -nc=CODE $< -fo=$@
 
 FEP_CORE_OBJS := fep_hdr.obj fep.obj romaji.obj grammar.obj grammar_kana.obj convert.obj fep_gate.obj fep_dict_dos.obj fep_disk.obj fep_libc.obj fep_libc2.obj
 
-FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj resident.bin ext1200.bin disk_ext.bin fep/fep_layout.py fep/fep_core.lnk fep/fep_core2_head.lnk fep/fep_blk.lnk
+FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj fep_kiko.obj resident.bin ext1200.bin disk_ext.bin fep/fep_layout.py fep/fep_core.lnk fep/fep_core2_head.lnk fep/fep_blk.lnk
 	$(WLINK_CMD) @fep/fep_core.lnk
 	$(PYTHON) fep/fep_layout.py --pass1 --map fep_core.map --resident $(shell wc -c < resident.bin) --ext1200 $(shell wc -c < ext1200.bin) --disk-ext $(shell wc -c < disk_ext.bin) --fill-asm fep_fill.asm --order-out fep_order.txt
 	$(WASM_CMD) -q -0 -ms fep_fill.asm -fo=fep_fill.obj

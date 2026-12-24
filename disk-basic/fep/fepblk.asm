@@ -24,9 +24,10 @@
 ;   +22h  dw offset grammar auxiliaries length word
 ;   +24h  dw offset grammar kana-words table
 ;   +26h  dw offset grammar kana-words length word
-;   +28h  slot: guide-row helper (far jmp to guide_row_helper)
+;   +28h  slot: guide-row helper (near jmp to guide_row_helper; retf)
 ;           AL=1 save row 24 if not saved, clear & draw hint
 ;           AL=0 restore row 24 if saved
+;   +2Dh  slot: KI/KO flat-unit line editor (near jmp to fep_kiko_edit_; retf)
 ;
 ; The table data (fep_tables.obj) sits between this header and
 ; the BSS areas; every area's offset is published above, so no
@@ -57,6 +58,7 @@ extrn _fep_grammar_aux_table:near
 extrn _fep_grammar_aux_table_len_v:near
 extrn _fep_grammar_kana_table:near
 extrn _fep_grammar_kana_table_len_v:near
+extrn fep_kiko_edit_:far
 
 FEPBLK segment byte public 'CODE'
 assume cs:FEPBLK
@@ -84,7 +86,12 @@ assume cs:FEPBLK
     dw offset _fep_grammar_aux_table_len_v
     dw offset _fep_grammar_kana_table
     dw offset _fep_grammar_kana_table_len_v
-    jmp far ptr guide_row_helper ; +28h (5 bytes, same segment)
+    jmp near ptr guide_row_helper ; +28h (3 bytes + 2 nop, position-independent)
+    nop
+    nop
+    jmp near ptr fep_kiko_edit_   ; +2Dh (3 bytes + 2 nop, position-independent)
+    nop
+    nop
 
 ; Full 10-button function-key bar aligned to the exact BASIC fkey-bar slots
 ; (col = i * 7 + (i >= 5 ? 7 : 4): 4, 11, 18, 25, 32, 42, 49, 56, 63, 70;
