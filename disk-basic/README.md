@@ -18,6 +18,6 @@ make
 出力: `disk-basic/disk-basic.fdi`
 
 ## クレジット・ライセンス
-- 日本語変換辞書 `FEPDIC.FEP` は、ビルド時に **`SKK-JISYO.ML`**（SKK Development Team、**GPL-2.0-or-later**）をダウンロードして変換生成しています。
+- 日本語変換辞書 `M26FEP.DIC` は、ビルド時に **`SKK-JISYO.ML`**（SKK Development Team、**GPL-2.0-or-later**）をダウンロードして変換生成しています。
   - 入手元: https://github.com/tats/skkdic （`SKK-JISYO.ML`）
-  - 辞書本体および変換済み `FEPDIC.FEP` はリポジトリには含めていませんが、`FEPDIC.FEP` を含む `.fdi` イメージを再配布する場合は上記クレジットおよびライセンス表示を添付してください。
+  - 辞書本体および変換済み `M26FEP.DIC` はリポジトリには含めていませんが、`M26FEP.DIC` を含む `.fdi` イメージを再配布する場合は上記クレジットおよびライセンス表示を添付してください。

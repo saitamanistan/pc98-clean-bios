@@ -6,7 +6,7 @@
  *
  * Reads directory sectors R=1..2 and FAT sector R=3 on cylinder 35
  * via INT 1Bh, formats matching entries with their KB size
- * (1 sector = 1 KiB; FEPDIC.FEP uses its header file_size), and
+ * (1 sector = 1 KiB; M26FEP.DIC uses its header file_size), and
  * appends a free-slots/KB summary to 0060:3D00h.
  */
 #include <stdint.h>
@@ -155,10 +155,10 @@ int __far fep_files_fmt(void)
             continue;
 
         cl = ent[10];
-        /* FEPDIC.FEP uses reserved chained slots; read real file_size from header. */
-        if (ent[0] == 'F' && ent[1] == 'E' && ent[2] == 'P' &&
-            ent[3] == 'D' && ent[4] == 'I' && ent[5] == 'C' &&
-            ent[6] == 'F' && ent[7] == 'E' && ent[8] == 'P') {
+        /* M26FEP.DIC uses reserved chained slots; read real file_size from header. */
+        if (ent[0] == 'M' && ent[1] == '2' && ent[2] == '6' &&
+            ent[3] == 'F' && ent[4] == 'E' && ent[5] == 'P' &&
+            ent[6] == 'D' && ent[7] == 'I' && ent[8] == 'C') {
             if (bios_read_sec(dev, cl, 1) == 0) {
                 uint32_t sz = (uint32_t)*(volatile uint8_t __far *)(SCRATCH + 24)
                     | ((uint32_t)*(volatile uint8_t __far *)(SCRATCH + 25) << 8)

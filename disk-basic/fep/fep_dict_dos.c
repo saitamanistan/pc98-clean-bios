@@ -155,8 +155,8 @@ static int read_bytes(pos32 pos, void __far *dst, uint16_t len)
 
 static int find_dict(void)
 {
-    static const char name[9] = { 'F', 'E', 'P', 'D', 'I', 'C',
-                                  'F', 'E', 'P' };
+    static const char name[9] = { 'M', '2', '6', 'F', 'E', 'P',
+                                  'D', 'I', 'C' };
     uint16_t r, e, i;
 
     for (r = 1; r <= 2; r++) {

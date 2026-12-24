@@ -180,7 +180,7 @@ def main() -> int:
         assert top == 0x9000 - 0x280, f"Published top {top:#06x} != 0x8d80"
 
         tv = send(lib, m, "files\n")
-        for expected in ("NAME", "SIZE", "HELLO .BAS", "DEMO  .BAS", "README.TXT", "611KB", "7 files, 25 free (100KB)"):
+        for expected in ("NAME", "SIZE", "HELLO .BAS", "DEMO  .BAS", "README.TXT", "M26FEP.DIC", "611KB", "7 files, 25 free (100KB)"):
             assert expected in tv, f"Missing {expected} in FILES:\n{tv}"
 
         tv = send(lib, m, 'load "hello.bas"\n')
@@ -260,7 +260,7 @@ def main() -> int:
         # DSKF(1) test (32 entries across R=1..2 - 7 files = 25 free)
         tv = send(lib, m, "print dskf(1)\n")
         # 25 free entries: 32 slots minus the 4 sample files and the
-        # 3 FEP files (FEPENG.BIN, FEPBLK.BIN, FEPDIC.FEP, Issue #307)
+        # 3 FEP files (FEPENG.BIN, FEPBLK.BIN, M26FEP.DIC, Issue #307)
         assert "print dskf(1)\n 25" in tv or "print dskf(1)\n25" in tv, f"DSKF(1) failed:\n{tv}"
 
         # Dynamic keyword registration (Issue #284): with disk_ext

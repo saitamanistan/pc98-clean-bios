@@ -44,8 +44,8 @@ disk_ext.obj: disk_ext.c ../bios/basic/src/basic_internal.h
 disk_ext.bin: disk_ext_gate.obj disk_ext.obj disk_ext.lnk
 	$(WLINK_CMD) @disk_ext.lnk
 
-disk-basic.fdi: ipl.bin resident.bin ext1200.bin disk_ext.bin FEPENG.BIN FEPBLK.BIN FEPDIC.FEP mkfdi.py
-	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --ext1200 ext1200.bin --disk-ext disk_ext.bin --fepeng FEPENG.BIN --fepblk FEPBLK.BIN --fepdic FEPDIC.FEP --out $@
+disk-basic.fdi: ipl.bin resident.bin ext1200.bin disk_ext.bin FEPENG.BIN FEPBLK.BIN M26FEP.DIC mkfdi.py
+	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --ext1200 ext1200.bin --disk-ext disk_ext.bin --fepeng FEPENG.BIN --fepblk FEPBLK.BIN --fepdic M26FEP.DIC --out $@
 
 # --- Issue #307: the resident FEP engine (vendored fep-core,
 # 16-bit JIS-unit configuration).  The core links twice: a first
@@ -117,7 +117,7 @@ dict/SKK-JISYO.ML:
 	mkdir -p dict
 	curl -fsSL -o $@ https://raw.githubusercontent.com/tats/skkdic/master/SKK-JISYO.ML
 
-FEPDIC.FEP: fep/build_dict.py dict/SKK-JISYO.ML
+M26FEP.DIC: fep/build_dict.py dict/SKK-JISYO.ML
 	$(PYTHON) fep/build_dict.py --block-entries 24 dict/SKK-JISYO.ML $@
 	$(PYTHON) -c "import struct; d=open('$@','rb').read(); n=struct.unpack_from('<H',d,10)[0]; bio=struct.unpack_from('<I',d,16)[0]; offs=[struct.unpack_from('<I',d,bio+i*24+16)[0] for i in range(n)]+[len(d)]; m=max(offs[i+1]-offs[i] for i in range(n)); assert m<=704, 'largest dictionary block %d exceeds the 704-byte cache' % m; print('dictionary: %d blocks, largest %d bytes' % (n, m))"
 
@@ -125,6 +125,6 @@ test: disk-basic.fdi
 	../.venv/bin/python tests/test_disk_basic.py
 
 clean:
-	rm -f *.obj *.bin *.fdi *.map FEPDIC.FEP fep_fill.asm fep_order.txt fep_core2.lnk
+	rm -f *.obj *.bin *.fdi *.map FEPDIC.FEP M26FEP.DIC fep_fill.asm fep_order.txt fep_core2.lnk
 
 .PHONY: all test clean

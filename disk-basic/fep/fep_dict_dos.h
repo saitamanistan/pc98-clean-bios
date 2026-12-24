@@ -3,7 +3,7 @@
  *
  * Resident dictionary adapter for the DISK-BASIC FEP engine
  * (Issue #307): binds the vendored fep-core core to the .fepd
- * dictionary file (FEPDIC.FEP) on the boot FDI.
+ * dictionary file (M26FEP.DIC) on the boot FDI.
  */
 #ifndef FEP_DICT_DOS_H
 #define FEP_DICT_DOS_H
@@ -19,7 +19,7 @@
 void fepd_set_buffers(uint16_t blkseg, uint16_t index_off,
                       uint16_t cache_off, uint16_t cache_size);
 
-/* Find FEPDIC.FEP on the active drive, validate its header and
+/* Find M26FEP.DIC on the active drive, validate its header and
  * load the first-byte index into the reserved block.
  * Returns 0 on success. */
 int fepd_open(void);

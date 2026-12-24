@@ -83,7 +83,7 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
 
     # Issue #307: the FEP engine image and block image ride as
     # ordinary chained files on head 0, cylinders 36..43 (R=1..4).
-    # FEPDIC.FEP may be larger than the remaining head-0 cylinders
+    # M26FEP.DIC may be larger than the remaining head-0 cylinders
     # (e.g. SKK-JISYO.ML, ~611 KiB = 153 clusters), so it is placed
     # directly across the unused 4 KiB slots of cylinders 36..76
     # (156 slots total = 624 KiB), leaving the resident loader and
@@ -131,7 +131,7 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
         blob = fepdic_path.read_bytes()
         ncl = (len(blob) + 4095) // 4096
         if ncl > 155:
-            raise ValueError(f"FEPDIC.FEP too large: {len(blob)} bytes ({ncl} clusters > 155)")
+            raise ValueError(f"M26FEP.DIC too large: {len(blob)} bytes ({ncl} clusters > 155)")
         for slot in range(ncl):
             chunk = blob[slot * 4096 : (slot + 1) * 4096]
             cyl, head, sec_base = fepdic_slot_chs(slot)
@@ -139,8 +139,8 @@ def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_
             data[coff : coff + len(chunk)] = chunk
         fep_fat[45] = 0xFE
         entry = bytearray(16)
-        entry[0:6] = b"FEPDIC"
-        entry[6:9] = b"FEP"
+        entry[0:6] = b"M26FEP"
+        entry[6:9] = b"DIC"
         entry[9] = 0x00
         entry[10] = 45
         entry[11:16] = b"\xff" * 5
