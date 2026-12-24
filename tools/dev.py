@@ -197,7 +197,15 @@ def artifacts_ready() -> dict[str, bool]:
         and (ROOT / "bios" / "basic" / "basic_num_ext.bin").is_file()
         and (ROOT / "bios" / "basic" / "basic_kanji_ext.bin").is_file()
     )
-    return {"font": font_ok, "banks": banks_ok, "basic": basic_ok}
+    rhythm_ok = (ROOT / "dist" / "roms" / "ym2608_adpcm_rom.bin").is_file()
+    disk_basic_ok = (ROOT / "disk-basic" / "disk-basic.fdi").is_file()
+    return {
+        "font": font_ok,
+        "banks": banks_ok,
+        "basic": basic_ok,
+        "rhythm": rhythm_ok,
+        "disk_basic": disk_basic_ok,
+    }
 
 
 def cmd_doctor(env: dict[str, str]) -> int:
@@ -245,6 +253,8 @@ def cmd_doctor(env: dict[str, str]) -> int:
     print(f"  font image         {'OK' if arts['font'] else 'not built'} (dist/font/pc98font.bin)")
     print(f"  BIOS/BASIC banks   {'OK' if arts['banks'] else 'not built'} (dist/banks/pc98bank0-7.bin)")
     print(f"  BASIC harness ROMs {'OK' if arts['basic'] else 'not built'} (bios/basic/basic_harness.bin, ...)")
+    print(f"  OPNA rhythm ROM    {'OK' if arts['rhythm'] else 'not built'} (dist/roms/ym2608_adpcm_rom.bin)")
+    print(f"  DISK-BASIC FDI     {'OK' if arts['disk_basic'] else 'not built'} (disk-basic/disk-basic.fdi)")
 
     print("")
     print("Optional verification environments:")
@@ -350,7 +360,7 @@ def cmd_build(args: argparse.Namespace, env: dict[str, str]) -> int:
     targets = (
         [t.strip() for t in args.only.split(",") if t.strip()]
         if args.only
-        else ["venv", "font", "banks"]
+        else ["venv", "font", "banks", "rhythm", "disk-basic"]
     )
     t0 = time.monotonic()
 
@@ -394,10 +404,26 @@ def cmd_build(args: argparse.Namespace, env: dict[str, str]) -> int:
         images += [font_dir / "pc98font.bin", font_dir / "font.rom"]
         rom_dir.mkdir(parents=True, exist_ok=True)
         for old in list(rom_dir.glob("*.bin")) + list(rom_dir.glob("*.ROM")) + list(rom_dir.glob("*.rom")):
+            if old.name == "ym2608_adpcm_rom.bin":
+                continue
             old.unlink()
         for image in images:
             shutil.copy2(image, rom_dir / image.name)
         print(f"ROM images collected in {rom_dir.relative_to(ROOT)}/")
+
+    if "rhythm" in targets:
+        rc = run_cmd(
+            [sys.executable, str(ROOT / "tools" / "build_rhythm_rom.py"), "--verify"],
+            env=env,
+            dry_run=args.dry_run,
+        )
+        if rc != 0:
+            return rc
+
+    if "disk-basic" in targets:
+        rc = run_cmd(["make", "-C", "disk-basic"], env=env, dry_run=args.dry_run)
+        if rc != 0:
+            return rc
 
     if not args.dry_run and VENV_PYTHON.is_file() and (ROOT / "bios" / "basic" / "tools" / "bench_basic.py").is_file():
         if "banks" in targets or "basic" in targets:
@@ -436,7 +462,7 @@ def cmd_test(args: argparse.Namespace, env: dict[str, str]) -> int:
 
 
 def cmd_clean(args: argparse.Namespace, env: dict[str, str]) -> int:
-    for sub in ("bios/font", "bios/src", "bios/basic"):
+    for sub in ("bios/font", "bios/src", "bios/basic", "disk-basic"):
         rc = run_cmd(["make", "-C", sub, "clean"], env=env)
         if rc != 0:
             return rc
@@ -464,8 +490,8 @@ def main() -> int:
     p_setup = sub.add_parser("setup", help="Install missing tools (Ubuntu/Debian/WSL/macOS) and sync .venv")
     p_setup.add_argument("--dry-run", action="store_true", help="Print commands without executing")
 
-    p_build = sub.add_parser("build", help="Sync .venv and build font, BIOS, BASIC, and bank images")
-    p_build.add_argument("--only", default=None, help="Comma-separated subset: venv,font,banks,basic")
+    p_build = sub.add_parser("build", help="Sync .venv and build font, BIOS, BASIC, bank images, rhythm ROM, and DISK-BASIC FDI")
+    p_build.add_argument("--only", default=None, help="Comma-separated subset: venv,font,banks,basic,rhythm,disk-basic")
     p_build.add_argument("--no-venv", action="store_true", help="Skip automatic .venv sync")
     p_build.add_argument("--dry-run", action="store_true", help="Print commands without executing")
 
