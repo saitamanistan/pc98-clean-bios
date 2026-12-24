@@ -362,10 +362,15 @@ def main() -> int:
         row24_c = rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160)
         row24_a = rmem(lib, m, 0xA2000 + 24 * 80 * 2, 160)
         # Exact 10-slot BASIC fkey-bar columns: 4,11,18,25,32, 42,49,56,63,70
-        assert row24_c[11 * 2:17 * 2] == bytes.fromhex("46003200115191511f749f74"), (
-            f"F2英数 not aligned at col 11: {row24_c[11*2:17*2].hex()}")
-        assert row24_c[42 * 2:48 * 2] == bytes.fromhex("46003600134e934e246aa46a"), (
-            f"F6確定 not aligned at col 42: {row24_c[42*2:48*2].hex()}")
+        # Centered 2-kanji labels without redundant F-key number prefixes.
+        assert row24_c[11 * 2:17 * 2] == bytes.fromhex("2000115191511f749f742000"), (
+            f"英数 not centered at col 11: {row24_c[11*2:17*2].hex()}")
+        assert row24_c[18 * 2:24 * 2] == bytes.fromhex("20002a51aa51143994392000"), (
+            f"変換 not centered at col 18: {row24_c[18*2:24*2].hex()}")
+        assert row24_c[42 * 2:48 * 2] == bytes.fromhex("2000134e934e246aa46a2000"), (
+            f"確定 not centered at col 42: {row24_c[42*2:48*2].hex()}")
+        assert row24_c[70 * 2:76 * 2] == bytes.fromhex("20001d2a9d2a2e3bae3b2000"), (
+            f"終了 not centered at col 70: {row24_c[70*2:76*2].hex()}")
         fkey_cols = (4, 11, 18, 25, 32, 42, 49, 56, 63, 70)
         assert all(row24_a[col * 2] == 0xE5 for col in fkey_cols), (
             "FEP 10-button reverse attr (0xE5) missing at aligned slot columns")
