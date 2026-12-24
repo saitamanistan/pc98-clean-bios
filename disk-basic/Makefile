@@ -102,7 +102,7 @@ FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj resident.bin e
 	$(WLINK_CMD) @fep/fep_blk.lnk
 	$(PYTHON) fep/fep_layout.py --pass2 --map fep_core2.map --bin fep_core2.bin --blk-map fep_blk.map --blk-bin fep_blk.bin --blk-cap $(FEP_BLK_CAP) --resident $(shell wc -c < resident.bin) --ext1200 $(shell wc -c < ext1200.bin) --disk-ext $(shell wc -c < disk_ext.bin) --resident-bin resident.bin --ext1200-bin ext1200.bin --disk-ext-bin disk_ext.bin --out FEPENG.BIN --blk-out FEPBLK.BIN
 
-# The .fepd dictionary is a build product: SKK-JISYO.M (SKK
+# The .fepd dictionary is a build product: SKK-JISYO.ML (SKK
 # Development Team, GPLv2 or later) is downloaded from the
 # skkdic mirror and converted by the vendored fep-core tool.
 # Neither the download nor the .fepd is committed.  Blocks are
