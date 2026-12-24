@@ -110,6 +110,16 @@ class TestArchiveMount(unittest.TestCase):
             hdi_data = open(hdi, "rb").read()
             self.assertIn(b"README  TXT", hdi_data)
             self.assertIn(b"hello pc98", hdi_data)
+            # Verify PC-98 partition table entry at LBA 1 (offset 4096 + 512)
+            p_off = 4096 + 512
+            self.assertEqual(hdi_data[p_off], 0xA1)
+            self.assertEqual(hdi_data[p_off + 1], 0x81)
+            self.assertEqual(hdi_data[p_off + 16 : p_off + 32], b"ARCHIVE         ")
+            # Verify FAT16 extended BPB at cylinder 1 (4096 + 17*8*512)
+            bpb_off = 4096 + 17 * 8 * 512
+            self.assertEqual(hdi_data[bpb_off + 0x26], 0x29)
+            self.assertEqual(hdi_data[bpb_off + 0x36 : bpb_off + 0x3E], b"FAT16   ")
+            self.assertEqual(hdi_data[bpb_off + 0x1FE : bpb_off + 0x200], b"\x55\xAA")
 
 
 if __name__ == "__main__":
