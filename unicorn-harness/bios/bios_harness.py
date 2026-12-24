@@ -6002,25 +6002,21 @@ def case_itf_disp(banks):
         1: "Copyright (C) 2026 @saitamanistan",
         2: "CPU MODE  High",
         3: "DISPLAY: TEXT GDC 80X25, PRAM LOADED, FONTSEL ON, DISP ON",
-        4: "MEMORY 640KB OK",
+        4: "MEMORY 640KB + 15360KB OK",
     }
     for row, want in sorted(want_rows.items()):
         got = _banner_row(m, row)
         if got != want:
             problems.append("row %d = %r, want %r" % (row, got, want))
     row5 = _banner_row(m, 5)
-    if not row5.startswith(" " * 13) or row5.lstrip() != "+ 15360KB OK":
-        problems.append("row 5 = %r, want 13 spaces + '+ 15360KB OK'"
-                        % row5)
+    if row5 != "PUBLISH: EXPMMSZ 120  EXT-HI 0":
+        problems.append("row 5 = %r, want the publication line" % row5)
     row6 = _banner_row(m, 6)
-    if row6 != "PUBLISH: EXPMMSZ 120  EXT-HI 0":
-        problems.append("row 6 = %r, want the publication line" % row6)
+    if not row6.startswith("IDE: CANDIDATE MASK 01h"):
+        problems.append("row 6 = %r, want the IDE candidate line" % row6)
     row7 = _banner_row(m, 7)
-    if not row7.startswith("IDE: CANDIDATE MASK 01h"):
-        problems.append("row 7 = %r, want the IDE candidate line" % row7)
-    row8 = _banner_row(m, 8)
-    if row8 != "HANDOFF: -> BIOS POST (BANK 7)":
-        problems.append("row 8 = %r, want the hand-over line" % row8)
+    if row7 != "HANDOFF: -> BIOS POST (BANK 7)":
+        problems.append("row 7 = %r, want the hand-over line" % row7)
     for r in range(25):
         if "ROM SUM" in _banner_row(m, r):
             problems.append("row %d carries a ROM-sum line" % r)

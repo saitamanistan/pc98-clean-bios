@@ -513,7 +513,7 @@ static uint32_t itf_probe_ext(uint16_t __far *below16)
         if (addr < 0x1000000)
             below = (uint16_t)total;
         {
-            uint16_t pos = itf_putdec(415, total * 128u);
+            uint16_t pos = itf_putdec(335, total * 128u);
             itf_puts_cs(pos, "KB OK");
         }
         itf_poll_tab();
@@ -564,18 +564,18 @@ static void itf_memory_check(void)
     }
     {
         uint16_t pos = itf_putdec(327, (uint32_t)(blocks + 4u) * 16u);
-        itf_puts_cs(pos, "KB OK");
+        itf_puts_cs(pos, "KB");
     }
 
     /* Disable the 15-16 MiB system-space hole before the
      * extended scan (spec-itf.md section 3 step 3). */
     outb(0x43B, 0x04);
 
-    itf_puts_cs(400 + 13, "+ ");
+    itf_puts_cs(332, " + ");
     total_units = itf_probe_ext(&below16);
     ext_kb = total_units * 128u;
     if (!total_units)
-        itf_puts_cs(400 + 13, "+ 0KB OK");
+        itf_puts_cs(332, " OK");
 
     /* Publication (spec-itf.md section 4). */
     wa_wr8(ITF_WA_EXPMMSZ, (uint8_t)(below16 > 0xFF ? 0xFF : below16));
@@ -597,7 +597,7 @@ static void itf_memory_check(void)
     /* The verbose results line (spec-itf.md section 5):
      * what was published, in decimal. */
     {
-        uint16_t pos = itf_puts_cs(480, "PUBLISH: EXPMMSZ ");
+        uint16_t pos = itf_puts_cs(400, "PUBLISH: EXPMMSZ ");
         pos = itf_putdec(pos, below16);
         pos = itf_puts_cs(pos, "  EXT-HI ");
         itf_putdec(pos, (uint32_t)wa_rd16(ITF_WA_EXTMEM_HI));
@@ -643,7 +643,7 @@ static void itf_drive_probe(void)
     wa_wr8(ITF_WA_DISK_MASK,
            (uint8_t)((wa_rd8(ITF_WA_DISK_MASK) & 0xF0) | 0x01));
     latched = itf_probe_latch(0x01);
-    itf_puts_cs(560, latched
+    itf_puts_cs(480, latched
                      ? "IDE: CANDIDATE MASK 01h, PROBE LATCH SET AT F8E90h"
                      : "IDE: CANDIDATE MASK 01h (NO PCI HOST BRIDGE)");
 }
@@ -743,7 +743,7 @@ void itf_main(uint16_t seg)
     if (wa_rd8(ITF_WA_TABSEEN))
         itf_boot_menu();
 
-    itf_puts_cs(640, "HANDOFF: -> BIOS POST (BANK 7)");
+    itf_puts_cs(560, "HANDOFF: -> BIOS POST (BANK 7)");
     itf_handover();
     for (;;)
         ;
