@@ -130,8 +130,8 @@ class TestVersionBump(unittest.TestCase):
             'version = "1.2.3"\nsource = { virtual = "." }\n',
         "bios/src/bios/bios.h": '#define BIOS_VERSION "1.2.3"\n',
         "bios/src/itf/itf.c":
-            'itf_puts_cs(0, "PC-98 Clean-Room ITF  Ver 1.2.3");\n',
-        "spec/itf/spec-itf.md": "PC-98 Clean-Room ITF  Ver 1.2.3\n",
+            'itf_puts_cs(0, "M26-ITF  Ver 1.2.3");\n',
+        "spec/itf/spec-itf.md": "M26-ITF  Ver 1.2.3\n",
         "bios/basic/src/entry.c":
             'static const char banner[] =\n'
             '    "N-88 BASIC(86) compatible interpreter version 1.2.3\\n";\n'
