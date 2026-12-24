@@ -1166,27 +1166,32 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
             }
             if (kiko_handled != 1)
                 ed_gate(&req);
-        }
-        *(volatile uint8_t __far *)INS_MODE_CELL = req.insert_mode;
-        if (req.echo_char) mdl_putc(req.echo_char);
-        while (req.echo_triples) {
-            req.echo_triples--;
-            ed_erase1();
-        }
-        if (req.cursor_set) mdl_set_cursor(req.cx, req.cy);
-        if (req.redraw_tail) {
-            unsigned int i;
-            mdl_set_cursor(req.ox, req.oy);
-            mdl_putc(0x1B);
-            mdl_putc('H');
-            for (i = 0; i < req.len; i++) mdl_putc(req.buf[i]);
-            if (req.tail_clear) {
-                mdl_putc(0x1B);
-                mdl_putc('H');
-                mdl_putc(' ');
-                mdl_putc(' ');
+            *(volatile uint8_t __far *)INS_MODE_CELL = req.insert_mode;
+            if (req.echo_char) mdl_putc(req.echo_char);
+            while (req.echo_triples) {
+                req.echo_triples--;
+                ed_erase1();
             }
-            mdl_set_cursor(req.cx, req.cy);
+            if (req.cursor_set) mdl_set_cursor(req.cx, req.cy);
+            if (req.redraw_tail) {
+                unsigned int i;
+                if (kiko_handled == 1) {
+                    mdl_set_cursor(req.ox, req.oy);
+                    mdl_putc(0x1B);
+                    mdl_putc('H');
+                    for (i = 0; i < req.len; i++) mdl_putc(req.buf[i]);
+                    if (req.tail_clear) {
+                        mdl_putc(0x1B);
+                        mdl_putc('H');
+                        mdl_putc(' ');
+                        mdl_putc(' ');
+                    }
+                } else {
+                    for (i = req.cur; i < req.len; i++) mdl_putc(req.buf[i]);
+                    if (req.tail_clear) mdl_putc(' ');
+                }
+                mdl_set_cursor(req.cx, req.cy);
+            }
         }
         if (req.done) {
             *(volatile uint8_t __far *)INS_MODE_CELL = 0;

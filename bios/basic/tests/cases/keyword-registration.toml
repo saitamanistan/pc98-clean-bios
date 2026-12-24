@@ -33,7 +33,7 @@ name = "disk_dskf_registered"
 entry = 3
 resident = true
 startup_command = "PRINT DSKF(1)"
-out = " 0 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 0 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -46,7 +46,7 @@ name = "disk_dski_registered"
 entry = 3
 resident = true
 startup_command = "PRINT LEN(DSKI$(1,0,0,1))"
-out = "File not found\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "File not found\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -59,7 +59,7 @@ name = "disk_files_registered"
 entry = 3
 resident = true
 startup_command = "FILES"
-out = "File not found\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "File not found\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -72,7 +72,7 @@ name = "disk_dskf_token_bytes"
 entry = 3
 resident = true
 startup_command = "10 A=DSKF(1)"
-out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 mem = [[90118, 1, 241], [90119, 1, 255], [90120, 1, 157]]
 
 [case.cold.seg0]
@@ -86,7 +86,7 @@ name = "disk_dski_token_bytes"
 entry = 3
 resident = true
 startup_command = "10 B$=DSKI$(1,0,0,1)"
-out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 mem = [[90120, 1, 255], [90121, 1, 193]]
 
 [case.cold.seg0]
@@ -100,7 +100,7 @@ name = "disk_files_token_bytes"
 entry = 3
 resident = true
 startup_command = "10 FILES"
-out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 mem = [[90116, 1, 160]]
 
 [case.cold.seg0]
@@ -114,7 +114,7 @@ name = "disk_field_token_bytes"
 entry = 3
 resident = true
 startup_command = "10 FIELD #1,10 AS A$"
-out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 mem = [[90116, 1, 159]]
 
 [case.cold.seg0]
@@ -128,7 +128,7 @@ name = "disk_lset_token_bytes"
 entry = 3
 resident = true
 startup_command = "10 LSET A$=\"X\""
-out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 mem = [[90116, 1, 178]]
 
 [case.cold.seg0]
@@ -142,7 +142,7 @@ name = "disk_rset_token_bytes"
 entry = 3
 resident = true
 startup_command = "10 RSET A$=\"X\""
-out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "M26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 mem = [[90116, 1, 202]]
 
 [case.cold.seg0]
