@@ -298,7 +298,7 @@ void mdl_show_function_keys(int show)
 
 void mdl_init(void)
 {
-    *cursor_row() = 7;
+    *cursor_row() = 16;
     *cursor_col() = 0;
     con_esc = 0;
     con_span = 0;

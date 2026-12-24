@@ -153,7 +153,7 @@ void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
      * upward, so its block count omits the first four
      * 16 KiB blocks; the line shows the conventional
      * total. */
-    pos = post_puts_cs(400, "MEM: ");
+    pos = post_puts_cs(1120, "MEM: ");
     pos = post_putdec(pos, (uint32_t)(conv_blocks + 4) * 16u);
     pos = post_puts_cs(pos, "KB (");
     pos = post_putdec(pos, conv_blocks + 4);
@@ -169,7 +169,7 @@ void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
             pos = post_puts_cs(pos, " ");
     }
 
-    pos = post_puts_cs(480, "FD: ");
+    pos = post_puts_cs(1200, "FD: ");
     for (i = 0; i < 4; i++) {
         pos = post_putdec(pos, i);
         pos = post_puts_cs(pos, (equip & (1u << i)) ? ":ATT " : ":--- ");
@@ -235,8 +235,8 @@ void post_boot_outcome(int fd_rc)
 {
     uint16_t pos;
 
-    post_blank_row(4);
-    pos = post_puts_cs(320, "BOOT: FD ");
+    post_blank_row(13);
+    pos = post_puts_cs(1040, "BOOT: FD ");
     if (fd_rc < 0) {
         pos = post_puts_cs(pos, "-");
         pos = post_puthex(pos, (uint16_t)(-fd_rc), 2);

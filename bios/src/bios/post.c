@@ -568,9 +568,18 @@ void post_main(uint16_t seg)
      * the ITF phase left it set (display.c, AH=0Ah). */
     /* The default 24 kHz timing drives the dedicated 400-line CRT. */
     disp_mode_set(0x80, seg);
-    disp_vram_clear_n(0x20, 0xE1, 4080);
+    /* Preserve ITF output (rows 0..8); clear rows 9..24. */
+    {
+        uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
+        uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+        uint16_t i;
+        for (i = 720; i < 4080; i++) {
+            tvram[i] = 0x20;
+            attr[i] = 0xE1;
+        }
+    }
     disp_start();
-    disp_cursor_pos(0);
+    disp_cursor_pos(720);
 
     /* Default 8-color digital palette (identity map). */
     outb(0xA8, 0x37);
@@ -587,10 +596,10 @@ void post_main(uint16_t seg)
         uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
         uint16_t kb, equip, pos;
 
-        pos = post_puts_cs(0, "M26-BIOS  Ver " BIOS_VERSION);
-        while (pos) attr[--pos] = 0xA1; /* cyan */
-        post_puts_cs(80,  "Copyright (C) 2026 @saitamanistan");
-        post_puts_cs(160, "MEMORY ");
+        pos = post_puts_cs(720, "M26-BIOS  Ver " BIOS_VERSION);
+        while (pos > 720) attr[--pos] = 0xA1; /* cyan */
+        post_puts_cs(800, "Copyright (C) 2026 @saitamanistan");
+        post_puts_cs(880, "MEMORY ");
         for (kb = 64; kb <= 640; kb += 64) {
             if (kb >= 128) {
                 uint8_t __far *p = (uint8_t __far *)((uint32_t)((kb - 64) << 6) << 16);
@@ -600,30 +609,30 @@ void post_main(uint16_t seg)
                     break;
                 *p = orig;
             }
-            tvram[167] = (uint8_t)('0' + (kb / 100));
-            tvram[168] = (uint8_t)('0' + ((kb / 10) % 10));
-            tvram[169] = (uint8_t)('0' + (kb % 10));
-            tvram[170] = 'K';
-            tvram[171] = 'B';
-            attr[167] = attr[168] = attr[169] = attr[170] = attr[171] = 0xE1;
+            tvram[887] = (uint8_t)('0' + (kb / 100));
+            tvram[888] = (uint8_t)('0' + ((kb / 10) % 10));
+            tvram[889] = (uint8_t)('0' + (kb % 10));
+            tvram[890] = 'K';
+            tvram[891] = 'B';
+            attr[887] = attr[888] = attr[889] = attr[890] = attr[891] = 0xE1;
         }
         if (ext_units) {
-            uint16_t pos2 = post_puts_cs(172, " + ");
+            uint16_t pos2 = post_puts_cs(892, " + ");
             pos2 = post_putdec(pos2, (uint32_t)ext_units * 128u);
             pos2 = post_puts_cs(pos2, "KB");
             post_puts_cs(pos2, " OK");
         } else {
-            post_puts_cs(172, " OK");
+            post_puts_cs(892, " OK");
         }
 
         equip = wa_rd16(WA_DISK_EQUIP);
-        pos = post_puts_cs(240, "DISK_EQUIP: ");
+        pos = post_puts_cs(960, "DISK_EQUIP: ");
         pos = post_puthex(pos, equip, 4);
         pos = post_puts_cs(pos, "h  FDD: ");
         pos = post_puthex(pos, (uint16_t)(equip & 0xFF), 2);
         post_puts_cs(pos, "h  SASI/SCSI: NOT PROBED");
 
-        pos = post_puts_cs(320, "BOOT: ");
+        pos = post_puts_cs(1040, "BOOT: ");
         pos = post_puts_cs(pos, (equip & 0x0100) ? "FD -> IDE#0" : "FD -> BASIC");
         post_puts_cs(pos, "  INIT: PIC OK  DISP 80x25 OK  KBD OK");
 
@@ -640,7 +649,7 @@ void post_main(uint16_t seg)
          * POST state.  The rows stay after the attempts
          * for that reason. */
 
-        disp_cursor_pos(400);
+        disp_cursor_pos(1120);
     }
 
     /* The FD IPL attempt (spec/bios/spec-fd-ipl.md): on
@@ -673,7 +682,7 @@ void post_main(uint16_t seg)
          * attempt ran. */
         if (itf_bootreq != 2) {
             int fd_rc = fd_try_ipl();
-            uint16_t pos = post_puts_cs(400, "FD_IPL_RC: -");
+            uint16_t pos = post_puts_cs(1120, "FD_IPL_RC: -");
             post_puthex(pos, (uint16_t)(-fd_rc), 2);
         }
         if (itf_bootreq != 1 && ide_present)

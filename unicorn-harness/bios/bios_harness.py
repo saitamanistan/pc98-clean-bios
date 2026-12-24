@@ -5754,9 +5754,9 @@ def _post_extmem_check(banks, ext_mib, want_units, want_594, want_banner):
         problems.append("[0501h] BIOS_FLAG1 = %02x, want 24h "
                         "(conventional publication intact)"
                         % m.byte(0x0501))
-    banner = _banner_row(m, 2)
+    banner = _banner_row(m, 11)
     if banner != want_banner:
-        problems.append("banner row 2 = %r, want %r" % (banner, want_banner))
+        problems.append("banner row 11 = %r, want %r" % (banner, want_banner))
     if problems:
         return "fail", "; ".join(problems)
     return "pass", ("EXPMMSZ = %d, [0594h] = %d, banner %r"
@@ -6182,13 +6182,13 @@ def case_post_banner(banks):
     m = Machine(banks)
     run_post(m)
     problems = []
-    row0 = _banner_row(m, 0)
+    row0 = _banner_row(m, 9)
     if row0 != BIOS_BANNER_ROW0:
-        problems.append("banner row 0 = %r, want the name + version line"
+        problems.append("banner row 9 = %r, want the name + version line"
                         % row0)
-    row1 = _banner_row(m, 1)
+    row1 = _banner_row(m, 10)
     if row1 != "Copyright (C) 2026 @saitamanistan":
-        problems.append("banner row 1 = %r, want the copyright line" % row1)
+        problems.append("banner row 10 = %r, want the copyright line" % row1)
     # The banner must also survive the BASIC cold start at
     # word level.  The renderer reads each text cell as a
     # whole word; a nonzero high byte decodes as a wide
@@ -6197,26 +6197,26 @@ def case_post_banner(banks):
     # with a test byte in the high half of cell (0,0) --
     # the probe must restore what it found there, or the
     # leading "PC" of the banner breaks.  Run the cold
-    # start to its files prompt and re-check row 0.
+    # start to its files prompt and re-check row 9.
     m.run(0xE800, 0x0000, budget=200000)
     if "How many files" not in _screen_text(m):
         problems.append("BASIC cold start did not reach the files prompt")
-    if m.word(0xA0000) != 0x004D:
-        problems.append("banner cell (0,0) = %04x after the BASIC cold "
-                        "start, want 004d" % m.word(0xA0000))
+    if m.word(0xA0000 + 9 * 160) != 0x004D:
+        problems.append("banner cell (9,0) = %04x after the BASIC cold "
+                        "start, want 004d" % m.word(0xA0000 + 9 * 160))
     for i in range(80):
-        w = m.word(0xA0000 + i * 2)
+        w = m.word(0xA0000 + 9 * 160 + i * 2)
         if w >> 8:
-            problems.append("banner row 0 cell %d = %04x after the BASIC "
+            problems.append("banner row 9 cell %d = %04x after the BASIC "
                             "cold start, want a clear high byte" % (i, w))
             break
-    row0 = _banner_row(m, 0)
+    row0 = _banner_row(m, 9)
     if row0 != BIOS_BANNER_ROW0:
-        problems.append("banner row 0 after the BASIC cold start = %r"
+        problems.append("banner row 9 after the BASIC cold start = %r"
                         % row0)
     if problems:
         return "fail", "; ".join(problems)
-    return "pass", "banner rows 0/1 = %r / %r, intact through the BASIC cold start" % (row0, row1)
+    return "pass", "banner rows 9/10 = %r / %r, intact through the BASIC cold start" % (row0, row1)
 
 
 
