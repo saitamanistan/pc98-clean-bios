@@ -180,7 +180,7 @@ def main() -> int:
         assert top == 0x9000 - 0x280, f"Published top {top:#06x} != 0x8d80"
 
         tv = send(lib, m, "files\n")
-        for expected in ("HELLO .BAS", "DEMO  .BAS", "README.TXT", "611K", "25 files free (100KB)"):
+        for expected in ("NAME", "SIZE", "HELLO .BAS", "DEMO  .BAS", "README.TXT", "611KB", "7 files, 25 free (100KB)"):
             assert expected in tv, f"Missing {expected} in FILES:\n{tv}"
 
         tv = send(lib, m, 'load "hello.bas"\n')

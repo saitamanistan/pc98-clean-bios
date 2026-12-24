@@ -59,10 +59,26 @@ static uint16_t out_ch(uint16_t p, char c)
     return (uint16_t)(p + 1);
 }
 
-static uint16_t out_str(uint16_t p, const char __far *s)
+static uint16_t out_rep(uint16_t p, char c, uint16_t n)
 {
-    while (*s)
-        p = out_ch(p, *s++);
+    while (n--)
+        p = out_ch(p, c);
+    return p;
+}
+
+static uint16_t out_sep(uint16_t p)
+{
+    p = out_rep(p, '-', 16);
+    p = out_rep(p, ' ', 3);
+    p = out_rep(p, '-', 16);
+    return out_ch(p, 0x0A);
+}
+
+static uint16_t out_col_hdr(uint16_t p)
+{
+    p = out_ch(p, 'N'); p = out_ch(p, 'A'); p = out_ch(p, 'M'); p = out_ch(p, 'E');
+    p = out_rep(p, ' ', 8);
+    p = out_ch(p, 'S'); p = out_ch(p, 'I'); p = out_ch(p, 'Z'); p = out_ch(p, 'E');
     return p;
 }
 
@@ -107,6 +123,13 @@ int __far fep_files_fmt(void)
         return -1;
     for (i = 0; i < 256; i++)
         fat[i] = *(volatile uint8_t __far *)(SCRATCH + i);
+
+    /* Two-column header (DS = 0060h on entry, so avoid CONST2 literals). */
+    p = out_col_hdr(p);
+    p = out_rep(p, ' ', 3);
+    p = out_col_hdr(p);
+    p = out_ch(p, 0x0A);
+    p = out_sep(p);
 
     for (e = 0; e < 32; e++) {
         const uint8_t *ent = dir + e * 16;
@@ -167,22 +190,25 @@ int __far fep_files_fmt(void)
             p = out_ch(p, (char)ent[i]);
         p = out_u16_pad(p, kb, 4);
         p = out_ch(p, 'K');
-        p = out_ch(p, ' ');
-        p = out_ch(p, ' ');
+        p = out_ch(p, 'B');
         shown++;
-        if ((shown & 3u) == 0)
+        if ((shown & 1u) == 0)
             p = out_ch(p, 0x0A);
+        else
+            p = out_rep(p, ' ', 3);
     }
 
-    if (shown && (shown & 3u) != 0)
+    if (shown & 1u)
         p = out_ch(p, 0x0A);
 
+    p = out_sep(p);
     {
-        /* Emit ASCII literals directly so fep_files.c needs no DS fixup. */
         uint16_t free_slots = (used < 32) ? (uint16_t)(32 - used) : 0;
-        p = out_u16_pad(p, free_slots, 0);
+        p = out_u16_pad(p, used, 0);
         p = out_ch(p, ' '); p = out_ch(p, 'f'); p = out_ch(p, 'i');
         p = out_ch(p, 'l'); p = out_ch(p, 'e'); p = out_ch(p, 's');
+        p = out_ch(p, ','); p = out_ch(p, ' ');
+        p = out_u16_pad(p, free_slots, 0);
         p = out_ch(p, ' '); p = out_ch(p, 'f'); p = out_ch(p, 'r');
         p = out_ch(p, 'e'); p = out_ch(p, 'e'); p = out_ch(p, ' ');
         p = out_ch(p, '(');
