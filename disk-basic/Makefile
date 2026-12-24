@@ -92,10 +92,12 @@ fep_tables.obj: fep/fep_tables.c fep/fep_types.h
 	$(WCC_CMD) $(FEP_CF) $< -fo=$@
 fep_kiko.obj: fep/fep_kiko.c ../bios/basic/src/basic_internal.h
 	$(WCC_CMD) -q -za99 -0 -os -ms -zl -s -I../bios/basic/src -I$(WATCOM_H) -nt=FEPBLK -nc=CODE $< -fo=$@
+fep_files.obj: fep/fep_files.c
+	$(WCC_CMD) -q -za99 -0 -os -ms -zl -s -I$(WATCOM_H) -nt=FEPBLK -nc=CODE $< -fo=$@
 
 FEP_CORE_OBJS := fep_hdr.obj fep.obj romaji.obj grammar.obj grammar_kana.obj convert.obj fep_gate.obj fep_dict_dos.obj fep_disk.obj fep_libc.obj fep_libc2.obj
 
-FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj fep_kiko.obj resident.bin ext1200.bin disk_ext.bin fep/fep_layout.py fep/fep_core.lnk fep/fep_core2_head.lnk fep/fep_blk.lnk
+FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj fep_kiko.obj fep_files.obj resident.bin ext1200.bin disk_ext.bin fep/fep_layout.py fep/fep_core.lnk fep/fep_core2_head.lnk fep/fep_blk.lnk
 	$(WLINK_CMD) @fep/fep_core.lnk
 	$(PYTHON) fep/fep_layout.py --pass1 --map fep_core.map --resident $(shell wc -c < resident.bin) --ext1200 $(shell wc -c < ext1200.bin) --disk-ext $(shell wc -c < disk_ext.bin) --fill-asm fep_fill.asm --order-out fep_order.txt
 	$(WASM_CMD) -q -0 -ms fep_fill.asm -fo=fep_fill.obj

@@ -854,6 +854,16 @@ free_next:
     jmp c6_done
 
 fn_files:
+    cmp word ptr ds:[1432h], 0
+    je short files_basic
+    push cs
+    mov ax, offset c6_done
+    push ax
+    push word ptr ds:[1430h]
+    mov ax, 32h
+    push ax
+    retf
+files_basic:
     ; Scan directory sectors R=1..2, match 9B pattern at 0060:152Ch ('?' = any),
     ; write NUL-terminated formatted listing to 0060:3D00h (5 entries/line).
     push bx
