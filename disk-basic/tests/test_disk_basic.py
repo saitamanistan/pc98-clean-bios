@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import unicorn
@@ -28,7 +31,7 @@ KEYMAP = {
 }
 SHIFT_KEYMAP = {
     '"': 0x02, "!": 0x01, "*": 0x27, "?": 0x32, "(": 0x08, ")": 0x09, "$": 0x04,
-    "#": 0x03, "=": 0x0B, "&": 0x06,
+    "#": 0x03, "=": 0x0B, "&": 0x06, "+": 0x26,
 }
 
 
@@ -87,8 +90,49 @@ def send(lib: ctypes.CDLL, m: int, text: str) -> str:
     return get_tvram(lib, m)
 
 
+def check_fep_absent(lib: ctypes.CDLL) -> int:
+    """Boot an FDI built without the FEP files: the reservation
+    is still published by the interpreter, but the resident finds
+    no engine to load, the presence flag stays clear, input
+    behaves exactly as before, and Bytes free is the
+    un-reserved figure.  Returns that Bytes free value."""
+    db = ROOT / "disk-basic"
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "nofep.fdi"
+        subprocess.run(
+            [sys.executable, str(db / "mkfdi.py"),
+             "--ipl", str(db / "ipl.bin"),
+             "--resident", str(db / "resident.bin"),
+             "--ext1200", str(db / "ext1200.bin"),
+             "--disk-ext", str(db / "disk_ext.bin"),
+             "--out", str(out)],
+            check=True, capture_output=True)
+        fdi = out.read_bytes()
+    m = lib.pc98_create_standalone(None)
+    try:
+        for i in range(8):
+            data = (ROM_DIR / f"pc98bank{i}.bin").read_bytes()
+            lib.pc98_load_bank(m, i, data, len(data))
+        font = (ROM_DIR / "pc98font.bin").read_bytes()
+        lib.pc98_load_font(m, font, len(font))
+        assert lib.pc98_fdc_load_fdi(m, fdi, len(fdi)) == 0, "FDI load failed"
+        lib.pc98_run(m, 0xF800, 0x0000, 20_000_000)
+        assert int.from_bytes(rmem(lib, m, 0x1A30, 2), "little") != 0, (
+            "reservation not published without FEP files")
+        assert int.from_bytes(rmem(lib, m, 0x1A32, 2), "little") == 0, (
+            "FEP presence flag set without FEP files")
+        send(lib, m, "\n")  # answer the files prompt first
+        free = int(re.search(r"(\d+) Bytes \(", get_tvram(lib, m)).group(1))
+        tv = send(lib, m, "print 1+1\n")
+        assert "print 1+1\n 2" in tv, f"plain input broken without FEP files:\n{tv}"
+        return free
+    finally:
+        lib.pc98_destroy(m)
+
+
 def main() -> int:
     lib = load_lib()
+    free_absent = check_fep_absent(lib)
     m = lib.pc98_create_standalone(None)
     try:
         for i in range(8):
@@ -122,6 +166,18 @@ def main() -> int:
 
         tv = send(lib, m, "\n")
         assert "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)" in tv, f"Missing credit banner:\n{tv}"
+
+        # Issue #307: the DISK-mode top reservation is published by
+        # the interpreter (0060:1402h lowered by 1C0h paragraphs =
+        # 7,168 bytes) before the resident start service runs, so it
+        # applies whether or not the FEP files are on the disk: the
+        # Bytes free here must match the no-FEP boot exactly, and
+        # the published top must sit at 9000h - 1C0h.
+        free_main = int(re.search(r"(\d+) Bytes \(", get_tvram(lib, m)).group(1))
+        assert free_main == free_absent, (
+            f"Bytes free {free_main} != no-FEP boot {free_absent}")
+        top = int.from_bytes(rmem(lib, m, 0x600 + 0x1402, 2), "little")
+        assert top == 0x9000 - 0x1C0, f"Published top {top:#06x} != 0x8e40"
 
         tv = send(lib, m, "files\n")
         for expected in ("HELLO .BAS", "DEMO  .BAS", "README.TXT"):
@@ -201,9 +257,11 @@ def main() -> int:
             f"FILES wildcard failed:\n{tv}"
         )
 
-        # DSKF(1) test (32 entries across R=1..2 - 4 sample files = 28 free)
+        # DSKF(1) test (32 entries across R=1..2 - 7 files = 25 free)
         tv = send(lib, m, "print dskf(1)\n")
-        assert "print dskf(1)\n 28" in tv or "print dskf(1)\n28" in tv, f"DSKF(1) failed:\n{tv}"
+        # 25 free entries: 32 slots minus the 4 sample files and the
+        # 3 FEP files (FEPENG.BIN, FEPBLK.BIN, FEPDIC.FEP, Issue #307)
+        assert "print dskf(1)\n 25" in tv or "print dskf(1)\n25" in tv, f"DSKF(1) failed:\n{tv}"
 
         # Dynamic keyword registration (Issue #284): with disk_ext
         # loaded from the floppy, the DISK-BASIC keywords tokenize
@@ -271,6 +329,56 @@ def main() -> int:
         tv = send(lib, m, "help on:help stop:help off\n")
         assert "help on:help stop:help off\nOk" in tv, f"HELP failed:\n{tv}"
 
+        # --- Issue #307: resident FEP clause-conversion input ---
+        blk_seg = int.from_bytes(rmem(lib, m, 0x1A30, 2), "little")
+        assert blk_seg != 0 and blk_seg < 0x9000, (
+            f"FEP block segment not published: {blk_seg:#x}")
+        assert int.from_bytes(rmem(lib, m, 0x1A02, 2), "little") == blk_seg, (
+            "0060:1402 not lowered to the FEP block base")
+        assert int.from_bytes(rmem(lib, m, 0x1A32, 2), "little") == 1, (
+            "FEP presence flag not set (engine did not load/initialise)")
+
+        def raw_keys(seq: bytes) -> str:
+            lib.pc98_kbd_push(m, seq, len(seq))
+            for _ in range(24):
+                lib.pc98_run(m, get_reg(lib, m, UC_X86_REG_CS),
+                             get_reg(lib, m, UC_X86_REG_IP), 5_000_000)
+            return get_tvram(lib, m)
+
+        def guide_cells(n: int) -> list:
+            raw = rmem(lib, m, 0xA0000 + 24 * 80 * 2, n * 2)
+            return [int.from_bytes(raw[i * 2:(i + 1) * 2], "little")
+                    for i in range(n)]
+
+        def pair(unit: int) -> list:
+            w = ((unit & 0xFF) << 8) | ((unit >> 8) - 0x20)
+            return [w, w | 0x80]
+
+        send(lib, m, 'a$="')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # CTRL+XFER: FEP on
+        send(lib, m, "kyouha")
+        expect = (pair(0x2422) + [0x20] + pair(0x242D) + pair(0x2467)
+                  + pair(0x2426) + pair(0x244F))
+        got = guide_cells(len(expect))
+        assert got == expect, f"FEP preedit guide line: {got} != {expect}"
+        raw_keys(bytes([0x35, 0xB5]))               # XFER: convert
+        expect = pair(0x2422) + [0x20] + pair(0x3A23) + pair(0x467C) + pair(0x244F)
+        got = guide_cells(len(expect))
+        assert got == expect, f"FEP conversion guide line: {got} != {expect}"
+        raw_keys(bytes([0x35, 0xB5]))               # XFER: next candidate
+        assert guide_cells(len(expect)) != got, "XFER did not cycle the candidate"
+        raw_keys(bytes([0x3A, 0xBA]))               # UP: previous candidate
+        assert guide_cells(len(expect)) == got, "UP did not restore the candidate"
+        send(lib, m, " ")                           # SPACE: commit all
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # CTRL+XFER: FEP off
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(a$)\n")
+        assert "print len(a$)\n 10" in tv, f"LEN probe failed:\n{tv}"
+        for pos, want in ((1, 27), (2, 75), (3, 58), (5, 70), (9, 27), (10, 72)):
+            tv = send(lib, m, f"print asc(mid$(a$,{pos},1))\n")
+            assert f"print asc(mid$(a$,{pos},1))\n {want}" in tv, (
+                f"ASC probe at {pos} failed:\n{tv}")
+
         # INT C7h DI=0 identify and the far-call gate slot 0 at 1200:100C
         # must both answer AX=0100h (version), DX=1200h (segment).
         # Runs last: it hijacks CS:IP to a stub at 2000:0000.
@@ -290,7 +398,7 @@ def main() -> int:
         res = rmem(lib, m, 0x20020, 8)
         assert res == bytes.fromhex("00010012" "00010012"), f"ext1200 identify failed: {res.hex()}"
 
-        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU, TYPE, OPEN/LOF/LOC/LINE INPUT #, DBL MATH, OUTPUT/APPEND/EOF, BSAVE/BLOAD, DRAW, HELP, SEG1200 TABLE/C7/GATE")
+        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU, TYPE, OPEN/LOF/LOC/LINE INPUT #, DBL MATH, OUTPUT/APPEND/EOF, BSAVE/BLOAD, DRAW, HELP, SEG1200 TABLE/C7/GATE, FEP")
         return 0
     finally:
         lib.pc98_destroy(m)

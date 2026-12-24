@@ -116,12 +116,124 @@ direct mode, matching the traditional column above.
 
 ## In-tree status
 
-- Not implemented. Tracked as Issue #307. The owner has a
-  separate part-built FEP core (repository fep-core, C99:
-  romaji-to-hiragana, two-clause lookahead, okurigana
-  lookup, SKK dictionary on disk, host harness) whose
-  design - engine in the resident, dictionary as a disk
-  file - matches the genuine arrangement recorded here.
+- Implemented as work in progress on branch
+  feat/issue-307-fep-integration (WIP commit 89ab4d4,
+  2026-12-24), following the genuine arrangement recorded
+  above: the conversion engine is the owner's fep-core
+  (16-bit JIS port), vendored under disk-basic/fep/ and
+  loaded by the DISK-BASIC resident at start-up; the
+  dictionary is a disk file (FEPDIC.FEP, generated at
+  build time from SKK-JISYO.M by the vendored tool:
+  421 blocks, largest block 608 bytes; first-byte index
+  resident in the engine block, block index on disk,
+  one block cache).
+- Placement: the resident loader streams the engine
+  image (FEPENG.BIN, the full 24 KiB segment-1000h
+  window image, engine packed into the holes left by
+  the resident modules) to segment 1000h, and the engine
+  block (FEPBLK.BIN, 5,368 bytes) to a reserved block
+  at the top of RAM. In DISK mode the interpreter
+  lowers its published top (0060:1402h) by 1C0h
+  paragraphs (7,168 bytes; 9000h -> 8E40h on a 640 KB
+  machine) and publishes the block segment at
+  0060:1430h and a presence flag at 0060:1432h.
+  DISK-mode Bytes free drops by exactly 7,168 against
+  the pre-FEP DISK-BASIC (495,600 -> 488,432,
+  measured); the reservation is published whether or
+  not the FEP files are on the disk, and ROM mode is
+  unchanged.
+- Reservation sizing: the block reservation must cover
+  the loader's stream length, not the block image
+  size. The resident loader stages each 4 KiB cluster
+  and copies the final cluster at sector granularity
+  (sectors_used x 1024 bytes, from the FAT EOF
+  marker), so a 5,368-byte block streams as 6,144
+  bytes. The first growth attempt (5,632 bytes) was
+  smaller than the stream: the copy wrote 512 bytes
+  past 9000h into the ROM bank's RAM copy and the
+  boot reset-looped. 7,168 bytes leaves one full
+  sector of headroom over the 6,144-byte stream;
+  fep_layout.py now computes the stream length and
+  fails the build if it exceeds the reservation cap
+  (disk-basic/Makefile FEP_BLK_CAP, cross-referenced
+  with the lowering in kanji_ext.c service 9).
+- Layout: with the dictionary adapter's DS/SS hazard
+  fix (fep_dict_dos.c, committed in 89ab4d4) the
+  engine pieces totalled 14,294 bytes against 14,351
+  bytes of window holes and did not tile. The grammar
+  auxiliary and kana word tables (262 bytes of pure
+  lookup data) moved into the reserved block under
+  the existing FEP_TABLES_FAR pattern (block header
+  +20h..+26h, published to the engine at gate init
+  like the romaji table), which drops the packed
+  core to 14,213 bytes and packs feasibly (hole
+  remainders 32/3/44/59 bytes). The engine itself
+  was not shrunk and the window holes were not
+  redesigned.
+- Editor: the shared line-input path (edit_read_line)
+  offers keys to the resident FEP gate; after a
+  consumed key it polls the gate with key 0 to collect
+  the staged committed bytes (the gate serves staged
+  bytes before it looks at a key it is handed, so
+  waiting for physical keys would lose them). The
+  main BASIC image ends at ROM_END 65,527 of 65,536
+  (9 bytes free) with the reservation publication,
+  the C4 fix and this drain in place. The resident
+  renders the preedit and the conversion state on
+  the guide line.
+  Implemented keys (traditional layout): CTRL+XFER
+  toggles Japanese mode; romaji input produces the kana
+  preedit; XFER converts and cycles to the next
+  candidate; UP returns to the previous candidate;
+  SPACE commits all, as KI/KO-bracketed JIS X 0208
+  bytes in the line. The disk-basic harness test covers
+  this sequence (boot/presence cells, preedit guide
+  line, conversion guide line, candidate cycling,
+  commit bytes via LEN/ASC probes, toggle-off restoring
+  raw input) plus a no-FEP regression boot (files
+  absent: reservation still published, presence flag
+  clear, input raw).
+- Not implemented: candidate paging and number
+  selection, F6-F10 character-type conversion,
+  clause-length keys (CTRL+RIGHT/LEFT), reverse
+  conversion. The INPUT statement shares the hooked
+  line-input path but is not separately verified.
+- Defects found in the committed WIP state
+  (89ab4d4) and fixed in this working tree
+  (2026-12-24): (1) The tree did not rebuild from
+  clean: the dictionary adapter's DS/SS hazard fix
+  grew the engine past the layout tool's packing
+  feasibility. Resolved by the reservation growth
+  and grammar-table relocation above; a clean rebuild
+  now regenerates FEPENG.BIN/FEPBLK.BIN and the
+  harness conversion check passes. (2) test_c4.py
+  test_token_extraction returned DX=40BBh instead of
+  00BBh for the FF BBh token: the FF branch of
+  c4_token preserved the caller's ambient DH (DX is
+  modify-only scratch in the basic_disk_c6 contract,
+  and the reserve call inserted on this branch
+  changed the ambient value). The FF branch now
+  writes the full DX, matching the DDh branch.
+  (3) Three latent far-pointer / protocol defects on
+  the commit path, unreachable until conversion
+  worked: commit_conversion took its result pointer
+  as a near pointer and truncated the gate's far
+  stack pointer (the commit was silently lost);
+  emit_units read the committed units through a near
+  pointer while they live on the caller's stack in
+  another segment (the staged bytes were zeros); the
+  editor hook waited for a physical key after a
+  commit while the gate serves staged bytes first
+  (the physical key was dropped). All three are
+  fixed. The bios/basic DISK cold cases' Bytes-free
+  and published-top expectations, written before the
+  reservation existed and failing by exactly the
+  reservation size since 89ab4d4, were updated to
+  the new geometry. Full verification after the
+  fixes: top-level make test, the bios/basic suite
+  (495 cases) and the disk-basic suite (including
+  the full FEP sequence and the no-FEP regression)
+  all pass from a clean rebuild.
 
 ## UNVERIFIED
 

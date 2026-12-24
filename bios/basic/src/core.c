@@ -1139,6 +1139,21 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
     *(volatile uint8_t __far *)INS_MODE_CELL = 0;
     for (;;) {
         req.key = mdl_getkey();
+    fep_offer:
+        if (*(volatile uint16_t __far *)0x00601432UL) {
+            /* Issue #307: the resident FEP gate is present;
+             * offer the key to its pump (block segment at
+             * 0060:1430h, key entry at block+4).  0xFFFF =
+             * consumed, 0 = process the key as-is, anything
+             * else is the replacement key to process. */
+            uint16_t seg = *(volatile uint16_t __far *)0x00601430UL;
+            uint16_t (__far *gate)(uint16_t, uint16_t);
+            uint16_t r;
+            *(uint32_t *)&gate = ((uint32_t)seg << 16) | 4u;
+            r = gate((uint16_t)req.key, seg);
+            if (r == 0xFFFF) { req.key = 0; goto fep_offer; }
+            if (r) req.key = (int)r;
+        }
         ed_gate(&req);
         *(volatile uint8_t __far *)INS_MODE_CELL = req.insert_mode;
         if (req.echo_char) mdl_putc(req.echo_char);
@@ -1163,6 +1178,13 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
                       / EDIT_COLS + 1
                 : req.oy;
             return req.len;
+        }
+        if ((req.key & 0xFF00) == 0x100) {
+            /* Issue #307: that key was a staged FEP byte;
+             * the gate may hold more -- poll it again
+             * before reading a physical key. */
+            req.key = 0;
+            goto fep_offer;
         }
     }
 }

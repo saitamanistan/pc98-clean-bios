@@ -60,6 +60,21 @@ struct BasicNumericVariable {
    (basic/src/kanji_ext.c) behind this one gate, which
    forwards through the bank pager.  Service 0 takes a
    BasicKanjiRequest, service 1 a BasicDataRequest. */
+/* Issue #307: request for bank-2 kanji-module service 9, the
+   DISK-mode interpreter-top reservation for the resident FEP
+   engine block (implemented in kanji_ext.c). */
+/* Issue #307 follow-up: request for bank-2 kanji-module
+   service 10, the Bytes free computation (out_free_bytes in
+   entry.c prints the returned total). */
+struct BasicFreeBytesRequest {
+    uint32_t total;         /* out: free bytes */
+};
+
+struct BasicFepReserveRequest {
+    uint16_t flags;         /* 0060:0500h system flags (40h = DISK) */
+    uint16_t buffer_end;    /* published interpreter top segment */
+};
+
 struct BasicKanjiRequest {
     unsigned char fn;   /* 47h KTYPE, 48h KLEN, 49h KMID$,
                            4Ah KEXT$, 4Bh KINSTR; the kanji

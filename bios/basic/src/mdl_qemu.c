@@ -486,6 +486,8 @@ static int getkey_raw(void)
         return console_ext(2 + fkey_pos++);
     }
     if (!(ax & 0xff)) {
+        if (ah == 0xB5) return 0x0E; /* CTRL+XFER -> FEP mode toggle */
+        if (ah == 0x35) return 0x0F; /* XFER -> FEP convert/next candidate */
         if (ah == 0x38) return 0x12; /* INS -> toggle insert mode */
         if (ah == 0x39) return 0x7F; /* DEL */
         if ((uint8_t)(ah - 0x3a) < 4) {

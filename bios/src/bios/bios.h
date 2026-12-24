@@ -151,6 +151,7 @@ static inline void wa_wr16(uint16_t off, uint16_t v)
 #define WA_KB_HEAD    0x0524  /* key buffer head offset word */
 #define WA_KB_TAIL    0x0526  /* key buffer tail offset word */
 #define WA_KB_COUNT   0x0528  /* queued key count, byte */
+#define WA_KB_XFERQ   0x0529  /* plain-XFER queue opt-in (DISK-BASIC FEP) */
 #define WA_KB_GROUP   0x052A  /* AH=04h group state table */
 #define WA_SHIFT_STS  0x053A  /* shift state byte (AH=02h) */
 #define WA_CRT_MODE   0x053C  /* CRT_MODE */
