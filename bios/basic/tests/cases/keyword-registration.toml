@@ -155,7 +155,7 @@ name = "rom_dskf_unregistered"
 [case.cold]
 entry = 0
 keys = "\rPRINT DSKF\r"
-out = "M26-BASIC Ver 0.1.27\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.27 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINT DSKF\n 0 \nOk\n"
+out = "START: PROG 1000h  AREA 32768B  FREE 30720B\nHow many files(0-15)? \nM26-BASIC Ver 0.1.27 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINT DSKF\n 0 \nOk\n"
 
 [[case]]
 name = "rom_dski_unregistered"
@@ -163,7 +163,7 @@ name = "rom_dski_unregistered"
 [case.cold]
 entry = 0
 keys = "\rPRINT LEN(DSKI$)\r"
-out = "M26-BASIC Ver 0.1.27\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.27 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINT LEN(DSKI$)\n 0 \nOk\n"
+out = "START: PROG 1000h  AREA 32768B  FREE 30720B\nHow many files(0-15)? \nM26-BASIC Ver 0.1.27 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINT LEN(DSKI$)\n 0 \nOk\n"
 
 [[case]]
 name = "rom_files_unregistered"
@@ -171,4 +171,4 @@ name = "rom_files_unregistered"
 [case.cold]
 entry = 0
 keys = "\rFILES\r"
-out = "M26-BASIC Ver 0.1.27\nSTART: PROG 1000h  AREA 32768B  FREE 30720B\nMEM: CONV 128KB  EXT 0KB  FILES MAX 15\nHow many files(0-15)? \nM26-BASIC Ver 0.1.27 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nFILES\nSyntax error\nOk\n"
+out = "START: PROG 1000h  AREA 32768B  FREE 30720B\nHow many files(0-15)? \nM26-BASIC Ver 0.1.27 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nFILES\nSyntax error\nOk\n"

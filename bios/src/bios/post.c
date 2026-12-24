@@ -568,9 +568,18 @@ void post_main(uint16_t seg)
      * the ITF phase left it set (display.c, AH=0Ah). */
     /* The default 24 kHz timing drives the dedicated 400-line CRT. */
     disp_mode_set(0x80, seg);
-    disp_vram_clear_n(0x20, 0xE1, 4080);
+    /* Preserve ITF output (rows 0..7); clear rows 8..24. */
+    {
+        uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
+        uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
+        uint16_t i;
+        for (i = 640; i < 4080; i++) {
+            tvram[i] = 0x20;
+            attr[i] = 0xE1;
+        }
+    }
     disp_start();
-    disp_cursor_pos(0);
+    disp_cursor_pos(640);
 
     /* Default 8-color digital palette (identity map). */
     outb(0xA8, 0x37);
@@ -581,66 +590,29 @@ void post_main(uint16_t seg)
     /* Keyboard initialisation (the AH=03h core). */
     kbd_init();
 
-    /* POST banner, memory scan, and device/debug status display. */
+    /* POST banner and device/boot status display (rows 8..10).
+     * Copyright and memory-size lines are already shown by ITF (rows 1/4/5)
+     * and preserved above, so POST prints only its own identity and status. */
     {
-        uint16_t __far *tvram = (uint16_t __far *)((uint32_t)0xA000 << 16);
         uint16_t __far *attr  = (uint16_t __far *)((uint32_t)0xA200 << 16);
-        uint16_t kb, equip, pos;
+        uint16_t equip, pos;
+        (void)ext_units;
 
-        pos = post_puts_cs(0, "M26-BIOS  Ver " BIOS_VERSION);
-        while (pos) attr[--pos] = 0xA1; /* cyan */
-        post_puts_cs(80,  "Copyright (C) 2026 @saitamanistan");
-        post_puts_cs(160, "MEMORY ");
-        for (kb = 64; kb <= 640; kb += 64) {
-            if (kb >= 128) {
-                uint8_t __far *p = (uint8_t __far *)((uint32_t)((kb - 64) << 6) << 16);
-                uint8_t orig = *p;
-                *p = (uint8_t)(orig ^ 0x55);
-                if (*p != (uint8_t)(orig ^ 0x55))
-                    break;
-                *p = orig;
-            }
-            tvram[167] = (uint8_t)('0' + (kb / 100));
-            tvram[168] = (uint8_t)('0' + ((kb / 10) % 10));
-            tvram[169] = (uint8_t)('0' + (kb % 10));
-            tvram[170] = 'K';
-            tvram[171] = 'B';
-            attr[167] = attr[168] = attr[169] = attr[170] = attr[171] = 0xE1;
-        }
-        if (ext_units) {
-            uint16_t pos2 = post_puts_cs(172, " + ");
-            pos2 = post_putdec(pos2, (uint32_t)ext_units * 128u);
-            pos2 = post_puts_cs(pos2, "KB");
-            post_puts_cs(pos2, " OK");
-        } else {
-            post_puts_cs(172, " OK");
-        }
+        pos = post_puts_cs(640, "M26-BIOS  Ver " BIOS_VERSION);
+        while (pos > 640) attr[--pos] = 0xA1; /* cyan */
 
         equip = wa_rd16(WA_DISK_EQUIP);
-        pos = post_puts_cs(240, "DISK_EQUIP: ");
+        pos = post_puts_cs(720, "DISK_EQUIP: ");
         pos = post_puthex(pos, equip, 4);
         pos = post_puts_cs(pos, "h  FDD: ");
         pos = post_puthex(pos, (uint16_t)(equip & 0xFF), 2);
         post_puts_cs(pos, "h  SASI/SCSI: NOT PROBED");
 
-        pos = post_puts_cs(320, "BOOT: ");
+        pos = post_puts_cs(800, "BOOT: ");
         pos = post_puts_cs(pos, (equip & 0x0100) ? "FD -> IDE#0" : "FD -> BASIC");
         post_puts_cs(pos, "  INIT: PIC OK  DISP 80x25 OK  KBD OK");
 
-        /* Rows 5/6 (the verbose POST detail) are printed
-         * after the boot attempts below, alongside the
-         * outcome rewrite.  Printing them here would be
-         * nicer (a successful IPL would leave them up),
-         * but the extra call chain ahead of fd_try_ipl()
-         * perturbs the CORE-FD-* harness cases: their
-         * POST far-calls a zero-filled IPL sector, whose
-         * garbage execution sprays writes across the work
-         * area (incl. the 04B0h class table), and where
-         * the spray lands depends chaotically on the exact
-         * POST state.  The rows stay after the attempts
-         * for that reason. */
-
-        disp_cursor_pos(400);
+        disp_cursor_pos(880);
     }
 
     /* The FD IPL attempt (spec/bios/spec-fd-ipl.md): on
@@ -652,7 +624,13 @@ void post_main(uint16_t seg)
      * request (spec/itf/spec-itf.md section 8): 1 = FD
      * only, 2 = IDE only, anything else = the auto order. */
     if (itf_bootreq != 2 && itf_bootreq != 1) {
-        int fd_rc = fd_try_ipl();
+        int fd_rc;
+        /* Rows 11/12: print the verbose POST detail before the FD IPL
+         * attempt so both DISK-BASIC boot and ROM-BASIC fallback keep
+         * the exact same header lines (rows 0..12). */
+        post_verbose_lines(conv_blocks, wa_rd16(WA_DISK_EQUIP),
+                           memsw_p[0], memsw_p[1], memsw_p[2], memsw_p[3]);
+        fd_rc = fd_try_ipl();
         if (ide_present)
             ide_boot_call();
 
@@ -660,20 +638,14 @@ void post_main(uint16_t seg)
          * not return): the BOOT row is rewritten with the
          * outcome and the reasons, then BASIC falls back. */
         post_boot_outcome(fd_rc);
-
-        /* Rows 5/6: the verbose POST detail (memory, FD
-         * units, switches), printed by post_verbose.c
-         * from the bank-7 tail section. */
-        post_verbose_lines(conv_blocks, wa_rd16(WA_DISK_EQUIP),
-                           memsw_p[0], memsw_p[1], memsw_p[2], memsw_p[3]);
     } else {
         /* A menu-forced order keeps the plain POST
          * behaviour exactly: the attempts the request
-         * allows, and the FD reason on row 5 when the FD
+         * allows, and the FD reason on row 11 when the FD
          * attempt ran. */
         if (itf_bootreq != 2) {
             int fd_rc = fd_try_ipl();
-            uint16_t pos = post_puts_cs(400, "FD_IPL_RC: -");
+            uint16_t pos = post_puts_cs(880, "FD_IPL_RC: -");
             post_puthex(pos, (uint16_t)(-fd_rc), 2);
         }
         if (itf_bootreq != 1 && ide_present)
