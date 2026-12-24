@@ -149,19 +149,8 @@ void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
     memsw_p[2] = memsw45;
     memsw_p[3] = memsw67;
 
-    /* size_memory() probes from segment 1000h (64 KiB)
-     * upward, so its block count omits the first four
-     * 16 KiB blocks; the line shows the conventional
-     * total. */
-    pos = post_puts_cs(400, "MEM: ");
-    pos = post_putdec(pos, (uint32_t)(conv_blocks + 4) * 16u);
-    pos = post_puts_cs(pos, "KB (");
-    pos = post_putdec(pos, conv_blocks + 4);
-    pos = post_puts_cs(pos, "x16K)  EXPMMSZ: ");
-    pos = post_puthex(pos, wa_rd8(WA_EXPMMSZ), 2);
-    pos = post_puts_cs(pos, "h  EXT-HI: ");
-    pos = post_puthex(pos, wa_rd16(WA_EXTMEM_HI), 4);
-    pos = post_puts_cs(pos, "h  MEMSW: ");
+    (void)conv_blocks;
+    pos = post_puts_cs(880, "MEMSW: ");
     for (i = 0; i < 8; i++) {
         pos = post_puthex(pos,
                           (uint16_t)(memsw_p[i >> 1] >> ((i & 1) * 8)), 2);
@@ -169,7 +158,7 @@ void post_verbose_lines(uint16_t conv_blocks, uint16_t equip,
             pos = post_puts_cs(pos, " ");
     }
 
-    pos = post_puts_cs(480, "FD: ");
+    pos = post_puts_cs(960, "FD: ");
     for (i = 0; i < 4; i++) {
         pos = post_putdec(pos, i);
         pos = post_puts_cs(pos, (equip & (1u << i)) ? ":ATT " : ":--- ");
@@ -235,8 +224,8 @@ void post_boot_outcome(int fd_rc)
 {
     uint16_t pos;
 
-    post_blank_row(4);
-    pos = post_puts_cs(320, "BOOT: FD ");
+    post_blank_row(10);
+    pos = post_puts_cs(800, "BOOT: FD ");
     if (fd_rc < 0) {
         pos = post_puts_cs(pos, "-");
         pos = post_puthex(pos, (uint16_t)(-fd_rc), 2);

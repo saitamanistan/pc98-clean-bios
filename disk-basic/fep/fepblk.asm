@@ -125,15 +125,15 @@ fep_files_wrap endp
 ; Entry format: dw start_col, <6-col cells>, 0000h; FFFFh ends table.
 guide_fkeys:
     dw  4, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F1  (unassigned)
-    dw 11, 'F', '2', 5111h, 741Fh, 0             ; F2英数 (col 11..16)
-    dw 18, 'F', '3', 512Ah, 3914h, 0             ; F3変換 (col 18..23)
+    dw 11, ' ', 5111h, 741Fh, ' ', 0             ; F2:  英数  (col 11..16)
+    dw 18, ' ', 512Ah, 3914h, ' ', 0             ; F3:  変換  (col 18..23)
     dw 25, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F4  (unassigned)
     dw 32, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F5  (unassigned)
-    dw 42, 'F', '6', 4E13h, 6A24h, 0             ; F6確定 (col 42..47)
+    dw 42, ' ', 4E13h, 6A24h, ' ', 0             ; F6:  確定  (col 42..47)
     dw 49, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F7  (unassigned)
     dw 56, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F8  (unassigned)
     dw 63, ' ', ' ', ' ', ' ', ' ', ' ', 0       ; F9  (unassigned)
-    dw 70, 'F', '1', '0', 2A1Dh, ' ', 0          ; F10終  (col 70..75)
+    dw 70, ' ', 2A1Dh, 3B2Eh, ' ', 0             ; F10: 終了  (col 70..75)
     dw 0FFFFh
 
 guide_row_helper proc far
