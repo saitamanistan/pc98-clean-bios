@@ -7,7 +7,7 @@ resident = true
 startup_command = 'LOAD "TEST"'
 disk_binary_hex = "00 70 03 70 11 22 33"
 mem = [[28672, 1, 17], [28673, 1, 34], [28674, 1, 51]]
-out = '''M26-BASIC Ver 0.1.27 (Misato standard basic)
+out = '''M26-BASIC Ver 0.1.28 (Misato standard basic)
 Copyright (C) 2026 @saitamanistan
 157680 Bytes (153KB) free
 Ok
@@ -62,7 +62,7 @@ entry = 3
 resident = true
 startup_command = "PRINT 1+1"
 log = [45, 46080, 46]
-out = " 2 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+out = " 2 \nM26-BASIC Ver 0.1.28 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -118,7 +118,7 @@ mem = [
 memstr = [
     [4276, "Disk version\n"]
 ]
-out = '''M26-BASIC Ver 0.1.27 (Misato standard basic)
+out = '''M26-BASIC Ver 0.1.28 (Misato standard basic)
 Copyright (C) 2026 @saitamanistan
 157680 Bytes (153KB) free
 Ok
@@ -181,7 +181,7 @@ mem = [
 memstr = [
     [4276, "Disk version\n"]
 ]
-out = '''M26-BASIC Ver 0.1.27 (Misato standard basic)
+out = '''M26-BASIC Ver 0.1.28 (Misato standard basic)
 Copyright (C) 2026 @saitamanistan
 157680 Bytes (153KB) free
 Ok
@@ -217,7 +217,7 @@ mem = [
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 3
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 '''
@@ -252,7 +252,7 @@ mem = [
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 '''
@@ -282,7 +282,7 @@ mem = [
 out = '''
 START: PROG 1000h  AREA 65520B  FREE 63472B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 454640 Bytes (443KB) free
 Ok
 '''
@@ -300,7 +300,7 @@ keys = "\r"
 out = '''
 START: PROG 1000h  AREA 65520B  FREE 63472B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 520176 Bytes (507KB) free
 Ok
 '''
@@ -341,7 +341,7 @@ keys = "\r10 PRINT &77;&O177777\rLIST\rRUN\r"
 out = """
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)?\u0020
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT &77;&O177777
@@ -362,7 +362,7 @@ keys = "\r10 PRINT 1+2\rLIST\rRUN\rPRINT 3*4\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT 1+2
@@ -386,7 +386,7 @@ keys = "\r10 PRINT A\r20 END\rA=7\rRUN\rPRINT A\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT A
@@ -410,7 +410,7 @@ keys = "\r10 PRINT 10\r20 PRINT 20\r30 END\rRUN 20\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT 10
@@ -430,7 +430,7 @@ keys = "\r8 PRINT 8\r10 PRINT 10\r20 END\rRUN 10\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 8 PRINT 8
@@ -450,7 +450,7 @@ keys = "\r10 PRINT 10\rRUN 99\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT 10
@@ -468,7 +468,7 @@ keys = "\rOPEN \"COM1:\" AS #1\r10 END\rRUN\rPRINT #1,1\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 OPEN "COM1:" AS #1
@@ -490,7 +490,7 @@ keys = "\r20 PRINT 7\r10 PRINT 9\r10 PRINT 5\rLIST\r10\rLIST\rRUN\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 20 PRINT 7
@@ -515,7 +515,7 @@ name = "repl_bs"
 [case.cold]
 entry = 0
 keys = "\rPRINZ\bT 8\rprint 6\r"
-out = "START: PROG 1000h  AREA 32768B  FREE 30720B\nHow many files(0-15)? \nM26-BASIC Ver 0.1.27 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
+out = "START: PROG 1000h  AREA 32768B  FREE 30720B\nHow many files(0-15)? \nM26-BASIC Ver 0.1.28 (Misato standard basic)\n94208 Bytes (92KB) free\nOk\nPRINZ\b \bT 8\n 8 \nOk\nprint 6\n 6 \nOk\n"
 
 [[case]]
 name = "repl_err"
@@ -526,7 +526,7 @@ keys = "\rPRINT )\r10 GOTO 99\rRUN\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 PRINT )
@@ -547,7 +547,7 @@ keys = "\rA=41\r10 PRINT A+1\rRUN\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 A=41
@@ -567,7 +567,7 @@ keys = "\r10 PRINT \"GOTO 100\"\rLIST\rRUN\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT "GOTO 100"
@@ -588,7 +588,7 @@ keys = "\r10 FOR I=1 TO 3\r20 PRINT I*I\r30 NEXT I\r40 REM GOTO 99\rRUN\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 FOR I=1 TO 3
@@ -611,7 +611,7 @@ keys = "\r10 A=42\r20 GOTO 20\rRUN\r\u0003PRINT A\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 A=42
@@ -633,7 +633,7 @@ keys = "\r10 A=77\r20 STOP\r30 A=99\rRUN\rPRINT A\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 A=77
@@ -656,7 +656,7 @@ keys = "\r10 A=77\r20 STOP:PRINT A\r30 A=99\r40 PRINT A\rRUN\rPRINT A\rCONT\rPRI
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 A=77
@@ -687,7 +687,7 @@ keys = "\r10 FOR I=1 TO 3\r20 PRINT I\r30 IF I=2 THEN STOP\r40 NEXT I\rRUN\rCONT
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 FOR I=1 TO 3
@@ -713,7 +713,7 @@ keys = "\rCONT\r10 A=1\r20 STOP\r30 PRINT A\rRUN\r30 PRINT A+1\rCONT\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 CONT

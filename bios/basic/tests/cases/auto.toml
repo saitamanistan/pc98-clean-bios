@@ -14,7 +14,7 @@ keys = "\rAUTO\rPRINT 1\rPRINT 2\r\u0003LIST\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO
@@ -35,7 +35,7 @@ keys = "\rAUTO 100,20\rPRINT 1\rPRINT 2\r\u0003LIST\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO 100,20
@@ -56,7 +56,7 @@ keys = "\rAUTO 300,25\rPRINT 1\r\u0003AUTO 500,\rPRINT 2\rPRINT 3\r\u0003LIST\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO 300,25
@@ -80,7 +80,7 @@ keys = "\rAUTO 300,25\rPRINT 1\r\u0003AUTO\rPRINT 2\rPRINT 3\r\u0003LIST\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO 300,25
@@ -104,7 +104,7 @@ keys = "\rAUTO ,30\rPRINT 1\rPRINT 2\r\u0003LIST\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO ,30
@@ -125,7 +125,7 @@ keys = "\r10 PRINT 9\r20 PRINT 8\rAUTO\r\rPRINT 7\r\u0003LIST\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 10 PRINT 9
@@ -147,7 +147,7 @@ keys = "\rAUTO\r\rPRINT 7\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO
@@ -167,7 +167,7 @@ keys = "\rAUTO 100,0\rPRINT 7\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO 100,0
@@ -187,7 +187,7 @@ keys = "\rAUTO 65535\rPRINT 7\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO 65535
@@ -207,7 +207,7 @@ keys = "\rAUTO 65520,20\rPRINT 1\rPRINT 5\r"
 out = '''
 START: PROG 1000h  AREA 32768B  FREE 30720B
 How many files(0-15)? 
-M26-BASIC Ver 0.1.27 (Misato standard basic)
+M26-BASIC Ver 0.1.28 (Misato standard basic)
 94208 Bytes (92KB) free
 Ok
 AUTO 65520,20
