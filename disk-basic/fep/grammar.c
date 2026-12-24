@@ -28,6 +28,7 @@ typedef struct {
  * land in the _DATA segment, separate from CONST2, so the engine
  * image layout (fep_layout.py) can place them in a different
  * frame hole than the other constant data.  Nothing writes them. */
+#ifndef FEP_TABLES_FAR
 static aux_entry AUXILIARIES[] = {
     {{FEP_HIRA(0x307E), FEP_HIRA(0x3057), FEP_HIRA(0x305F)}, 3, FEP_ATTACH_RENYOU},  /* ました */
     {{FEP_HIRA(0x307E), FEP_HIRA(0x305B), FEP_HIRA(0x3093)}, 3, FEP_ATTACH_RENYOU},  /* ません */
@@ -47,6 +48,19 @@ static aux_entry AUXILIARIES[] = {
     {{FEP_HIRA(0x306A), FEP_HIRA(0x304B), FEP_HIRA(0x3063), FEP_HIRA(0x305F)}, 4, FEP_ATTACH_MIZEN}, /* なかった */
 };
 
+
+#endif
+
+#ifdef FEP_TABLES_FAR
+static const aux_entry __far *aux_tab;
+static size_t aux_tab_len;
+
+void grammar_set_aux_table(const void __far *tab, size_t len)
+{
+    aux_tab = (const aux_entry __far *)tab;
+    aux_tab_len = len;
+}
+#endif
 
 fep_particle_kind grammar_particle_kind(fep_char c)
 {
@@ -87,6 +101,25 @@ bool grammar_particle_attaches(fep_char c)
 size_t grammar_auxiliary(const fep_char *reading, size_t len,
                          fep_attach __far *kind)
 {
+#ifdef FEP_TABLES_FAR
+    size_t i, j;
+
+    for (i = 0; i < aux_tab_len; i++) {
+        const aux_entry __far *entry = &aux_tab[i];
+
+        if (len < (size_t)entry->len) continue;
+        for (j = 0; j < (size_t)entry->len; j++) {
+            if (reading[j] != entry->text[j]) break;
+        }
+        if (j == (size_t)entry->len) {
+            if (kind != NULL) {
+                *kind = entry->kind;
+            }
+            return entry->len;
+        }
+    }
+    return 0;
+#else
     size_t i;
 
     for (i = 0; i < sizeof AUXILIARIES / sizeof AUXILIARIES[0]; i++) {
@@ -102,5 +135,6 @@ size_t grammar_auxiliary(const fep_char *reading, size_t len,
         }
     }
     return 0;
+#endif
 }
 

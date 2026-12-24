@@ -168,16 +168,16 @@ def main() -> int:
         assert "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)" in tv, f"Missing credit banner:\n{tv}"
 
         # Issue #307: the DISK-mode top reservation is published by
-        # the interpreter (0060:1402h lowered by 140h paragraphs =
-        # 5,120 bytes) before the resident start service runs, so it
+        # the interpreter (0060:1402h lowered by 1C0h paragraphs =
+        # 7,168 bytes) before the resident start service runs, so it
         # applies whether or not the FEP files are on the disk: the
         # Bytes free here must match the no-FEP boot exactly, and
-        # the published top must sit at 9000h - 140h.
+        # the published top must sit at 9000h - 1C0h.
         free_main = int(re.search(r"(\d+) Bytes \(", get_tvram(lib, m)).group(1))
         assert free_main == free_absent, (
             f"Bytes free {free_main} != no-FEP boot {free_absent}")
         top = int.from_bytes(rmem(lib, m, 0x600 + 0x1402, 2), "little")
-        assert top == 0x9000 - 0x140, f"Published top {top:#06x} != 0x8ec0"
+        assert top == 0x9000 - 0x1C0, f"Published top {top:#06x} != 0x8e40"
 
         tv = send(lib, m, "files\n")
         for expected in ("HELLO .BAS", "DEMO  .BAS", "README.TXT"):

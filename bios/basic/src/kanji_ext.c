@@ -1686,7 +1686,7 @@ static int dbl_math_service(struct BasicDblMathRequest __far *r)
  * the resident FEP engine block, published from
  * basic_cold_continue before the resident start service runs.
  * In DISK mode only, lower the published top (0060:1402h and
- * its 1404h mirror) by 140h paragraphs (5,120 bytes) and
+ * its 1404h mirror) by 1C0h paragraphs (7,168 bytes) and
  * publish the reserved block's segment at 0060:1430h; the
  * resident sets the presence flag at 0060:1432h once the FEP
  * engine has loaded.  The block must stay below 9000h (the
@@ -1699,7 +1699,7 @@ static int fep_reserve_service(struct BasicFepReserveRequest __far *r)
     uint16_t fep_top, fep_seg;
     if (!(r->flags & 0x40) || !r->buffer_end) return 0;
     fep_top = r->buffer_end < 0x9000 ? r->buffer_end : 0x9000;
-    fep_seg = (uint16_t)(fep_top - 0x0140);
+    fep_seg = (uint16_t)(fep_top - 0x01C0);
     if (fep_seg > 0x3600) {
         *(volatile uint16_t __far *)0x00601402UL = fep_seg;
         *(volatile uint16_t __far *)0x00601404UL = fep_seg;

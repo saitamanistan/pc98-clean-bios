@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "fep_types.h"
+#include "grammar.h"
 
 typedef struct {
     fep_char kana[2];
@@ -140,3 +141,57 @@ const fep_romaji_entry fep_romaji_table[] = {
 
 const uint16_t fep_romaji_table_len_v =
     (uint16_t)(sizeof fep_romaji_table / sizeof fep_romaji_table[0]);
+
+/* Grammar tables for the FEP_TABLES_FAR build: the auxiliaries of
+ * grammar.c and the kana-preferred words of grammar_kana.c.  The
+ * entry layouts match aux_entry in grammar.c and kana_entry in
+ * grammar_kana.c; the front end publishes the tables through
+ * grammar_set_aux_table / grammar_set_kana_table, as with the
+ * romaji table above.  The entries are the tables from the
+ * vendored grammar.c / grammar_kana.c, unchanged. */
+
+typedef struct {
+    fep_char text[4];
+    size_t len;
+    fep_attach kind;
+} fep_aux_entry;
+
+const fep_aux_entry fep_grammar_aux_table[] = {
+    {{FEP_HIRA(0x307E), FEP_HIRA(0x3057), FEP_HIRA(0x305F)}, 3, FEP_ATTACH_RENYOU},  /* ました */
+    {{FEP_HIRA(0x307E), FEP_HIRA(0x305B), FEP_HIRA(0x3093)}, 3, FEP_ATTACH_RENYOU},  /* ません */
+    {{FEP_HIRA(0x3067), FEP_HIRA(0x3057), FEP_HIRA(0x305F)}, 3, FEP_ATTACH_TAIGEN},  /* でした */
+    {{FEP_HIRA(0x3067), FEP_HIRA(0x3057), FEP_HIRA(0x3087), FEP_HIRA(0x3046)}, 4, FEP_ATTACH_SHUSHI}, /* でしょう */
+    {{FEP_HIRA(0x307E), FEP_HIRA(0x3059)}, 2, FEP_ATTACH_RENYOU},          /* ます */
+    {{FEP_HIRA(0x3067), FEP_HIRA(0x3059)}, 2, FEP_ATTACH_TAIGEN},          /* です */
+    {{FEP_HIRA(0x3060)}, 1, FEP_ATTACH_TAIGEN},                  /* だ */
+    {{FEP_HIRA(0x3067)}, 1, FEP_ATTACH_RENYOU},                  /* で */
+    {{FEP_HIRA(0x305F)}, 1, FEP_ATTACH_RENYOU},                  /* た */
+    {{FEP_HIRA(0x3066)}, 1, FEP_ATTACH_RENYOU},                  /* て */
+    {{FEP_HIRA(0x305F), FEP_HIRA(0x3044)}, 2, FEP_ATTACH_RENYOU},          /* たい */
+    {{FEP_HIRA(0x305F), FEP_HIRA(0x304F)}, 2, FEP_ATTACH_RENYOU},          /* たく */
+    {{FEP_HIRA(0x305F), FEP_HIRA(0x304B), FEP_HIRA(0x3063), FEP_HIRA(0x305F)}, 4, FEP_ATTACH_RENYOU}, /* たかった */
+    {{FEP_HIRA(0x306A), FEP_HIRA(0x3044)}, 2, FEP_ATTACH_MIZEN},           /* ない */
+    {{FEP_HIRA(0x306A), FEP_HIRA(0x304F)}, 2, FEP_ATTACH_MIZEN},           /* なく */
+    {{FEP_HIRA(0x306A), FEP_HIRA(0x304B), FEP_HIRA(0x3063), FEP_HIRA(0x305F)}, 4, FEP_ATTACH_MIZEN}, /* なかった */
+};
+
+const uint16_t fep_grammar_aux_table_len_v =
+    (uint16_t)(sizeof fep_grammar_aux_table / sizeof fep_grammar_aux_table[0]);
+
+typedef struct {
+    fep_char text[4];
+    size_t len;
+} fep_kana_entry;
+
+const fep_kana_entry fep_grammar_kana_table[] = {
+    {{FEP_HIRA(0x305F), FEP_HIRA(0x3044)}, 2},                    /* たい */
+    {{FEP_HIRA(0x305F), FEP_HIRA(0x304F)}, 2},                    /* たく */
+    {{FEP_HIRA(0x305F), FEP_HIRA(0x304B), FEP_HIRA(0x3063), FEP_HIRA(0x305F)}, 4},    /* たかった */
+    {{FEP_HIRA(0x306A), FEP_HIRA(0x3044)}, 2},                    /* ない */
+    {{FEP_HIRA(0x306A), FEP_HIRA(0x304F)}, 2},                    /* なく */
+    {{FEP_HIRA(0x306A), FEP_HIRA(0x304B), FEP_HIRA(0x3063), FEP_HIRA(0x305F)}, 4},    /* なかった */
+    {{FEP_HIRA(0x3067), FEP_HIRA(0x3057), FEP_HIRA(0x3087), FEP_HIRA(0x3046)}, 4},    /* でしょう */
+};
+
+const uint16_t fep_grammar_kana_table_len_v =
+    (uint16_t)(sizeof fep_grammar_kana_table / sizeof fep_grammar_kana_table[0]);

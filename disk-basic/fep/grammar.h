@@ -54,4 +54,22 @@ size_t grammar_auxiliary(const fep_char *reading, size_t len,
 /* Longest matching kana-preferred word (たい, ない, ...); 0 when none. */
 size_t grammar_kana_word(const fep_char *reading, size_t len);
 
+/* DOS front-end addition: in the FEP_TABLES_FAR build the grammar
+ * tables live in the reserved block (fep_tables.c, with the romaji
+ * table); the front end publishes them here before the first
+ * conversion. */
+#ifdef FEP_TABLES_FAR
+void grammar_set_aux_table(const void __far *tab, size_t len);
+void grammar_set_kana_table(const void __far *tab, size_t len);
+#endif
+
+/* DOS front-end addition: in the FEP_TABLES_FAR build the grammar
+ * tables live in the reserved block (fep_tables.c, with the romaji
+ * table); the front end publishes them here before the first
+ * conversion. */
+#ifdef FEP_TABLES_FAR
+void grammar_set_aux_table(const void __far *tab, size_t len);
+void grammar_set_kana_table(const void __far *tab, size_t len);
+#endif
+
 #endif /* FEP_GRAMMAR_H */

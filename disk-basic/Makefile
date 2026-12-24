@@ -54,6 +54,13 @@ disk-basic.fdi: ipl.bin resident.bin ext1200.bin disk_ext.bin FEPENG.BIN FEPBLK.
 # for the second link, whose image becomes FEPENG.BIN (the full
 # segment-1000 window, resident modules overlaid with their own
 # bytes) plus FEPBLK.BIN (the reserved interpreter-top block).
+# Reserved-block size in bytes: the interpreter-top reservation
+# published by bank-2 service 9 (bios/basic/src/kanji_ext.c,
+# 1C0h paragraphs = 7,168).  fep_layout.py caps the FEPBLK.BIN
+# loader stream (final cluster copied at sector granularity) at
+# this size; the two must move together.
+FEP_BLK_CAP := 7168
+
 FEP_CF := -q -za99 -0 -os -ms -zl -s -dFEP_CHAR_16BIT -dFEP_SCRATCH_FAR -dFEP_TABLES_FAR -Ifep -I$(WATCOM_H)
 FEP_HDRS := fep/fep_types.h fep/fep.h fep/dict.h fep/romaji.h fep/grammar.h fep/convert.h
 
@@ -93,7 +100,7 @@ FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj resident.bin e
 	cat fep/fep_core2_head.lnk fep_order.txt > fep_core2.lnk
 	$(WLINK_CMD) @fep_core2.lnk
 	$(WLINK_CMD) @fep/fep_blk.lnk
-	$(PYTHON) fep/fep_layout.py --pass2 --map fep_core2.map --bin fep_core2.bin --blk-map fep_blk.map --blk-bin fep_blk.bin --resident $(shell wc -c < resident.bin) --ext1200 $(shell wc -c < ext1200.bin) --disk-ext $(shell wc -c < disk_ext.bin) --resident-bin resident.bin --ext1200-bin ext1200.bin --disk-ext-bin disk_ext.bin --out FEPENG.BIN --blk-out FEPBLK.BIN
+	$(PYTHON) fep/fep_layout.py --pass2 --map fep_core2.map --bin fep_core2.bin --blk-map fep_blk.map --blk-bin fep_blk.bin --blk-cap $(FEP_BLK_CAP) --resident $(shell wc -c < resident.bin) --ext1200 $(shell wc -c < ext1200.bin) --disk-ext $(shell wc -c < disk_ext.bin) --resident-bin resident.bin --ext1200-bin ext1200.bin --disk-ext-bin disk_ext.bin --out FEPENG.BIN --blk-out FEPBLK.BIN
 
 # The .fepd dictionary is a build product: SKK-JISYO.M (SKK
 # Development Team, GPLv2 or later) is downloaded from the

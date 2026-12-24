@@ -4,7 +4,7 @@
 ; Reserved-block image for the DISK-BASIC FEP engine (Issue #307).
 ; The resident loader places this image at the base of the block
 ; the cold start reserves below the interpreter top (segment
-; published in cell 0060:1414h).  The block layout is a fixed
+; published in cell 0060:1430h).  The block layout is a fixed
 ; contract shared with the ROM editor hook (bios/basic/src/core.c)
 ; and the engine gate (fep_gate.c):
 ;
@@ -20,6 +20,10 @@
 ;   +1Ah  dw offset romaji table        (fep_tables.obj, linker-resolved)
 ;   +1Ch  dw offset romaji table length word
 ;   +1Eh  dw offset blk_cand (candidate rows)
+;   +20h  dw offset grammar auxiliaries table (fep_tables.obj)
+;   +22h  dw offset grammar auxiliaries length word
+;   +24h  dw offset grammar kana-words table
+;   +26h  dw offset grammar kana-words length word
 ;
 ; The table data (fep_tables.obj) sits between this header and
 ; the BSS areas; every area's offset is published above, so no
@@ -45,6 +49,10 @@
 
 extrn _fep_romaji_table:near
 extrn _fep_romaji_table_len_v:near
+extrn _fep_grammar_aux_table:near
+extrn _fep_grammar_aux_table_len_v:near
+extrn _fep_grammar_kana_table:near
+extrn _fep_grammar_kana_table_len_v:near
 
 FEPBLK segment byte public 'CODE'
 assume cs:FEPBLK
@@ -68,6 +76,10 @@ assume cs:FEPBLK
     dw offset _fep_romaji_table
     dw offset _fep_romaji_table_len_v
     dw offset blk_cand    ; +1Eh candidate rows
+    dw offset _fep_grammar_aux_table
+    dw offset _fep_grammar_aux_table_len_v
+    dw offset _fep_grammar_kana_table
+    dw offset _fep_grammar_kana_table_len_v
 
 FEPBLK ends
 

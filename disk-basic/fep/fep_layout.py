@@ -243,16 +243,30 @@ def pass2(args):
     blk = open(args.blk_bin, "rb").read()
     blk_segs = read_segments(args.blk_map)
     blk_total = max(a + l for (_, _, a, l) in blk_segs)
-    if blk_total > 5120:
-        print(f"fep_layout: block total {blk_total} exceeds 5120",
-              file=sys.stderr)
+    if blk_total > args.blk_cap:
+        print(f"fep_layout: block total {blk_total} exceeds the "
+              f"reservation ({args.blk_cap})", file=sys.stderr)
+        return 1
+    # The resident loader streams the block cluster by cluster and
+    # copies the final cluster at sector granularity, so the bytes
+    # actually written into the reservation are the image size
+    # rounded up: full 4 KiB clusters, then whole 1 KiB sectors.
+    # The reservation must cover the STREAM, not just the image --
+    # a 5,368-byte image streams 6,144 bytes and overruns a
+    # 5,632-byte reservation into the interpreter's bank copy.
+    full, last = divmod(blk_total, 4096)
+    stream = full * 4096 + ((last + 1023) // 1024) * 1024 if last \
+        else blk_total
+    if stream > args.blk_cap:
+        print(f"fep_layout: block stream {stream} exceeds the "
+              f"reservation ({args.blk_cap})", file=sys.stderr)
         return 1
     blk_img = bytearray(blk_total)
     blk_img[:len(blk)] = blk
     with open(args.blk_out, "wb") as f:
         f.write(blk_img)
     print(f"FEPENG.BIN: {len(img)} bytes (full window image)")
-    print(f"FEPBLK.BIN: {blk_total} bytes (block image, cap 5120)")
+    print(f"FEPBLK.BIN: {blk_total} bytes (block image, stream {stream}, cap {args.blk_cap})")
     for (n, c, a, l) in segs:
         if l:
             print(f"  {n:12s} [{a:#06x},{a + l:#06x})")
@@ -265,6 +279,7 @@ def main():
     ap.add_argument("--pass2", action="store_true")
     ap.add_argument("--map", required=True)
     ap.add_argument("--bin")
+    ap.add_argument("--blk-cap", type=int, default=5120)
     ap.add_argument("--blk-map")
     ap.add_argument("--blk-bin")
     ap.add_argument("--resident", type=int, required=True)

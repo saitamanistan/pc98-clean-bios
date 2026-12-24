@@ -52,6 +52,7 @@
 
 #include "fep.h"
 #include "fep_dict_dos.h"
+#include "grammar.h"
 
 /* Editor key codes (see the file header). */
 #define KEY_TOGGLE 0x0E
@@ -74,10 +75,14 @@
 #define BLK_HDR_ROMAJI_TAB 0x1A
 #define BLK_HDR_ROMAJI_LEN 0x1C
 #define BLK_HDR_CAND       0x1E
+#define BLK_HDR_AUX_TAB    0x20
+#define BLK_HDR_AUX_LEN    0x22
+#define BLK_HDR_KANA_TAB   0x24
+#define BLK_HDR_KANA_LEN   0x26
 #define XCHG_MAX_BYTES     224
 
 /* BASIC work-area cells published by the cold start (entry.c). */
-#define CELL_FEP_SEG     0x00601414UL /* reserved-block segment */
+#define CELL_FEP_SEG     0x00601430UL /* reserved-block segment */
 #define CELL_FEP_PRESENT 0x00601432UL /* engine loaded and ready */
 
 #define GUIDE_ROW 24
@@ -139,7 +144,7 @@ static void xchg_put(uint8_t b)
  * a run of JIS X 0208 units is wrapped in ESC 'K' .. ESC 'H',
  * single-byte units pass through raw (the tree's string model,
  * spec/basic/kanji-strings.md). */
-static void emit_units(const fep_char *u, size_t n)
+static void emit_units(const fep_char __far *u, size_t n)
 {
     size_t i;
     int in_span = 0;
@@ -178,7 +183,7 @@ static void engine_key(fep_key_type type, char ch)
     key.ch = ch;
     fep_handle_key(&g_fep, key, (fep_result __far *)FEP_FAR(&res));
     if (res.committed_len > 0)
-        emit_units(res.committed, res.committed_len);
+        emit_units((const fep_char __far *)FEP_FAR(res.committed), res.committed_len);
 }
 
 /* SPACE: commit everything composed so far.  ENTER in the input
@@ -413,6 +418,17 @@ uint16_t fep_gate_init(uint16_t blkseg)
         (const void __far *)(((uint32_t)blkseg << 16) |
                              blk_r16(BLK_HDR_ROMAJI_TAB)),
         (size_t)blk_r16(blk_r16(BLK_HDR_ROMAJI_LEN)));
+    /* The grammar tables live in the block too (header +20h..
+     * +26h); publish them the same way or the converter sees
+     * empty grammar and clause splitting degrades. */
+    grammar_set_aux_table(
+        (const void __far *)(((uint32_t)blkseg << 16) |
+                             blk_r16(BLK_HDR_AUX_TAB)),
+        (size_t)blk_r16(blk_r16(BLK_HDR_AUX_LEN)));
+    grammar_set_kana_table(
+        (const void __far *)(((uint32_t)blkseg << 16) |
+                             blk_r16(BLK_HDR_KANA_TAB)),
+        (size_t)blk_r16(blk_r16(BLK_HDR_KANA_LEN)));
 #endif
     if (fepd_open() != 0)
         return 0; /* no dictionary: the FEP stays unavailable */

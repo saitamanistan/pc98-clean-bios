@@ -1299,7 +1299,7 @@ static void prev_candidate(fep *f)
     select_candidate(f);
 }
 
-static void commit_conversion(fep *f, fep_result *out)
+static void commit_conversion(fep *f, fep_result __far *out)
 {
     if (f->has_candidate) {
         append_committed(out, f->candidate, f->candidate_len);

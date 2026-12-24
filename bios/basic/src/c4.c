@@ -183,7 +183,12 @@ static void c4_token(struct C4Regs __far *r)
     } else if (c == 0xff) {
         uint8_t nx = FR8(seg, off + 1);
         if (nx >= 0x80 && nx <= 0xcf) {
-            SET_BL(r, 0x0c); SET_DL(r, nx); off += 2;
+            /* DX returns the second byte in full (the DDh class
+             * below does the same): DH must not leak the caller's
+             * ambient DH, which the resident-call path leaves
+             * undefined (DX is modify-only scratch in the
+             * basic_disk_c6 contract). */
+            SET_BL(r, 0x0c); r->dx = nx; off += 2;
         } else {
             SET_BL(r, 0x0e); SET_AL(r, 0); off++;
         }

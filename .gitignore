@@ -36,6 +36,8 @@ bios/src/bios/bios_2pass.lnk
 # from the skkdic mirror and generated at build time)
 /disk-basic/dict/
 /disk-basic/FEPDIC.FEP
+/disk-basic/FEPBLK.BIN
+/disk-basic/FEPENG.BIN
 /disk-basic/fep_fill.asm
 /disk-basic/fep_order.txt
 /disk-basic/fep_core2.lnk
