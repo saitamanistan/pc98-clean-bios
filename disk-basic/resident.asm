@@ -45,13 +45,30 @@
 _TEXT segment byte public 'CODE'
 assume cs:_TEXT
 
-; Header recognized by basic_cold_main()'s scan_segment(1200h):
-;   dw count, reserved, intno, handler_off
+; Segment-1200 registration table, in the genuine form measured from
+; the specimen (basic-handover-protocol.md): one table at the segment
+; base listing INT C6h (this resident) and INT C7h (the extension
+; module, ext1200.asm).  Recognized by basic_cold_main()'s
+; scan_segment(1200h):
+;   dw count, reserved, then count x {dw intno, dw handler_off}
+; The genuine specimen's handler offsets are C6h=006Eh, C7h=0EB0h;
+; the offsets here follow the in-tree code layout instead.
+;
+; The extension module image (ext1200.bin) is loaded at 1200:1000h;
+; its INT C7h handler sits at EXT1200_BASE + EXT1200_C7_OFF within
+; the segment.  If ext1200's handler offset ever changes, update
+; EXT1200_C7_OFF (test_disk_basic.py exercises INT C7h through
+; this table).
+EXT1200_BASE    equ 1000h   ; ext1200 load offset within segment 1200h
+EXT1200_C7_OFF  equ 00C2h   ; int_c7_entry offset within ext1200.bin
+
 header:
-    dw 0001h                ; 1 vector
+    dw 0002h                ; 2 vectors
     dw 0FFFFh               ; reserved
     dw 00C6h                ; INT C6h
-    dw offset int_c6_entry  ; handler offset
+    dw offset int_c6_entry  ; handler offset (000Ch)
+    dw 00C7h                ; INT C7h
+    dw EXT1200_BASE + EXT1200_C7_OFF   ; ext1200 handler offset (10C2h)
 
 int_c6_entry:
     push ds
@@ -621,9 +638,183 @@ read_eof_real:
     jmp c6_done
 
 fn_start:
+    ; Issue #307: when the interpreter reserved the FEP block
+    ; (0060:1430h), stream the engine image (FEPENG.BIN) over
+    ; the segment-1000 window and the block image (FEPBLK.BIN)
+    ; into the reserved block, then call the block's init slot.
+    ; The images overlay the resident modules with their own
+    ; bytes, so a plain linear stream is enough.  Any failure
+    ; leaves the FEP absent; the answer is FFh either way.
+    cmp word ptr ds:[1430h], 0
+    je short fs_plain
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push bp
+    mov bp, 3900h               ; FAT sector into 0060:3900h
+    mov cx, 0323h               ; C=35, N=3 (1024B)
+    mov dx, 0003h               ; H=0, R=3
+    mov bx, 1024
+    call get_dev
+    mov ah, 56h
+    int 1Bh
+    jc short fs_done
+    mov si, offset fs_name_eng
+    mov cx, 1000h
+    call fs_load
+    jc short fs_done
+    mov si, offset fs_name_blk
+    mov cx, word ptr ds:[1430h]
+    call fs_load
+    jc short fs_done
+    mov dx, word ptr ds:[1430h]
+    push cs
+    mov ax, offset fs_inited
+    push ax
+    push dx
+    mov ax, 9
+    push ax
+    retf
+fs_inited:
+    cmp ax, 1
+    jne short fs_done
+    push ds
+    xor ax, ax
+    mov ds, ax
+    mov byte ptr ds:[0529h], 1  ; BIOS: queue plain XFER for us
+    pop ds
+fs_done:
+    pop bp
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+fs_plain:
     mov al, 0FFh            ; No auto-start program -> enter BASIC prompt
     mov ah, 00h
     jmp c6_done
+
+fs_name_eng:
+    db 'FEPENGBIN'
+fs_name_blk:
+    db 'FEPBLKBIN'
+
+; fs_load: SI = offset (this segment) of the 9-byte file name,
+; CX = destination segment.  Streams the file's cluster chain
+; (FAT already read into 0060:3900h) to CX:0000.  CF on failure.
+fs_load:
+    push cx                     ; dest segment (see below)
+    push di
+    mov di, 152Ch
+    mov cx, 9
+fs_name_cp:
+    mov al, byte ptr cs:[si]
+    mov byte ptr ds:[di], al
+    inc si
+    inc di
+    loop fs_name_cp
+    pop di
+    call find_dir_entry         ; clobbers BP (buffer pointer)
+    pop cx                      ; dest segment back
+    jc short fs_load_ret
+    mov bl, byte ptr ds:[si+0Ah]
+    xor bh, bh
+    xor di, di
+    jmp short fs_stream
+fs_load_ret:
+    ret
+
+; fs_stream: BX = cluster, CX = destination segment, DI =
+; destination offset.  Reads the whole FAT chain, one 4 KiB
+; cluster at a time.  The INT 1Bh buffer is ES:BP, so each
+; cluster is staged at 0060:2800h (fn_open's buffer, with
+; ES = 0060h restored for the call) and copied to the
+; destination.  CF on failure.
+fs_stream:
+    push es
+    push si
+    mov es, cx                  ; ES = destination segment
+fs_stream_loop:
+    call fs_read1
+    jc short fs_stream_done
+    mov si, 2800h
+    mov al, byte ptr ds:[bx+3900h]  ; FAT entry: next cluster or
+                                    ; 0C0h|sectors-used (EOF)
+    push ax
+    push cx                     ; dest segment
+    mov cx, 4096
+    cmp al, 0C1h
+    jb short fs_copy
+    and al, 0Fh                 ; last cluster: copy only the
+    mov ah, al                  ; sectors the file occupies, so
+    mov al, 0                   ; the stream never writes past
+    shl ax, 1                   ; the file's final sector (the
+    shl ax, 1                   ; reserved block ends exactly
+    mov cx, ax                  ; where the interpreter begins)
+fs_copy:
+    cld
+    rep movsb                   ; 0060:2800h -> ES:DI
+    pop cx
+    pop ax
+    cmp al, 0C1h
+    jae short fs_stream_ok
+    mov bl, al
+    xor bh, bh
+    jmp short fs_stream_loop
+fs_stream_ok:
+    clc
+fs_stream_done:
+    pop si
+    pop es
+    ret
+
+; fs_read1: read cluster BX (C=cluster, H=0, R=1..4, N=3)
+; into 0060:2800h as four single-sector reads (the FAT and
+; directory reads prove the single-sector form).  ES is
+; forced to 0060h for the INT 1Bh calls (ES:BP addressing).
+; Preserves BX, DI, ES.
+fs_read1:
+    push es
+    push bx
+    push cx
+    push dx
+    push bp
+    push ax
+    mov ax, 0060h
+    mov es, ax
+    mov bp, 2800h
+    mov dl, 1                   ; R = 1..4
+fs_read1_loop:
+    push bx
+    push dx
+    push bp
+    mov cl, bl                  ; C = cluster
+    mov ch, 03h                 ; N=3 (1024B)
+    mov dh, 00h                 ; H=0 (DL = R)
+    mov bx, 1024
+    call get_dev
+    mov ah, 56h
+    int 1Bh
+    pop bp
+    pop dx
+    pop bx
+    jc short fs_read1_done
+    add bp, 1024
+    inc dl
+    cmp dl, 4
+    jbe short fs_read1_loop
+    clc
+fs_read1_done:
+    pop ax
+    pop bp
+    pop dx
+    pop cx
+    pop bx
+    pop es
+    ret
 
 fn_free:
     push bx
@@ -663,6 +854,16 @@ free_next:
     jmp c6_done
 
 fn_files:
+    cmp word ptr ds:[1432h], 0
+    je short files_basic
+    push cs
+    mov ax, offset c6_done
+    push ax
+    push word ptr ds:[1430h]
+    mov ax, 32h
+    push ax
+    retf
+files_basic:
     ; Scan directory sectors R=1..2, match 9B pattern at 0060:152Ch ('?' = any),
     ; write NUL-terminated formatted listing to 0060:3D00h (5 entries/line).
     push bx

@@ -2,6 +2,7 @@
 """Regression tests for the disk-boot 1600:0000 handover path."""
 
 import os
+import struct
 import sys
 import unittest
 
@@ -32,6 +33,28 @@ class DiskBootHandoverTests(unittest.TestCase):
         uc, _ = harness.run_cold(bank, harness.symbols(), cfg)
         self.assertEqual(bytes(uc.mem_read(0x7F00, 1)), b"\x01")
         self.assertEqual(bytes(uc.mem_read(0x0B05, 1)), b"\x01")
+
+    def test_ext1200_module_registered_by_scan(self):
+        # The extension module (disk-basic/ext1200.asm) lives inside
+        # segment 1200 at offset 1000h, alongside the resident INT C6h
+        # handler; the segment-1200 registration table (genuine form:
+        # C6h and C7h in one table) must make the cold start's
+        # scan_segment(0x1200) install IVT[C7h], and the module's M26X
+        # gate signature must be visible at 1200:1008.
+        ext1200 = os.path.join(ROOT, "disk-basic", "ext1200.bin")
+        if not os.path.exists(ext1200):
+            self.skipTest("disk-basic/ext1200.bin not built")
+        with open(harness.BANK, "rb") as bank_file:
+            bank = bank_file.read()
+        cfg = {
+            "entry": 3,
+            "resident": True,
+            "seg0": {"0500": 16, "0501": 1},
+        }
+        uc, _ = harness.run_cold(bank, harness.symbols(), cfg)
+        off, seg = struct.unpack("<HH", uc.mem_read(0x31C, 4))
+        self.assertEqual((off, seg), (0x10C2, 0x1200))
+        self.assertEqual(bytes(uc.mem_read(0x13008, 4)), b"M26X")
 
     def test_resident_start_ff_prompts_despite_program_area_data(self):
         with open(harness.BANK, "rb") as bank_file:

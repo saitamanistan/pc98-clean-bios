@@ -1,0 +1,17 @@
+FORMAT RAW BIN
+OPTION NODEFAULTLIBS
+OPTION QUIET
+OPTION OFFSET=0x0000
+OPTION MAP=fep_core.map
+NAME fep_core.bin
+FILE fep_hdr.obj
+FILE fep.obj
+FILE romaji.obj
+FILE grammar.obj
+FILE grammar_kana.obj
+FILE convert.obj
+FILE fep_gate.obj
+FILE fep_dict_dos.obj
+FILE fep_disk.obj
+FILE fep_libc.obj
+FILE fep_libc2.obj

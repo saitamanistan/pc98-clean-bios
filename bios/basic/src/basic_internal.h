@@ -12,8 +12,13 @@ struct BasicTokenizeReq {
     const char *source;
     unsigned char *out;
     int capacity;
-    const unsigned char *kwtab;
-    const unsigned char *functab;
+    /* The table pointers are far (converted by the gate with
+       basic_near_far) so the cold bank can run one far lookup for
+       them and for the dynamically registered DISK-BASIC tables
+       in the disk_ext module segment (Issue #284); the cold bank
+       reads those from the module header itself. */
+    const unsigned char __far *kwtab;
+    const unsigned char __far *functab;
     int result;
 };
 
@@ -55,11 +60,32 @@ struct BasicNumericVariable {
    (basic/src/kanji_ext.c) behind this one gate, which
    forwards through the bank pager.  Service 0 takes a
    BasicKanjiRequest, service 1 a BasicDataRequest. */
+/* Issue #307: request for bank-2 kanji-module service 9, the
+   DISK-mode interpreter-top reservation for the resident FEP
+   engine block (implemented in kanji_ext.c). */
+/* Issue #307 follow-up: request for bank-2 kanji-module
+   service 10, the Bytes free computation (out_free_bytes in
+   entry.c prints the returned total). */
+struct BasicFreeBytesRequest {
+    uint32_t total;         /* out: free bytes */
+};
+
+struct BasicFepReserveRequest {
+    uint16_t flags;         /* 0060:0500h system flags (40h = DISK) */
+    uint16_t buffer_end;    /* published interpreter top segment */
+};
+
 struct BasicKanjiRequest {
     unsigned char fn;   /* 47h KTYPE, 48h KLEN, 49h KMID$,
-                           4Ah KEXT$, 4Bh KINSTR */
-    unsigned char error;    /* out: 0 ok, 1 generic,
-                               2 illegal function call */
+                           4Ah KEXT$, 4Bh KINSTR; the kanji
+                           service also carries 45h JIS$, 46h
+                           KNJ$, 4Ch AKCNV$, 4Dh KACNV$ to the
+                           DISK-BASIC resident extension;
+                           error 33 = resident not loaded */
+    unsigned char error;    /* out: interpreter error number
+                               (0 ok, 5 illegal function call,
+                               33 feature not available,
+                               1 generic) */
     const unsigned char __far *s;
     unsigned int slen;
     const unsigned char __far *s2;  /* KINSTR pattern */

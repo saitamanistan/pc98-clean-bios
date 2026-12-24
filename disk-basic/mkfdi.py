@@ -18,17 +18,21 @@ DATA_SIZE = CYLINDERS * HEADS * SECTORS_PER_TRACK * BYTES_PER_SECTOR
 
 
 RESIDENT_MAX_BYTES = 4 * BYTES_PER_SECTOR
+EXT1200_MAX_BYTES = 4 * BYTES_PER_SECTOR
 DISK_EXT_MAX_BYTES = 8 * BYTES_PER_SECTOR
 
 
-def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path: Path) -> None:
+def build_fdi(ipl_path: Path, resident_path: Path, ext1200_path: Path, disk_ext_path: Path, out_path: Path, fepeng_path: Path = None, fepblk_path: Path = None, fepdic_path: Path = None) -> None:
     ipl = ipl_path.read_bytes()
     resident = resident_path.read_bytes()
+    ext1200 = ext1200_path.read_bytes()
     disk_ext = disk_ext_path.read_bytes()
     if len(ipl) > BYTES_PER_SECTOR:
         raise ValueError(f"IPL too large: {len(ipl)} > {BYTES_PER_SECTOR}")
     if len(resident) > RESIDENT_MAX_BYTES:
         raise ValueError(f"resident too large: {len(resident)} > {RESIDENT_MAX_BYTES}")
+    if len(ext1200) > EXT1200_MAX_BYTES:
+        raise ValueError(f"ext1200 too large: {len(ext1200)} > {EXT1200_MAX_BYTES}")
     if len(disk_ext) > DISK_EXT_MAX_BYTES:
         raise ValueError(f"disk_ext too large: {len(disk_ext)} > {DISK_EXT_MAX_BYTES}")
 
@@ -55,6 +59,9 @@ def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path
     # C=0, H=1, R=1 -> offset 0x2000 (8 * 1024)
     ext_off = SECTORS_PER_TRACK * BYTES_PER_SECTOR
     data[ext_off : ext_off + len(disk_ext)] = disk_ext
+    # C=1, H=1, R=1 -> offset 0x6000 (24 * 1024): extension module (segment 1200, offset 1000h)
+    ext1200_off = ((1 * HEADS + 1) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
+    data[ext1200_off : ext1200_off + len(ext1200)] = ext1200
 
     # Place a Clean-Room sample directory at C=35, H=0, R=1 (16-byte entries)
     dir_off = ((35 * HEADS + 0) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
@@ -73,6 +80,72 @@ def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path
         entry[10] = cluster
         entry[11:16] = b"\xff" * 5
         dir_sec[idx * 16 : (idx + 1) * 16] = entry
+
+    # Issue #307: the FEP engine image and block image ride as
+    # ordinary chained files on head 0, cylinders 36..43 (R=1..4).
+    # M26FEP.DIC may be larger than the remaining head-0 cylinders
+    # (e.g. SKK-JISYO.ML, ~611 KiB = 153 clusters), so it is placed
+    # directly across the unused 4 KiB slots of cylinders 36..76
+    # (156 slots total = 624 KiB), leaving the resident loader and
+    # sample files untouched.
+    def fepdic_slot_chs(slot: int) -> tuple[int, int, int]:
+        if slot < 32:
+            return (45 + slot, 0, 1)
+        if slot < 73:
+            return (36 + (slot - 32), 0, 5)
+        if slot < 114:
+            return (36 + (slot - 73), 1, 1)
+        if slot < 155:
+            return (36 + (slot - 114), 1, 5)
+        raise ValueError(f"FEPDIC too large: slot {slot} exceeds 155 slots (620 KiB)")
+
+    fep_files = []
+    if fepeng_path is not None:
+        fep_files.append((b"FEPENG", b"BIN", fepeng_path.read_bytes()))
+    if fepblk_path is not None:
+        fep_files.append((b"FEPBLK", b"BIN", fepblk_path.read_bytes()))
+    fep_fat = {}
+    next_cluster = 36
+    dir_idx = len(sample_entries)
+    for name, ext, blob in fep_files:
+        ncl = (len(blob) + 4095) // 4096
+        first = next_cluster
+        for i in range(ncl):
+            chunk = blob[i * 4096 : (i + 1) * 4096]
+            coff = ((next_cluster * HEADS + 0) * SECTORS_PER_TRACK + 0) * BYTES_PER_SECTOR
+            data[coff : coff + len(chunk)] = chunk
+            if i + 1 < ncl:
+                fep_fat[next_cluster] = next_cluster + 1
+            else:
+                fep_fat[next_cluster] = 0xC0 | ((len(chunk) + BYTES_PER_SECTOR - 1) // BYTES_PER_SECTOR)
+            next_cluster += 1
+        entry = bytearray(16)
+        entry[0:6] = name
+        entry[6:9] = ext
+        entry[9] = 0x00
+        entry[10] = first
+        entry[11:16] = b"\xff" * 5
+        dir_sec[dir_idx * 16 : (dir_idx + 1) * 16] = entry
+        dir_idx += 1
+    if fepdic_path is not None:
+        blob = fepdic_path.read_bytes()
+        ncl = (len(blob) + 4095) // 4096
+        if ncl > 155:
+            raise ValueError(f"M26FEP.DIC too large: {len(blob)} bytes ({ncl} clusters > 155)")
+        for slot in range(ncl):
+            chunk = blob[slot * 4096 : (slot + 1) * 4096]
+            cyl, head, sec_base = fepdic_slot_chs(slot)
+            coff = ((cyl * HEADS + head) * SECTORS_PER_TRACK + (sec_base - 1)) * BYTES_PER_SECTOR
+            data[coff : coff + len(chunk)] = chunk
+        fep_fat[45] = 0xFE
+        entry = bytearray(16)
+        entry[0:6] = b"M26FEP"
+        entry[6:9] = b"DIC"
+        entry[9] = 0x00
+        entry[10] = 45
+        entry[11:16] = b"\xff" * 5
+        dir_sec[dir_idx * 16 : (dir_idx + 1) * 16] = entry
+        dir_idx += 1
     data[dir_off : dir_off + len(dir_sec)] = dir_sec
     # Terminate sector R=2 with 0xFF so FILES stops cleanly
     dir_sec2_off = ((35 * HEADS + 0) * SECTORS_PER_TRACK + 1) * BYTES_PER_SECTOR
@@ -86,6 +159,8 @@ def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path
     fat[35] = 0xFE  # directory + FAT cylinder
     for _name, _ext, _attr, cl in sample_entries:
         fat[cl] = 0xC4  # single-cluster EOF (4 sectors max)
+    for cl, val in fep_fat.items():
+        fat[cl] = val
     data[fat_off : fat_off + len(fat)] = fat
 
     # Write sample tokenized BASIC program HELLO.BAS at cluster 1 (C=1, H=0, R=1)
@@ -183,7 +258,8 @@ def build_fdi(ipl_path: Path, resident_path: Path, disk_ext_path: Path, out_path
     out_path.write_bytes(header + data)
     print(
         f"Wrote {out_path} ({len(header) + len(data)} bytes: "
-        f"IPL={len(ipl)}B, resident={len(resident)}B, disk_ext={len(disk_ext)}B)"
+        f"IPL={len(ipl)}B, resident={len(resident)}B, ext1200={len(ext1200)}B, "
+        f"disk_ext={len(disk_ext)}B)"
     )
 
 
@@ -191,10 +267,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ipl", type=Path, required=True)
     ap.add_argument("--resident", type=Path, required=True)
+    ap.add_argument("--ext1200", type=Path, required=True)
     ap.add_argument("--disk-ext", type=Path, required=True)
+    ap.add_argument("--fepeng", type=Path)
+    ap.add_argument("--fepblk", type=Path)
+    ap.add_argument("--fepdic", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
-    build_fdi(args.ipl, args.resident, args.disk_ext, args.out)
+    build_fdi(args.ipl, args.resident, args.ext1200, args.disk_ext, args.out, args.fepeng, args.fepblk, args.fepdic)
 
 
 if __name__ == "__main__":

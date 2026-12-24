@@ -1,0 +1,279 @@
+# Kanji conversion cases for KNJ$ / JIS$ / AKCNV$ / KACNV$
+# (spec/basic/functions/knj-string.md, jis-string.md,
+# akcnv-string.md, kacnv-string.md; spec/basic/kanji-strings.md).
+#
+# The four functions are DISK-mode: their bodies live in the
+# DISK-BASIC 1200 extension module (disk-basic/ext1200.bin, loaded at
+# 1200:1000 by the cold harness when resident = true).  The DISK
+# cases below boot through the resident handover (entry = 3) and
+# drive one direct-mode line each via startup_command; expectations
+# are numeric (LEN / ASC of single bytes) so they pin the exact
+# result bytes without depending on kanji text output.
+#
+# Fixture encoding follows kanji.toml: one code point per byte as
+# \u escapes; KI = ESC K (1Bh 4Bh), KO = ESC H (1Bh 48h);
+# NIPPON = JIS 467C 4B5C.
+#
+# ROM mode (no resident): the genuine cold start's default INT C6h
+# vector points at the interpreter error entry with AL = 21h, so a
+# stubbed DISK-only function raises error 33, "Feature not
+# available" (~/qemu-pc98-notes/basic-handover-protocol.md,
+# re-traced 2026-12-01).  The rom_* cases pin that.
+
+[[case]]
+name = "disk_knj_valid_code"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=KNJ$(\"467C\"):PRINT LEN(A$):PRINT ASC(MID$(A$,1,1)):PRINT ASC(MID$(A$,2,1))"
+out = " 2 \n 70 \n 124 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_knj_ki_ko_codes"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT LEN(KNJ$(\"1B4B\")):PRINT ASC(MID$(KNJ$(\"1B4B\"),1,1)):PRINT ASC(MID$(KNJ$(\"1B4B\"),2,1)):PRINT ASC(MID$(KNJ$(\"1B48\"),2,1))"
+out = " 2 \n 27 \n 75 \n 72 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_knj_extra_chars_ignored"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT LEN(KNJ$(\"467CFF\")):PRINT ASC(MID$(KNJ$(\"467CFF\"),2,1))"
+out = " 2 \n 124 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_knj_short_input"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT KNJ$(\"467\")"
+out = "Illegal function call\nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_knj_non_hex"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT KNJ$(\"46ZC\")"
+out = "Illegal function call\nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_knj_out_of_range"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT KNJ$(\"0041\")"
+out = "Illegal function call\nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_jis_ascii_pair"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT JIS$(\"ABC\")"
+out = "4142\nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_jis_kanji_via_kmid"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=\"\u001bK\u0046\u007c\u004b\u005c\u001bH\":PRINT JIS$(KMID$(A$,1,1))"
+out = "1B4B\nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_jis_bare_kanji_pair"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT JIS$(KNJ$(\"467C\")+KNJ$(\"4B5C\"))"
+out = "467C\nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_jis_two_bytes_error"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT JIS$(\"AB\")"
+out = "Illegal function call\nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_jis_empty_error"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "PRINT JIS$(\"\")"
+out = "Illegal function call\nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_akcnv_letters"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=AKCNV$(\"Ab3\"):PRINT LEN(A$):PRINT ASC(MID$(A$,3,1)):PRINT ASC(MID$(A$,4,1)):PRINT ASC(MID$(A$,6,1)):PRINT ASC(MID$(A$,8,1))"
+out = " 10 \n 35 \n 65 \n 98 \n 51 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_akcnv_kana"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=AKCNV$(CHR$(177)+CHR$(182)):PRINT LEN(A$):PRINT ASC(MID$(A$,3,1)):PRINT ASC(MID$(A$,4,1)):PRINT ASC(MID$(A$,5,1)):PRINT ASC(MID$(A$,6,1))"
+out = " 8 \n 37 \n 34 \n 37 \n 43 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_akcnv_two_byte_unchanged"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=\"\u001bK\u0046\u007c\u004b\u005c\u001bH\":B$=AKCNV$(\"A\"+A$):PRINT LEN(B$):PRINT ASC(MID$(B$,3,1)):PRINT ASC(MID$(B$,5,1)):PRINT ASC(MID$(B$,6,1))"
+out = " 10 \n 35 \n 70 \n 124 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_kacnv_letters"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=\"\u001bK\u0023\u0041\u0023\u0042\u001bH\":B$=KACNV$(A$):PRINT LEN(B$):PRINT ASC(B$):PRINT ASC(MID$(B$,2,1))"
+out = " 2 \n 65 \n 66 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_kacnv_kana"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=\"\u001bK\u0025\u0022\u001bH\":B$=KACNV$(A$):PRINT LEN(B$):PRINT ASC(B$)"
+out = " 1 \n 177 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_akcnv_kacnv_roundtrip"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=KACNV$(AKCNV$(\"Ab3\"+CHR$(177))):PRINT LEN(A$):PRINT ASC(A$):PRINT ASC(MID$(A$,4,1))"
+out = " 4 \n 65 \n 177 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "disk_kacnv_unmappable_passthrough"
+
+[case.cold]
+entry = 3
+resident = true
+startup_command = "A$=\"\u001bK\u0046\u007c\u004b\u005c\u001bH\":B$=KACNV$(A$):PRINT LEN(B$):PRINT ASC(MID$(B$,3,1)):PRINT ASC(MID$(B$,4,1))"
+out = " 8 \n 70 \n 124 \nM26-BASIC Ver 0.1.27 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
+
+[case.cold.seg0]
+0500 = 16
+0501 = 1
+
+[[case]]
+name = "rom_knj_not_available"
+source = """10 PRINT KNJ$("467C")
+20 END"""
+run = "Feature not available in 10\n"
+
+[[case]]
+name = "rom_jis_not_available"
+source = """10 PRINT JIS$("ABC")
+20 END"""
+run = "Feature not available in 10\n"
+
+[[case]]
+name = "rom_akcnv_not_available"
+source = """10 PRINT AKCNV$("A")
+20 END"""
+run = "Feature not available in 10\n"
+
+[[case]]
+name = "rom_kacnv_not_available"
+source = """10 PRINT KACNV$("A")
+20 END"""
+run = "Feature not available in 10\n"

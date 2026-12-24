@@ -109,6 +109,31 @@ kscan_real(const unsigned char __far *data, unsigned int len,
     return 0;
 }
 
+/* JIS$ / KNJ$ / AKCNV$ / KACNV$ forwarding: the four
+ * DISK-mode string functions' bodies live in the DISK-BASIC
+ * 1200 extension module (disk-basic/ext1200_kstr.c) behind
+ * the M26X gate slot 2 at 1200:1014h, so the request travels
+ * unchanged in the BasicKanjiRequest layout; the resident
+ * derives its write capacity from fn and slen.  Without the
+ * 1200 extension module the request reports error 33,
+ * Feature not available.  The resident image
+ * has no room for a dispatch of its own beyond the shared
+ * kanji call, which is why the forwarding sits here with the
+ * other K-functions. */
+static int KEXT_SECTION
+kstr_service(struct BasicKanjiRequest __far *r)
+{
+    volatile unsigned long __far *sig =
+        (volatile unsigned long __far *)0x12001008UL;
+    int (__far *gate)(struct BasicKanjiRequest __far *) =
+        (int (__far *)(struct BasicKanjiRequest __far *))0x12001014UL;
+    if (*sig != 0x5836324DUL) {
+        r->error = 33;
+        return 0;
+    }
+    return gate(r);
+}
+
 static int KEXT_SECTION
 kanji_service(struct BasicKanjiRequest __far *r)
 {
@@ -118,9 +143,11 @@ kanji_service(struct BasicKanjiRequest __far *r)
     r->error = 0;
     r->value = 0;
     r->outlen = 0;
+    if (r->fn == 0x45 || r->fn == 0x46 || r->fn == 0x4c || r->fn == 0x4d)
+        return kstr_service(r);   /* JIS$, KNJ$, AKCNV$, KACNV$ */
     if (r->fn == 0x48) {                    /* KLEN */
         int total = 0;
-        if (r->a1 < 0 || r->a1 > 5) { r->error = 2; return 0; }
+        if (r->a1 < 0 || r->a1 > 5) { r->error = BASIC_ERR_ILLEGAL_FUNCTION; return 0; }
         pos = 0; span = 0;
         while (kscan_next(r->s, r->slen, &pos, &span, &kc)) {
             if (r->a1 == 0) total++;
@@ -135,7 +162,7 @@ kanji_service(struct BasicKanjiRequest __far *r)
     }
     if (r->fn == 0x47) {                    /* KTYPE */
         if (!r->slen || r->a1 < 1 || r->a1 > (int)r->slen) {
-            r->error = 2;
+            r->error = BASIC_ERR_ILLEGAL_FUNCTION;
             return 0;
         }
         pos = 0; span = 0;
@@ -193,7 +220,7 @@ kanji_service(struct BasicKanjiRequest __far *r)
         unsigned int o = 0, body = 0;
         int pairs = 0, pass;
         if (r->fn == 0x4A && r->a1 != 0 && r->a1 != 1) {
-            r->error = 2;
+            r->error = BASIC_ERR_ILLEGAL_FUNCTION;
             return 0;
         }
         for (pass = 0; pass < 2; pass++) {
@@ -1333,23 +1360,45 @@ static void list_oct_cb(struct BasicListRequest __far *r, unsigned int v)
     } while (shift >= 0);
 }
 
-static void list_tab_cb(struct BasicListRequest __far *r, const unsigned char __far *tab, unsigned char tok)
+static int list_tab_find(struct BasicListRequest __far *r, const unsigned char __far *tab, unsigned char tok)
 {
     const unsigned char __far *k = tab;
     for (;;) {
         unsigned char t = *k++, n = *k++;
-        if (n == 0) { list_put(r, '<'); list_put(r, '?'); list_put(r, '>'); return; }
+        if (n == 0) return 0;
         if (t == tok) {
             unsigned char i;
             for (i = 0; i < n; i++) list_put(r, k[i]);
-            return;
+            return 1;
         }
         k += n;
     }
 }
 
+/* Print a token's name: the ROM table first, then the dynamically
+   registered DISK-BASIC table (Issue #284) when the disk_ext
+   module is loaded; <<?>> when neither knows the token. */
+static void list_name_cb(struct BasicListRequest __far *r, unsigned char tok, int func,
+                         const unsigned char __far *dkw, const unsigned char __far *dfn)
+{
+    const unsigned char __far *tab = func ? r->functab : r->kwtab;
+    const unsigned char __far *dtab = func ? dfn : dkw;
+    if (list_tab_find(r, tab, tok)) return;
+    if (dtab && list_tab_find(r, dtab, tok)) return;
+    list_put(r, '<'); list_put(r, '?'); list_put(r, '>');
+}
+
 static int list_service(struct BasicListRequest __far *r)
 {
+    /* Dynamically registered DISK-BASIC tables (Issue #284), read
+       from the disk_ext module header while M26D is loaded. */
+    const unsigned char __far *dkw = 0;
+    const unsigned char __far *dfn = 0;
+    if (*(volatile uint32_t __far *)0x14000000UL == 0x4436324DUL) {
+        volatile uint16_t __far *hdr = (volatile uint16_t __far *)0x1400000CUL;
+        dkw = (const unsigned char __far *)(0x14000000UL + hdr[0]);
+        dfn = (const unsigned char __far *)(0x14000000UL + hdr[1]);
+    }
     const unsigned char __far *p = r->p;
     unsigned int len = r->total, i = r->pos;
     int raw = (r->pos && i > 0 && p[i - 1] == 0x91) ? 2 : 0;
@@ -1402,11 +1451,11 @@ static int list_service(struct BasicListRequest __far *r)
         }
         if (c == 0xFF) {
             unsigned char nx = (i + 1 < len) ? p[i + 1] : 0;
-            if (nx >= 0x80 && nx <= 0xCF) { list_tab_cb(r, r->functab, (unsigned char)(nx - 0x80)); i += 2; continue; }
+            if (nx >= 0x80 && nx <= 0xCF) { list_name_cb(r, (unsigned char)(nx - 0x80), 1, dkw, dfn); i += 2; continue; }
             list_put(r, 'R'); list_put(r, 'E'); list_put(r, 'M'); raw = 1; i++; continue;
         }
         if (c >= 0x80) {
-            list_tab_cb(r, r->kwtab, c);
+            list_name_cb(r, c, 0, dkw, dfn);
             if (c == 0x91) raw = 2;
             i++; continue;
         }
@@ -1633,6 +1682,53 @@ static int dbl_math_service(struct BasicDblMathRequest __far *r)
 }
 
 /* Called by the far entry at F800:3000. */
+/* Issue #307: the DISK-mode interpreter-top reservation for
+ * the resident FEP engine block, published from
+ * basic_cold_continue before the resident start service runs.
+ * In DISK mode only, lower the published top (0060:1402h and
+ * its 1404h mirror) by 1C0h paragraphs (7,168 bytes) and
+ * publish the reserved block's segment at 0060:1430h; the
+ * resident sets the presence flag at 0060:1432h once the FEP
+ * engine has loaded.  The block must stay below 9000h (the
+ * ROM bank's RAM copy lives there) and above the DISK
+ * array-heap base (3600h); when it cannot, the cells stay
+ * zero and input runs without the FEP.  Pure cell writes, no
+ * I/O: safe while bank 2 is paged in. */
+static int fep_reserve_service(struct BasicFepReserveRequest __far *r)
+{
+    uint16_t fep_top, fep_seg;
+    if (!(r->flags & 0x40) || !r->buffer_end) return 0;
+    fep_top = r->buffer_end < 0x9000 ? r->buffer_end : 0x9000;
+    fep_seg = (uint16_t)(fep_top - 0x0280);
+    if (fep_seg > 0x3600) {
+        *(volatile uint16_t __far *)0x00601402UL = fep_seg;
+        *(volatile uint16_t __far *)0x00601404UL = fep_seg;
+        *(volatile uint16_t __far *)0x00601430UL = fep_seg;
+    }
+    return 0;
+}
+
+/* The Bytes free computation behind entry.c's out_free_bytes
+ * (the main bank is full).  Mirrors basic_ram_end_seg() and
+ * the out_free_bytes arithmetic exactly; the caller prints
+ * the returned total.  Pure cell reads, no I/O. */
+static int free_bytes_service(struct BasicFreeBytesRequest __far *r)
+{
+    uint16_t prog_seg = *(volatile uint16_t __far *)0x00601410UL;
+    uint16_t heap_base = (uint16_t)(prog_seg + 0x2000u);
+    uint16_t end = *(volatile uint16_t __far *)0x00601402UL;
+    uint32_t array_free;
+    if (!end) {
+        uint8_t k = (uint8_t)(*(volatile uint8_t __far *)0x00000501UL & 7u);
+        end = k ? (uint16_t)(0x2000u * (1u + k)) : 0x9000u;
+    }
+    if (end > 0x9000u) end = 0x9000u;
+    array_free = (end > heap_base) ? ((uint32_t)(end - heap_base) << 4) : 0UL;
+    r->total = (uint32_t)*(volatile uint16_t __far *)0x00601580UL
+        + 63488UL + array_free;
+    return 0;
+}
+
 int basic_kanji_data_gate(int service, void __far *request)
 {
     if (service == 0)
@@ -1651,5 +1747,9 @@ int basic_kanji_data_gate(int service, void __far *request)
         return dbl_math_service((struct BasicDblMathRequest __far *)request);
     if (service == 8)
         return list_service((struct BasicListRequest __far *)request);
+    if (service == 9)
+        return fep_reserve_service((struct BasicFepReserveRequest __far *)request);
+    if (service == 10)
+        return free_bytes_service((struct BasicFreeBytesRequest __far *)request);
     return -1;
 }

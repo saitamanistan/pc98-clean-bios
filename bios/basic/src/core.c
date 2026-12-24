@@ -1139,19 +1139,59 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
     *(volatile uint8_t __far *)INS_MODE_CELL = 0;
     for (;;) {
         req.key = mdl_getkey();
-        ed_gate(&req);
-        *(volatile uint8_t __far *)INS_MODE_CELL = req.insert_mode;
-        if (req.echo_char) mdl_putc(req.echo_char);
-        while (req.echo_triples) {
-            req.echo_triples--;
-            ed_erase1();
+    fep_offer:
+        if (*(volatile uint16_t __far *)0x00601432UL) {
+            /* Issue #307: the resident FEP gate is present;
+             * offer the key to its pump (block segment at
+             * 0060:1430h, key entry at block+4).  0xFFFF =
+             * consumed, 0 = process the key as-is, anything
+             * else is the replacement key to process. */
+            uint16_t seg = *(volatile uint16_t __far *)0x00601430UL;
+            uint16_t (__far *gate)(uint16_t, uint16_t);
+            uint16_t r;
+            *(uint32_t *)&gate = ((uint32_t)seg << 16) | 4u;
+            r = gate((uint16_t)req.key, seg);
+            if (r == 0xFFFF) { req.key = 0; goto fep_offer; }
+            if (r) req.key = (int)r;
         }
-        if (req.cursor_set) mdl_set_cursor(req.cx, req.cy);
-        if (req.redraw_tail) {
-            unsigned int i;
-            for (i = req.cur; i < req.len; i++) mdl_putc(req.buf[i]);
-            if (req.tail_clear) mdl_putc(' ');
-            mdl_set_cursor(req.cx, req.cy);
+        {
+            int kiko_handled = 0;
+            if (*(volatile uint16_t __far *)0x00601432UL) {
+                uint16_t seg = *(volatile uint16_t __far *)0x00601430UL;
+                if (*(volatile uint8_t __far *)(((uint32_t)seg << 16) | 0x2Du) == 0xE9u) {
+                    int (__far *kiko)(struct BasicColdEditorEdit __far *);
+                    *(uint32_t *)&kiko = ((uint32_t)seg << 16) | 0x2Du;
+                    kiko_handled = kiko((struct BasicColdEditorEdit __far *)&req);
+                }
+            }
+            if (kiko_handled != 1)
+                ed_gate(&req);
+            *(volatile uint8_t __far *)INS_MODE_CELL = req.insert_mode;
+            if (req.echo_char) mdl_putc(req.echo_char);
+            while (req.echo_triples) {
+                req.echo_triples--;
+                ed_erase1();
+            }
+            if (req.cursor_set) mdl_set_cursor(req.cx, req.cy);
+            if (req.redraw_tail) {
+                unsigned int i;
+                if (kiko_handled == 1) {
+                    mdl_set_cursor(req.ox, req.oy);
+                    mdl_putc(0x1B);
+                    mdl_putc('H');
+                    for (i = 0; i < req.len; i++) mdl_putc(req.buf[i]);
+                    if (req.tail_clear) {
+                        mdl_putc(0x1B);
+                        mdl_putc('H');
+                        mdl_putc(' ');
+                        mdl_putc(' ');
+                    }
+                } else {
+                    for (i = req.cur; i < req.len; i++) mdl_putc(req.buf[i]);
+                    if (req.tail_clear) mdl_putc(' ');
+                }
+                mdl_set_cursor(req.cx, req.cy);
+            }
         }
         if (req.done) {
             *(volatile uint8_t __far *)INS_MODE_CELL = 0;
@@ -1163,6 +1203,13 @@ static unsigned int edit_read_line(unsigned char *buf, unsigned int max,
                       / EDIT_COLS + 1
                 : req.oy;
             return req.len;
+        }
+        if ((req.key & 0xFF00) == 0x100) {
+            /* Issue #307: that key was a staged FEP byte;
+             * the gate may hold more -- poll it again
+             * before reading a physical key. */
+            req.key = 0;
+            goto fep_offer;
         }
     }
 }
@@ -1431,13 +1478,22 @@ int __attribute__((noinline)) basic_kanji_ext_call(int svc_no, void *rq)
         svc_no, (void __far *)basic_near_far(rq));
 }
 
+/* One bank-2 kanji-gate call.  The request's error byte
+   carries the interpreter error number itself (0 = ok,
+   5 = Illegal function call, 1 = generic); 33 (Feature not
+   available) is stored as a plain number and expanded to a
+   raised error here.  Only the DISK-resident forwarding in
+   the kanji service reports 33, when the resident module is
+   not loaded: the genuine machine's default INT C6h vector
+   lands on the interpreter error entry with AL = 21h for a
+   stubbed DISK-only function.  The kanji service presets
+   error to 0 on entry. */
 static int kanji_call(struct BasicKanjiRequest *req)
 {
-    req->error = 0;
     kanji_ext_call(0, req);
-    if (req->error == 2) { err = ERR_ILLEGAL_FUNCTION; return 0; }
-    if (req->error) { err = 1; return 0; }
-    return 1;
+    if (!req->error) return 1;
+    err = req->error == 33 ? RAISED_ERROR | 33 : req->error;
+    return 0;
 }
 
 static int kanji_numeric(unsigned char fn, const struct BasicString *s,
@@ -1469,6 +1525,50 @@ static struct BasicString string_function(unsigned char fn) {
     int len;
     int serial_input;
     const mbf32_t m255 = 0x887F0000UL;
+    if ((unsigned)(fn - 0x45) <= 8 && fn != 0x47 && fn != 0x48 &&
+        fn != 0x4b) {
+        /* KMID$, KEXT$ and the DISK-mode JIS$, KNJ$, AKCNV$,
+           KACNV$ share this marshal: the resident image is
+           nearly full, so the four reuse the K-function
+           branch's request build.  The DISK-mode four take no
+           numeric argument; the bank-2 kanji service
+           forwards their request to the DISK-BASIC resident
+           extension, and error 33 (resident not loaded) is
+           Feature not available.  The output
+           allocation covers AKCNV$'s twofold expansion; the
+           resident derives its write capacity from fn/slen. */
+        struct BasicKanjiRequest req;
+        int a1, a2 = -1;
+        in = string_value();
+        if ((unsigned)(fn - 0x49) <= 1) {
+            function_comma();
+            x = expr();
+            a1 = (int)mbf32_to_i32(x);
+            if (fn == 0x49) {
+                skip_ws();
+                if (rd() == ',') {
+                    adv();
+                    a2 = expr_int();
+                    if (a2 < 0) a2 = 0;
+                }
+            }
+        }
+        function_close();
+        if (err) return alloc_string(0);
+        out = alloc_string(in.len * 2 + 4);
+        if (err) return alloc_string(0);
+        req.fn = fn;
+        req.s = (const unsigned char __far *)
+            basic_near_far((void *)in.data);
+        req.slen = in.len;
+        req.a1 = a1;
+        req.a2 = a2;
+        req.out = (unsigned char __far *)
+            basic_near_far((void *)out.data);
+        if (!kanji_call(&req)) return alloc_string(0);
+        out.len = req.outlen;
+        return out;
+    }
     if (fn == 0x1c) {                  /* CHR$ */
         x = expr(); function_close();
         if (mbf32_is_neg(x) || mbf32_cmp(x, m255) > 0) { err = 1; return alloc_string(0); }
@@ -1604,39 +1704,6 @@ static struct BasicString string_function(unsigned char fn) {
                                out.data);
         return out;
     }
-    if (fn == 0x49 || fn == 0x4a) {    /* KMID$, KEXT$ */
-        struct BasicKanjiRequest req;
-        int a1 = 0, a2 = -1;
-        in = string_value();
-        function_comma();
-        x = expr();
-        if (fn == 0x49) {
-            a1 = (int)mbf32_to_i32(x);
-            skip_ws();
-            if (rd() == ',') {
-                adv();
-                a2 = expr_int();
-                if (a2 < 0) a2 = 0;
-            }
-        } else {
-            a1 = (int)mbf32_to_i32(x);
-        }
-        function_close();
-        if (err) return alloc_string(0);
-        out = alloc_string(in.len + 4);
-        if (err) return alloc_string(0);
-        req.fn = fn;
-        req.s = (const unsigned char __far *)
-            basic_near_far((void *)in.data);
-        req.slen = in.len;
-        req.a1 = a1;
-        req.a2 = a2;
-        req.out = (unsigned char __far *)
-            basic_near_far((void *)out.data);
-        if (!kanji_call(&req)) return alloc_string(0);
-        out.len = req.outlen;
-        return out;
-    }
     err = 1;
     return alloc_string(0);
 }
@@ -1705,13 +1772,15 @@ struct BasicString string_value(void) {
 }
 
 int is_string_function_token(void) {
+    /* Bit fn of this mask marks a secondary token that returns
+       a string (bit index = token - 0x80).  A table keeps the
+       predicate small: the resident image is nearly full. */
+    static const unsigned char mask[10] = {
+        0x02, 0x00, 0x00, 0x10, 0x10, 0xa1, 0x4b, 0x70, 0x72, 0x36 };
     unsigned char fn;
     if (rd() != 0xff || txt[1] < 0x80 || txt[1] > 0xcf) return 0;
     fn = (unsigned char)(txt[1] - 0x80);
-    return fn == 0x01 || fn == 0x1c || fn == 0x24 || fn == 0x28 || fn == 0x2d ||
-           fn == 0x2f || fn == 0x30 || fn == 0x31 || fn == 0x33 ||
-           fn == 0x36 || fn == 0x3c || fn == 0x3d || fn == 0x3e ||
-           fn == 0x41 || fn == 0x44 || fn == 0x49 || fn == 0x4a;
+    return (mask[fn >> 3] >> (fn & 7)) & 1;
 }
 
 int is_string_variable_token(void)

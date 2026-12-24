@@ -39,14 +39,14 @@ static void segment_write16(uint16_t seg, uint16_t off, uint16_t value)
 
 static const char prompt[] = "How many files(0-15)? ";
 static const char banner[] =
-    "M26-BASIC Ver 0.1.26 (Misato standard basic)\n"
+    "M26-BASIC Ver 0.1.27 (Misato standard basic)\n"
     "Copyright (C) 2026 @saitamanistan\n";
 static const char free_suffix[] = " Bytes free\n";
 static const char ok_text[] = "Ok\n";
 static const char frontend_block[] =
     "Disk version\n\0"
     "How many files(0-15)? \0"
-    "M26-BASIC Ver 0.1.26 (Misato standard basic)\n"
+    "M26-BASIC Ver 0.1.27 (Misato standard basic)\n"
     "Copyright (C) 2026 @saitamanistan\n\0"
     "Bytes free\n\0"
     "Ok\n";
@@ -79,14 +79,14 @@ static void out_dec16(uint16_t v)
 
 static void out_free_bytes(void)
 {
-    uint16_t prog_seg = WA16(0x1410);
-    uint16_t heap_base = (uint16_t)(prog_seg + 0x2000u);
-    uint16_t ram_end = basic_ram_end_seg();
-    uint32_t array_free = (ram_end > heap_base) ? ((uint32_t)(ram_end - heap_base) << 4) : 0UL;
-    uint32_t total = (uint32_t)WA16(0x1580) + 63488UL + array_free;
-    out_dec32(total);
+    /* The arithmetic lives in the bank-2 kanji module
+     * (service 10; the main bank is full). */
+    struct BasicFreeBytesRequest req;
+    req.total = 0;
+    basic_kanji_ext_call(10, &req);
+    out_dec32(req.total);
     out_text(" Bytes (");
-    out_dec32(total >> 10);
+    out_dec32(req.total >> 10);
     out_text("KB) free\n");
 }
 
@@ -112,7 +112,7 @@ static void out_hex16(uint16_t v)
 static void out_startup_block(uint16_t prog_seg)
 {
     mdl_set_text_color(5); /* cyan */
-    out_text("M26-BASIC Ver 0.1.26\n");
+    out_text("M26-BASIC Ver 0.1.27\n");
     mdl_set_text_color(7); /* white */
     out_text("START: PROG ");
     out_hex16(prog_seg);
@@ -234,7 +234,7 @@ static void no_program_prompt(void)
     mdl_set_text_color(5); /* cyan */
     out_text((IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000)
         ? "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)\n"
-        : "M26-BASIC Ver 0.1.26 (Misato standard basic)\n");
+        : "M26-BASIC Ver 0.1.27 (Misato standard basic)\n");
     mdl_set_text_color(7); /* white */
     out_free_bytes();
     core_repl();
@@ -349,6 +349,16 @@ void basic_cold_continue(void)
 {
     uint16_t prog_seg;
     mdl_init();
+    /* Issue #307: in DISK mode, reserve the interpreter top
+     * for the resident FEP engine block (bank-2 kanji-module
+     * service 9; the main bank is full).  This must land
+     * before the resident start service runs below. */
+    {
+        struct BasicFepReserveRequest fep_req;
+        fep_req.flags = SYS8(0x0500);
+        fep_req.buffer_end = WA16(0x1404);
+        basic_kanji_ext_call(9, &fep_req);
+    }
 
     WA16(0x0436) = 0;
     WA16(0x0438) = 0;

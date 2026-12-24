@@ -1,3 +1,4 @@
 *.obj
 *.bin
 *.fdi
+disk_kwtab.inc

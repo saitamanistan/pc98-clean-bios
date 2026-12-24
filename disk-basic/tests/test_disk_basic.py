@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import unicorn
@@ -28,7 +31,7 @@ KEYMAP = {
 }
 SHIFT_KEYMAP = {
     '"': 0x02, "!": 0x01, "*": 0x27, "?": 0x32, "(": 0x08, ")": 0x09, "$": 0x04,
-    "#": 0x03, "=": 0x0B, "&": 0x06,
+    "#": 0x03, "=": 0x0B, "&": 0x06, "+": 0x26,
 }
 
 
@@ -45,6 +48,7 @@ def load_lib() -> ctypes.CDLL:
     lib.pc98_fdc_load_fdi.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_fdc_load_fdi.restype = ctypes.c_int
     lib.pc98_mem_read.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32]
+    lib.pc98_mem_write.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_run.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
     lib.pc98_kbd_push.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
     lib.pc98_reg_read.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint32)]
@@ -86,8 +90,49 @@ def send(lib: ctypes.CDLL, m: int, text: str) -> str:
     return get_tvram(lib, m)
 
 
+def check_fep_absent(lib: ctypes.CDLL) -> int:
+    """Boot an FDI built without the FEP files: the reservation
+    is still published by the interpreter, but the resident finds
+    no engine to load, the presence flag stays clear, input
+    behaves exactly as before, and Bytes free is the
+    un-reserved figure.  Returns that Bytes free value."""
+    db = ROOT / "disk-basic"
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "nofep.fdi"
+        subprocess.run(
+            [sys.executable, str(db / "mkfdi.py"),
+             "--ipl", str(db / "ipl.bin"),
+             "--resident", str(db / "resident.bin"),
+             "--ext1200", str(db / "ext1200.bin"),
+             "--disk-ext", str(db / "disk_ext.bin"),
+             "--out", str(out)],
+            check=True, capture_output=True)
+        fdi = out.read_bytes()
+    m = lib.pc98_create_standalone(None)
+    try:
+        for i in range(8):
+            data = (ROM_DIR / f"pc98bank{i}.bin").read_bytes()
+            lib.pc98_load_bank(m, i, data, len(data))
+        font = (ROM_DIR / "pc98font.bin").read_bytes()
+        lib.pc98_load_font(m, font, len(font))
+        assert lib.pc98_fdc_load_fdi(m, fdi, len(fdi)) == 0, "FDI load failed"
+        lib.pc98_run(m, 0xF800, 0x0000, 20_000_000)
+        assert int.from_bytes(rmem(lib, m, 0x1A30, 2), "little") != 0, (
+            "reservation not published without FEP files")
+        assert int.from_bytes(rmem(lib, m, 0x1A32, 2), "little") == 0, (
+            "FEP presence flag set without FEP files")
+        send(lib, m, "\n")  # answer the files prompt first
+        free = int(re.search(r"(\d+) Bytes \(", get_tvram(lib, m)).group(1))
+        tv = send(lib, m, "print 1+1\n")
+        assert "print 1+1\n 2" in tv, f"plain input broken without FEP files:\n{tv}"
+        return free
+    finally:
+        lib.pc98_destroy(m)
+
+
 def main() -> int:
     lib = load_lib()
+    free_absent = check_fep_absent(lib)
     m = lib.pc98_create_standalone(None)
     try:
         for i in range(8):
@@ -99,13 +144,43 @@ def main() -> int:
         assert lib.pc98_fdc_load_fdi(m, fdi, len(fdi)) == 0, "FDI load failed"
 
         lib.pc98_run(m, 0xF800, 0x0000, 20_000_000)
-        assert rmem(lib, m, 0x318, 4) == bytes.fromhex("08000012"), "IVT[C6h] not registered"
+        assert rmem(lib, m, 0x318, 4) == bytes.fromhex("0c000012"), "IVT[C6h] not registered at 1200:000C"
+
+        # Segment-1200 registration table in the genuine form: one
+        # table listing INT C6h (resident) and INT C7h (extension
+        # module at 1200:1000); the cold-start scan must have installed
+        # IVT[C7h], and the module's M26X signature must be in place.
+        hdr = rmem(lib, m, 0x12000, 12)
+        assert hdr[0:2] == b"\x02\x00" and hdr[4:6] == b"\xc6\x00" and hdr[8:10] == b"\xc7\x00", (
+            f"Bad segment-1200 table: {hdr.hex()}"
+        )
+        c7_off = int.from_bytes(hdr[10:12], "little")
+        assert c7_off == 0x10C2, f"Unexpected C7h handler offset: {c7_off:#x}"
+        assert rmem(lib, m, 0x13008, 4) == b"M26X", "Missing M26X signature at 1200:1008"
+        assert rmem(lib, m, 0x31C, 4) == c7_off.to_bytes(2, "little") + b"\x00\x12", (
+            "IVT[C7h] not registered at 1200 by the cold-start scan"
+        )
+
+        # (The INT C7h / gate identify check runs at the end of main():
+        # it hijacks CS:IP, so it must not disturb the console session.)
 
         tv = send(lib, m, "\n")
         assert "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)" in tv, f"Missing credit banner:\n{tv}"
 
+        # Issue #307: the DISK-mode top reservation is published by
+        # the interpreter (0060:1402h lowered by 1C0h paragraphs =
+        # 7,168 bytes) before the resident start service runs, so it
+        # applies whether or not the FEP files are on the disk: the
+        # Bytes free here must match the no-FEP boot exactly, and
+        # the published top must sit at 9000h - 1C0h.
+        free_main = int(re.search(r"(\d+) Bytes \(", get_tvram(lib, m)).group(1))
+        assert free_main == free_absent, (
+            f"Bytes free {free_main} != no-FEP boot {free_absent}")
+        top = int.from_bytes(rmem(lib, m, 0x600 + 0x1402, 2), "little")
+        assert top == 0x9000 - 0x280, f"Published top {top:#06x} != 0x8d80"
+
         tv = send(lib, m, "files\n")
-        for expected in ("HELLO .BAS", "DEMO  .BAS", "README.TXT"):
+        for expected in ("NAME", "SIZE", "HELLO .BAS", "DEMO  .BAS", "README.TXT", "M26FEP.DIC", "611KB", "7 files, 25 free (100KB)"):
             assert expected in tv, f"Missing {expected} in FILES:\n{tv}"
 
         tv = send(lib, m, 'load "hello.bas"\n')
@@ -182,9 +257,23 @@ def main() -> int:
             f"FILES wildcard failed:\n{tv}"
         )
 
-        # DSKF(1) test (32 entries across R=1..2 - 4 sample files = 28 free)
+        # DSKF(1) test (32 entries across R=1..2 - 7 files = 25 free)
         tv = send(lib, m, "print dskf(1)\n")
-        assert "print dskf(1)\n 28" in tv or "print dskf(1)\n28" in tv, f"DSKF(1) failed:\n{tv}"
+        # 25 free entries: 32 slots minus the 4 sample files and the
+        # 3 FEP files (FEPENG.BIN, FEPBLK.BIN, M26FEP.DIC, Issue #307)
+        assert "print dskf(1)\n 25" in tv or "print dskf(1)\n25" in tv, f"DSKF(1) failed:\n{tv}"
+
+        # Dynamic keyword registration (Issue #284): with disk_ext
+        # loaded from the floppy, the DISK-BASIC keywords tokenize
+        # and LIST back verbatim through the registered table.
+        send(lib, m, "new\n")
+        send(lib, m, "10 a=dskf(1)\n")
+        send(lib, m, "20 b$=dski$(1,0,0,1)\n")
+        send(lib, m, "30 files\n")
+        tv = send(lib, m, "list\n")
+        last_list = tv.split("list\n")[-1]
+        for expected in ("10 A=DSKF(1)", "20 B$=DSKI$(1,0,0,1)", "30 FILES"):
+            assert expected in last_list, f"LIST round-trip missing {expected}:\n{tv}"
 
         # CHAIN test
         tv = send(lib, m, 'chain "hello.bas"\n')
@@ -240,7 +329,238 @@ def main() -> int:
         tv = send(lib, m, "help on:help stop:help off\n")
         assert "help on:help stop:help off\nOk" in tv, f"HELP failed:\n{tv}"
 
-        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU, TYPE, OPEN/LOF/LOC/LINE INPUT #, DBL MATH, OUTPUT/APPEND/EOF, BSAVE/BLOAD, DRAW, HELP")
+        # --- Issue #307: resident FEP clause-conversion input ---
+        blk_seg = int.from_bytes(rmem(lib, m, 0x1A30, 2), "little")
+        assert blk_seg != 0 and blk_seg < 0x9000, (
+            f"FEP block segment not published: {blk_seg:#x}")
+        assert int.from_bytes(rmem(lib, m, 0x1A02, 2), "little") == blk_seg, (
+            "0060:1402 not lowered to the FEP block base")
+        assert int.from_bytes(rmem(lib, m, 0x1A32, 2), "little") == 1, (
+            "FEP presence flag not set (engine did not load/initialise)")
+
+        def raw_keys(seq: bytes) -> str:
+            lib.pc98_kbd_push(m, seq, len(seq))
+            for _ in range(24):
+                lib.pc98_run(m, get_reg(lib, m, UC_X86_REG_CS),
+                             get_reg(lib, m, UC_X86_REG_IP), 5_000_000)
+            return get_tvram(lib, m)
+
+        def guide_cells(n: int) -> list:
+            raw = rmem(lib, m, 0xA0000 + 24 * 80 * 2, n * 2)
+            return [int.from_bytes(raw[i * 2:(i + 1) * 2], "little")
+                    for i in range(n)]
+
+        def pair(unit: int) -> list:
+            w = ((unit & 0xFF) << 8) | ((unit >> 8) - 0x20)
+            return [w, w | 0x80]
+
+        row24_chars_before = rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160)
+        row24_attrs_before = rmem(lib, m, 0xA2000 + 24 * 80 * 2, 160)
+
+        send(lib, m, 'a$="')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # CTRL+XFER: FEP on
+        row24_c = rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160)
+        row24_a = rmem(lib, m, 0xA2000 + 24 * 80 * 2, 160)
+        # Exact 10-slot BASIC fkey-bar columns: 4,11,18,25,32, 42,49,56,63,70
+        assert row24_c[11 * 2:17 * 2] == bytes.fromhex("46003200115191511f749f74"), (
+            f"F2英数 not aligned at col 11: {row24_c[11*2:17*2].hex()}")
+        assert row24_c[42 * 2:48 * 2] == bytes.fromhex("46003600134e934e246aa46a"), (
+            f"F6確定 not aligned at col 42: {row24_c[42*2:48*2].hex()}")
+        fkey_cols = (4, 11, 18, 25, 32, 42, 49, 56, 63, 70)
+        assert all(row24_a[col * 2] == 0xE5 for col in fkey_cols), (
+            "FEP 10-button reverse attr (0xE5) missing at aligned slot columns")
+        send(lib, m, "kyouha")
+        expect = (pair(0x2422) + [0x20] + pair(0x242D) + pair(0x2467)
+                  + pair(0x2426) + pair(0x244F))
+        got = guide_cells(len(expect))
+        assert got == expect, f"FEP preedit guide line: {got} != {expect}"
+        raw_keys(bytes([0x35, 0xB5]))               # XFER: convert
+        expect = pair(0x2422) + [0x20] + pair(0x3A23) + pair(0x467C) + pair(0x244F)
+        got = guide_cells(len(expect))
+        assert got == expect, f"FEP conversion guide line: {got} != {expect}"
+        raw_keys(bytes([0x35, 0xB5]))               # XFER: next candidate
+        assert guide_cells(len(expect)) != got, "XFER did not cycle the candidate"
+        raw_keys(bytes([0x3A, 0xBA]))               # UP: previous candidate
+        assert guide_cells(len(expect)) == got, "UP did not restore the candidate"
+        send(lib, m, " ")                           # SPACE: next candidate (modern FEP)
+        assert guide_cells(len(expect)) != got, "SPACE did not cycle the candidate"
+        raw_keys(bytes([0x3A, 0xBA]))               # UP: back to first candidate
+        assert guide_cells(len(expect)) == got, "UP did not restore candidate after SPACE"
+        raw_keys(bytes([0x3D, 0xBD]))               # DOWN: next candidate
+        assert guide_cells(len(expect)) != got, "DOWN did not cycle the candidate"
+        raw_keys(bytes([0x3A, 0xBA]))               # UP: back to first candidate
+        assert guide_cells(len(expect)) == got, "UP did not restore candidate after DOWN"
+        raw_keys(bytes([0x1C, 0x9C]))               # ENTER: commit conversion
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # CTRL+XFER: FEP off
+        assert rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160) == row24_chars_before, (
+            "row 24 function-key chars not restored after FEP off")
+        assert rmem(lib, m, 0xA2000 + 24 * 80 * 2, 160) == row24_attrs_before, (
+            "row 24 function-key attrs not restored after FEP off")
+
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(a$)\n")
+        assert "print len(a$)\n 10" in tv, f"LEN probe failed:\n{tv}"
+        for pos, want in ((1, 27), (2, 75), (3, 58), (5, 70), (9, 27), (10, 72)):
+            tv = send(lib, m, f"print asc(mid$(a$,{pos},1))\n")
+            assert f"print asc(mid$(a$,{pos},1))\n {want}" in tv, (
+                f"ASC probe at {pos} failed:\n{tv}")
+
+        # Function-key bindings while FEP is active: F3 convert, F6 commit, F10 off
+        send(lib, m, 'b$="')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # CTRL+XFER: FEP on
+        send(lib, m, "nihongo")
+        raw_keys(bytes([0x64, 0xE4]))               # F3: convert
+        nihongo_ok = pair(0x2422) + [0x20] + pair(0x467C) + pair(0x4B5C) + pair(0x386C)
+        assert guide_cells(len(nihongo_ok)) == nihongo_ok, (
+            f"F3 did not convert 'nihongo': {guide_cells(10)}")
+        raw_keys(bytes([0x67, 0xE7]))               # F6: commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10: FEP off
+        assert rmem(lib, m, 0xA0000 + 24 * 80 * 2, 160) == row24_chars_before, (
+            "row 24 not restored after F10 off")
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(b$)\n")
+        assert "print len(b$)\n 10" in tv, f"F6 commit LEN probe failed:\n{tv}"
+
+        # Regression: converting Japanese phrases and resizing clauses must
+        # never write outside segment 1000h's _BSS (SS != DS near-pointer
+        # corruption) and must always return cleanly to ROM BASIC.
+        fep_map = (ROOT / "disk-basic" / "fep_core2.map").read_text()
+        bss_m = re.search(
+            r"^_BSS\s+BSS\s+\S+\s+([0-9a-fA-F]{8})\s+([0-9a-fA-F]{8})",
+            fep_map, re.M)
+        assert bss_m, "_BSS missing from fep_core2.map"
+        bss_start = int(bss_m.group(1), 16)
+        bss_end = bss_start + int(bss_m.group(2), 16)
+        seg1000_before = rmem(lib, m, 0x10000, 0x10000)
+
+        for phrase, extra in (
+            ("nihongo", [bytes([0x35, 0xB5]), bytes([0x3B, 0xBB]),
+                         bytes([0x3C, 0xBC]), bytes([0x35, 0xB5]) * 4,
+                         bytes([0x3A, 0xBA])]),
+            ("kakimasu", [bytes([0x35, 0xB5]), bytes([0x1C, 0x9C])]),
+            ("watashihanihongo", [bytes([0x35, 0xB5]), bytes([0x3C, 0xBC]),
+                                  bytes([0x3B, 0xBB])]),
+        ):
+            raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+            send(lib, m, phrase)
+            for seq in extra:
+                raw_keys(seq)
+            send(lib, m, "\n")                           # ENTER: commit all
+            raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP off
+            send(lib, m, "\n")
+            cs_now = get_reg(lib, m, UC_X86_REG_CS)
+            assert cs_now >= 0xF000, (
+                f"FEP hung/jumped during '{phrase}': CS={cs_now:#06x}")
+            seg1000_after = rmem(lib, m, 0x10000, 0x10000)
+            stray = [
+                i for i in range(0x10000)
+                if seg1000_after[i] != seg1000_before[i]
+                and not (bss_start <= i < bss_end)
+            ]
+            assert not stray, (
+                f"FEP stray writes outside _BSS during '{phrase}': "
+                f"{[hex(x) for x in stray[:12]]}")
+
+        # Verify SKK-JISYO.ML entries that were absent from SKK-JISYO.M
+        for romaji, units in (
+            ("naikaku", (0x4662, 0x3355)),  # 内閣
+            ("hotta", (0x4B59, 0x4544)),    # 堀田
+        ):
+            raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+            send(lib, m, romaji)
+            send(lib, m, " ")                           # SPACE: convert
+            want = pair(0x2422) + [0x20]
+            for u in units:
+                want += pair(u)
+            assert guide_cells(len(want)) == want, (
+                f"SKK-JISYO.ML conversion failed for '{romaji}': "
+                f"{guide_cells(len(want))} != {want}")
+            raw_keys(bytes([0x6B, 0xEB]))               # F10: FEP off
+
+        # KI/KO flat-unit line editor: BS, DEL, and INS in both directions
+        # (ASCII inside kanji, kanji inside ASCII, mixed BS+DEL).
+        send(lib, m, 'c$="')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "hotta")
+        send(lib, m, " ")                           # convert -> 堀田
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        raw_keys(bytes([0x3B, 0xBB]))               # LEFT (onto 田)
+        raw_keys(bytes([0x38, 0xB8]))               # INS on
+        send(lib, m, "x")                           # insert ASCII between kanji
+        raw_keys(bytes([0x38, 0xB8]))               # INS off
+        raw_keys(bytes([0x3C, 0xBC]))               # RIGHT (past 田)
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(c$)\n")
+        assert "print len(c$)\n 13" in tv, f"INS ASCII in kanji failed:\n{tv}"
+
+        send(lib, m, 'd$="aaabbb')
+        raw_keys(bytes([0x3B, 0xBB]) * 3)           # LEFTx3
+        raw_keys(bytes([0x38, 0xB8]))               # INS on
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "a")                           # あ
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        raw_keys(bytes([0x38, 0xB8]))               # INS off
+        raw_keys(bytes([0x3C, 0xBC]) * 3)           # RIGHTx3
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(d$)\n")
+        assert "print len(d$)\n 12" in tv, f"INS kanji in ASCII failed:\n{tv}"
+
+        send(lib, m, 'e$="aaa')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "aaa")                         # あああ
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        raw_keys(bytes([0x3B, 0xBB]) * 2)           # LEFTx2
+        raw_keys(bytes([0x0E, 0x8E]))               # BS
+        raw_keys(bytes([0x39, 0xB9]))               # DEL
+        raw_keys(bytes([0x3C, 0xBC]))               # RIGHT
+        send(lib, m, '"\n')
+        tv = send(lib, m, "print len(e$)\n")
+        assert "print len(e$)\n 9" in tv, f"mixed BS+DEL failed:\n{tv}"
+
+        # Roamed kanji line: submit incomplete line, UP back to it, append 日本",
+        # and verify re-submission produces clean KI/KO output.
+        send(lib, m, 'print "')
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "konnitiha")
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        raw_keys(bytes([0x1C, 0x9C]))               # ENTER (submit without quote)
+        raw_keys(bytes([0x3A, 0xBA]) * 3)           # UP back to print "こんにちは
+        raw_keys(bytes([0x3C, 0xBC]) * 14)          # RIGHT to end
+        raw_keys(bytes([0x74, 0x35, 0xB5, 0xF4]))  # FEP on
+        send(lib, m, "nihon")
+        send(lib, m, " ")                           # convert -> 日本
+        raw_keys(bytes([0x67, 0xE7]))               # F6 commit
+        raw_keys(bytes([0x6B, 0xEB]))               # F10 off
+        send(lib, m, '"\n')
+        # Output row right below the submitted line must contain 日(0x7c26)本(0x5c2b)
+        tv_all = rmem(lib, m, 0xA0000, 24 * 80 * 2)
+        assert bytes.fromhex("267ca67c2b5cab5c") in tv_all, (
+            "roamed kanji line append failed to render 日本 intact")
+
+        # INT C7h DI=0 identify and the far-call gate slot 0 at 1200:100C
+        # must both answer AX=0100h (version), DX=1200h (segment).
+        # Runs last: it hijacks CS:IP to a stub at 2000:0000.
+        stub = bytes.fromhex(
+            "0e1f"          # push cs / pop ds
+            "bf0000"        # mov di, 0
+            "cdc7"          # int 0C7h
+            "a32000"        # mov [0020h], ax
+            "89162200"      # mov [0022h], dx
+            "9a0c100012"    # call far 1200:100Ch
+            "a32400"        # mov [0024h], ax
+            "89162600"      # mov [0026h], dx
+            "f4"            # hlt
+        )
+        lib.pc98_mem_write(m, 0x20000, stub, len(stub))
+        lib.pc98_run(m, 0x2000, 0x0000, 100_000)
+        res = rmem(lib, m, 0x20020, 8)
+        assert res == bytes.fromhex("00010012" "00010012"), f"ext1200 identify failed: {res.hex()}"
+
+        print("PASS: boot, banner, FILES, wildcard, DSKF, DSKI$, WRITE, COMMON, LOAD, RUN, CHAIN, NEW, SAVE, SAVE ,A, ASCII LOAD, NAME, KILL, MERGE, TRON/TROFF, DELETE, BEEP, MENU, TYPE, OPEN/LOF/LOC/LINE INPUT #, DBL MATH, OUTPUT/APPEND/EOF, BSAVE/BLOAD, DRAW, HELP, SEG1200 TABLE/C7/GATE, FEP")
         return 0
     finally:
         lib.pc98_destroy(m)

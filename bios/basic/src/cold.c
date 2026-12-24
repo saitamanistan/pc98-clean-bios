@@ -312,14 +312,14 @@ static void editor_adopt(struct BasicColdEditorEdit *req)
             if (skip_first) { skip_first = 0; x++; continue; }
             if (w >> 8) {                       /* kanji: emit the pair */
                 if (n + 2 <= req->max) {
-                    req->buf[n++] = (unsigned char)((w & 0xff) + 0x20);
+                    req->buf[n++] = (unsigned char)((w & 0x7f) + 0x20);
                     req->buf[n++] = (unsigned char)(w >> 8);
                 }
                 trimmed = n;
                 x++;
-                if (x < 80 && editor_text_cell(x, y) == w) x++;
+                if (x < 80 && editor_text_cell(x, y) == (w | 0x80u)) x++;
                 else if (x == 80 && y < 23 &&
-                         editor_text_cell(0, y + 1) == w) skip_first = 1;
+                         editor_text_cell(0, y + 1) == (w | 0x80u)) skip_first = 1;
             } else {
                 unsigned char ch = (unsigned char)(w & 0xff);
                 if (ch == 0) ch = 0x20;
@@ -394,6 +394,17 @@ basic_cold_editor_edit(struct BasicColdEditorEdit *req)
         req->insert_mode ^= 1;
         return;
     }
+    if ((c & ~0xFF) == 0x100) {
+        /* Issue #307: a literal byte fed by basic_cold_fep_key
+         * (committed FEP text).  It bypasses the special-key
+         * handling -- the KI/KO escape bytes would be filtered
+         * there -- and goes straight to the typed-character
+         * path below. */
+        c &= 0xFF;
+        req->edited = 1;
+        editor_adopt(req);
+        goto typed_char;
+    }
     if (!(c == 0x18 || c == 0x08 || c == 0x7F || c == 0x05 ||
           c == 0x15 || (c >= 0x20 && c != 0x7F) || c == 0x09))
         return;                                 /* ESC etc.: ignored */
@@ -442,6 +453,7 @@ basic_cold_editor_edit(struct BasicColdEditorEdit *req)
         req->len = req->cur;
         return;
     }
+typed_char:
     /* A typed character (or TAB). */
     if (req->cy < req->oy || (req->cy == req->oy && req->cx < req->ox)) {
         /* In the prompt area left of the field start: the
