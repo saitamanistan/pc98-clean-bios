@@ -12,7 +12,7 @@ The product lineage is in [`product-family.md`](product-family.md).
 ## DISK mode
 
 - Extends ROM mode with disk file input/output and with Japanese input through
-  clause conversion.
+  clause conversion (see [japanese-input.md](japanese-input.md)).
 - Is entered by setting the BASIC system disk in a floppy drive and resetting.
 
 ## Consequences for this specification

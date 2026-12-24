@@ -160,7 +160,9 @@ four still fall through to the generic ?SN error.
   variables only via program text (string literals) or
   `DATA` / `READ`. In-tree: single-scalar string `INPUT`
   with 8-bit raw byte storage is active, and
-  `kanji_input_stores_raw_kana` pins it.
+  `kanji_input_stores_raw_kana` pins it. The DISK-mode
+  conversion input is specified in
+  [japanese-input.md](japanese-input.md).
 
 ## UNVERIFIED
 
