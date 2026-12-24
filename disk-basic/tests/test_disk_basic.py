@@ -165,7 +165,7 @@ def main() -> int:
         # it hijacks CS:IP, so it must not disturb the console session.)
 
         tv = send(lib, m, "\n")
-        assert "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)" in tv, f"Missing credit banner:\n{tv}"
+        assert "M26-DISK-BASIC Ver 0.1.0 (Misato standard basic)" in tv, f"Missing credit banner:\n{tv}"
 
         # Issue #307: the DISK-mode top reservation is published by
         # the interpreter (0060:1402h lowered by 1C0h paragraphs =

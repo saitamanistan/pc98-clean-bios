@@ -47,7 +47,6 @@ name = "errdisp_direct_syntax_error"
 entry = 0
 keys = "\rPRINT )\r"
 out = '''
-M26-BASIC Ver 0.1.27
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 
@@ -66,7 +65,6 @@ name = "errdisp_direct_missing_operand"
 entry = 0
 keys = "\rPRINT 1+\r"
 out = '''
-M26-BASIC Ver 0.1.27
 START: PROG 1000h  AREA 32768B  FREE 30720B
 MEM: CONV 128KB  EXT 0KB  FILES MAX 15
 How many files(0-15)? 

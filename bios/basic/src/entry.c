@@ -111,9 +111,6 @@ static void out_hex16(uint16_t v)
  * from the genuine BASIC's startup screen. */
 static void out_startup_block(uint16_t prog_seg)
 {
-    mdl_set_text_color(5); /* cyan */
-    out_text("M26-BASIC Ver 0.1.27\n");
-    mdl_set_text_color(7); /* white */
     out_text("START: PROG ");
     out_hex16(prog_seg);
     out_text("h  AREA ");
@@ -233,7 +230,7 @@ static void no_program_prompt(void)
         resident_b4();
     mdl_set_text_color(5); /* cyan */
     out_text((IVT16(0x0318) != (uint16_t)c6_default || IVT16(0x031a) != 0x9000)
-        ? "M26 DISK-BASIC Ver 0.1.0 (Misato standard basic)\n"
+        ? "M26-DISK-BASIC Ver 0.1.0 (Misato standard basic)\n"
         : "M26-BASIC Ver 0.1.27 (Misato standard basic)\n");
     mdl_set_text_color(7); /* white */
     out_free_bytes();
