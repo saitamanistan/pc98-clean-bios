@@ -122,7 +122,7 @@ direct mode, matching the traditional column above.
   above: the conversion engine is the owner's fep-core
   (16-bit JIS port), vendored under disk-basic/fep/ and
   loaded by the DISK-BASIC resident at start-up; the
-  dictionary is a disk file (FEPDIC.FEP, generated at
+  dictionary is a disk file (M26FEP.DIC, generated at
   build time from SKK-JISYO.M by the vendored tool:
   421 blocks, largest block 608 bytes; first-byte index
   resident in the engine block, block index on disk,

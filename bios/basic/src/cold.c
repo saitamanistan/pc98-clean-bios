@@ -312,14 +312,14 @@ static void editor_adopt(struct BasicColdEditorEdit *req)
             if (skip_first) { skip_first = 0; x++; continue; }
             if (w >> 8) {                       /* kanji: emit the pair */
                 if (n + 2 <= req->max) {
-                    req->buf[n++] = (unsigned char)((w & 0xff) + 0x20);
+                    req->buf[n++] = (unsigned char)((w & 0x7f) + 0x20);
                     req->buf[n++] = (unsigned char)(w >> 8);
                 }
                 trimmed = n;
                 x++;
-                if (x < 80 && editor_text_cell(x, y) == w) x++;
+                if (x < 80 && editor_text_cell(x, y) == (w | 0x80u)) x++;
                 else if (x == 80 && y < 23 &&
-                         editor_text_cell(0, y + 1) == w) skip_first = 1;
+                         editor_text_cell(0, y + 1) == (w | 0x80u)) skip_first = 1;
             } else {
                 unsigned char ch = (unsigned char)(w & 0xff);
                 if (ch == 0) ch = 0x20;

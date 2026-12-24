@@ -27,7 +27,7 @@ name = "disk_knj_valid_code"
 entry = 3
 resident = true
 startup_command = "A$=KNJ$(\"467C\"):PRINT LEN(A$):PRINT ASC(MID$(A$,1,1)):PRINT ASC(MID$(A$,2,1))"
-out = " 2 \n 70 \n 124 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 2 \n 70 \n 124 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -40,7 +40,7 @@ name = "disk_knj_ki_ko_codes"
 entry = 3
 resident = true
 startup_command = "PRINT LEN(KNJ$(\"1B4B\")):PRINT ASC(MID$(KNJ$(\"1B4B\"),1,1)):PRINT ASC(MID$(KNJ$(\"1B4B\"),2,1)):PRINT ASC(MID$(KNJ$(\"1B48\"),2,1))"
-out = " 2 \n 27 \n 75 \n 72 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 2 \n 27 \n 75 \n 72 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -53,7 +53,7 @@ name = "disk_knj_extra_chars_ignored"
 entry = 3
 resident = true
 startup_command = "PRINT LEN(KNJ$(\"467CFF\")):PRINT ASC(MID$(KNJ$(\"467CFF\"),2,1))"
-out = " 2 \n 124 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 2 \n 124 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -66,7 +66,7 @@ name = "disk_knj_short_input"
 entry = 3
 resident = true
 startup_command = "PRINT KNJ$(\"467\")"
-out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -79,7 +79,7 @@ name = "disk_knj_non_hex"
 entry = 3
 resident = true
 startup_command = "PRINT KNJ$(\"46ZC\")"
-out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -92,7 +92,7 @@ name = "disk_knj_out_of_range"
 entry = 3
 resident = true
 startup_command = "PRINT KNJ$(\"0041\")"
-out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -105,7 +105,7 @@ name = "disk_jis_ascii_pair"
 entry = 3
 resident = true
 startup_command = "PRINT JIS$(\"ABC\")"
-out = "4142\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "4142\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -118,7 +118,7 @@ name = "disk_jis_kanji_via_kmid"
 entry = 3
 resident = true
 startup_command = "A$=\"\u001bK\u0046\u007c\u004b\u005c\u001bH\":PRINT JIS$(KMID$(A$,1,1))"
-out = "1B4B\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "1B4B\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -131,7 +131,7 @@ name = "disk_jis_bare_kanji_pair"
 entry = 3
 resident = true
 startup_command = "PRINT JIS$(KNJ$(\"467C\")+KNJ$(\"4B5C\"))"
-out = "467C\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "467C\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -144,7 +144,7 @@ name = "disk_jis_two_bytes_error"
 entry = 3
 resident = true
 startup_command = "PRINT JIS$(\"AB\")"
-out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -157,7 +157,7 @@ name = "disk_jis_empty_error"
 entry = 3
 resident = true
 startup_command = "PRINT JIS$(\"\")"
-out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = "Illegal function call\nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -170,7 +170,7 @@ name = "disk_akcnv_letters"
 entry = 3
 resident = true
 startup_command = "A$=AKCNV$(\"Ab3\"):PRINT LEN(A$):PRINT ASC(MID$(A$,3,1)):PRINT ASC(MID$(A$,4,1)):PRINT ASC(MID$(A$,6,1)):PRINT ASC(MID$(A$,8,1))"
-out = " 10 \n 35 \n 65 \n 98 \n 51 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 10 \n 35 \n 65 \n 98 \n 51 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -183,7 +183,7 @@ name = "disk_akcnv_kana"
 entry = 3
 resident = true
 startup_command = "A$=AKCNV$(CHR$(177)+CHR$(182)):PRINT LEN(A$):PRINT ASC(MID$(A$,3,1)):PRINT ASC(MID$(A$,4,1)):PRINT ASC(MID$(A$,5,1)):PRINT ASC(MID$(A$,6,1))"
-out = " 8 \n 37 \n 34 \n 37 \n 43 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 8 \n 37 \n 34 \n 37 \n 43 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -196,7 +196,7 @@ name = "disk_akcnv_two_byte_unchanged"
 entry = 3
 resident = true
 startup_command = "A$=\"\u001bK\u0046\u007c\u004b\u005c\u001bH\":B$=AKCNV$(\"A\"+A$):PRINT LEN(B$):PRINT ASC(MID$(B$,3,1)):PRINT ASC(MID$(B$,5,1)):PRINT ASC(MID$(B$,6,1))"
-out = " 10 \n 35 \n 70 \n 124 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 10 \n 35 \n 70 \n 124 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -209,7 +209,7 @@ name = "disk_kacnv_letters"
 entry = 3
 resident = true
 startup_command = "A$=\"\u001bK\u0023\u0041\u0023\u0042\u001bH\":B$=KACNV$(A$):PRINT LEN(B$):PRINT ASC(B$):PRINT ASC(MID$(B$,2,1))"
-out = " 2 \n 65 \n 66 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 2 \n 65 \n 66 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -222,7 +222,7 @@ name = "disk_kacnv_kana"
 entry = 3
 resident = true
 startup_command = "A$=\"\u001bK\u0025\u0022\u001bH\":B$=KACNV$(A$):PRINT LEN(B$):PRINT ASC(B$)"
-out = " 1 \n 177 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 1 \n 177 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -235,7 +235,7 @@ name = "disk_akcnv_kacnv_roundtrip"
 entry = 3
 resident = true
 startup_command = "A$=KACNV$(AKCNV$(\"Ab3\"+CHR$(177))):PRINT LEN(A$):PRINT ASC(A$):PRINT ASC(MID$(A$,4,1))"
-out = " 4 \n 65 \n 177 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 4 \n 65 \n 177 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16
@@ -248,7 +248,7 @@ name = "disk_kacnv_unmappable_passthrough"
 entry = 3
 resident = true
 startup_command = "A$=\"\u001bK\u0046\u007c\u004b\u005c\u001bH\":B$=KACNV$(A$):PRINT LEN(B$):PRINT ASC(MID$(B$,3,1)):PRINT ASC(MID$(B$,4,1))"
-out = " 8 \n 70 \n 124 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n160752 Bytes (156KB) free\nOk\n"
+out = " 8 \n 70 \n 124 \nM26-BASIC Ver 0.1.26 (Misato standard basic)\nCopyright (C) 2026 @saitamanistan\n157680 Bytes (153KB) free\nOk\n"
 
 [case.cold.seg0]
 0500 = 16

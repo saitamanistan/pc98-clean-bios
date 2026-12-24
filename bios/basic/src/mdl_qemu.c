@@ -481,6 +481,12 @@ static int getkey_raw(void)
 #endif
     ah = (uint8_t)(ax >> 8);
     if ((uint8_t)(ah - 0x62) < 10) {
+        if (*FAR_AT(0x0060, 0x1432, volatile uint16_t)) {
+            uint16_t seg = *FAR_AT(0x0060, 0x1430, volatile uint16_t);
+            uint16_t xoff = *FAR_AT(seg, 0x0014, volatile uint16_t);
+            if (*FAR_AT(seg, xoff + 2, volatile uint8_t))
+                return (int)(0x0200u | ah); /* FEP active: pass raw F1..F10 */
+        }
         fkey_pos = (uint8_t)((ah - 0x62) * 6);
         fkey_rem = 5;
         return console_ext(2 + fkey_pos++);

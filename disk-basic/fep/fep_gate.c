@@ -63,8 +63,14 @@
 #define KEY_RIGHT  0x1C
 #define KEY_LEFT   0x1D
 #define KEY_UP     0x1E
+#define KEY_DOWN   0x1F
 #define KEY_CRIGHT 0x06
 #define KEY_CLEFT  0x02
+#define KEY_F1     0x0262u
+#define KEY_F2     0x0263u
+#define KEY_F3     0x0264u
+#define KEY_F6     0x0267u
+#define KEY_F10    0x026Bu
 
 /* Reserved-block contract offsets (fepblk.asm). */
 #define BLK_HDR_INDEX_OFF  0x0E
@@ -79,6 +85,7 @@
 #define BLK_HDR_AUX_LEN    0x22
 #define BLK_HDR_KANA_TAB   0x24
 #define BLK_HDR_KANA_LEN   0x26
+#define BLK_HDR_GUIDE_FN   0x28
 #define XCHG_MAX_BYTES     224
 
 /* BASIC work-area cells published by the cold start (entry.c). */
@@ -86,6 +93,8 @@
 #define CELL_FEP_PRESENT 0x00601432UL /* engine loaded and ready */
 
 #define GUIDE_ROW 24
+#define GUIDE_COLS 80
+#define GUIDE_SAVED_BIT 0x8000u
 #define TEXT_ATTR 0xE1
 
 static fep g_fep;
@@ -135,9 +144,10 @@ static void xchg_reset(void)
 
 static void xchg_put(uint8_t b)
 {
-    if (g_commit_n < XCHG_MAX_BYTES)
+    if (g_commit_n < XCHG_MAX_BYTES) {
         blk_w8((uint16_t)(g_xchg_off + 4 + g_commit_n), b);
-    g_commit_n++;
+        g_commit_n++;
+    }
 }
 
 /* Append engine units to the exchange as KI/KO-bracketed bytes:
@@ -239,17 +249,23 @@ static uint16_t tv_put_unit(uint16_t col, fep_char u)
     return (uint16_t)(col + 1);
 }
 
+static void guide_row_op(uint16_t op)
+{
+    ((void (__far *)(uint16_t))(((uint32_t)g_blkseg << 16) | BLK_HDR_GUIDE_FN))(op);
+}
+
 static void render_guide(void)
 {
     uint16_t col = 0;
     uint16_t i;
     fep_view v;
 
-    for (i = 0; i < g_guide_len; i++)
-        tv_put(i, 0x20);
-    g_guide_len = 0;
-    if (!g_ready || g_fep.state == FEP_OFF)
+    if (!g_ready || g_fep.state == FEP_OFF) {
+        guide_row_op(0);
         return;
+    }
+
+    guide_row_op(1);
 
     fep_view_get(&g_fep, (fep_view __far *)FEP_FAR(&v));
     col = tv_put_unit(col, 0x2422); /* kana mode mark */
@@ -268,7 +284,6 @@ static void render_guide(void)
         while (*p != '\0')
             col = tv_put_unit(col, (fep_char)(uint8_t)*p++);
     }
-    g_guide_len = col;
 }
 
 /* ---- the gate entries ------------------------------------------- */
@@ -310,12 +325,18 @@ uint16_t fep_gate_key(uint16_t key, uint16_t blkseg)
         consumed = 1;
     } else if (g_fep.state == FEP_OFF) {
         return 0;
-    } else if (key == KEY_XFER) {
+    } else if (key == KEY_F10) {
+        engine_key(FEP_KEY_TOGGLE, 0);
+        consumed = 1;
+    } else if (key == KEY_F2) {
+        engine_key(FEP_KEY_ASCII_TOGGLE, 0);
+        consumed = 1;
+    } else if (key == KEY_XFER || key == KEY_F3 || key == ' ') {
         if (g_fep.state == FEP_INPUT || g_fep.state == FEP_CONVERT) {
             engine_key(FEP_KEY_SPACE, 0); /* convert / next candidate */
             consumed = 1;
         }
-    } else if (key == ' ') {
+    } else if (key == KEY_F6) {
         if (g_fep.state == FEP_INPUT || g_fep.state == FEP_CONVERT) {
             commit_all();
             consumed = 1;
@@ -325,16 +346,12 @@ uint16_t fep_gate_key(uint16_t key, uint16_t blkseg)
             engine_key(FEP_KEY_ENTER, 0); /* commit clause, move right */
             consumed = 1;
         } else if (g_fep.state == FEP_INPUT) {
-            engine_key(FEP_KEY_ENTER, 0); /* commit the kana as-is */
-            pass = 1;                       /* then submit the line */
+            engine_key(FEP_KEY_ENTER, 0); /* commit the kana as-is (no newline) */
             consumed = 1;
         }
     } else if (key == KEY_ESC) {
-        if (g_fep.state == FEP_CONVERT) {
-            engine_key(FEP_KEY_ESC, 0); /* back to the kana input */
-            consumed = 1;
-        } else if (g_fep.state == FEP_INPUT) {
-            engine_key(FEP_KEY_ESC, 0); /* clear the input */
+        if (g_fep.state == FEP_CONVERT || g_fep.state == FEP_INPUT) {
+            engine_key(FEP_KEY_ESC, 0);
             consumed = 1;
         }
     } else if (key == KEY_BS) {
@@ -349,6 +366,11 @@ uint16_t fep_gate_key(uint16_t key, uint16_t blkseg)
     } else if (key == KEY_UP) {
         if (g_fep.state == FEP_CONVERT) {
             engine_key(FEP_KEY_PREV, 0); /* previous candidate */
+            consumed = 1;
+        }
+    } else if (key == KEY_DOWN) {
+        if (g_fep.state == FEP_CONVERT) {
+            engine_key(FEP_KEY_SPACE, 0); /* next candidate */
             consumed = 1;
         }
     } else if (key == KEY_CRIGHT || key == KEY_RIGHT) {
@@ -391,9 +413,8 @@ uint16_t fep_gate_init(uint16_t blkseg)
     g_ready = 0;
     g_guide_len = 0;
 
-    /* The block must carry the gate signature. */
-    if (blk_r8(0) != 'M' || blk_r8(1) != '2' ||
-        blk_r8(2) != '6' || blk_r8(3) != 'F')
+    /* The block must carry the gate signature ('M26F'). */
+    if (blk_r16(0) != 0x324Du || blk_r16(2) != 0x4636u)
         return 0;
 
     g_xchg_off = blk_r16(BLK_HDR_XCHG_OFF);

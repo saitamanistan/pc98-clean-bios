@@ -44,8 +44,8 @@ disk_ext.obj: disk_ext.c ../bios/basic/src/basic_internal.h
 disk_ext.bin: disk_ext_gate.obj disk_ext.obj disk_ext.lnk
 	$(WLINK_CMD) @disk_ext.lnk
 
-disk-basic.fdi: ipl.bin resident.bin ext1200.bin disk_ext.bin FEPENG.BIN FEPBLK.BIN FEPDIC.FEP mkfdi.py
-	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --ext1200 ext1200.bin --disk-ext disk_ext.bin --fepeng FEPENG.BIN --fepblk FEPBLK.BIN --fepdic FEPDIC.FEP --out $@
+disk-basic.fdi: ipl.bin resident.bin ext1200.bin disk_ext.bin FEPENG.BIN FEPBLK.BIN M26FEP.DIC mkfdi.py
+	$(PYTHON) mkfdi.py --ipl ipl.bin --resident resident.bin --ext1200 ext1200.bin --disk-ext disk_ext.bin --fepeng FEPENG.BIN --fepblk FEPBLK.BIN --fepdic M26FEP.DIC --out $@
 
 # --- Issue #307: the resident FEP engine (vendored fep-core,
 # 16-bit JIS-unit configuration).  The core links twice: a first
@@ -59,7 +59,7 @@ disk-basic.fdi: ipl.bin resident.bin ext1200.bin disk_ext.bin FEPENG.BIN FEPBLK.
 # 1C0h paragraphs = 7,168).  fep_layout.py caps the FEPBLK.BIN
 # loader stream (final cluster copied at sector granularity) at
 # this size; the two must move together.
-FEP_BLK_CAP := 7168
+FEP_BLK_CAP := 10240
 
 FEP_CF := -q -za99 -0 -os -ms -zl -s -dFEP_CHAR_16BIT -dFEP_SCRATCH_FAR -dFEP_TABLES_FAR -Ifep -I$(WATCOM_H)
 FEP_HDRS := fep/fep_types.h fep/fep.h fep/dict.h fep/romaji.h fep/grammar.h fep/convert.h
@@ -90,10 +90,14 @@ fep_libc2.obj: fep/fep_libc2.c
 	$(WCC_CMD) $(FEP_CF) -nt=LIB2_TEXT -nc=LIB2C $< -fo=$@
 fep_tables.obj: fep/fep_tables.c fep/fep_types.h
 	$(WCC_CMD) $(FEP_CF) $< -fo=$@
+fep_kiko.obj: fep/fep_kiko.c ../bios/basic/src/basic_internal.h
+	$(WCC_CMD) -q -za99 -0 -os -ms -zl -s -I../bios/basic/src -I$(WATCOM_H) -nt=FEPBLK -nc=CODE $< -fo=$@
+fep_files.obj: fep/fep_files.c
+	$(WCC_CMD) -q -za99 -0 -os -ms -zl -s -I$(WATCOM_H) -nt=FEPBLK -nc=CODE $< -fo=$@
 
 FEP_CORE_OBJS := fep_hdr.obj fep.obj romaji.obj grammar.obj grammar_kana.obj convert.obj fep_gate.obj fep_dict_dos.obj fep_disk.obj fep_libc.obj fep_libc2.obj
 
-FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj resident.bin ext1200.bin disk_ext.bin fep/fep_layout.py fep/fep_core.lnk fep/fep_core2_head.lnk fep/fep_blk.lnk
+FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj fep_kiko.obj fep_files.obj resident.bin ext1200.bin disk_ext.bin fep/fep_layout.py fep/fep_core.lnk fep/fep_core2_head.lnk fep/fep_blk.lnk
 	$(WLINK_CMD) @fep/fep_core.lnk
 	$(PYTHON) fep/fep_layout.py --pass1 --map fep_core.map --resident $(shell wc -c < resident.bin) --ext1200 $(shell wc -c < ext1200.bin) --disk-ext $(shell wc -c < disk_ext.bin) --fill-asm fep_fill.asm --order-out fep_order.txt
 	$(WASM_CMD) -q -0 -ms fep_fill.asm -fo=fep_fill.obj
@@ -102,25 +106,25 @@ FEPENG.BIN FEPBLK.BIN: $(FEP_CORE_OBJS) fepblk.obj fep_tables.obj resident.bin e
 	$(WLINK_CMD) @fep/fep_blk.lnk
 	$(PYTHON) fep/fep_layout.py --pass2 --map fep_core2.map --bin fep_core2.bin --blk-map fep_blk.map --blk-bin fep_blk.bin --blk-cap $(FEP_BLK_CAP) --resident $(shell wc -c < resident.bin) --ext1200 $(shell wc -c < ext1200.bin) --disk-ext $(shell wc -c < disk_ext.bin) --resident-bin resident.bin --ext1200-bin ext1200.bin --disk-ext-bin disk_ext.bin --out FEPENG.BIN --blk-out FEPBLK.BIN
 
-# The .fepd dictionary is a build product: SKK-JISYO.M (SKK
+# The .fepd dictionary is a build product: SKK-JISYO.ML (SKK
 # Development Team, GPLv2 or later) is downloaded from the
 # skkdic mirror and converted by the vendored fep-core tool.
 # Neither the download nor the .fepd is committed.  Blocks are
 # capped at 24 entries so the largest block fits the resident
 # adapter's 704-byte cache; the check below fails the build if
 # a future dictionary outgrows it.
-dict/SKK-JISYO.M:
+dict/SKK-JISYO.ML:
 	mkdir -p dict
-	curl -fsSL -o $@ https://raw.githubusercontent.com/tats/skkdic/master/SKK-JISYO.M
+	curl -fsSL -o $@ https://raw.githubusercontent.com/tats/skkdic/master/SKK-JISYO.ML
 
-FEPDIC.FEP: fep/build_dict.py dict/SKK-JISYO.M
-	$(PYTHON) fep/build_dict.py --block-entries 24 dict/SKK-JISYO.M $@
+M26FEP.DIC: fep/build_dict.py dict/SKK-JISYO.ML
+	$(PYTHON) fep/build_dict.py --block-entries 24 dict/SKK-JISYO.ML $@
 	$(PYTHON) -c "import struct; d=open('$@','rb').read(); n=struct.unpack_from('<H',d,10)[0]; bio=struct.unpack_from('<I',d,16)[0]; offs=[struct.unpack_from('<I',d,bio+i*24+16)[0] for i in range(n)]+[len(d)]; m=max(offs[i+1]-offs[i] for i in range(n)); assert m<=704, 'largest dictionary block %d exceeds the 704-byte cache' % m; print('dictionary: %d blocks, largest %d bytes' % (n, m))"
 
 test: disk-basic.fdi
 	../.venv/bin/python tests/test_disk_basic.py
 
 clean:
-	rm -f *.obj *.bin *.fdi *.map FEPDIC.FEP fep_fill.asm fep_order.txt fep_core2.lnk
+	rm -f *.obj *.bin *.fdi *.map FEPDIC.FEP M26FEP.DIC fep_fill.asm fep_order.txt fep_core2.lnk
 
 .PHONY: all test clean
