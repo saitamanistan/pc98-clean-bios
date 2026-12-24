@@ -97,6 +97,10 @@ def _pack_fat_filesystem(
         hidden_sectors,
         total_sectors if total_sectors >= 0x10000 else 0,
     )
+    bpb[0x26] = 0x29  # Extended boot signature
+    struct.pack_into("<I", bpb, 0x27, 0x20261224)
+    bpb[0x2B:0x36] = b"ARCHIVE    "
+    bpb[0x36:0x3E] = b"FAT16   " if fat16 else b"FAT12   "
     bpb[510] = 0x55
     bpb[511] = 0xAA
     img[0:bps] = bpb
@@ -207,7 +211,9 @@ def pack_dir_to_hdd(src_dir: str, out_hdi_path: str) -> None:
     cyl_bytes = spt * heads * 512
     min_cyls = max(300, math.ceil((total_bytes * 1.25 + 2 * 1024 * 1024) / cyl_bytes))
     total_lbas = min_cyls * heads * spt
-    part_start = spt  # cylinder 0, head 1, sector 0
+    # Start partition on cylinder 1 (head 0, sector 0), matching PC-98 MS-DOS
+    # and create_cli.py conventions.
+    part_start = spt * heads
     part_sectors = total_lbas - part_start
 
     part_img = _pack_fat_filesystem(
@@ -241,24 +247,26 @@ def pack_dir_to_hdd(src_dir: str, out_hdi_path: str) -> None:
 
     # Disk sectors 0..part_start-1 (MBR at LBA 0, PC-98 partition table at LBA 1)
     prefix = bytearray(part_start * 512)
-    prefix[510] = 0x55
-    prefix[511] = 0xAA
-    # Partition entry 0 at LBA 1 (offset 512)
-    struct.pack_into(
-        "<BBBBBBBBBBBB16s",
-        prefix,
-        512,
-        0x81,          # mid: active/bootable
-        0x21,          # sid: DOS FAT16
-        0, 0,          # dum1, dum2
-        0, 0, 0, 0,    # ipl_sct, ipl_head, ipl_cyl(u16) -> packed below
-        0, 1,          # start_sct, start_head
-        0,             # dummy
-        0,             # dummy
-        b"ARCHIVE         ",
-    )
-    # Write proper 16-bit start_cyl (0), end_sct/head/cyl at 512+8..15
-    struct.pack_into("<BBHBBH", prefix, 512 + 8, 0, 1, 0, spt - 1, heads - 1, min_cyls - 1)
+    prefix[0x0FE] = 0x55
+    prefix[0x0FF] = 0xAA
+    prefix[0x1FE] = 0x55
+    prefix[0x1FF] = 0xAA
+    # PC-98 partition entry 0 at LBA 1 (offset 0x200), matching create_cli.py:
+    # +00 mid, +01 sid, +04 ipl CHS (0,0,1), +08 start CHS (0,0,1),
+    # +0C end CHS (spt-1, heads-1, min_cyls-1), +10 name[16].
+    p_off = 512
+    prefix[p_off + 0] = 0xA1  # bootable + FAT16 (PC-98 mid)
+    prefix[p_off + 1] = 0x81  # active + DOS (PC-98 sid)
+    prefix[p_off + 4] = 0
+    prefix[p_off + 5] = 0
+    struct.pack_into("<H", prefix, p_off + 6, 1)  # ipl_cyl = 1
+    prefix[p_off + 8] = 0
+    prefix[p_off + 9] = 0
+    struct.pack_into("<H", prefix, p_off + 10, 1)  # start_cyl = 1
+    prefix[p_off + 12] = spt - 1
+    prefix[p_off + 13] = heads - 1
+    struct.pack_into("<H", prefix, p_off + 14, min_cyls - 1)
+    prefix[p_off + 16 : p_off + 32] = b"ARCHIVE         "
 
     with open(out_hdi_path, "wb") as f:
         f.write(hdr)
