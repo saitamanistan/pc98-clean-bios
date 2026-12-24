@@ -488,16 +488,16 @@ static void deliver_irq(gr_session *s, uint32_t vec)
     restore_regs(s, saved);
 }
 
+/* Queue the make and let deliver_irq run the handler, exactly as
+   the diff machine (unicorn_pc98_c.c) does: deliver_irq checks IF
+   first, so a byte typed while the guest runs with IF=0 (e.g.
+   inside a bank-gate call) stays queued until do_slice retries it
+   with interrupts enabled.  Invoking the handler unconditionally
+   here was the actual cause of #25; see #312. */
 static void deliver_make(gr_session *s, uint8_t make)
 {
-    uint16_t off, seg;
-    uint64_t saved[N_ALL_REGS];
-    save_regs(s, saved);
     kbd_push(s, make);
-    off = mem16(s, 4 * 0x09);
-    seg = mem16(s, 4 * 0x09 + 2);
-    invoke(s, seg, off, BUDGET_DEFAULT);
-    restore_regs(s, saved);
+    deliver_irq(s, 0x09);
 }
 
 static void do_slice(gr_session *s, uint32_t budget)
@@ -507,6 +507,8 @@ static void do_slice(gr_session *s, uint32_t budget)
     uint8_t b = 0;
     deliver_irq(s, 0x08);
     deliver_irq(s, 0x0A);
+    if (s->kbd_len)
+        deliver_irq(s, 0x09);
     cs = (uint16_t)reg_read(s, UC_X86_REG_CS);
     ip = (uint32_t)reg_read(s, UC_X86_REG_IP);
     uc_mem_read(s->uc, (uint64_t)cs * 16 + ip, &b, 1);
