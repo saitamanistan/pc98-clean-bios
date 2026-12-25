@@ -131,3 +131,25 @@ Other memory sizes retain the original boot checks.
 The probe uses INT 2Fh AX=4300h/4310h and XMS AH=08h. DX must report
 3BC0h KiB free (15360 minus 64 for HMA), followed by the shell prompt.
 The same MEM and DIR checks follow. Run python3 test_xms.py for screen checks.
+
+### DOS application test API
+
+`dos_test_harness.py` exposes `DosSession` and `build_disk` for application
+integration tests. Supply clean BIOS banks, a FreeDOS(98) minimal 2HD boot
+image and a mapping of 8.3 names to bytes. `DosSession` boots once, reads the
+screen, waits for text with an instruction budget, and injects ASCII commands.
+Only an ephemeral copy is writable; no DOS or disk image is distributed here.
+The C Unicorn backend and its Python dependencies must be available. See
+[dos-test-harness.md](dos-test-harness.md) for the contract and limitations.
+
+```python
+from dos_test_harness import DosSession
+
+with DosSession(banks_dir, freedos_image, {"TEST.COM": binary}) as dos:
+    dos.wait("A:\\>")
+    dos.command("TEST")
+    dos.wait("TEST PASSED")
+```
+
+`command()` adds Enter. It currently accepts ASCII only, not named special
+keys. Waits use instruction budgets rather than wall-clock timeouts.
