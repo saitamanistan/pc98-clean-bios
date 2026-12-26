@@ -402,6 +402,95 @@ class GuiKeyboardTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_tab_and_shift_tab_go_to_emulator_without_stealing_focus(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(bank7=None, font=None, fdd1=None, fdd2=None,
+                                  mcp_port=0, no_mcp=True, headless_smoke=True)
+        win = back_console.BackConsoleWindow(args)
+        win.timer.stop()
+        try:
+            win.show()
+            app.processEvents()
+            win.setFocus()
+            app.processEvents()
+            sent = []
+            win._send_key = lambda sc, brk: sent.append((sc, brk))
+
+            def send_key(kind, key, mods=QtCore.Qt.NoModifier, text="", autorep=False):
+                ev = QtGui.QKeyEvent(kind, key, mods, text, autorep)
+                target = app.focusWidget() or win
+                QtWidgets.QApplication.sendEvent(target, ev)
+                app.processEvents()
+                return ev
+
+            # Plain Tab press + autorepeat + release goes to emulator (0x0F) and keeps focus on window
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Tab, QtCore.Qt.NoModifier, "\t")
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Tab, QtCore.Qt.NoModifier, "\t", autorep=True)
+            send_key(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_Tab, QtCore.Qt.NoModifier, "\t")
+            self.assertEqual(sent, [(0x0F, 0), (0x0F, 0), (0x0F, 1)])
+            self.assertIs(app.focusWidget(), win)
+
+            # Shift+Tab (Qt delivers Key_Backtab on press, and Key_Tab if Shift released first)
+            sent.clear()
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Shift, QtCore.Qt.ShiftModifier)
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Backtab, QtCore.Qt.ShiftModifier)
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Backtab, QtCore.Qt.ShiftModifier, autorep=True)
+            send_key(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_Shift, QtCore.Qt.NoModifier)
+            send_key(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_Tab, QtCore.Qt.NoModifier)
+            self.assertEqual(sent, [(0x70, 0), (0x0F, 0), (0x0F, 0), (0x70, 1), (0x0F, 1)])
+            self.assertIs(app.focusWidget(), win)
+
+            # Ctrl+Tab goes to emulator
+            sent.clear()
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Control, QtCore.Qt.ControlModifier)
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Tab, QtCore.Qt.ControlModifier)
+            send_key(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_Tab, QtCore.Qt.ControlModifier)
+            send_key(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_Control, QtCore.Qt.NoModifier)
+            self.assertEqual(sent, [(0x74, 0), (0x0F, 0), (0x0F, 1), (0x74, 1)])
+            self.assertIs(app.focusWidget(), win)
+
+            # Non-text controls must not take keyboard focus
+            for widget in (
+                win.layer_tabs,
+                win.gdc_view,
+                win.opna_output,
+                win.opna_mute,
+                win.opna_volume,
+                win.opna_fm_volume,
+                win.opna_ssg_volume,
+            ):
+                self.assertEqual(widget.focusPolicy(), QtCore.Qt.NoFocus, repr(widget))
+
+            # Text input focused: Tab does not leak into emulator, and clicking screen restores focus
+            sent.clear()
+            win.hex_dock.show()
+            app.processEvents()
+            win.hex_addr_edit.setFocus()
+            app.processEvents()
+            self.assertIs(app.focusWidget(), win.hex_addr_edit)
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Tab, QtCore.Qt.NoModifier, "\t")
+            send_key(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_Tab, QtCore.Qt.NoModifier, "\t")
+            self.assertEqual(sent, [])
+
+            win.hex_addr_edit.setFocus()
+            app.processEvents()
+            self.assertIs(app.focusWidget(), win.hex_addr_edit)
+            mp = QtGui.QMouseEvent(
+                QtCore.QEvent.MouseButtonPress,
+                QtCore.QPointF(10, 10),
+                QtCore.Qt.LeftButton,
+                QtCore.Qt.LeftButton,
+                QtCore.Qt.NoModifier,
+            )
+            QtWidgets.QApplication.sendEvent(win.screen_lbl, mp)
+            app.processEvents()
+            self.assertIs(app.focusWidget(), win)
+            send_key(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Tab, QtCore.Qt.NoModifier, "\t")
+            send_key(QtCore.QEvent.KeyRelease, QtCore.Qt.Key_Tab, QtCore.Qt.NoModifier, "\t")
+            self.assertEqual(sent, [(0x0F, 0), (0x0F, 1)])
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

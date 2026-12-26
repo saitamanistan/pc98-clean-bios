@@ -867,6 +867,9 @@ class Pc98Screen(QtWidgets.QWidget):
         super().mouseMoveEvent(event)
 
     def mousePressEvent(self, event):
+        win = self.window()
+        if win is not None:
+            win.setFocus(QtCore.Qt.MouseFocusReason)
         self._last_mouse_pos = event.position().toPoint()
         if self.mouse_event_cb is not None:
             self.mouse_event_cb(0, 0, self._qt_buttons_mask(event.buttons()))
@@ -1425,6 +1428,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         top_row = QtWidgets.QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
         self.layer_tabs = QtWidgets.QTabBar()
+        self.layer_tabs.setFocusPolicy(QtCore.Qt.NoFocus)
+        for child in self.layer_tabs.findChildren(QtWidgets.QToolButton):
+            child.setFocusPolicy(QtCore.Qt.NoFocus)
         self.layer_tabs.addTab("Composite (Std)")
         self.layer_tabs.addTab("TVRAM")
         self.layer_tabs.addTab("GVRAM")
@@ -1525,7 +1531,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         QtCore.Qt.Key_0: 0x0A, QtCore.Qt.Key_Minus: 0x0B,
         QtCore.Qt.Key_Equal: 0x0C, QtCore.Qt.Key_AsciiCircum: 0x0C,
         QtCore.Qt.Key_Backslash: 0x0D, QtCore.Qt.Key_Backspace: 0x0E,
-        QtCore.Qt.Key_Tab: 0x0F,
+        QtCore.Qt.Key_Tab: 0x0F, QtCore.Qt.Key_Backtab: 0x0F,
         QtCore.Qt.Key_Q: 0x10, QtCore.Qt.Key_W: 0x11, QtCore.Qt.Key_E: 0x12,
         QtCore.Qt.Key_R: 0x13, QtCore.Qt.Key_T: 0x14, QtCore.Qt.Key_Y: 0x15,
         QtCore.Qt.Key_U: 0x16, QtCore.Qt.Key_I: 0x17, QtCore.Qt.Key_O: 0x18,
@@ -1659,6 +1665,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
         key = event.key()
+        if key == QtCore.Qt.Key_Backtab:
+            key = QtCore.Qt.Key_Tab
         if self._is_alt_meta(event):
             key = QtCore.Qt.Key_Alt
         modifier_scancodes = {QtCore.Qt.Key_Shift: 0x70,
@@ -1769,13 +1777,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._send_key(sc, 0)
         return True
 
+    def focusNextPrevChild(self, next):
+        fw = self.focusWidget()
+        if isinstance(fw, (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)):
+            if super().focusNextPrevChild(next):
+                return True
+            self.setFocus(QtCore.Qt.TabFocusReason)
+            return True
+        return False
+
     def keyPressEvent(self, event):
         if event.isAutoRepeat():
-            if event.key() in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control,
-                               QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
+            key = QtCore.Qt.Key_Tab if event.key() == QtCore.Qt.Key_Backtab else event.key()
+            if key in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control,
+                       QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
                 event.accept()
                 return
-            entry = self._active_host_keys.get(event.key())
+            entry = self._active_host_keys.get(key)
             if entry is not None:
                 sc, synth_mod = entry
                 if synth_mod == "shift":
@@ -2565,6 +2583,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         bp_row = QtWidgets.QHBoxLayout()
         self.bp_edit = QtWidgets.QLineEdit()
+        self.bp_edit.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.bp_edit.setPlaceholderText("Phys 0x1FE00 or IO 0x92")
         btn_bp = QtWidgets.QPushButton("+ BP")
         btn_bp.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -2818,6 +2837,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         hl.setContentsMargins(6, 6, 6, 6)
         hrow = QtWidgets.QHBoxLayout()
         self.hex_addr_edit = QtWidgets.QLineEdit("0x00500")
+        self.hex_addr_edit.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.hex_addr_edit.setPlaceholderText("0x00500 or 0000:0500")
         self.hex_addr_edit.returnPressed.connect(self._jump_hex_addr)
         btn_go = QtWidgets.QPushButton("Go")
@@ -2900,6 +2920,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         sl.addWidget(self.serial_view, 1)
         stx_row = QtWidgets.QHBoxLayout()
         self.serial_tx_edit = QtWidgets.QLineEdit()
+        self.serial_tx_edit.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.serial_tx_edit.setPlaceholderText("Type text to send to COM1 RX (adds CR)...")
         self.serial_tx_edit.returnPressed.connect(self._send_com1_line)
         btn_ssend = QtWidgets.QPushButton("Send")
@@ -3007,6 +3028,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.gdc_dock = QtWidgets.QDockWidget("GDC / Palette", self)
         self.gdc_dock.setObjectName("gdc_dock")
         self.gdc_view = QtWidgets.QTextBrowser()
+        self.gdc_view.setFocusPolicy(QtCore.Qt.NoFocus)
         self.gdc_dock.setWidget(self.gdc_view)
         self._last_gdc_debug = None
         self.gdc_dock.visibilityChanged.connect(self._refresh_gdc_view)
@@ -3019,10 +3041,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         output_row = QtWidgets.QHBoxLayout()
         output_row.addWidget(QtWidgets.QLabel("Output"))
         self.opna_output = QtWidgets.QComboBox()
+        self.opna_output.setFocusPolicy(QtCore.Qt.NoFocus)
         self.opna_output.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.opna_output.setMinimumContentsLength(12)
         output_row.addWidget(self.opna_output, 1)
         self.opna_mute = QtWidgets.QPushButton("Mute")
+        self.opna_mute.setFocusPolicy(QtCore.Qt.NoFocus)
         self.opna_mute.setCheckable(True)
         output_row.addWidget(self.opna_mute)
         opna_layout.addLayout(output_row)
@@ -3054,6 +3078,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             lbl_title.setMinimumWidth(46)
             row.addWidget(lbl_title)
             slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+            slider.setFocusPolicy(QtCore.Qt.NoFocus)
             slider.setRange(0, maximum)
             slider.setValue(default)
             slider.setTickInterval(tick)
@@ -3119,6 +3144,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         opna_layout.addLayout(rhythm_row)
         opna_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
+        scroll.setFocusPolicy(QtCore.Qt.NoFocus)
         scroll.setWidgetResizable(True)
         scroll.setWidget(opna_panel)
         self.opna_dock.setWidget(scroll)
@@ -3209,6 +3235,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         for tb in self.findChildren(QtWidgets.QTabBar, options=QtCore.Qt.FindDirectChildrenOnly):
             if tb is layer_tabs:
                 continue
+            tb.setFocusPolicy(QtCore.Qt.NoFocus)
+            for child in tb.findChildren(QtWidgets.QToolButton):
+                child.setFocusPolicy(QtCore.Qt.NoFocus)
             for i in range(tb.count()):
                 existing = tb.tabButton(i, QtWidgets.QTabBar.RightSide)
                 if existing is not None and existing.objectName() == "DockTabCloseBtn":
@@ -3909,7 +3938,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             etype in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease)
             and (event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event))
         )
-        if obj in (self, mb) and etype == QtCore.QEvent.ShortcutOverride and is_alt:
+        is_tab = (
+            etype == QtCore.QEvent.ShortcutOverride
+            and event.key() in (QtCore.Qt.Key_Tab, QtCore.Qt.Key_Backtab)
+            and not (event.modifiers() & QtCore.Qt.AltModifier)
+            and not isinstance(
+                self.focusWidget(),
+                (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit),
+            )
+        )
+        if obj in (self, mb) and etype == QtCore.QEvent.ShortcutOverride and (is_alt or is_tab):
             event.accept()
             return True
         if obj is mb and etype in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
