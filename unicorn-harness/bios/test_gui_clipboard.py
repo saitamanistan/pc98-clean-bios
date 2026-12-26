@@ -189,6 +189,25 @@ class GuiClipboardTest(unittest.TestCase):
             with open(saved, "rb") as f:
                 self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
 
+    def test_copy_screen_image(self):
+        img = self.win._copy_screen_image()
+        self.assertIsNotNone(img)
+        self.assertFalse(img.isNull())
+        self.assertEqual((img.width(), img.height()), (640, 400))
+        clip_img = self.app.clipboard().image()
+        self.assertFalse(clip_img.isNull())
+        self.assertEqual((clip_img.width(), clip_img.height()), (640, 400))
+
+    def test_copy_screen_image_renderer_failure(self):
+        self.app.clipboard().setText("keep-me")
+        orig = self.win.lib.pc98_render_frame_rgb24
+        self.win.lib.pc98_render_frame_rgb24 = lambda *a, **kw: 0
+        try:
+            self.assertIsNone(self.win._copy_screen_image())
+            self.assertEqual(self.app.clipboard().text(), "keep-me")
+        finally:
+            self.win.lib.pc98_render_frame_rgb24 = orig
+
     def test_clipboard_shortcuts_do_not_reach_guest(self):
         calls = []
         self.win._copy_screen_text = lambda: calls.append("copy")
@@ -213,13 +232,15 @@ class GuiClipboardTest(unittest.TestCase):
         calls = []
         self.win._save_screenshot = lambda: calls.append("screenshot")
         self.win._copy_screen_text = lambda: calls.append("copy")
+        self.win._copy_screen_image = lambda: calls.append("copy_image")
         self.win._paste_from_clipboard = lambda: calls.append("paste")
         self.win._cancel_paste = lambda: calls.append("cancel")
         actions["Save Screenshot (PNG)..."].trigger()
         actions["Copy Screen Text"].trigger()
+        actions["Copy as Image"].trigger()
         actions["Paste Text to Guest"].trigger()
         actions["Cancel Paste"].trigger()
-        self.assertEqual(calls, ["screenshot", "copy", "paste", "cancel"])
+        self.assertEqual(calls, ["screenshot", "copy", "copy_image", "paste", "cancel"])
 
 
 if __name__ == "__main__":
