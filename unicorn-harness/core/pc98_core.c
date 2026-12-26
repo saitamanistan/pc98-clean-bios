@@ -4019,6 +4019,17 @@ void pc98_kbd_clear(pc98_machine_t *m)
 
 uint32_t pc98_kbd_len(const pc98_machine_t *m) { return m ? m->kbd_len : 0; }
 
+uint32_t pc98_kbd_peek(const pc98_machine_t *m, uint8_t *out, uint32_t cap)
+{
+    uint32_t i, n;
+    if (!m || !out || !cap || !m->kbd_rx || !m->kbd_cap)
+        return 0;
+    n = m->kbd_len < cap ? m->kbd_len : cap;
+    for (i = 0; i < n; i++)
+        out[i] = m->kbd_rx[(m->kbd_head + i) % m->kbd_cap];
+    return n;
+}
+
 void pc98_kbd_get_state(const pc98_machine_t *m, uint8_t *out_repeat_cfg,
                         uint8_t *out_leds)
 {
