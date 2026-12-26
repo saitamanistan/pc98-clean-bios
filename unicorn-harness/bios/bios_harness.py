@@ -427,6 +427,8 @@ class DMAC:
         ttype = ch.mode & 0x0C
         moved = 0
         expired = False
+        min_p = None
+        max_p = 0
         while moved < nbytes:
             if ch.now_count >= total:
                 expired = True
@@ -435,13 +437,20 @@ class DMAC:
                 else:
                     break
             if ttype == 0x04 and fetch is not None:
-                self.uc.mem_write(ch.phys(), fetch(moved))
+                p = ch.phys()
+                self.uc.mem_write(p, fetch(moved))
+                if min_p is None or p < min_p:
+                    min_p = p
+                if p + 1 > max_p:
+                    max_p = p + 1
             elif ttype == 0x08 and store is not None:
                 store(moved, self.uc.mem_read(ch.phys(), 1))
             self._step(ch)
             moved += 1
             if ch.now_count >= total:
                 expired = True
+        if min_p is not None and min_p < max_p:
+            self.uc.ctl_remove_cache(min_p, max_p)
         if expired:
             self.status |= 1 << chan        # TC reached
         self.status &= ~(1 << (chan + 4))   # request drops
