@@ -1133,6 +1133,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         self.running = False
         self.cpu_ips_limit = 0
+        self.fdd_auto_save = True
         self._last_limited_cpu_ips = 1_000_000
         self.opna_buffer_ms = 80
         self.gdc_clock_override = -1
@@ -2065,7 +2066,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_status()
         self._refresh_debugger()
 
-    def on_reset(self):
+    def on_reset(self, interactive=True):
+        if not self._maybe_save_dirty_fdd("resetting", interactive=interactive):
+            return
         was_running = self.running
         self.running = False
         self._stop_opna_audio()
@@ -2115,7 +2118,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_debugger()
         self._refresh_hex_dump()
 
-    def on_reload_app(self):
+    def on_reload_app(self, interactive=True):
+        if not self._maybe_save_dirty_fdd("reloading", interactive=interactive):
+            return
         self._save_ui_settings()
         self._cancel_paste()
         self.running = False
@@ -2176,15 +2181,50 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self.machine, drive, 1 if wp else 0)
         self._update_fdd_btn_labels()
 
-    def _maybe_save_dirty_fdd(self, action_label="closing", drive_id=None):
+    def _set_fdd_auto_save(self, enabled):
+        self.fdd_auto_save = bool(enabled)
+        act = getattr(self, "act_fdd_auto_save", None)
+        if act is not None and act.isChecked() != self.fdd_auto_save:
+            with QtCore.QSignalBlocker(act):
+                act.setChecked(self.fdd_auto_save)
+
+    def _auto_save_dirty_fdd(self, drive_id=None, show_warning=False):
+        if not self.machine or not getattr(self, "fdd_auto_save", True):
+            return True
+        if getattr(self.args, "headless_smoke", False):
+            return True
+        drives = (drive_id,) if drive_id in (1, 2) else (1, 2)
+        ok = True
+        for drive in drives:
+            if self.lib.pc98_fdc_get_write_protect_drive(self.machine, drive):
+                continue
+            if not self.lib.pc98_fdc_is_dirty_drive(self.machine, drive):
+                continue
+            with self.lib.lock:
+                rc = self.lib.pc98_fdc_save_file_drive(self.machine, drive, None)
+            if rc != 0:
+                ok = False
+                if show_warning:
+                    QtWidgets.QMessageBox.warning(
+                        self, "Save Error",
+                        f"Failed to write changes back to the FDD{drive} image."
+                    )
+        return ok
+
+    def _maybe_save_dirty_fdd(self, action_label="closing", drive_id=None, interactive=True):
         if not self.machine:
             return True
+        if getattr(self.args, "headless_smoke", False):
+            return True
+        if getattr(self, "fdd_auto_save", True):
+            if not self._auto_save_dirty_fdd(drive_id=drive_id, show_warning=interactive):
+                return False
         drives = (drive_id,) if drive_id in (1, 2) else (1, 2)
         dirty_drives = [d for d in drives
                         if self.lib.pc98_fdc_is_dirty_drive(self.machine, d)]
         if not dirty_drives:
             return True
-        if getattr(self.args, "headless_smoke", False):
+        if not interactive:
             return True
         ans = QtWidgets.QMessageBox.question(
             self,
@@ -2198,7 +2238,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             return False
         if ans == QtWidgets.QMessageBox.Yes:
             for drive in dirty_drives:
-                if self.lib.pc98_fdc_save_file_drive(self.machine, drive, None) != 0:
+                with self.lib.lock:
+                    rc = self.lib.pc98_fdc_save_file_drive(self.machine, drive, None)
+                if rc != 0:
                     QtWidgets.QMessageBox.warning(
                         self, "Save Error",
                         f"Failed to write changes back to the FDD{drive} image."
@@ -2474,8 +2516,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if not self.running:
                 self._refresh_debugger()
                 self._refresh_hex_dump()
-        if self._tick_div == 0 and self.heatmap_dock.isVisible():
-            self._refresh_heatmap_hex()
+        if self._tick_div == 0:
+            self._auto_save_dirty_fdd()
+            if self.heatmap_dock.isVisible():
+                self._refresh_heatmap_hex()
 
     def _build_debugger_dock(self):
         dock = QtWidgets.QDockWidget("Disasm", self)
@@ -2559,6 +2603,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.act_fdd_wp.setCheckable(True)
         self.act_fdd_wp.setChecked(True)
         self.act_fdd_wp.toggled.connect(self._set_fdd_write_protect)
+        self.act_fdd_auto_save = m_file.addAction("FDD: Auto-Save Writes")
+        self.act_fdd_auto_save.setCheckable(True)
+        self.act_fdd_auto_save.setChecked(True)
+        self.act_fdd_auto_save.toggled.connect(self._set_fdd_auto_save)
         m_file.addAction("Create FDD Image...", lambda: self._create_fdd_dialog())
         m_file.addAction("Create HDD Image...", lambda: self._create_hdd_dialog())
         m_file.addSeparator()
@@ -4308,6 +4356,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("opna/buffer_ms", self.opna_buffer_ms)
         s.setValue("hardware/machine_model", getattr(self, "machine_model", 2))
         s.setValue("hardware/cpu_ips_limit", getattr(self, "cpu_ips_limit", 0))
+        s.setValue("fdd/auto_save", getattr(self, "fdd_auto_save", True))
         s.sync()
 
     def _restore_ui_settings(self):
@@ -4351,6 +4400,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         ips = s.value("hardware/cpu_ips_limit", None)
         if ips is not None:
             self._set_cpu_ips_limit(int(ips))
+        self._set_fdd_auto_save(bool(s.value("fdd/auto_save", True, type=bool)))
 
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
@@ -4486,9 +4536,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             elif act == "pause":
                 self.on_stop()
             elif act == "reset":
-                self.on_reset()
+                self.on_reset(interactive=False)
             elif act == "reload_app":
-                QtCore.QTimer.singleShot(150, self.on_reload_app)
+                QtCore.QTimer.singleShot(150, lambda: self.on_reload_app(interactive=False))
                 return {"ok": True, "reloading": True}
             elif act == "step_into":
                 self.running = False
