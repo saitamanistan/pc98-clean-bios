@@ -1943,6 +1943,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             f"Copied {len(text.splitlines())} line(s) of screen text", 3000)
         return text
 
+    def _render_screen_qimage(self):
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        mode = self.layer_mode | (0x200 if self.scanlines_200 else 0)
+        n = self.lib.pc98_render_frame_rgb24(
+            self.machine, buf, ctypes.sizeof(buf), mode)
+        if n != 640 * 400 * 3:
+            return None
+        return QtGui.QImage(
+            buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888).copy()
+
+    def _copy_screen_image(self):
+        img = self._render_screen_qimage()
+        if img is None or img.isNull():
+            self.statusBar().showMessage(
+                "Copy image failed: renderer returned no frame", 5000)
+            return None
+        QtWidgets.QApplication.clipboard().setImage(img)
+        self.statusBar().showMessage(
+            f"Copied screen image ({img.width()}x{img.height()})", 3000)
+        return img
+
     def _save_screenshot(self, path=None):
         if path is None:
             pictures = os.path.join(os.path.expanduser("~"), "Pictures")
@@ -1956,16 +1977,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 return None
         if not path.lower().endswith(".png"):
             path += ".png"
-        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
-        mode = self.layer_mode | (0x200 if self.scanlines_200 else 0)
-        n = self.lib.pc98_render_frame_rgb24(
-            self.machine, buf, ctypes.sizeof(buf), mode)
-        if n != 640 * 400 * 3:
+        img = self._render_screen_qimage()
+        if img is None:
             self.statusBar().showMessage(
                 "Screenshot failed: renderer returned no frame", 5000)
             return None
-        img = QtGui.QImage(
-            buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
         if not img.save(path, "PNG"):
             self.statusBar().showMessage(
                 f"Screenshot failed: {path}", 5000)
@@ -2626,6 +2642,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_clip = mb.addMenu("&Clipboard")
         m_clip.addAction("Copy Screen Text\tCtrl+Shift+C",
                          lambda: self._copy_screen_text())
+        m_clip.addAction("Copy as Image",
+                         lambda: self._copy_screen_image())
         m_clip.addAction("Paste Text to Guest\tCtrl+Shift+V",
                          lambda: self._paste_from_clipboard())
         m_clip.addSeparator()
