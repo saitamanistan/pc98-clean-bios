@@ -344,5 +344,38 @@ class GdcStatusTests(unittest.TestCase):
         self.assertEqual(machine.port_in(0x60), 0x24)
 
 
+class DmacCacheInvalidationTests(unittest.TestCase):
+    def test_dev_write_invalidates_unicorn_tb_cache(self):
+        from unicorn import UC_ARCH_X86, UC_HOOK_INTR, UC_MODE_16, Uc
+        from unicorn.x86_const import UC_X86_REG_AX
+
+        uc = Uc(UC_ARCH_X86, UC_MODE_16)
+        uc.mem_map(0x0000, 0x10000)
+        uc.hook_add(UC_HOOK_INTR, lambda u, intno, ud: u.emu_stop())
+
+        prog1 = bytes([0xB8, 0x11, 0x11, 0xCD, 0x20])  # mov ax, 0x1111; int 20h
+        prog2 = bytes([0xB8, 0x22, 0x22, 0xCD, 0x20])  # mov ax, 0x2222; int 20h
+
+        uc.mem_write(0x0900, prog1)
+        uc.emu_start(0x0900, 0x0910)
+        self.assertEqual(uc.reg_read(UC_X86_REG_AX), 0x1111)
+
+        dmac = bios_harness.DMAC(uc)
+        ch = dmac.chan[2]
+        ch.page = 0
+        ch.base_addr = 0x0900
+        ch.base_count = len(prog2) - 1
+        ch.now_count = 0
+        ch.mode = 0x04  # single transfer, increment, device -> memory write
+        dmac.mask = 0x00
+
+        moved = dmac.dev_write(2, prog2)
+        self.assertEqual(moved, len(prog2))
+        self.assertEqual(bytes(uc.mem_read(0x0900, len(prog2))), prog2)
+
+        uc.emu_start(0x0900, 0x0910)
+        self.assertEqual(uc.reg_read(UC_X86_REG_AX), 0x2222)
+
+
 if __name__ == "__main__":
     unittest.main()
