@@ -1111,7 +1111,8 @@ class _PythonMachine:
                  cmt=None, fd_drives=(0,), ide_present=False,
                  ext_mib=0, ide_rom=None, gdc_vsync=False,
                  gdc_vsync_period=200, timer_irq=False,
-                 timer_cpu_hz=8_000_000):
+                 timer_cpu_hz=8_000_000, gfx_enabled=True,
+                 log_ports=True, audio_enabled=False):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -2009,7 +2010,8 @@ class CMachine:
                  cmt=None, fd_drives=(0,), ide_present=False,
                  ext_mib=0, ide_rom=None, gdc_vsync=False,
                  gdc_vsync_period=200, timer_irq=False,
-                 timer_cpu_hz=8_000_000):
+                 timer_cpu_hz=8_000_000, gfx_enabled=True,
+                 log_ports=True, audio_enabled=False):
         lib = _load_core_lib()
         if lib is None:
             raise RuntimeError("libunicorn_pc98.so is unavailable")
@@ -2028,8 +2030,8 @@ class CMachine:
         cfg.ide_present = 1 if ide_present else 0
         cfg.pp1284_present = 0
         cfg.prt_ready = 1
-        cfg.gfx_enabled = 1
-        cfg.log_ports = 1
+        cfg.gfx_enabled = 1 if gfx_enabled else 0
+        cfg.log_ports = 1 if log_ports else 0
         drives_mask = 0
         for d in fd_drives:
             drives_mask |= 1 << int(d)
@@ -2045,9 +2047,14 @@ class CMachine:
             lib.pc98_load_bank(self._c, idx, bank, len(bank))
         if ide_rom is not None:
             lib.pc98_load_ide_rom(self._c, ide_rom, len(ide_rom))
-        font = load_font()
-        if font is not None:
-            lib.pc98_load_font(self._c, font, len(font))
+        if gfx_enabled:
+            font = load_font()
+            if font is not None:
+                lib.pc98_load_font(self._c, font, len(font))
+        if audio_enabled:
+            lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+            lib.pc98_enable_opna.restype = ctypes.c_int
+            lib.pc98_enable_opna(self._c)
         if cmt is not None:
             b = bytes(cmt)
             lib.pc98_cmt_set_stream(self._c, b, len(b))

@@ -134,22 +134,40 @@ The same MEM and DIR checks follow. Run python3 test_xms.py for screen checks.
 
 ### DOS application test API
 
-`dos_test_harness.py` exposes `DosSession` and `build_disk` for application
-integration tests. Supply clean BIOS banks, a FreeDOS(98) minimal 2HD boot
-image and a mapping of 8.3 names to bytes. `DosSession` boots once, reads the
-screen, waits for text with an instruction budget, and injects ASCII commands.
-Only an ephemeral copy is writable; no DOS or disk image is distributed here.
-The C Unicorn backend and its Python dependencies must be available. See
-[dos-test-harness.md](dos-test-harness.md) for the contract and limitations.
+`dos_test_harness.py` exposes `DosSession`, `DosSnapshot`, `build_disk`,
+`extract_file`, `validate_files`, `key_sequence`, and `wait_for` for
+application integration tests. Supply clean BIOS banks, a FreeDOS(98) minimal
+2HD boot image and a mapping of 8.3 names to bytes. `DosSession` boots once
+with CI-minimal defaults (`gfx_enabled=False`, `audio_enabled=False`,
+`log_ports=False`, `slice_instructions=1_000_000`), reads TVRAM, waits for text
+with an instruction budget and register diagnostics on timeout, injects ASCII
+commands or named special keys, reads generated files back, and can snapshot
+and restore the booted prompt state without rebooting. Only an ephemeral copy
+is writable; no DOS or disk image is distributed here. The C Unicorn backend
+and its Python dependencies must be available.
+
+See [dos-test-harness.md](dos-test-harness.md) for the contract and
+[../../docs/dos-testing-manual.md](../../docs/dos-testing-manual.md) for the
+full manual (including Issue #338 changes, CI speedup patterns, special key
+codes, and GUI/MCP debugging).
 
 ```python
 from dos_test_harness import DosSession
 
 with DosSession(banks_dir, freedos_image, {"TEST.COM": binary}) as dos:
     dos.wait("A:\\>")
-    dos.command("TEST")
-    dos.wait("TEST PASSED")
+    prompt = dos.snapshot()
+    try:
+        dos.command("TEST")
+        dos.wait("TEST PASSED")
+        assert b"OK" in dos.read_file("RESULT.TXT")
+        dos.restore(prompt)
+    finally:
+        prompt.close()
 ```
 
-`command()` adds Enter. It currently accepts ASCII only, not named special
-keys. Waits use instruction budgets rather than wall-clock timeouts.
+Opt in to `gfx_enabled=True`, `audio_enabled=True`, or `log_ports=True` only
+when a test needs graphics hooks/font loading, OPNA audio, or port logging.
+`command()` adds Enter. Use `press()` for named special keys such as `ENTER`,
+`ESC`, `UP`, `F1`, `CTRL+C`, or `SHIFT+TAB`. Waits use instruction budgets
+rather than wall-clock timeouts.
