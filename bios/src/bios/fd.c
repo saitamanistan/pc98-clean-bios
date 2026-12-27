@@ -583,7 +583,7 @@ xfer_fail:
 static uint8_t fd_spt(uint8_t n, uint8_t al)
 {
     switch (n & 3) {
-    case 0:                 /* N=0 is rounded up to 512 B */
+    case 0: return 26;      /* 128 B sectors, 26 per track */
     case 2: return 18;
     case 1: return ((al & 0xF0) == 0x70) ? 16 : 26;
     default: return 8;
@@ -975,11 +975,6 @@ void fd_dispatch(struct saved_regs __far *r, uint16_t seg)
         fd_fail(r, 0x20);
         return;
     }
-    /* Transfers round N=0 up to 512-byte sectors
-     * (spec-1b-fdd.md, Transfers). */
-    if (n == 0 && (cmd == 0x01 || cmd == 0x02 ||
-                   cmd == 0x05 || cmd == 0x06))
-        n = 2;
     /* The seek-first modifier (and the flag forms' other
      * bits) folds into the transfer commands: the walk
      * addresses its start sector explicitly either way.

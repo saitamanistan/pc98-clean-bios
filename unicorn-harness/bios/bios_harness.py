@@ -5037,6 +5037,32 @@ def case_fd_iface_init(banks):
 
 
 
+def case_fd_n0_walk(banks):
+    """spec-1b-fdd.md, Transfers: on a medium with 128-byte
+    sectors (N=0) a track holds 26 sectors; a 27-sector READ
+    from C0/H0/S1 delivers sectors 1-26 of head 0 and then
+    sector 1 of head 1."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    sectors = {(0, 0, r): bytes([r]) * 128 for r in range(1, 27)}
+    sectors[(0, 1, 1)] = bytes([0x81]) * 128
+    m.fdc.media = {"n": 0, "sectors": sectors}
+    m.fdc.reset()
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=27 * 128,
+                          cx=0x0000, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    buf = bytes(m.uc.mem_read(0x3000 * 16, 27 * 128))
+    want = b"".join(sectors[(0, 0, r)] for r in range(1, 27)) + \
+        sectors[(0, 1, 1)]
+    if buf != want:
+        bad = next(i for i in range(len(want)) if buf[i] != want[i])
+        return "fail", "data differs at byte %d (sector index %d)" % (
+            bad, bad // 128)
+    return "pass", "27-sector N=0 READ walks 26 sectors, then head 1"
+
+
 def case_fd_n1_walk(banks):
     """spec-1b-fdd.md, Transfers (owner requirement): on a 1.2 MB
     2HD medium with 256-byte sectors (N=1) a track holds 26
@@ -9185,6 +9211,7 @@ CASE_FUNCS = {
     "CORE-FD-UNITMAP": case_fd_unitmap,
     "CORE-FD-UNREG": case_fd_unreg,
     "CORE-FD-IFACE-INIT": case_fd_iface_init,
+    "CORE-FD-N0-WALK": case_fd_n0_walk,
     "CORE-FD-N1-WALK": case_fd_n1_walk,
     "CORE-FD-NOREADY": case_fd_noready,
     "CORE-IPL-HANDOFF-N1": case_ipl_handoff_n1,
