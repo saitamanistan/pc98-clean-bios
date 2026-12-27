@@ -1920,6 +1920,12 @@ struct pc98_machine {
     void *gfx_snap;
     uint8_t *tvram_snap;
     uint8_t bda_snap[16];
+    uint8_t tgdc_cmd;
+    uint8_t tgdc_param_cnt;
+    uint32_t tgdc_cur_addr;
+    uint8_t tgdc_fifo[5];
+    uint8_t tgdc_fifo_pos;
+    uint8_t tgdc_fifo_len;
 };
 
 static void record_port(pc98_machine_t *m, int is_out, uint16_t port,
@@ -2612,6 +2618,21 @@ static uint8_t gdc_status(const pc98_machine_t *m)
            ((now_ns % 40274ULL) < 8000ULL ? 0x40u : 0u);
 }
 
+static uint8_t tgdc_status(const pc98_machine_t *m)
+{
+    uint8_t st = gdc_status(m);
+    if (m->tgdc_fifo_pos < m->tgdc_fifo_len)
+        st |= 0x01u;
+    return st;
+}
+
+static uint8_t tgdc_read_data(pc98_machine_t *m)
+{
+    if (m->tgdc_fifo_pos < m->tgdc_fifo_len)
+        return m->tgdc_fifo[m->tgdc_fifo_pos++];
+    return 0x00u;
+}
+
 /* ---- PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh ----------------
  *
  * Port A carries the button lines (0 = pressed) and one movement
@@ -2744,8 +2765,8 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         return sasi_read_data(&m->sasi);
     if (port == 0x82)
         return sasi_read_status(&m->sasi);
-    if (port == 0x60) return gdc_status(m);
-    if (port == 0x62) return 0x00;
+    if (port == 0x60) return tgdc_status(m);
+    if (port == 0x62) return tgdc_read_data(m);
     if (port == 0xA0) return gdc_status(m);
     if (port == 0xA2) return 0x00;
     if (port == 0x43)
@@ -3147,6 +3168,31 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
             fdc_reset(&m->fdc);
     } else if (port == 0xBE) {
         m->fdc.mode = b;
+    } else if (port == 0x62) {
+        m->tgdc_cmd = b;
+        m->tgdc_param_cnt = 0;
+        if (b == 0xE0u) {
+            m->tgdc_fifo[0] = (uint8_t)(m->tgdc_cur_addr & 0xFFu);
+            m->tgdc_fifo[1] = (uint8_t)((m->tgdc_cur_addr >> 8) & 0xFFu);
+            m->tgdc_fifo[2] = (uint8_t)((m->tgdc_cur_addr >> 16) & 0x03u);
+            m->tgdc_fifo[3] = 0x00u;
+            m->tgdc_fifo[4] = 0x00u;
+            m->tgdc_fifo_pos = 0;
+            m->tgdc_fifo_len = 5;
+        } else {
+            m->tgdc_fifo_pos = 0;
+            m->tgdc_fifo_len = 0;
+        }
+    } else if (port == 0x60) {
+        if (m->tgdc_cmd == 0x49u) {
+            if (m->tgdc_param_cnt == 0u)
+                m->tgdc_cur_addr = (m->tgdc_cur_addr & ~0xFFu) | b;
+            else if (m->tgdc_param_cnt == 1u)
+                m->tgdc_cur_addr = (m->tgdc_cur_addr & 0xFFu) | ((uint32_t)(b & 0x3Fu) << 8);
+            else if (m->tgdc_param_cnt == 2u)
+                m->tgdc_cur_addr = (m->tgdc_cur_addr & 0x3FFFu) | ((uint32_t)(b & 0x03u) << 16);
+        }
+        m->tgdc_param_cnt++;
     } else if (port >= 0x140 && port <= 0x14E) {
         pp1284_write(&m->pp1284, port, b);
     }

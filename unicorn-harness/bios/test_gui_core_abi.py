@@ -1771,5 +1771,24 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.assertEqual(self.lib.pc98_port_in(self.m, 0x9A0, 1) & 1, pegc)
 
 
+    def test_text_gdc_csrr_reads_back_cursor_address(self):
+        # Before CSRR, DATA READY (bit 0) must stay clear.
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x60, 1) & 0x01, 0)
+        # Program Text GDC cursor address via CSRW (0x49) to 0x1234.
+        self.lib.pc98_port_out(self.m, 0x62, 0x49, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0x34, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0x12, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0x00, 1)
+        # Issue CSRR (0xE0) and read 5 response bytes from port 0x62.
+        self.lib.pc98_port_out(self.m, 0x62, 0xE0, 1)
+        got = []
+        for _ in range(5):
+            self.assertEqual(self.lib.pc98_port_in(self.m, 0x60, 1) & 0x01, 1)
+            got.append(self.lib.pc98_port_in(self.m, 0x62, 1))
+        self.assertEqual(got, [0x34, 0x12, 0x00, 0x00, 0x00])
+        # Once drained, DATA READY clears again.
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x60, 1) & 0x01, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
