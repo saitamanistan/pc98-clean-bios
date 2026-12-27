@@ -183,6 +183,16 @@ TOOLS = [
 ]
 
 
+DIRECT_READ_TOOLS = frozenset({
+    "pc98_get_state",
+    "pc98_read_tvram",
+    "pc98_read_memory",
+    "pc98_disassemble",
+    "pc98_get_crt_info",
+    "pc98_get_gdc_state",
+})
+
+
 def start_mcp_server(window, host="127.0.0.1", port=9800):
     dispatcher = _UiDispatcher(window)
 
@@ -247,7 +257,10 @@ def start_mcp_server(window, host="127.0.0.1", port=9800):
                 name = params.get("name", "")
                 args = params.get("arguments") or {}
                 try:
-                    res = dispatcher.call(lambda: window.mcp_call_tool(name, args))
+                    if name in DIRECT_READ_TOOLS:
+                        res = window.mcp_call_tool(name, args)
+                    else:
+                        res = dispatcher.call(lambda: window.mcp_call_tool(name, args))
                     if isinstance(res, dict) and res.get("_image_png"):
                         b64 = base64.b64encode(res["_image_png"]).decode("ascii")
                         content = [{"type": "image", "data": b64, "mimeType": "image/png"}]

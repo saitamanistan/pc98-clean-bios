@@ -2092,15 +2092,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._stop_opna_audio()
         self._cancel_paste()
         self.frame_worker.stop()
-        self.frame_worker.join(timeout=2.0)
+        self.frame_worker.join(timeout=0.5)
         for btn in self._kbd_led_btns.values():
             with QtCore.QSignalBlocker(btn):
                 btn.setChecked(False)
         self._active_host_keys.clear()
+        old_machine = self.machine
         with self.lib.lock:
-            if self.machine:
-                self.lib.set_machine(None)
-                self.lib.pc98_destroy(self.machine)
+            self.lib.set_machine(None)
             self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
             wps = getattr(self, "_watchpoints", {})
             if wps:
@@ -2117,6 +2116,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._heat_counts = [0] * 256
             self._exec_bps.clear()
             self._load_initial_roms_and_media()
+        if old_machine:
+            self._destroy_machine_async(old_machine)
         self.running = was_running
         self.frame_worker = _FrameWorker(self)
         self.frame_worker.start()
@@ -4490,8 +4491,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._archive_session.cleanup_all()
         super().closeEvent(event)
 
+    def _destroy_machine_async(self, machine):
+        destroy_fn = getattr(self.lib, "pc98_destroy", None)
+        if not destroy_fn:
+            return
+        th = threading.Thread(
+            target=lambda: destroy_fn(machine),
+            name="pc98-machine-destroy",
+            daemon=True,
+        )
+        th.start()
+
     def mcp_call_tool(self, name, args):
-        self._pulse_mcp_lamp()
+        if QtCore.QThread.currentThread() == self.thread():
+            self._pulse_mcp_lamp()
+        else:
+            QtCore.QMetaObject.invokeMethod(
+                self, "_pulse_mcp_lamp", QtCore.Qt.QueuedConnection)
         if name == "pc98_get_state":
             regs = Pc98Regs()
             self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
