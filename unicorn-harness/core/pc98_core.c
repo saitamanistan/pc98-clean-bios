@@ -1911,8 +1911,8 @@ struct pc98_machine {
     pthread_cond_t worker_cond;
     pthread_t worker_thread;
     int worker_started;
-    int worker_running;
-    int worker_exit;
+    atomic_int worker_running;
+    atomic_int worker_exit;
     int worker_stop_pending;
     pc98_stop_info_t worker_stop_info;
     uint64_t worker_ips_limit;
@@ -3359,9 +3359,11 @@ void pc98_destroy(pc98_machine_t *m)
     if (!m)
         return;
     if (m->worker_started) {
+        atomic_store(&m->worker_exit, 1);
+        atomic_store(&m->worker_running, 0);
+        if (m->uc)
+            uc_emu_stop(m->uc);
         pthread_mutex_lock(&m->emu_lock);
-        m->worker_exit = 1;
-        m->worker_running = 0;
         pthread_cond_broadcast(&m->worker_cond);
         pthread_mutex_unlock(&m->emu_lock);
         pthread_join(m->worker_thread, NULL);
@@ -6253,7 +6255,11 @@ void pc98_emu_lock(pc98_machine_t *m)
     if (!m)
         return;
     atomic_fetch_add(&m->emu_waiters, 1);
-    pthread_mutex_lock(&m->emu_lock);
+    if (pthread_mutex_trylock(&m->emu_lock) != 0) {
+        if (atomic_load(&m->worker_running) && m->uc)
+            uc_emu_stop(m->uc);
+        pthread_mutex_lock(&m->emu_lock);
+    }
 }
 
 void pc98_emu_unlock(pc98_machine_t *m)
@@ -6274,13 +6280,13 @@ static void *worker_thread_fn(void *arg)
         uint64_t ips_limit;
         uint64_t slice = 20000u;
         pthread_mutex_lock(&m->emu_lock);
-        while (!m->worker_exit &&
-               (!m->worker_running || atomic_load(&m->emu_waiters) > 0)) {
+        while (!atomic_load(&m->worker_exit) &&
+               (!atomic_load(&m->worker_running) || atomic_load(&m->emu_waiters) > 0)) {
             pthread_cond_wait(&m->worker_cond, &m->emu_lock);
             win_start = mono_ns();
             win_insns = 0;
         }
-        if (m->worker_exit) {
+        if (atomic_load(&m->worker_exit)) {
             pthread_mutex_unlock(&m->emu_lock);
             break;
         }
@@ -6308,7 +6314,7 @@ static void *worker_thread_fn(void *arg)
         win_insns += slice;
         if (m->last_stop.reason == 2 || m->last_stop.reason == 3 ||
             m->last_stop.reason == 4 || m->last_stop.reason == 6) {
-            m->worker_running = 0;
+            atomic_store(&m->worker_running, 0);
             m->worker_stop_pending = 1;
             m->worker_stop_info = m->last_stop;
         }
@@ -6326,7 +6332,7 @@ void pc98_worker_set_running(pc98_machine_t *m, int running, uint64_t ips_limit)
         if (pthread_create(&m->worker_thread, NULL, worker_thread_fn, m) == 0)
             m->worker_started = 1;
     }
-    m->worker_running = running ? 1 : 0;
+    atomic_store(&m->worker_running, running ? 1 : 0);
     m->worker_ips_limit = ips_limit;
     pc98_emu_unlock(m);
 }
