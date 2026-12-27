@@ -1120,17 +1120,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
         self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "2"))
-        self.cfg.ide_present = 1 if (getattr(args, "hdd1", None) or
-                                     getattr(args, "hdd2", None)) else 0
+        self._settings = getattr(args, "settings", None) or QtCore.QSettings(
+            "pc98-clean-bios", "BackConsole")
+        self._fdd1_path = args.fdd1 or self._restore_saved_media_path("fdd1")
+        self._fdd2_path = args.fdd2 or self._restore_saved_media_path("fdd2")
+        self._hdd1_path = getattr(args, "hdd1", None) or self._restore_saved_media_path("hdd1")
+        self._hdd2_path = getattr(args, "hdd2", None) or self._restore_saved_media_path("hdd2")
+        self.cfg.ide_present = 1 if (self._hdd1_path or self._hdd2_path) else 0
         self.cfg.fd_drives_mask = 0x3
         self.machine_model = 2
         self.cfg.machine_model = self.machine_model
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.lib.set_machine(self.machine)
-        self._fdd1_path = args.fdd1
-        self._fdd2_path = args.fdd2
-        self._hdd1_path = getattr(args, "hdd1", None)
-        self._hdd2_path = getattr(args, "hdd2", None)
         self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
 
@@ -1146,7 +1147,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.display_filter = "auto"
         self.crt_scanlines = False
         self.pixel_1to1 = True
-        self._last_media_dir = ROOT
+        saved_dir = str(self._settings.value("media/last_dir", "", type=str) or "")
+        self._last_media_dir = saved_dir if (saved_dir and os.path.isdir(saved_dir)) else ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
         self.prev_counters = Pc98AccessCounters()
         self.last_fps_t = time.monotonic()
@@ -1235,8 +1237,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._paste_timer.setInterval(10)
         self._paste_timer.timeout.connect(self._paste_pump)
         self.screen_active = True
-        self._settings = getattr(args, "settings", None) or QtCore.QSettings(
-            "pc98-clean-bios", "BackConsole")
         self.frame_worker = _FrameWorker(self)
         self.frame_worker.start()
         self._setup_opna_audio()
@@ -4371,6 +4371,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 f"KBD: Rep={rep:02X} LED={leds:02X}"
             )
 
+    def _restore_saved_media_path(self, key):
+        saved = str(self._settings.value(f"media/{key}", "", type=str) or "")
+        if saved and os.path.isfile(saved) and not archive_mount.is_archive(saved):
+            return saved
+        return None
+
+    def _is_temp_archive_path(self, drive_id, path):
+        if not path:
+            return False
+        tmp_dir = self._archive_session._drive_dirs.get(drive_id)
+        if not tmp_dir:
+            return False
+        tmp_real = os.path.realpath(tmp_dir)
+        path_real = os.path.realpath(path)
+        return path_real == tmp_real or path_real.startswith(tmp_real + os.sep)
+
     def _save_ui_settings(self):
         s = self._settings
         s.setValue("dock_state", self.saveState())
@@ -4395,6 +4411,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("hardware/machine_model", getattr(self, "machine_model", 2))
         s.setValue("hardware/cpu_ips_limit", getattr(self, "cpu_ips_limit", 0))
         s.setValue("fdd/auto_save", getattr(self, "fdd_auto_save", True))
+        if self._last_media_dir:
+            s.setValue("media/last_dir", self._last_media_dir)
+        for drive_id, key, path in (
+            (1, "fdd1", self._fdd1_path),
+            (2, "fdd2", self._fdd2_path),
+            (3, "hdd1", self._hdd1_path),
+            (4, "hdd2", self._hdd2_path),
+        ):
+            if path and not self._is_temp_archive_path(drive_id, path):
+                s.setValue(f"media/{key}", path)
+            else:
+                s.remove(f"media/{key}")
         s.sync()
 
     def _restore_ui_settings(self):
