@@ -1127,6 +1127,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._hdd1_path = getattr(args, "hdd1", None) or self._restore_saved_media_path("hdd1")
         self._hdd2_path = getattr(args, "hdd2", None) or self._restore_saved_media_path("hdd2")
         self.cfg.ide_present = 1 if (self._hdd1_path or self._hdd2_path) else 0
+        self._boot_drive = self._restore_saved_boot_drive()
         self.cfg.fd_drives_mask = 0x3
         self.machine_model = 2
         self.cfg.machine_model = self.machine_model
@@ -1344,6 +1345,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if self._hdd2_path and os.path.isfile(self._hdd2_path):
             self.lib.pc98_swap_media(self.machine, 4, self._hdd2_path.encode("utf-8"))
         self.lib.pc98_reset_cpu(self.machine)
+        self._apply_boot_drive_request()
 
     def _build_toolbar(self):
         tb = QtWidgets.QToolBar("Controls")
@@ -1364,14 +1366,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.lib.pc98_fdc_set_write_protect_drive(self.machine, 1, 1)
             self.lib.pc98_fdc_set_write_protect_drive(self.machine, 2, 1)
         self._update_fdd_btn_labels()
-        hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
-        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
+        self.btn_hdd1 = QtWidgets.QPushButton()
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
-        hdd2_label = os.path.basename(self._hdd2_path) if self._hdd2_path else "[None]"
-        self.btn_hdd2 = QtWidgets.QPushButton(f"HDD2: {hdd2_label}")
+        self.btn_hdd2 = QtWidgets.QPushButton()
         self.btn_hdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd2.clicked.connect(lambda: self._hdd_menu(4, self.btn_hdd2, "HDD2"))
+        self._update_hdd_btn_labels()
         tb.addWidget(self.btn_fdd1)
         tb.addWidget(self.btn_fdd2)
         tb.addWidget(self.btn_hdd1)
@@ -2098,6 +2099,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 btn.setChecked(False)
         self._active_host_keys.clear()
         old_machine = self.machine
+        self.cfg.ide_present = 1 if (self._hdd1_path or self._hdd2_path) else 0
         with self.lib.lock:
             self.lib.set_machine(None)
             self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
@@ -2132,6 +2134,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         with self.lib.lock:
             if self.machine:
                 self.lib.pc98_reset_cpu(self.machine)
+                self._apply_boot_drive_request()
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()
@@ -2173,7 +2176,45 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             argv.extend(["--mcp-port", str(self.args.mcp_port)])
         os.execv(sys.executable, argv)
 
+    _BOOT_DRIVE_CODES = {
+        None: 0,      # Auto: FD -> IDE#0 -> BASIC
+        "fdd1": 1,    # FD only
+        "hdd1": 2,    # IDE#0 only
+    }
+
+    def _restore_saved_boot_drive(self):
+        val = str(self._settings.value("media/boot_drive", "", type=str) or "").strip().lower()
+        return val if val in ("fdd1", "hdd1") else None
+
+    def _apply_boot_drive_request(self):
+        if not getattr(self, "machine", None):
+            return
+        code = self._BOOT_DRIVE_CODES.get(getattr(self, "_boot_drive", None), 0)
+        buf = ctypes.c_uint8(code)
+        self.lib.pc98_mem_write(self.machine, 0x04D0, ctypes.byref(buf), 1)
+
+    def _set_boot_drive(self, drive_key):
+        key = drive_key if drive_key in ("fdd1", "hdd1") else None
+        self._boot_drive = key
+        self._update_fdd_btn_labels()
+        self._update_hdd_btn_labels()
+        self._apply_boot_drive_request()
+
+    def _update_hdd_btn_labels(self):
+        boot_drive = getattr(self, "_boot_drive", None)
+        for key, btn, prefix, path in (
+            ("hdd1", getattr(self, "btn_hdd1", None), "HDD1", self._hdd1_path),
+            ("hdd2", getattr(self, "btn_hdd2", None), "HDD2", self._hdd2_path),
+        ):
+            if btn is not None:
+                suffix = " [BOOT]" if boot_drive == key else ""
+                if path:
+                    btn.setText(f"{prefix}: {os.path.basename(path)}{suffix}")
+                else:
+                    btn.setText(f"{prefix}: [None]{suffix}")
+
     def _update_fdd_btn_labels(self):
+        boot_drive = getattr(self, "_boot_drive", None)
         for drive_id, btn, prefix, path in (
             (1, getattr(self, "btn_fdd1", None), "FDD1", self._fdd1_path),
             (2, getattr(self, "btn_fdd2", None), "FDD2", self._fdd2_path),
@@ -2182,6 +2223,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 wp = bool(self.machine and self.lib.pc98_fdc_get_write_protect_drive(
                     self.machine, drive_id))
                 suffix = " [WP]" if wp else ""
+                if boot_drive == f"fdd{drive_id}":
+                    suffix += " [BOOT]"
                 btn.setText(f"{prefix}: {os.path.basename(path)}{suffix}" if path else f"{prefix}: [Empty]")
         act_wp = getattr(self, "act_fdd_wp", None)
         if act_wp is not None:
@@ -2277,6 +2320,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_wp.setCheckable(True)
         act_wp.setChecked(bool(self.machine and self.lib.pc98_fdc_get_write_protect_drive(
             self.machine, drive_id)))
+        act_boot = None
+        if drive_id == 1:
+            menu.addSeparator()
+            act_boot = menu.addAction("Boot Flag (BOOT)")
+            act_boot.setCheckable(True)
+            act_boot.setChecked(getattr(self, "_boot_drive", None) == "fdd1")
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
         if chosen == act_swap:
             self._swap_dialog(drive_id, btn, prefix)
@@ -2284,6 +2333,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._eject_drive(drive_id, btn, prefix)
         elif chosen == act_wp:
             self._set_fdd_write_protect(act_wp.isChecked(), drive_id)
+        elif act_boot is not None and chosen == act_boot:
+            self._set_boot_drive("fdd1" if act_boot.isChecked() else None)
 
     def _resolve_media_path(self, drive_id, path, prefix):
         if not archive_mount.is_archive(path):
@@ -2372,7 +2423,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     if drive_id in (1, 2):
                         self._update_fdd_btn_labels()
                     else:
-                        btn.setText(f"{prefix}: {os.path.basename(path)}")
+                        self._update_hdd_btn_labels()
                     self._refresh_disk_explorer()
                 else:
                     QtWidgets.QMessageBox.warning(
@@ -2384,7 +2435,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         menu = QtWidgets.QMenu(self)
         act_swap = menu.addAction("Mount / Swap HDD Image...")
         act_eject = menu.addAction("Unmount")
-        act_eject.setEnabled(not btn.text().endswith("[None]"))
+        act_eject.setEnabled(not btn.text().startswith(f"{prefix}: [None]"))
+        act_boot = None
+        if drive_id == 3:
+            menu.addSeparator()
+            act_boot = menu.addAction("Boot Flag (BOOT)")
+            act_boot.setCheckable(True)
+            act_boot.setChecked(getattr(self, "_boot_drive", None) == "hdd1")
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
         if chosen == act_swap:
             self._swap_dialog(
@@ -2401,9 +2458,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self._archive_session.cleanup_drive(drive_id)
                 if drive_id == 3:
                     self._hdd1_path = None
+                    if getattr(self, "_boot_drive", None) == "hdd1":
+                        self._boot_drive = None
+                        self._apply_boot_drive_request()
                 elif drive_id == 4:
                     self._hdd2_path = None
-                btn.setText(f"{prefix}: [None]")
+                self._update_hdd_btn_labels()
+        elif act_boot is not None and chosen == act_boot:
+            self._set_boot_drive("hdd1" if act_boot.isChecked() else None)
 
     HDD_BYTES_PER_CYLINDER = 512 * 17 * 8
 
@@ -4167,6 +4229,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
             if drive_id == 1:
                 self._fdd1_path = None
+                if getattr(self, "_boot_drive", None) == "fdd1":
+                    self._boot_drive = None
+                    self._apply_boot_drive_request()
             elif drive_id == 2:
                 self._fdd2_path = None
             if drive_id in (1, 2):
@@ -4424,6 +4489,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 s.setValue(f"media/{key}", path)
             else:
                 s.remove(f"media/{key}")
+        boot_drive = getattr(self, "_boot_drive", None)
+        if boot_drive in ("fdd1", "hdd1"):
+            s.setValue("media/boot_drive", boot_drive)
+        else:
+            s.remove("media/boot_drive")
         s.sync()
 
     def _restore_ui_settings(self):
