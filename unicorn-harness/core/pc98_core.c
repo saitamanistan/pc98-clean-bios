@@ -1787,6 +1787,11 @@ struct pc98_machine {
     int mouse_irq_pending;
     int mouse_slave_isr, mouse_master_isr;
 
+    /* Body / software DIP switches (active-low: 0=ON, 1=OFF).
+     * NP21W defaults: SW1=3Eh, SW2=73h, SW3=7Bh. */
+    uint8_t dipsw[3];
+    uint8_t swdip_ctrl;
+
     /* Calendar */
     uint8_t cal_mode;
     uint8_t cal_port;
@@ -2694,9 +2699,9 @@ static uint8_t mouseif_read_portc(pc98_machine_t *m)
     if (m->mouse_mode & 0x01u) {
         ret &= 0xF0u;
         ret |= 0x08u;
-        /* Body DIP switches, NP21W defaults 3e 73 7b. */
-        ret |= (uint8_t)((0x7Bu >> 5) & 0x04u);
-        ret |= (uint8_t)(((~0x3Eu) >> 4) & 0x03u);
+        /* Body DIP switches (active-low: 0=ON, 1=OFF). */
+        ret |= (uint8_t)((m->dipsw[2] >> 5) & 0x04u);
+        ret |= (uint8_t)(((~m->dipsw[0]) >> 4) & 0x03u);
     }
     return ret;
 }
@@ -2841,8 +2846,13 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (port == 0x21 || port == 0x23 || port == 0x25 || port == 0x27)
         return m->dmac.chan[((port >> 1) + 1) & 3u].page;
     if (port == 0x22) return m->cal_mode;
+    if (port == 0x31) return m->dipsw[1];
     if (port == 0x33) return 0xF0u | (uint32_t)(m->cal_out & 1u);
     if (port == 0x35) return m->sys_port_c;
+    if (port == 0x841E) return m->dipsw[0];
+    if (port == 0x851E) return m->dipsw[1];
+    if (port == 0x861E) return m->dipsw[2];
+    if (port == 0x8F1F) return m->swdip_ctrl;
     if (port == 0xF6) return 0x5Eu | (m->a20_open ? 0u : 1u);
     if (port == 0xF2) return 0x2Eu | (m->a20_open ? 0u : 1u);
     if (m->gfx) {
@@ -3014,6 +3024,14 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         m->cal_mode = b;
     } else if (port == 0x20) {
         cal_serial_write(m, b);
+    } else if (port == 0x8F1F) {
+        m->swdip_ctrl = b;
+    } else if (port == 0x841E && m->swdip_ctrl == 0x80u) {
+        m->dipsw[0] = b;
+    } else if (port == 0x851E && m->swdip_ctrl == 0x80u) {
+        m->dipsw[1] = b;
+    } else if (port == 0x861E && m->swdip_ctrl == 0x80u) {
+        m->dipsw[2] = b;
     }
 
     if (port == 0x35) {
@@ -3335,6 +3353,19 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     m->mouse_latch_y = -1;
     m->mouse_buttons = 0xE0u;
     m->cal_mode = 0xFF;
+    m->dipsw[0] = 0x3Eu;
+    m->dipsw[1] = 0x73u;
+    m->dipsw[2] = 0x7Bu;
+    m->swdip_ctrl = 0xC0u;
+    {
+        /* Factory-default PC-98 memory switches at A3FE2h + 4n. */
+        static const uint8_t def_memsw[8] = {
+            0x48u, 0x05u, 0x04u, 0x00u, 0x01u, 0x00u, 0x00u, 0x6Eu
+        };
+        unsigned i;
+        for (i = 0; i < 8; i++)
+            uc_mem_write(uc, 0xA3FE2u + 4u * i, &def_memsw[i], 1);
+    }
     {
         static const uint8_t init_cal[7] = {0x26, 1, 4, 0x01, 0x00, 0x00, 0x00};
         memcpy(m->cal_time, init_cal, 7);
@@ -6267,6 +6298,55 @@ int pc98_get_machine_model(const pc98_machine_t *m)
     if (!m)
         return 2;
     return m->cfg.machine_model;
+}
+
+void pc98_set_dipsw(pc98_machine_t *m, const uint8_t dipsw[3])
+{
+    if (!m || !dipsw)
+        return;
+    m->dipsw[0] = dipsw[0];
+    m->dipsw[1] = dipsw[1];
+    m->dipsw[2] = dipsw[2];
+}
+
+void pc98_get_dipsw(const pc98_machine_t *m, uint8_t out[3])
+{
+    if (!out)
+        return;
+    if (!m) {
+        out[0] = 0x3Eu;
+        out[1] = 0x73u;
+        out[2] = 0x7Bu;
+        return;
+    }
+    out[0] = m->dipsw[0];
+    out[1] = m->dipsw[1];
+    out[2] = m->dipsw[2];
+}
+
+void pc98_set_memsw(pc98_machine_t *m, const uint8_t memsw[8])
+{
+    unsigned i;
+    if (!m || !m->uc || !memsw)
+        return;
+    for (i = 0; i < 8; i++)
+        uc_mem_write(m->uc, 0xA3FE2u + 4u * i, &memsw[i], 1);
+}
+
+void pc98_get_memsw(const pc98_machine_t *m, uint8_t out[8])
+{
+    unsigned i;
+    if (!out)
+        return;
+    if (!m || !m->uc) {
+        static const uint8_t def_memsw[8] = {
+            0x48u, 0x05u, 0x04u, 0x00u, 0x01u, 0x00u, 0x00u, 0x6Eu
+        };
+        memcpy(out, def_memsw, 8);
+        return;
+    }
+    for (i = 0; i < 8; i++)
+        uc_mem_read(m->uc, 0xA3FE2u + 4u * i, &out[i], 1);
 }
 
 int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)

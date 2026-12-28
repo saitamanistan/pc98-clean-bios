@@ -84,7 +84,7 @@ PC98_IO_PORT_NAMES = {
     0x27: "DMAC Ch0 Bank",
     0x29: "DMAC Addr/Bank Mode",
     0x30: "RS-232C (8251A) Data",
-    0x31: "System PPI Port A (DIPSW1)",
+    0x31: "System PPI Port A (DIPSW2)",
     0x32: "RS-232C (8251A) Ctrl/Stat",
     0x33: "System PPI Port B (Status)",
     0x35: "System PPI Port C (Beep/RS)",
@@ -95,6 +95,10 @@ PC98_IO_PORT_NAMES = {
     0x43: "Keyboard (8251A) Ctrl/Stat",
     0x44: "Printer PPI Port C",
     0x46: "Printer PPI Control",
+    0x841E: "Software DIPSW 1",
+    0x851E: "Software DIPSW 2",
+    0x861E: "Software DIPSW 3",
+    0x8F1F: "Software DIPSW Ctrl",
     0x5F: "CPU Wait (0.6us)",
     0x60: "Text GDC (7220) Stat/Param",
     0x62: "Text GDC (7220) Read/Cmd",
@@ -618,6 +622,16 @@ def load_core():
         lib.pc98_set_machine_model.restype = None
         lib.pc98_get_machine_model.argtypes = [ctypes.c_void_p]
         lib.pc98_get_machine_model.restype = ctypes.c_int
+    if hasattr(lib, "pc98_set_dipsw"):
+        lib.pc98_set_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_set_dipsw.restype = None
+        lib.pc98_get_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_get_dipsw.restype = None
+    if hasattr(lib, "pc98_set_memsw"):
+        lib.pc98_set_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_set_memsw.restype = None
+        lib.pc98_get_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_get_memsw.restype = None
     lib.pc98_load_opna_rhythm_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_load_opna_rhythm_rom.restype = ctypes.c_int
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -1103,6 +1117,157 @@ class FmKeyboard(QtWidgets.QWidget):
                 painter.drawRect(QtCore.QRectF(x, 0, width * 0.62, 14))
 
 
+_DEFAULT_DIPSW = (0x3E, 0x73, 0x7B)
+_DEFAULT_MEMSW = (0x48, 0x05, 0x04, 0x00, 0x01, 0x00, 0x00, 0x6E)
+
+
+def _parse_memsw(raw):
+    if isinstance(raw, (list, tuple)) and len(raw) == 8:
+        try:
+            return [int(v) & 0xFF for v in raw]
+        except Exception:
+            return None
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        if len(parts) == 8:
+            try:
+                return [int(p, 16) & 0xFF for p in parts]
+            except Exception:
+                return None
+    return None
+
+_DIPSW_LABELS = (
+    (
+        "SW1-1: Graphics / CRT (ON=Std)",
+        "SW1-2: Reserved",
+        "SW1-3: Fixed disk / Ext ROM",
+        "SW1-4: Internal RAM / Ext",
+        "SW1-5: Disk / Modem",
+        "SW1-6: Text / Kana",
+        "SW1-7: Boot mode",
+        "SW1-8: GDC clock (ON=5MHz / OFF=2.5MHz)",
+    ),
+    (
+        "SW2-1: System mode (LT / Normal)",
+        "SW2-2: Startup (ON=Terminal / OFF=BASIC)",
+        "SW2-3: Columns (ON=80 / OFF=40)",
+        "SW2-4: Lines (ON=25 / OFF=20)",
+        "SW2-5: Memory switch (ON=Hold / OFF=Init)",
+        "SW2-6: Internal HDD (ON=Disable / OFF=Enable)",
+        "SW2-7: FDD motor / Reserved",
+        "SW2-8: GDC / Graphics mode",
+    ),
+    (
+        "SW3-1: System / Reserved",
+        "SW3-2: System / Reserved",
+        "SW3-3: System / Reserved",
+        "SW3-4: System / Reserved",
+        "SW3-5: System / Reserved",
+        "SW3-6: System / Reserved",
+        "SW3-7: System / Reserved",
+        "SW3-8: System / Reserved",
+    ),
+)
+
+
+def _parse_dipsw(raw):
+    if isinstance(raw, (list, tuple)) and len(raw) == 3:
+        try:
+            return [int(v) & 0xFF for v in raw]
+        except Exception:
+            return list(_DEFAULT_DIPSW)
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        if len(parts) == 3:
+            try:
+                return [int(p, 16) & 0xFF for p in parts]
+            except Exception:
+                return list(_DEFAULT_DIPSW)
+    return list(_DEFAULT_DIPSW)
+
+
+class DipSwitchDialog(QtWidgets.QDialog):
+    """Modal editor for PC-98 body/software DIP switches (active-low: ON=0, OFF=1)."""
+
+    def __init__(self, dipsw, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("DIP Switches (SW1-SW3)")
+        self._reset_requested = False
+        self._checkboxes = [[], [], []]
+        cur = _parse_dipsw(dipsw)
+
+        layout = QtWidgets.QVBoxLayout(self)
+        note = QtWidgets.QLabel(
+            "Checked = ON (bit 0), Unchecked = OFF (bit 1). "
+            "Changes to SW2-5 (Memory switch hold) typically require a reset.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        grid = QtWidgets.QHBoxLayout()
+        bank_titles = ("SW1 (841Eh)", "SW2 (31h / 851Eh)", "SW3 (861Eh)")
+        for b_idx, title in enumerate(bank_titles):
+            box = QtWidgets.QGroupBox(title)
+            v = QtWidgets.QVBoxLayout(box)
+            for bit in range(8):
+                cb = QtWidgets.QCheckBox(_DIPSW_LABELS[b_idx][bit])
+                cb.setChecked((cur[b_idx] & (1 << bit)) == 0)
+                cb.toggled.connect(self._update_hex_label)
+                v.addWidget(cb)
+                self._checkboxes[b_idx].append(cb)
+            grid.addWidget(box)
+        layout.addLayout(grid)
+
+        self._hex_label = QtWidgets.QLabel()
+        self._hex_label.setStyleSheet("font-family: monospace;")
+        layout.addWidget(self._hex_label)
+        self._update_hex_label()
+
+        btns = QtWidgets.QHBoxLayout()
+        btn_def = QtWidgets.QPushButton("Defaults (NP21W)")
+        btn_def.clicked.connect(self._reset_defaults)
+        btns.addWidget(btn_def)
+        btns.addStretch(1)
+        btn_apply_reset = QtWidgets.QPushButton("Apply && Cold Reset")
+        btn_apply_reset.clicked.connect(self._accept_with_reset)
+        btns.addWidget(btn_apply_reset)
+        bb = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        btns.addWidget(bb)
+        layout.addLayout(btns)
+
+    def _accept_with_reset(self):
+        self._reset_requested = True
+        self.accept()
+
+    @property
+    def reset_requested(self):
+        return self._reset_requested
+
+    def values(self):
+        out = []
+        for b_idx in range(3):
+            byte_val = 0
+            for bit in range(8):
+                if not self._checkboxes[b_idx][bit].isChecked():
+                    byte_val |= (1 << bit)
+            out.append(byte_val)
+        return out
+
+    def _reset_defaults(self):
+        for b_idx in range(3):
+            for bit in range(8):
+                self._checkboxes[b_idx][bit].setChecked(
+                    (_DEFAULT_DIPSW[b_idx] & (1 << bit)) == 0)
+        self._update_hex_label()
+
+    def _update_hex_label(self):
+        vals = self.values()
+        self._hex_label.setText(
+            f"Raw bytes (active-low): SW1={vals[0]:02X}h  SW2={vals[1]:02X}h  SW3={vals[2]:02X}h")
+
+
 class BackConsoleWindow(QtWidgets.QMainWindow):
     frame_available = QtCore.Signal()
     opna_output_configured = QtCore.Signal(object, object, bool, int)
@@ -1131,10 +1296,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.fd_drives_mask = 0x3
         self.machine_model = 2
         self.cfg.machine_model = self.machine_model
+        self.dipsw = _parse_dipsw(self._settings.value("hardware/dipsw", ""))
+        self.memsw = _parse_memsw(self._settings.value("hardware/memsw", ""))
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.lib.set_machine(self.machine)
+        self._apply_dipsw_to_machine()
         self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
+        self._apply_memsw_to_machine()
 
         self.running = False
         self.cpu_ips_limit = 0
@@ -2114,6 +2283,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 btn.setChecked(False)
         self._active_host_keys.clear()
         old_machine = self.machine
+        # Preserve guest-updated memory switches across Cold Reset when SW2-5 is ON (Hold).
+        if (getattr(self, "dipsw", _DEFAULT_DIPSW)[1] & 0x10) == 0:
+            captured_memsw = self._read_memsw_from_machine(old_machine)
+            if captured_memsw is not None:
+                self.memsw = captured_memsw
+        else:
+            self.memsw = None
         self.cfg.ide_present = 1 if (self._hdd1_path or self._hdd2_path) else 0
         with self.lib.lock:
             self.lib.set_machine(None)
@@ -2127,12 +2303,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         new_wps[nid] = (ws, we)
                 self._watchpoints = new_wps
             self.lib.set_machine(self.machine)
+            self._apply_dipsw_to_machine()
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
             self._heat_levels = [0.0] * 256
             self._heat_counts = [0] * 256
             self._exec_bps.clear()
             self._load_initial_roms_and_media()
+            self._apply_memsw_to_machine()
         if old_machine:
             self._destroy_machine_async(old_machine)
         self.running = was_running
@@ -2832,6 +3010,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_gdc_clock_title()
 
         m_hw.addSeparator()
+        m_hw.addAction("DIP Switches...", self._on_open_dipsw_dialog)
+        m_hw.addSeparator()
         self.m_mcp = m_hw.addMenu("MCP Server")
         self._act_mcp_enable = self.m_mcp.addAction("Enable MCP Server")
         self._act_mcp_enable.setCheckable(True)
@@ -2897,6 +3077,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._act_side_panel.setChecked(True)
         self._act_side_panel.setShortcut(QtGui.QKeySequence("Ctrl+B"))
         self._act_side_panel.toggled.connect(self._set_side_panel_visible)
+        m_view.addSeparator()
+        m_view.addAction("DIP Switches...", self._on_open_dipsw_dialog)
         m_view.addAction("Reset Dock Tabs", self._reset_dock_tabs)
         for dock in (*self._all_docks(), self.keys_dock):
             dock.visibilityChanged.connect(lambda _v: self._schedule_dock_tab_close_buttons())
@@ -3274,6 +3456,39 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._settings.setValue("hardware/machine_model", model)
         if reboot and changed and getattr(self, "machine", None) and hasattr(self, "frame_worker"):
             self.on_reset()
+
+    def _apply_dipsw_to_machine(self):
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_dipsw"):
+            arr = (ctypes.c_uint8 * 3)(*self.dipsw)
+            self.lib.pc98_set_dipsw(self.machine, arr)
+
+    def _read_memsw_from_machine(self, machine=None):
+        target = machine if machine is not None else getattr(self, "machine", None)
+        if target and hasattr(self.lib, "pc98_get_memsw"):
+            out = (ctypes.c_uint8 * 8)()
+            self.lib.pc98_get_memsw(target, out)
+            return [int(v) & 0xFF for v in out]
+        return None
+
+    def _apply_memsw_to_machine(self):
+        memsw = getattr(self, "memsw", None)
+        if memsw is not None and getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_memsw"):
+            arr = (ctypes.c_uint8 * 8)(*memsw)
+            self.lib.pc98_set_memsw(self.machine, arr)
+
+    def _set_dipsw(self, dipsw, reboot=False):
+        self.dipsw = _parse_dipsw(dipsw)
+        self._apply_dipsw_to_machine()
+        if hasattr(self, "_settings"):
+            self._settings.setValue(
+                "hardware/dipsw", ",".join(f"{v:02x}" for v in self.dipsw))
+        if reboot and getattr(self, "machine", None) and hasattr(self, "frame_worker"):
+            self.on_reset()
+
+    def _on_open_dipsw_dialog(self):
+        dlg = DipSwitchDialog(getattr(self, "dipsw", _DEFAULT_DIPSW), parent=self)
+        if dlg.exec() == QtWidgets.QDialog.Accepted:
+            self._set_dipsw(dlg.values(), reboot=dlg.reset_requested)
 
     def _set_gdc_clock_override(self, v):
         self.gdc_clock_override = -1 if v < 0 else (int(v) & 3)
@@ -4490,6 +4705,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("opna/mute", self.opna_mute.isChecked())
         s.setValue("opna/buffer_ms", self.opna_buffer_ms)
         s.setValue("hardware/machine_model", getattr(self, "machine_model", 2))
+        s.setValue(
+            "hardware/dipsw",
+            ",".join(f"{v:02x}" for v in getattr(self, "dipsw", _DEFAULT_DIPSW)))
+        if (getattr(self, "dipsw", _DEFAULT_DIPSW)[1] & 0x10) == 0:
+            cur_memsw = self._read_memsw_from_machine() or getattr(self, "memsw", None)
+            if cur_memsw is not None:
+                self.memsw = cur_memsw
+                s.setValue("hardware/memsw", ",".join(f"{v:02x}" for v in cur_memsw))
+        else:
+            s.remove("hardware/memsw")
         s.setValue("hardware/cpu_ips_limit", getattr(self, "cpu_ips_limit", 0))
         s.setValue("fdd/auto_save", getattr(self, "fdd_auto_save", True))
         if self._last_media_dir:
@@ -4549,6 +4774,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._set_opna_buffer_ms(int(s.value("opna/buffer_ms", 80, type=int)))
         mm = int(s.value("hardware/machine_model", 2, type=int))
         self._set_machine_model(mm, reboot=False)
+        dipsw_raw = s.value("hardware/dipsw", "")
+        if dipsw_raw:
+            self._set_dipsw(dipsw_raw, reboot=False)
         ips = s.value("hardware/cpu_ips_limit", None)
         if ips is not None:
             self._set_cpu_ips_limit(int(ips))
