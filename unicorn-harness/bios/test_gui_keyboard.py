@@ -491,6 +491,54 @@ class GuiKeyboardTest(unittest.TestCase):
         finally:
             win.close()
 
+    def test_alt_grph_toggle(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        args = argparse.Namespace(
+            bank7=None, font=None, fdd1=None, fdd2=None, hdd1=None,
+            mcp_port=0, no_mcp=True, headless_smoke=True,
+        )
+        win = back_console.BackConsoleWindow(args)
+        try:
+            win.timer.stop()
+            events = []
+            win._send_key = lambda sc, brk: events.append((sc, brk))
+
+            class FakeAltEvent:
+                def __init__(self, key, mods, nsc=0, nvk=0):
+                    self._key = key
+                    self._mods = mods
+                    self._nsc = nsc
+                    self._nvk = nvk
+
+                def key(self):
+                    return self._key
+
+                def modifiers(self):
+                    return self._mods
+
+                def nativeScanCode(self):
+                    return self._nsc
+
+                def nativeVirtualKey(self):
+                    return self._nvk
+
+            # Default OFF: Left Alt -> NFER (0x51), Right Alt -> XFER (0x35)
+            self.assertFalse(win._alt_grph_btn.isChecked())
+            win._handle_host_key(FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.AltModifier, nvk=0xFFE9), 0)
+            win._handle_host_key(FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.NoModifier, nvk=0xFFE9), 1)
+            self.assertEqual(events, [(0x51, 0), (0x51, 1)])
+
+            # Toggle ON: Left Alt -> GRPH (0x73), Right Alt stays XFER (0x35)
+            events.clear()
+            win._alt_grph_btn.setChecked(True)
+            win._handle_host_key(FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.AltModifier, nvk=0xFFE9), 0)
+            win._handle_host_key(FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.NoModifier, nvk=0xFFE9), 1)
+            win._handle_host_key(FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.AltModifier, nvk=0xFFEA), 0)
+            win._handle_host_key(FakeAltEvent(QtCore.Qt.Key_Alt, QtCore.Qt.NoModifier, nvk=0xFFEA), 1)
+            self.assertEqual(events, [(0x73, 0), (0x73, 1), (0x35, 0), (0x35, 1)])
+        finally:
+            win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
