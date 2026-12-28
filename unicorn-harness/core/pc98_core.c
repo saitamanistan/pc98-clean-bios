@@ -3410,9 +3410,9 @@ void pc98_destroy(pc98_machine_t *m)
     if (m->worker_started) {
         atomic_store(&m->worker_exit, 1);
         atomic_store(&m->worker_running, 0);
-        if (m->uc)
-            uc_emu_stop(m->uc);
+        atomic_fetch_add(&m->emu_contended, 1);
         pthread_mutex_lock(&m->emu_lock);
+        atomic_fetch_sub(&m->emu_contended, 1);
         pthread_cond_broadcast(&m->worker_cond);
         pthread_mutex_unlock(&m->emu_lock);
         pthread_join(m->worker_thread, NULL);
@@ -4724,15 +4724,16 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
     m->dos_idle_yield = 0;
     if ((!m->cfg.timer_irq || m->timer_suspend) && !m->cfg.gdc_vsync && !m->opna) {
         while (remaining > 0) {
-            uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, remaining);
+            uint64_t chunk = (m->worker_in_slice && remaining > 4096u) ? 4096u : remaining;
+            uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, chunk);
             if (m->soft_reset_pending) {
-                uint64_t cost = remaining < 500u ? remaining : 500u;
+                uint64_t cost = chunk < 500u ? chunk : 500u;
                 apply_soft_reset(m);
                 remaining -= cost;
                 continue;
             }
             if (m->pm_ss_fixup) {
-                uint64_t cost = remaining < 500u ? remaining : 500u;
+                uint64_t cost = chunk < 500u ? chunk : 500u;
                 apply_pm_ss_fixup(m);
                 remaining -= cost;
                 try_irq1(m);
@@ -4743,7 +4744,7 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
                 continue;
             }
             if (m->clear_old_excp) {
-                uint64_t cost = remaining < 500u ? remaining : 500u;
+                uint64_t cost = chunk < 500u ? chunk : 500u;
                 clear_unicorn_old_exception(m);
                 remaining -= cost;
                 try_irq1(m);
@@ -4754,8 +4755,13 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
                 try_irq1(m);
                 break;
             }
+            if (m->worker_in_slice &&
+                atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0)
+                break;
+            remaining -= chunk;
             try_irq1(m);
-            break;
+            if (m->was_stopped)
+                break;
         }
         return;
     }
@@ -6442,9 +6448,12 @@ void pc98_emu_lock(pc98_machine_t *m)
         return;
     atomic_fetch_add(&m->emu_waiters, 1);
     if (pthread_mutex_trylock(&m->emu_lock) != 0) {
+        /* Never call uc_emu_stop(m->uc) from another thread: Unicorn/QEMU TCG
+         * is not thread-safe against asynchronous uc_emu_stop() and corrupts
+         * guest CPU registers/IP/SP. Instead, signal emu_contended so the
+         * worker thread yields cleanly at the next chunk boundary (<= 4096
+         * insns) or inside cb_trace_code on the worker thread itself. */
         atomic_fetch_add(&m->emu_contended, 1);
-        if (atomic_load(&m->worker_running) && m->uc)
-            uc_emu_stop(m->uc);
         pthread_mutex_lock(&m->emu_lock);
         atomic_fetch_sub(&m->emu_contended, 1);
     }
