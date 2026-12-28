@@ -302,11 +302,8 @@ static void h_read_wait(struct saved_regs __far *r)
         __asm__ volatile ("sti\nhlt");
 #endif
     }
-#ifdef __WATCOMC__
-    ow_sti();
-#else
-    __asm__ volatile ("sti");
-#endif
+    /* Keep IF=0 across kbd_take so INT 09h cannot race on WA_KB_COUNT /
+     * WA_KB_HEAD while removing a key; iret restores the caller's IF. */
     kbd_take(&ascii, &make, 1);
     r->ax = (uint16_t)(((uint16_t)make << 8) | ascii);
 }
