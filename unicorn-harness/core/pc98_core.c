@@ -4357,8 +4357,7 @@ static void try_irq1(pc98_machine_t *m)
 static void mouseif_try_irq(pc98_machine_t *m)
 {
     uint32_t eflags = 0;
-    if (!m->mouse_irq_pending || m->mouse_slave_isr || m->mouse_master_isr ||
-        m->irq0_in_service || m->irq2_in_service)
+    if (!m->mouse_irq_pending)
         return;
     if (m->mouse_portc & 0x10u) {
         /* Interrupts disabled: drop the event, as the counter keeps

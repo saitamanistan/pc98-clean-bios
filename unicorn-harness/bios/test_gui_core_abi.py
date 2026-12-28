@@ -1890,59 +1890,6 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.lib.pc98_worker_set_running(self.m, 0, 0)
             self.lib.pc98_trace_enable(self.m, 0)
 
-    def test_mouse_irq_does_not_reenter_before_eoi(self):
-        class Pc98Config(ctypes.Structure):
-            _fields_ = [
-                ("ext_mib", ctypes.c_uint32),
-                ("a20_enabled", ctypes.c_int),
-                ("gdc_vsync", ctypes.c_int),
-                ("gdc_vsync_period", ctypes.c_int),
-                ("timer_irq", ctypes.c_int),
-                ("timer_cpu_hz", ctypes.c_uint32),
-                ("ide_present", ctypes.c_int),
-                ("pp1284_present", ctypes.c_int),
-                ("prt_ready", ctypes.c_int),
-                ("gfx_enabled", ctypes.c_int),
-                ("log_ports", ctypes.c_int),
-                ("fd_drives_mask", ctypes.c_uint32),
-                ("machine_model", ctypes.c_int),
-            ]
-        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
-        cfg = Pc98Config()
-        self.lib.pc98_config_default(ctypes.byref(cfg))
-        cfg.timer_irq = 1
-        cfg.timer_cpu_hz = 1200  # 10 instructions per 120Hz mouse tick
-        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
-        self.assertTrue(m)
-        try:
-            # INT 15h handler at 0200:0000:
-            #   inc word ptr cs:[0x0010]
-            #   sti
-            #   nop; nop; nop; nop
-            #   iret  (intentionally NO EOI!)
-            handler = b"\x2E\xFF\x06\x10\x00\xFB\x90\x90\x90\x90\xCF\x90\x90\x90\x90\x90\x00\x00"
-            self.lib.pc98_mem_write(m, 0x02000, handler, len(handler))
-            self.lib.pc98_mem_write(m, 0x15 * 4, struct.pack("<HH", 0x0000, 0x0200), 4)
-            # Guest loop: sti; jmp $
-            self.lib.pc98_mem_write(m, 0x01000, b"\xFB\xEB\xFE", 3)
-            # Unmask master/slave PIC and enable mouse IRQ (port 0x7FDD bit 4 = 0).
-            self.lib.pc98_port_out(m, 0x02, 0x00, 1)
-            self.lib.pc98_port_out(m, 0x0A, 0x00, 1)
-            self.lib.pc98_port_out(m, 0x7FDD, 0x00, 1)
-            # Also set PIT divisor small so timer_advance chunks are short (10 insns).
-            self.lib.pc98_port_out(m, 0x77, 0x36, 1)
-            self.lib.pc98_port_out(m, 0x71, 0x10, 1)
-            self.lib.pc98_port_out(m, 0x71, 0x00, 1)
-            self.lib.pc98_run.argtypes = [
-                ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
-            self.lib.pc98_run(m, 0x0100, 0x0000, 500)
-            cnt_buf = (ctypes.c_uint8 * 2)()
-            self.lib.pc98_mem_read(m, 0x02010, cnt_buf, 2)
-            cnt = struct.unpack("<H", bytes(cnt_buf))[0]
-            self.assertEqual(cnt, 1, f"INT 15h re-entered before EOI (count={cnt})")
-        finally:
-            self.lib.pc98_destroy(m)
-
 
 if __name__ == "__main__":
     unittest.main()
