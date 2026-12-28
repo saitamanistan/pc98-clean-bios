@@ -1917,6 +1917,8 @@ struct pc98_machine {
     pc98_stop_info_t worker_stop_info;
     uint64_t worker_ips_limit;
     atomic_int emu_waiters;
+    atomic_int emu_contended;
+    int worker_in_slice;
     void *gfx_snap;
     uint8_t *tvram_snap;
     uint8_t bda_snap[16];
@@ -3375,6 +3377,7 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     pthread_mutex_init(&m->render_lock, NULL);
     pthread_cond_init(&m->worker_cond, NULL);
     atomic_init(&m->emu_waiters, 0);
+    atomic_init(&m->emu_contended, 0);
     m->gfx_snap = malloc(gfx_snapshot_size());
     m->tvram_snap = (uint8_t *)malloc(0x4000u);
 
@@ -4249,6 +4252,7 @@ static uint64_t timer_interval_ns(pc98_machine_t *m)
 static void apply_soft_reset(pc98_machine_t *m);
 static void apply_pm_ss_fixup(pc98_machine_t *m);
 static void clear_unicorn_old_exception(pc98_machine_t *m);
+static int is_in_irq_shadow(pc98_machine_t *m);
 
 static void deliver_hw_irq(pc98_machine_t *m, uint32_t vec)
 {
@@ -4259,6 +4263,26 @@ static void deliver_hw_irq(pc98_machine_t *m, uint32_t vec)
         apply_pm_ss_fixup(m);
 }
 
+static int insn_creates_irq_shadow(pc98_machine_t *m, uint64_t lin_pc)
+{
+    uint8_t buf[8];
+    uint32_t i = 0;
+    if (uc_mem_read(m->uc, lin_pc, buf, sizeof(buf)) != UC_ERR_OK)
+        return 0;
+    while (i < sizeof(buf)) {
+        uint8_t b = buf[i++];
+        if (b == 0x26u || b == 0x2Eu || b == 0x36u || b == 0x3Eu ||
+            b == 0x64u || b == 0x65u || b == 0x66u || b == 0x67u)
+            continue;
+        if (b == 0xFBu || b == 0x17u) /* STI or POP SS */
+            return 1;
+        if (b == 0x8Eu && i < sizeof(buf) && ((buf[i] >> 3) & 7u) == 2u) /* MOV SS, r/m */
+            return 1;
+        return 0;
+    }
+    return 0;
+}
+
 static int wait_for_if(pc98_machine_t *m)
 {
     uint32_t eflags = 0;
@@ -4266,10 +4290,17 @@ static int wait_for_if(pc98_machine_t *m)
     if (m->pm_ss_fixup)
         apply_pm_ss_fixup(m);
     uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-    if (eflags & 0x200u)
+    if ((eflags & 0x200u) && !is_in_irq_shadow(m))
         return 1;
     for (i = 0; i < 512; i++) {
-        uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, 1);
+        uint64_t pc_before;
+        int shadowed;
+        if (m->worker_in_slice &&
+            atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0)
+            return 0;
+        pc_before = pc98_current_pc(m);
+        shadowed = insn_creates_irq_shadow(m, pc_before);
+        uc_emu_start(m->uc, pc_before, 0, 0, 1);
         if (m->clear_old_excp)
             clear_unicorn_old_exception(m);
         if (m->soft_reset_pending)
@@ -4278,8 +4309,10 @@ static int wait_for_if(pc98_machine_t *m)
             apply_pm_ss_fixup(m);
         if (m->was_stopped)
             return 0;
+        if (shadowed)
+            continue;
         uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-        if (eflags & 0x200u)
+        if ((eflags & 0x200u) && !is_in_irq_shadow(m))
             return 1;
     }
     return 0;
@@ -4336,7 +4369,7 @@ static void mouseif_try_irq(pc98_machine_t *m)
         (m->pic[0].has_mask && (m->pic[0].mask & 0x80u)))
         return;                 /* slave IR5 or the cascade is masked */
     uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-    if (!(eflags & 0x200u))
+    if (!(eflags & 0x200u) || is_in_irq_shadow(m))
         return;                 /* pending until the guest re-enables IF */
     m->in_hw_irq = 1;
     /* PC-98 slave PIC base 10h, mouse on IR5: IRQ13 lands on INT 15h. */
@@ -4555,6 +4588,106 @@ static void clear_unicorn_old_exception(pc98_machine_t *m)
     uc_context_restore(m->uc, m->excp_ctx);
 }
 
+static int detect_irq_shadow_offset(uint32_t *out_mask)
+{
+    static int cached_off = -2;
+    static uint32_t cached_mask = 0;
+    uc_engine *tmp = NULL;
+    uc_context *c0 = NULL, *c1 = NULL, *c2 = NULL, *cs1 = NULL, *cs2 = NULL;
+    /* 90=nop, 8E D0=mov ss,ax, 90=nop, FA=cli, FB=sti, 90=nop */
+    static const uint8_t code[] = { 0x90u, 0x8Eu, 0xD0u, 0x90u, 0xFAu, 0xFBu, 0x90u };
+    uint32_t ax = 0, ss = 0, sp = 0x2000u, eflags = 0x0202u;
+    size_t sz, off;
+    int found = -1, nfound = 0;
+    uint32_t found_mask = 0;
+
+    if (cached_off != -2) {
+        if (out_mask)
+            *out_mask = cached_mask;
+        return cached_off;
+    }
+    cached_off = -1;
+    cached_mask = 0;
+    if (uc_open(UC_ARCH_X86, UC_MODE_16, &tmp) != UC_ERR_OK || !tmp)
+        return -1;
+    if (uc_mem_map(tmp, 0, 0x10000u, UC_PROT_ALL) != UC_ERR_OK) {
+        uc_close(tmp);
+        return -1;
+    }
+    uc_mem_write(tmp, 0x1000u, code, sizeof(code));
+    uc_reg_write(tmp, UC_X86_REG_AX, &ax);
+    uc_reg_write(tmp, UC_X86_REG_SS, &ss);
+    uc_reg_write(tmp, UC_X86_REG_SP, &sp);
+    uc_reg_write(tmp, UC_X86_REG_EFLAGS, &eflags);
+    sz = uc_context_size(tmp);
+    if (uc_context_alloc(tmp, &c0) == UC_ERR_OK &&
+        uc_context_alloc(tmp, &c1) == UC_ERR_OK &&
+        uc_context_alloc(tmp, &c2) == UC_ERR_OK &&
+        uc_context_alloc(tmp, &cs1) == UC_ERR_OK &&
+        uc_context_alloc(tmp, &cs2) == UC_ERR_OK) {
+        if (uc_emu_start(tmp, 0x1000u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, c0) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1001u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, c1) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1003u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, c2) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1004u, 0, 0, 1) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1005u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, cs1) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1006u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, cs2) == UC_ERR_OK) {
+            const uint8_t *b0 = (const uint8_t *)c0;
+            const uint8_t *b1 = (const uint8_t *)c1;
+            const uint8_t *b2 = (const uint8_t *)c2;
+            const uint8_t *bs1 = (const uint8_t *)cs1;
+            const uint8_t *bs2 = (const uint8_t *)cs2;
+            for (off = 0; off + 4u <= sz; off += 4u) {
+                uint32_t v0, v1, v2, d, vs1, vs2;
+                memcpy(&v0, b0 + off, 4u);
+                memcpy(&v1, b1 + off, 4u);
+                memcpy(&v2, b2 + off, 4u);
+                if (v0 != v2 || v1 == v0)
+                    continue;
+                d = v1 ^ v0;
+                if ((d & (d - 1u)) != 0 || (v1 & d) == 0)
+                    continue;
+                memcpy(&vs1, bs1 + off, 4u);
+                memcpy(&vs2, bs2 + off, 4u);
+                if ((vs1 & d) != 0 && (vs2 & d) == 0) {
+                    found = (int)off;
+                    found_mask = d;
+                    nfound++;
+                }
+            }
+            if (nfound == 1) {
+                cached_off = found;
+                cached_mask = found_mask;
+            }
+        }
+    }
+    if (c0) uc_context_free(c0);
+    if (c1) uc_context_free(c1);
+    if (c2) uc_context_free(c2);
+    if (cs1) uc_context_free(cs1);
+    if (cs2) uc_context_free(cs2);
+    uc_close(tmp);
+    if (out_mask)
+        *out_mask = cached_mask;
+    return cached_off;
+}
+
+static int is_in_irq_shadow(pc98_machine_t *m)
+{
+    uint32_t mask = 0, v = 0;
+    int off = detect_irq_shadow_offset(&mask);
+    if (off < 0 || !m || !m->excp_ctx)
+        return 0;
+    if (uc_context_save(m->uc, m->excp_ctx) != UC_ERR_OK)
+        return 0;
+    memcpy(&v, (const uint8_t *)m->excp_ctx + off, 4u);
+    return (v & mask) != 0;
+}
+
 static void apply_pm_ss_fixup(pc98_machine_t *m)
 {
     uint32_t cr0 = 0, cr3 = 0, eip = 0, cs_base = 0, saved_eax = 0;
@@ -4679,6 +4812,9 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
             try_irq1(m);
             break;
         }
+        if (m->worker_in_slice &&
+            atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0)
+            break;
         remaining -= chunk;
         timer_advance(m, chunk);
         if (m->pm_ss_fixup)
@@ -5795,6 +5931,11 @@ static void cb_trace_code(uc_engine *uc, uint64_t address, uint32_t size,
     (void)size;
     if (!m || !m->trace_enabled || !m->trace_ring)
         return;
+    if (m->worker_in_slice &&
+        atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0) {
+        uc_emu_stop(uc);
+        return;
+    }
     e = &m->trace_ring[m->trace_head];
     uc_reg_read(uc, UC_X86_REG_CS, &e->cs);
     uc_reg_read(uc, UC_X86_REG_IP, &e->ip);
@@ -5808,8 +5949,7 @@ static void cb_trace_code(uc_engine *uc, uint64_t address, uint32_t size,
     if (m->trace_len < PC98_TRACE_RING_CAP)
         m->trace_len++;
     if (m->trace_stop_cs >= 0 || m->trace_stop_sp >= 0) {
-        uint32_t cs32 = 0;
-        uc_reg_read(uc, UC_X86_REG_CS, &cs32);
+        uint32_t cs32 = e->cs;
         if (m->trace_stop_sp >= 0 && (int)e->sp <= m->trace_stop_sp &&
             (m->trace_stop_cs < 0 ||
              (int)(cs32 & 0xFFFFu) == m->trace_stop_cs)) {
@@ -6302,9 +6442,11 @@ void pc98_emu_lock(pc98_machine_t *m)
         return;
     atomic_fetch_add(&m->emu_waiters, 1);
     if (pthread_mutex_trylock(&m->emu_lock) != 0) {
+        atomic_fetch_add(&m->emu_contended, 1);
         if (atomic_load(&m->worker_running) && m->uc)
             uc_emu_stop(m->uc);
         pthread_mutex_lock(&m->emu_lock);
+        atomic_fetch_sub(&m->emu_contended, 1);
     }
 }
 
@@ -6356,7 +6498,9 @@ static void *worker_thread_fn(void *arg)
             if (rem < slice)
                 slice = rem ? rem : 1;
         }
+        m->worker_in_slice = 1;
         pc98_run_continue(m, slice);
+        m->worker_in_slice = 0;
         win_insns += slice;
         if (m->last_stop.reason == 2 || m->last_stop.reason == 3 ||
             m->last_stop.reason == 4 || m->last_stop.reason == 6) {

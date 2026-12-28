@@ -296,6 +296,7 @@ irq_common:
     push bp
     push ds
     push es
+    cld
     mov bp, sp
     mov si, ax
     mov ax, ss
