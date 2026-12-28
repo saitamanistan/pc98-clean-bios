@@ -235,11 +235,17 @@ void kbd_isr_c(struct saved_regs __far *r, uint16_t seg)
                 const uint8_t __far *num = IMG_PTR(seg, keymap_num,
                                                    const uint8_t);
                 kbd_enqueue(num[make - 0x40], make);
+            } else if (make >= 0x62 && make <= 0x6B) {
+                uint8_t sts = wa_rd8(WA_SHIFT_STS);
+                uint8_t out_make = make;
+                if (sts & STS_CTRL)
+                    out_make = (uint8_t)(make + 0x30);      /* CTRL+F1..F10: 92h..9Bh */
+                else if (sts & STS_SHIFT)
+                    out_make = (uint8_t)(make + 0x20);      /* SHIFT+F1..F10: 82h..8Bh */
+                kbd_enqueue(0x00, out_make);
             } else {
                 kbd_enqueue(0x00, make);
             }
-        } else if (make >= 0x62 && make <= 0x6B) {
-            kbd_enqueue(0x00, make);
         }
     }
 eoi:

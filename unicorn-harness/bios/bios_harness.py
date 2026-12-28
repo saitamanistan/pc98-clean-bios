@@ -3078,8 +3078,29 @@ def case_kbd_shift(banks):
     al = m.uc.reg_read(UC_X86_REG_AX) & 0xFF
     if al != 0x01:
         return "fail", "CTRL+A read back AL=%02x, want 01" % al
+    # PC-98 BIOS function-key translation: plain 62h..6Bh,
+    # SHIFT+F1..F10 -> 82h..8Bh (+20h), CTRL+F1..F10 -> 92h..9Bh (+30h).
+    for label, mods, make, want in (
+        ("F8", (), 0x69, 0x6900),
+        ("SHIFT+F1", (0x70,), 0x62, 0x8200),
+        ("SHIFT+F8", (0x70,), 0x69, 0x8900),
+        ("SHIFT+F10", (0x70,), 0x6B, 0x8B00),
+        ("CTRL+F1", (0x74,), 0x62, 0x9200),
+        ("CTRL+F8", (0x74,), 0x69, 0x9900),
+        ("CTRL+F10", (0x74,), 0x6B, 0x9B00),
+    ):
+        for mod in mods:
+            _deliver_key(m, mod)
+        _deliver_key(m, make)
+        _deliver_key(m, make | 0x80)
+        for mod in reversed(mods):
+            _deliver_key(m, mod | 0x80)
+        m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0x0000})
+        ax = m.uc.reg_read(UC_X86_REG_AX) & 0xFFFF
+        if ax != want:
+            return "fail", "%s read back AX=%04x, want %04x" % (label, ax, want)
     return "pass", "[053Ah] tracks SHIFT/GRPH/KANA/CAPS/CTRL on the " \
-        "genuine bit map and translation follows it"
+        "genuine bit map and translation follows it (incl. SHIFT/CTRL+F1..F10)"
 
 
 def case_ipl_handoff(banks):

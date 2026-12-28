@@ -1508,6 +1508,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
                     btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
                 h.addWidget(btn)
+            if row_keys is row2:
+                self._alt_grph_btn = QtWidgets.QPushButton("Alt=GRPH")
+                self._alt_grph_btn.setFocusPolicy(QtCore.Qt.NoFocus)
+                self._alt_grph_btn.setCheckable(True)
+                self._alt_grph_btn.setToolTip(
+                    "When ON, Left Alt sends GRPH (0x73); when OFF, Left Alt sends NFER (0x51)"
+                )
+                self._alt_grph_btn.setStyleSheet(
+                    "QPushButton { font-size: 11px; padding: 3px 6px; }"
+                    "QPushButton:checked { background: #1f4d2e; color: #e8ffe8; }"
+                )
+                h.addWidget(self._alt_grph_btn)
             h.addStretch(1)
             vbox.addLayout(h)
         return box
@@ -1692,8 +1704,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 return False
             if key not in self._active_host_keys:
                 sc = modifier_scancodes[key]
-                if key == QtCore.Qt.Key_Alt and self._is_right_alt(event):
-                    sc = 0x35
+                if key == QtCore.Qt.Key_Alt:
+                    if self._is_right_alt(event):
+                        sc = 0x35
+                    elif getattr(self, "_alt_grph_btn", None) is not None and self._alt_grph_btn.isChecked():
+                        sc = 0x73
                 self._active_host_keys[key] = (sc, None)
                 self._send_key(sc, 0)
             return True
