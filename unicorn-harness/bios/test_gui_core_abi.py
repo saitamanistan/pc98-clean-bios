@@ -1789,6 +1789,107 @@ class GuiCoreAbiTests(unittest.TestCase):
         # Once drained, DATA READY clears again.
         self.assertEqual(self.lib.pc98_port_in(self.m, 0x60, 1) & 0x01, 0)
 
+    def _setup_irq1_capture_handler(self, handler_seg=0x0200, flag_off=0x0500):
+        # Handler at handler_seg:0000:
+        #   push ds; push bx; xor bx, bx; mov ds, bx
+        #   mov [flag_off+0], ax
+        #   mov [flag_off+2], ss
+        #   mov [flag_off+4], sp
+        #   mov byte ptr [flag_off+6], 1
+        #   pop bx; pop ds; iret
+        code = (
+            b"\x1E\x53\x31\xDB\x8E\xDB"
+            + b"\xA3" + struct.pack("<H", flag_off)
+            + b"\x8C\x16" + struct.pack("<H", flag_off + 2)
+            + b"\x89\x26" + struct.pack("<H", flag_off + 4)
+            + b"\xC6\x06" + struct.pack("<H", flag_off + 6) + b"\x01"
+            + b"\x5B\x1F\xCF"
+        )
+        self.lib.pc98_mem_write(self.m, handler_seg << 4, code, len(code))
+        ivt = struct.pack("<HH", 0x0000, handler_seg)
+        self.lib.pc98_mem_write(self.m, 0x09 * 4, ivt, 4)
+        self.lib.pc98_mem_write(self.m, flag_off, b"\x00" * 8, 8)
+        self.lib.pc98_port_out(self.m, 0x02, 0x00, 1)  # unmask IRQ1
+        self.lib.pc98_kbd_push.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+        self.lib.pc98_kbd_push(self.m, b"\x1C", 1)
+
+    def test_wait_for_if_respects_sti_interrupt_shadow(self):
+        self._setup_irq1_capture_handler(handler_seg=0x0200, flag_off=0x0500)
+        # cli (1); mov ax, 1 (2); sti (3); mov ax, 0x1234 (4); nop (5); jmp $
+        guest = b"\xFA\xB8\x01\x00\xFB\xB8\x34\x12\x90\xEB\xFE"
+        self.lib.pc98_mem_write(self.m, 0x01000, guest, len(guest))
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        # Stop right before STI (IF=0) so try_irq1 enters wait_for_if at STI.
+        self.lib.pc98_run(self.m, 0x0100, 0x0000, 2)
+        self.lib.pc98_run_continue.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        self.lib.pc98_run_continue(self.m, 20)
+        buf = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_mem_read(self.m, 0x0500, buf, 8)
+        ax, ss, sp, hit = struct.unpack("<HHHB", bytes(buf[:7]))
+        self.assertEqual(hit, 1, "INT 09h did not fire")
+        self.assertEqual(ax, 0x1234, f"INT 09h fired inside STI shadow (AX={ax:#06x})")
+
+    def test_wait_for_if_respects_mov_ss_interrupt_shadow(self):
+        self._setup_irq1_capture_handler(handler_seg=0x0200, flag_off=0x0510)
+        # cli (1); mov bx, 0x0500 (2); mov cx, 0x0200 (3); mov dx, 0x0300 (4);
+        # mov ss, dx (5); mov sp, cx (6); sti (7); mov ss, bx (8); mov sp, cx (9); nop; jmp $
+        guest = (
+            b"\xFA"              # cli
+            b"\xBB\x00\x05"      # mov bx, 0x0500
+            b"\xB9\x00\x02"      # mov cx, 0x0200
+            b"\xBA\x00\x03"      # mov dx, 0x0300
+            b"\x8E\xD2"          # mov ss, dx
+            b"\xBC\x00\x04"      # mov sp, 0x0400
+            b"\xFB"              # sti
+            b"\x8E\xD3"          # mov ss, bx
+            b"\x89\xCC"          # mov sp, cx
+            b"\x90"              # nop
+            b"\xEB\xFE"          # jmp $
+        )
+        self.lib.pc98_mem_write(self.m, 0x01000, guest, len(guest))
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        # Stop right before STI (IF=0) so wait_for_if steps STI -> MOV SS, BX -> MOV SP, CX.
+        self.lib.pc98_run(self.m, 0x0100, 0x0000, 6)
+        self.lib.pc98_run_continue.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        self.lib.pc98_run_continue(self.m, 20)
+        buf = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_mem_read(self.m, 0x0510, buf, 8)
+        ax, ss, sp, hit = struct.unpack("<HHHB", bytes(buf[:7]))
+        self.assertEqual(hit, 1, "INT 09h did not fire")
+        self.assertEqual(ss, 0x0500, f"INT 09h fired before MOV SS (SS={ss:#06x})")
+        # Handler runs after push IP/CS/FLAGS (6 bytes) + push DS + push BX (4 bytes) = 10 bytes.
+        self.assertEqual(sp, 0x0200 - 10, f"INT 09h fired inside MOV SS shadow (SP={sp:#06x})")
+
+    def test_trace_enabled_does_not_starve_emu_lock(self):
+        import time
+        self.lib.pc98_trace_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_emu_lock.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_emu_unlock.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_worker_set_running.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_uint64]
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        self.lib.pc98_mem_write(self.m, 0x01000, b"\xEB\xFE", 2)  # jmp $
+        self.lib.pc98_run(self.m, 0x0100, 0x0000, 1)
+        self.lib.pc98_trace_enable(self.m, 1)
+        self.lib.pc98_worker_set_running(self.m, 1, 0)
+        try:
+            max_wait = 0.0
+            for _ in range(10):
+                time.sleep(0.005)
+                t0 = time.monotonic()
+                self.lib.pc98_emu_lock(self.m)
+                elapsed = time.monotonic() - t0
+                if elapsed > max_wait:
+                    max_wait = elapsed
+                self.lib.pc98_emu_unlock(self.m)
+            self.assertLess(max_wait, 0.25, f"pc98_emu_lock stalled for {max_wait:.3f}s")
+        finally:
+            self.lib.pc98_worker_set_running(self.m, 0, 0)
+            self.lib.pc98_trace_enable(self.m, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
