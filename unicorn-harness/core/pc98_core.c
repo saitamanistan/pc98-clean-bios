@@ -1838,6 +1838,7 @@ struct pc98_machine {
     uint16_t pm_ss0;
     int in_hw_irq;
     int clear_old_excp;
+    int rep_fixup;
     int dos_idle_yield;
     uc_context *excp_ctx;
     uint64_t diag_fixups;
@@ -1860,6 +1861,7 @@ struct pc98_machine {
     uc_hook h_intr;
     uc_hook h_in;
     uc_hook h_out;
+    uc_hook h_rep_block;
     uc_hook h_code;
     int code_hook_armed;
 
@@ -2457,6 +2459,119 @@ static void cb_code(uc_engine *uc, uint64_t address, uint32_t size,
             uc_emu_stop(uc);
         }
     }
+}
+
+static int rep_range_overlaps(uint32_t start, uint32_t end,
+                              uint64_t target_start, uint64_t target_end)
+{
+    return (uint64_t)start < target_end && (uint64_t)end > target_start;
+}
+
+static int rep_stos_overlaps_code(uint32_t es_base, uint16_t di, uint16_t cx,
+                                  uint32_t unit, int df,
+                                  uint64_t target_start, uint64_t target_end)
+{
+    uint32_t total = (uint32_t)cx * unit;
+    if (cx == 0 || es_base + 0x10000u <= target_start || es_base >= target_end)
+        return 0;
+    if (!df) {
+        uint32_t end_off = (uint32_t)di + total;
+        if (end_off <= 0x10000u)
+            return rep_range_overlaps(es_base + di, es_base + end_off,
+                                      target_start, target_end);
+        return rep_range_overlaps(es_base + di, es_base + 0x10000u,
+                                  target_start, target_end) ||
+               rep_range_overlaps(es_base, es_base + (end_off & 0xFFFFu),
+                                  target_start, target_end);
+    } else {
+        uint32_t span = (uint32_t)(cx - 1u) * unit;
+        uint32_t lo_off = ((uint32_t)di - span) & 0xFFFFu;
+        uint32_t hi_end = (uint32_t)di + unit;
+        if ((uint32_t)di >= span) {
+            if (hi_end <= 0x10000u)
+                return rep_range_overlaps(es_base + lo_off, es_base + hi_end,
+                                          target_start, target_end);
+            return rep_range_overlaps(es_base + lo_off, es_base + 0x10000u,
+                                      target_start, target_end) ||
+                   rep_range_overlaps(es_base, es_base + (hi_end & 0xFFFFu),
+                                      target_start, target_end);
+        }
+        return rep_range_overlaps(es_base + lo_off, es_base + 0x10000u,
+                                  target_start, target_end) ||
+               rep_range_overlaps(es_base,
+                                  es_base + (hi_end <= 0x10000u ? hi_end : 0x10000u),
+                                  target_start, target_end);
+    }
+}
+
+/* Issue #360: QEMU/Unicorn TCG re-fetches CS:IP after a self-modifying
+ * rep stosb/rep stosw overwrites its own opcode bytes, skipping instructions
+ * after the loop. Complete overlapping 16-bit rep stos loops atomically. */
+static void cb_rep_block(uc_engine *uc, uint64_t address, uint32_t size,
+                         void *user_data)
+{
+    pc98_machine_t *m = user_data;
+    uint8_t op[2];
+    uint32_t cr0 = 0, eflags = 0, es_base, unit;
+    uint16_t es = 0, ax = 0, cx = 0, di = 0, ip = 0, cur_di, k;
+    uint64_t min_p = 0, max_p = 0;
+    int df, wrote_any = 0;
+
+    if (size != 2 || !m)
+        return;
+    if (uc_mem_read(uc, address, op, 2) != UC_ERR_OK)
+        return;
+    if (op[0] != 0xF3 || (op[1] != 0xAA && op[1] != 0xAB))
+        return;
+    uc_reg_read(uc, UC_X86_REG_CR0, &cr0);
+    uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags);
+    if ((cr0 & 1u) && !(eflags & 0x20000u))
+        return;
+    uc_reg_read(uc, UC_X86_REG_CX, &cx);
+    if (cx == 0)
+        return;
+    uc_reg_read(uc, UC_X86_REG_ES, &es);
+    uc_reg_read(uc, UC_X86_REG_DI, &di);
+    es_base = (uint32_t)es << 4;
+    unit = (op[1] == 0xAB) ? 2u : 1u;
+    df = (eflags & 0x0400u) ? 1 : 0;
+    if (!rep_stos_overlaps_code(es_base, di, cx, unit, df, address, address + 2u))
+        return;
+
+    uc_reg_read(uc, UC_X86_REG_AX, &ax);
+    uc_reg_read(uc, UC_X86_REG_IP, &ip);
+    cur_di = di;
+    for (k = 0; k < cx; k++) {
+        uint64_t p0 = (uint64_t)es_base + cur_di;
+        uint8_t lo = (uint8_t)(ax & 0xFFu);
+        if (uc_mem_write(uc, p0, &lo, 1) != UC_ERR_OK)
+            break;
+        if (!wrote_any || p0 < min_p) min_p = p0;
+        if (!wrote_any || p0 > max_p) max_p = p0;
+        wrote_any = 1;
+        if (unit == 2u) {
+            uint64_t p1 = (uint64_t)es_base + (uint16_t)(cur_di + 1u);
+            uint8_t hi = (uint8_t)(ax >> 8);
+            if (uc_mem_write(uc, p1, &hi, 1) != UC_ERR_OK)
+                break;
+            if (p1 < min_p) min_p = p1;
+            if (p1 > max_p) max_p = p1;
+            cur_di = (uint16_t)(df ? cur_di - 2u : cur_di + 2u);
+        } else {
+            cur_di = (uint16_t)(df ? cur_di - 1u : cur_di + 1u);
+        }
+    }
+    if (wrote_any)
+        uc_ctl_remove_cache(uc, min_p, max_p + 1u);
+    {
+        uint16_t new_cx = (uint16_t)(cx - k);
+        uint16_t new_ip = (k == cx) ? (uint16_t)(ip + 2u) : ip;
+        uc_reg_write(uc, UC_X86_REG_DI, &cur_di);
+        uc_reg_write(uc, UC_X86_REG_CX, &new_cx);
+        uc_reg_write(uc, UC_X86_REG_IP, &new_ip);
+    }
+    m->rep_fixup = 1;
+    uc_emu_stop(uc);
 }
 
 static void update_code_hook(pc98_machine_t *m)
@@ -3371,6 +3486,8 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
                 1, 0, UC_X86_INS_IN);
     uc_hook_add(uc, &m->h_out, UC_HOOK_INSN, (void *)cb_out, m,
                 1, 0, UC_X86_INS_OUT);
+    uc_hook_add(uc, &m->h_rep_block, UC_HOOK_BLOCK,
+                (void *)cb_rep_block, m, 1, 0);
     uc_context_alloc(uc, &m->excp_ctx);
 
     pthread_mutex_init(&m->emu_lock, NULL);
@@ -4732,6 +4849,12 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
                 remaining -= cost;
                 continue;
             }
+            if (m->rep_fixup) {
+                uint64_t cost = chunk < 2u ? chunk : 2u;
+                m->rep_fixup = 0;
+                remaining -= cost;
+                continue;
+            }
             if (m->pm_ss_fixup) {
                 uint64_t cost = chunk < 500u ? chunk : 500u;
                 apply_pm_ss_fixup(m);
@@ -4777,6 +4900,18 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
             uint64_t cost = chunk < 500u ? chunk : 500u;
             apply_soft_reset(m);
             remaining -= cost;
+            continue;
+        }
+        if (m->rep_fixup) {
+            uint64_t cost = chunk < 2u ? chunk : 2u;
+            m->rep_fixup = 0;
+            remaining -= cost;
+            timer_advance(m, cost);
+            if (m->pm_ss_fixup)
+                apply_pm_ss_fixup(m);
+            try_irq1(m);
+            if (m->was_stopped)
+                break;
             continue;
         }
         if (m->pm_ss_fixup) {
