@@ -58,6 +58,18 @@ jobs:
       - name: Run clean-room DISK-BASIC tests
         run: make -C disk-basic test
 
+      - name: Download m26dos boot FDI
+        env:
+          M26DOS_TAG: v0.1.1
+          M26DOS_FDI_SHA256: 6539e321d47e96e37cb2c76238c576ac0c75c3dbbe8616342d931fbda94778db
+        run: |
+          set -eu
+          mkdir -p build/m26dos
+          URL="https://github.com/saitamanistan/m26dos/releases/download/${M26DOS_TAG}/m26dos-boot.fdi"
+          curl -fSL --connect-timeout 15 --retry 3 --retry-delay 5 \
+            -o build/m26dos/m26dos-boot.fdi "${URL}"
+          echo "${M26DOS_FDI_SHA256}  build/m26dos/m26dos-boot.fdi" | sha256sum -c -
+
       - name: Package ROMs ZIP
         run: |
           mkdir -p release-assets
@@ -67,7 +79,7 @@ jobs:
           else
             ZIP_NAME="pc98-clean-bios-master.zip"
           fi
-          zip -j "release-assets/${ZIP_NAME}" dist/roms/* disk-basic/disk-basic.fdi LICENSE README.md
+          zip -j "release-assets/${ZIP_NAME}" dist/roms/* disk-basic/disk-basic.fdi build/m26dos/m26dos-boot.fdi LICENSE README.md
           echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload build artifact
