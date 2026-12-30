@@ -486,6 +486,11 @@ static uint8_t fdc_msr(const fdc_t *f)
         return 0xFF;
     if (f->dma_stalled)
         return 0x10;
+    if (f->latency_enabled && f->ready_ns > 0) {
+        if (fdc_clock_ns() < f->ready_ns)
+            return 0x10; /* BUSY / RQM=0; cb_in yields so BGM/VSYNC keep running */
+        ((fdc_t *)f)->ready_ns = 0;
+    }
     if (f->data_out_pos < f->data_out_len)
         return 0xF0;
     if (f->res_pos < f->res_len)
@@ -1966,6 +1971,7 @@ struct pc98_machine {
     atomic_int emu_waiters;
     atomic_int emu_contended;
     int worker_in_slice;
+    int fdc_spin_yield;
     void *gfx_snap;
     uint8_t *tvram_snap;
     uint8_t bda_snap[16];
@@ -3400,6 +3406,11 @@ static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
     uint32_t v = pc98_port_in(m, port, size);
     (void)uc;
     v &= (size == 1 ? 0xFFu : 0xFFFFu);
+    if (port == 0x90 && m->fdc.latency_enabled && m->fdc.ready_ns > 0 &&
+        v == 0x10u && m->worker_in_slice) {
+        m->fdc_spin_yield = 1;
+        uc_emu_stop(m->uc);
+    }
     count_port_activity(m, port, v, 0);
     check_io_bp(m, port, v, 0);
     return v;
@@ -6780,17 +6791,14 @@ static void *worker_thread_fn(void *arg)
             pthread_mutex_unlock(&m->emu_lock);
             break;
         }
-        if (m->fdc.latency_enabled && m->fdc.ready_ns > 0) {
-            uint64_t now = fdc_clock_ns();
-            if (now < m->fdc.ready_ns) {
-                uint64_t rem = m->fdc.ready_ns - now;
-                uint64_t sleep_ns = rem < 2000000ull ? rem : 2000000ull;
-                struct timespec req = {0, (long)sleep_ns};
-                pthread_mutex_unlock(&m->emu_lock);
-                nanosleep(&req, NULL);
-                continue;
-            }
-            m->fdc.ready_ns = 0;
+        if (m->fdc_spin_yield) {
+            /* Yield briefly during FDC MSR polling so OPNA BGM (INT 14h),
+             * VSYNC (INT 0Ah), and host UI keep running instead of halting. */
+            m->fdc_spin_yield = 0;
+            pthread_mutex_unlock(&m->emu_lock);
+            struct timespec req = {0, 500000};
+            nanosleep(&req, NULL);
+            continue;
         }
         ips_limit = m->worker_ips_limit;
         if (ips_limit > 0) {
