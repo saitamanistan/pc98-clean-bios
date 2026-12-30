@@ -1890,6 +1890,125 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.lib.pc98_worker_set_running(self.m, 0, 0)
             self.lib.pc98_trace_enable(self.m, 0)
 
+    def test_self_overwriting_rep_stosb_completes_loop(self):
+        # Issue #360 minimal reproducer + FD98.COM v3.13 pattern:
+        #   mov ax, cs; mov ds, ax; mov es, ax; cld
+        #   mov ax, 0x1234; push ax
+        #   mov di, wipe_start; mov cx, end_rep - wipe_start; xor al, al
+        # wipe_start: rep stosb
+        # end_rep: pop ax; hlt
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        self.lib.pc98_set_stop_addrs.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32]
+        code_seg = 0x0100
+        code_base = code_seg << 4
+        rep_off = 0x0113
+        end_rep = rep_off + 2
+        hlt_off = end_rep + 1
+        for name, actual_wipe, actual_count in [
+            ("direct_2b", rep_off, 2),                  # DI starts right on F3 AA
+            ("fd98_pattern", 0x0100, end_rep - 0x0100), # wipes earlier bytes through F3 AA
+        ]:
+            with self.subTest(case=name):
+                code = (
+                    b"\x8C\xC8"                                # 0100: mov ax, cs
+                    b"\x8E\xD8"                                # 0102: mov ds, ax
+                    b"\x8E\xC0"                                # 0104: mov es, ax
+                    b"\xFC"                                    # 0106: cld
+                    b"\xB8\x34\x12"                            # 0107: mov ax, 0x1234
+                    b"\x50"                                    # 010A: push ax
+                    b"\xBF" + struct.pack("<H", actual_wipe)   # 010B: mov di, wipe_off
+                    + b"\xB9" + struct.pack("<H", actual_count)  # 010E: mov cx, count
+                    + b"\x32\xC0"                              # 0111: xor al, al
+                    + b"\xF3\xAA"                              # 0113: rep stosb
+                    + b"\x58"                                  # 0115: pop ax
+                    + b"\xF4"                                  # 0116: hlt
+                )
+                self.lib.pc98_mem_write(self.m, code_base + 0x0100, code, len(code))
+                stop = (ctypes.c_uint32 * 1)(code_base + hlt_off)
+                self.lib.pc98_set_stop_addrs(self.m, stop, 1)
+                try:
+                    self.lib.pc98_run(self.m, code_seg, 0x0100, 500)
+                finally:
+                    self.lib.pc98_set_stop_addrs(self.m, None, 0)
+                regs = Pc98Regs()
+                self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+                wiped = (ctypes.c_uint8 * actual_count)()
+                self.lib.pc98_mem_read(self.m, code_base + actual_wipe, wiped, actual_count)
+                self.assertEqual(regs.ip, hlt_off, f"IP={regs.ip:#x} expected {hlt_off:#x}")
+                self.assertEqual(regs.ax, 0x1234, f"AX={regs.ax:#x}")
+                self.assertEqual(regs.cx, 0, f"CX={regs.cx:#x}")
+                self.assertEqual(regs.di, end_rep, f"DI={regs.di:#x}")
+                self.assertEqual(bytes(wiped), b"\x00" * actual_count)
+
+    def test_self_overwriting_rep_stosb_reverse_and_stosw(self):
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        self.lib.pc98_set_stop_addrs.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32]
+        code_seg = 0x0100
+        code_base = code_seg << 4
+        # Reverse (STD) rep stosb wiping 0114..0112 (inclusive of F3 AA at 0113..0114)
+        code = (
+            b"\x8C\xC8\x8E\xD8\x8E\xC0"  # 0100..0105: ds=es=cs
+            b"\xFD"                      # 0106: std
+            b"\xB8\x78\x56"              # 0107: mov ax, 0x5678
+            b"\x50"                      # 010A: push ax
+            b"\xBF\x14\x01"              # 010B: mov di, 0x0114 (last byte of F3 AA)
+            b"\xB9\x03\x00"              # 010E: mov cx, 3
+            b"\x32\xC0"                  # 0111: xor al, al
+            b"\xF3\xAA"                  # 0113: rep stosb
+            b"\xFC"                      # 0115: cld
+            b"\x58"                      # 0116: pop ax
+            b"\xF4"                      # 0117: hlt
+        )
+        self.lib.pc98_mem_write(self.m, code_base + 0x0100, code, len(code))
+        stop = (ctypes.c_uint32 * 1)(code_base + 0x0117)
+        self.lib.pc98_set_stop_addrs(self.m, stop, 1)
+        try:
+            self.lib.pc98_run(self.m, code_seg, 0x0100, 500)
+        finally:
+            self.lib.pc98_set_stop_addrs(self.m, None, 0)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        wiped = (ctypes.c_uint8 * 3)()
+        self.lib.pc98_mem_read(self.m, code_base + 0x0112, wiped, 3)
+        self.assertEqual(regs.ip, 0x0117)
+        self.assertEqual(regs.ax, 0x5678)
+        self.assertEqual(regs.cx, 0)
+        self.assertEqual(regs.di, 0x0111)
+        self.assertEqual(bytes(wiped), b"\x00\x00\x00")
+
+        # Forward (CLD) rep stosw wiping 0211..0214 (overlapping F3 AB at 0213..0214)
+        code_w = (
+            b"\x8C\xC8\x8E\xD8\x8E\xC0"  # 0200..0205
+            b"\xFC"                      # 0206: cld
+            b"\xB8\xBC\x9A"              # 0207: mov ax, 0x9ABC
+            b"\x50"                      # 020A: push ax
+            b"\xBF\x11\x02"              # 020B: mov di, 0x0211
+            b"\xB9\x02\x00"              # 020E: mov cx, 2 (writes 0211..0214)
+            b"\x33\xC0"                  # 0211: xor ax, ax
+            b"\xF3\xAB"                  # 0213: rep stosw
+            b"\x58"                      # 0215: pop ax
+            b"\xF4"                      # 0216: hlt
+        )
+        self.lib.pc98_mem_write(self.m, code_base + 0x0200, code_w, len(code_w))
+        stop = (ctypes.c_uint32 * 1)(code_base + 0x0216)
+        self.lib.pc98_set_stop_addrs(self.m, stop, 1)
+        try:
+            self.lib.pc98_run(self.m, code_seg, 0x0200, 500)
+        finally:
+            self.lib.pc98_set_stop_addrs(self.m, None, 0)
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        wiped_w = (ctypes.c_uint8 * 4)()
+        self.lib.pc98_mem_read(self.m, code_base + 0x0211, wiped_w, 4)
+        self.assertEqual(regs.ip, 0x0216)
+        self.assertEqual(regs.ax, 0x9ABC)
+        self.assertEqual(regs.cx, 0)
+        self.assertEqual(regs.di, 0x0215)
+        self.assertEqual(bytes(wiped_w), b"\x00\x00\x00\x00")
+
 
 if __name__ == "__main__":
     unittest.main()
