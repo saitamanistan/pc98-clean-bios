@@ -427,6 +427,8 @@ class DMAC:
         ttype = ch.mode & 0x0C
         moved = 0
         expired = False
+        min_p = None
+        max_p = 0
         while moved < nbytes:
             if ch.now_count >= total:
                 expired = True
@@ -435,13 +437,20 @@ class DMAC:
                 else:
                     break
             if ttype == 0x04 and fetch is not None:
-                self.uc.mem_write(ch.phys(), fetch(moved))
+                p = ch.phys()
+                self.uc.mem_write(p, fetch(moved))
+                if min_p is None or p < min_p:
+                    min_p = p
+                if p + 1 > max_p:
+                    max_p = p + 1
             elif ttype == 0x08 and store is not None:
                 store(moved, self.uc.mem_read(ch.phys(), 1))
             self._step(ch)
             moved += 1
             if ch.now_count >= total:
                 expired = True
+        if min_p is not None and min_p < max_p:
+            self.uc.ctl_remove_cache(min_p, max_p)
         if expired:
             self.status |= 1 << chan        # TC reached
         self.status &= ~(1 << (chan + 4))   # request drops
@@ -1102,7 +1111,8 @@ class _PythonMachine:
                  cmt=None, fd_drives=(0,), ide_present=False,
                  ext_mib=0, ide_rom=None, gdc_vsync=False,
                  gdc_vsync_period=200, timer_irq=False,
-                 timer_cpu_hz=8_000_000):
+                 timer_cpu_hz=8_000_000, gfx_enabled=True,
+                 log_ports=True, audio_enabled=False):
         self.banks = banks
         self.verbose = verbose
         self.port_log = []
@@ -2000,7 +2010,8 @@ class CMachine:
                  cmt=None, fd_drives=(0,), ide_present=False,
                  ext_mib=0, ide_rom=None, gdc_vsync=False,
                  gdc_vsync_period=200, timer_irq=False,
-                 timer_cpu_hz=8_000_000):
+                 timer_cpu_hz=8_000_000, gfx_enabled=True,
+                 log_ports=True, audio_enabled=False):
         lib = _load_core_lib()
         if lib is None:
             raise RuntimeError("libunicorn_pc98.so is unavailable")
@@ -2019,8 +2030,8 @@ class CMachine:
         cfg.ide_present = 1 if ide_present else 0
         cfg.pp1284_present = 0
         cfg.prt_ready = 1
-        cfg.gfx_enabled = 1
-        cfg.log_ports = 1
+        cfg.gfx_enabled = 1 if gfx_enabled else 0
+        cfg.log_ports = 1 if log_ports else 0
         drives_mask = 0
         for d in fd_drives:
             drives_mask |= 1 << int(d)
@@ -2036,9 +2047,14 @@ class CMachine:
             lib.pc98_load_bank(self._c, idx, bank, len(bank))
         if ide_rom is not None:
             lib.pc98_load_ide_rom(self._c, ide_rom, len(ide_rom))
-        font = load_font()
-        if font is not None:
-            lib.pc98_load_font(self._c, font, len(font))
+        if gfx_enabled:
+            font = load_font()
+            if font is not None:
+                lib.pc98_load_font(self._c, font, len(font))
+        if audio_enabled:
+            lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+            lib.pc98_enable_opna.restype = ctypes.c_int
+            lib.pc98_enable_opna(self._c)
         if cmt is not None:
             b = bytes(cmt)
             lib.pc98_cmt_set_stream(self._c, b, len(b))
@@ -3062,8 +3078,29 @@ def case_kbd_shift(banks):
     al = m.uc.reg_read(UC_X86_REG_AX) & 0xFF
     if al != 0x01:
         return "fail", "CTRL+A read back AL=%02x, want 01" % al
+    # PC-98 BIOS function-key translation: plain 62h..6Bh,
+    # SHIFT+F1..F10 -> 82h..8Bh (+20h), CTRL+F1..F10 -> 92h..9Bh (+30h).
+    for label, mods, make, want in (
+        ("F8", (), 0x69, 0x6900),
+        ("SHIFT+F1", (0x70,), 0x62, 0x8200),
+        ("SHIFT+F8", (0x70,), 0x69, 0x8900),
+        ("SHIFT+F10", (0x70,), 0x6B, 0x8B00),
+        ("CTRL+F1", (0x74,), 0x62, 0x9200),
+        ("CTRL+F8", (0x74,), 0x69, 0x9900),
+        ("CTRL+F10", (0x74,), 0x6B, 0x9B00),
+    ):
+        for mod in mods:
+            _deliver_key(m, mod)
+        _deliver_key(m, make)
+        _deliver_key(m, make | 0x80)
+        for mod in reversed(mods):
+            _deliver_key(m, mod | 0x80)
+        m.invoke(seg18, off18, regs={UC_X86_REG_AX: 0x0000})
+        ax = m.uc.reg_read(UC_X86_REG_AX) & 0xFFFF
+        if ax != want:
+            return "fail", "%s read back AX=%04x, want %04x" % (label, ax, want)
     return "pass", "[053Ah] tracks SHIFT/GRPH/KANA/CAPS/CTRL on the " \
-        "genuine bit map and translation follows it"
+        "genuine bit map and translation follows it (incl. SHIFT/CTRL+F1..F10)"
 
 
 def case_ipl_handoff(banks):
@@ -5019,6 +5056,32 @@ def case_fd_iface_init(banks):
         return "fail", "; ".join(problems)
     return "pass", "BEh window select and 94h reset release precede the first command"
 
+
+
+def case_fd_n0_walk(banks):
+    """spec-1b-fdd.md, Transfers: on a medium with 128-byte
+    sectors (N=0) a track holds 26 sectors; a 27-sector READ
+    from C0/H0/S1 delivers sectors 1-26 of head 0 and then
+    sector 1 of head 1."""
+    m, err = _fd_machine(banks)
+    if err:
+        return "fail", err
+    sectors = {(0, 0, r): bytes([r]) * 128 for r in range(1, 27)}
+    sectors[(0, 1, 1)] = bytes([0x81]) * 128
+    m.fdc.media = {"n": 0, "sectors": sectors}
+    m.fdc.reset()
+    got_ah, cf, _ = _fdx(m, 0x06, al=0x90, bx=27 * 128,
+                          cx=0x0000, dx=0x0001)
+    if got_ah != 0 or cf != 0:
+        return "fail", "READ AH=%02x CF=%d, want 00/0" % (got_ah, cf)
+    buf = bytes(m.uc.mem_read(0x3000 * 16, 27 * 128))
+    want = b"".join(sectors[(0, 0, r)] for r in range(1, 27)) + \
+        sectors[(0, 1, 1)]
+    if buf != want:
+        bad = next(i for i in range(len(want)) if buf[i] != want[i])
+        return "fail", "data differs at byte %d (sector index %d)" % (
+            bad, bad // 128)
+    return "pass", "27-sector N=0 READ walks 26 sectors, then head 1"
 
 
 def case_fd_n1_walk(banks):
@@ -9042,16 +9105,19 @@ def case_lio_f990_table(banks):
     if bytes(m.uc.mem_read(0xF9901, 3)) != b"\0\0\0":
         problems.append("table header tail bytes are not zero")
     count = m.byte(0xF9900)
-    if count != 9:
-        return "fail", "F9900 entry count %d, want 9" % count
+    if count != 14:
+        return "fail", "F9900 entry count %d, want 14" % count
     entries = {}
     for i in range(count):
         vec = m.word(0xF9904 + i * 4)
         off = m.word(0xF9906 + i * 4)
+        if vec != 0xA0 + i:
+            problems.append("slot %d vector %02xh, want %02xh"
+                            % (i, vec, 0xA0 + i))
         if vec in entries:
             problems.append("duplicate vector %02xh in table" % vec)
         entries[vec] = off
-    want = set(range(0xA0, 0xA9))
+    want = set(range(0xA0, 0xAE))
     if set(entries) != want:
         problems.append("table vectors %s, want %s"
                         % (sorted(entries), sorted(want)))
@@ -9117,10 +9183,17 @@ def case_lio_f990_table(banks):
         problems.append("GPSET did not set plane-0 bit at (0,0)")
     if (m.byte(0xB0000) & 0x80) or (m.byte(0xB8000) & 0x80):
         problems.append("GPSET set bits outside plane 0")
+    # AD GPUT2 minimal stub returns AH=00h with AL preserved.
+    out = _call_int(m, 0xAD,
+                    {UC_X86_REG_AX: 0x015A,
+                     UC_X86_REG_BX: 0x0100,
+                     UC_X86_REG_DS: 0x0800})
+    if out["AX"] != 0x005A:
+        problems.append("GPUT2 AX=%04x, want 005a" % out["AX"])
     if problems:
         return "fail", "; ".join(problems)
-    return "pass", ("F990 table lists A0h-A8h; DOS-style reinstall "
-                    "reaches GINIT/GSCREEN/GPSET without trapping")
+    return "pass", ("F990 table lists A0h-A8h, ADh; DOS-style reinstall "
+                    "reaches GINIT/GSCREEN/GPSET/GPUT2 without trapping")
 
 
 CASE_FUNCS = {
@@ -9169,6 +9242,7 @@ CASE_FUNCS = {
     "CORE-FD-UNITMAP": case_fd_unitmap,
     "CORE-FD-UNREG": case_fd_unreg,
     "CORE-FD-IFACE-INIT": case_fd_iface_init,
+    "CORE-FD-N0-WALK": case_fd_n0_walk,
     "CORE-FD-N1-WALK": case_fd_n1_walk,
     "CORE-FD-NOREADY": case_fd_noready,
     "CORE-IPL-HANDOFF-N1": case_ipl_handoff_n1,

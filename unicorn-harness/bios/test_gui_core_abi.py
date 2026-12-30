@@ -1735,6 +1735,117 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def _make_vsync_machine(self):
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+                ("machine_model", ctypes.c_int),
+            ]
+
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.gdc_vsync = 1
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        return m
+
+    def _wait_vsync_high(self, m):
+        import time
+
+        # Execute a tiny jmp $ loop so vsync_advance() opens a fresh pulse.
+        buf = (ctypes.c_uint8 * 2)(0xEB, 0xFE)
+        self.lib.pc98_mem_write(m, 0x1000, buf, 2)
+        self.lib.pc98_run(m, 0x0000, 0x1000, 1)
+        deadline = time.monotonic() + 0.05
+        while time.monotonic() < deadline:
+            st = self.lib.pc98_port_in(m, 0xA0, 1)
+            if st & 0x20:
+                return st
+            self.lib.pc98_run_continue(m, 16)
+        self.fail("GDC A0h bit 5 (VSYNC) never went high within 50 ms")
+
+    def test_gdc_pram_70_closes_active_vsync_pulse(self):
+        m = self._make_vsync_machine()
+        try:
+            self._wait_vsync_high(m)
+            self.lib.pc98_port_out(m, 0xA2, 0x70, 1)
+            self.lib.pc98_port_out(m, 0xA0, 0x00, 1)  # SAD1 low
+            st_mid = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertTrue(st_mid & 0x20, f"VSYNC should stay high after SAD1 low, got {st_mid:#x}")
+            self.lib.pc98_port_out(m, 0xA0, 0x20, 1)  # SAD1 high completes flip
+            st_after = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertFalse(st_after & 0x20, f"VSYNC should close after PRAM 70h high byte, got {st_after:#x}")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_gdc_pram_71_closes_active_vsync_pulse(self):
+        m = self._make_vsync_machine()
+        try:
+            self._wait_vsync_high(m)
+            self.lib.pc98_port_out(m, 0xA2, 0x71, 1)
+            self.lib.pc98_port_out(m, 0xA0, 0x20, 1)  # SAD1 high
+            st_after = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertFalse(st_after & 0x20, f"VSYNC should close after PRAM 71h high byte, got {st_after:#x}")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_gdc_vsync_pulse_closes_after_slice_once_observed(self):
+        m = self._make_vsync_machine()
+        try:
+            self._wait_vsync_high(m)
+            # Re-reading immediately within the same slice still sees VSYNC=1.
+            st_repeat = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertTrue(st_repeat & 0x20, f"VSYNC should remain high on back-to-back read, got {st_repeat:#x}")
+            # Advancing one CPU slice after observing VSYNC=1 closes the pulse
+            # even if the guest never writes PRAM 70h/71h (e.g. YS2 TIT013 loop).
+            self.lib.pc98_run_continue(m, 64)
+            st_after = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertFalse(st_after & 0x20, f"VSYNC should close on next slice after being seen, got {st_after:#x}")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_fdd_latency_toggle_and_nonblocking_msr(self):
+        import time
+
+        self.lib.pc98_set_fdd_latency.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_fdd_latency.restype = None
+        self.lib.pc98_get_fdd_latency.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_get_fdd_latency.restype = ctypes.c_int
+
+        self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 0)
+        self.lib.pc98_set_fdd_latency(self.m, 1)
+        self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 1)
+
+        # Enable 2HD FDC mode and issue SEEK to track 5 (55 ms latency).
+        # MSR reports BUSY (0x10) while the worker loop stays free to deliver IRQs.
+        self.lib.pc98_port_out(self.m, 0xBE, 0x01, 1)
+        self.lib.pc98_port_out(self.m, 0x92, 0x0F, 1)  # SEEK
+        self.lib.pc98_port_out(self.m, 0x92, 0x00, 1)  # drive 0, head 0
+        self.lib.pc98_port_out(self.m, 0x92, 0x05, 1)  # track 5
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x90, 1), 0x10)
+
+        deadline = time.monotonic() + 0.25
+        msr = 0x10
+        while time.monotonic() < deadline and msr == 0x10:
+            time.sleep(0.002)
+            msr = self.lib.pc98_port_in(self.m, 0x90, 1)
+        self.assertEqual(msr, 0x80, f"expected RQM=1 after latency elapsed, got {msr:#x}")
+
+        self.lib.pc98_set_fdd_latency(self.m, 0)
+        self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 0)
+
     def test_pit1_beep_tone_and_ppi_gate(self):
         self.lib.pc98_read_opna_pcm.argtypes = [
             ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]
@@ -1769,6 +1880,300 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.assertEqual(self.lib.pc98_port_in(self.m, 0x9A4, 1), sig)
             self.lib.pc98_port_out(self.m, 0x9A0, 0x0A, 1)
             self.assertEqual(self.lib.pc98_port_in(self.m, 0x9A0, 1) & 1, pegc)
+
+
+    def test_text_gdc_csrr_reads_back_cursor_address(self):
+        # Before CSRR, DATA READY (bit 0) must stay clear.
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x60, 1) & 0x01, 0)
+        # Program Text GDC cursor address via CSRW (0x49) to 0x1234.
+        self.lib.pc98_port_out(self.m, 0x62, 0x49, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0x34, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0x12, 1)
+        self.lib.pc98_port_out(self.m, 0x60, 0x00, 1)
+        # Issue CSRR (0xE0) and read 5 response bytes from port 0x62.
+        self.lib.pc98_port_out(self.m, 0x62, 0xE0, 1)
+        got = []
+        for _ in range(5):
+            self.assertEqual(self.lib.pc98_port_in(self.m, 0x60, 1) & 0x01, 1)
+            got.append(self.lib.pc98_port_in(self.m, 0x62, 1))
+        self.assertEqual(got, [0x34, 0x12, 0x00, 0x00, 0x00])
+        # Once drained, DATA READY clears again.
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x60, 1) & 0x01, 0)
+
+    def test_dipsw_ports_and_api(self):
+        self.lib.pc98_set_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        self.lib.pc98_set_dipsw.restype = None
+        self.lib.pc98_get_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        self.lib.pc98_get_dipsw.restype = None
+
+        out = (ctypes.c_uint8 * 3)()
+        self.lib.pc98_get_dipsw(self.m, out)
+        self.assertEqual(list(out), [0x3E, 0x73, 0x7B])
+
+        # Port 0x31 exposes SW2 (dipsw[1]); software DIPSW ports expose all three.
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x31, 1), 0x73)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x841E, 1), 0x3E)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x851E, 1), 0x73)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x861E, 1), 0x7B)
+
+        # Writes to software DIPSW ports are gated by port 0x8F1F (0x80 unlocks, 0xC0 locks).
+        self.lib.pc98_port_out(self.m, 0x851E, 0x63, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x851E, 1), 0x73)
+        self.lib.pc98_port_out(self.m, 0x8F1F, 0x80, 1)
+        self.lib.pc98_port_out(self.m, 0x851E, 0x63, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x851E, 1), 0x63)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x31, 1), 0x63)
+        self.lib.pc98_port_out(self.m, 0x8F1F, 0xC0, 1)
+        self.lib.pc98_port_out(self.m, 0x851E, 0x73, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x851E, 1), 0x63)
+
+        # API setter updates all three banks including 0x7FDD mirror bits.
+        vals = (ctypes.c_uint8 * 3)(0x2E, 0x63, 0x5B)
+        self.lib.pc98_set_dipsw(self.m, vals)
+        self.lib.pc98_get_dipsw(self.m, out)
+        self.assertEqual(list(out), [0x2E, 0x63, 0x5B])
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x31, 1), 0x63)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x841E, 1), 0x2E)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x861E, 1), 0x5B)
+
+    def test_memsw_defaults_and_api_roundtrip(self):
+        self.lib.pc98_set_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        self.lib.pc98_set_memsw.restype = None
+        self.lib.pc98_get_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        self.lib.pc98_get_memsw.restype = None
+
+        out = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_get_memsw(self.m, out)
+        self.assertEqual(list(out), [0x48, 0x05, 0x04, 0x00, 0x01, 0x00, 0x00, 0x6E])
+
+        custom = (ctypes.c_uint8 * 8)(0x48, 0x05, 0x04, 0x08, 0x01, 0x10, 0x20, 0x6E)
+        self.lib.pc98_set_memsw(self.m, custom)
+        self.lib.pc98_get_memsw(self.m, out)
+        self.assertEqual(list(out), [0x48, 0x05, 0x04, 0x08, 0x01, 0x10, 0x20, 0x6E])
+        for i, expected in enumerate([0x48, 0x05, 0x04, 0x08, 0x01, 0x10, 0x20, 0x6E]):
+            buf = (ctypes.c_uint8 * 1)()
+            self.lib.pc98_mem_read(self.m, 0xA3FE2 + 4 * i, buf, 1)
+            self.assertEqual(buf[0], expected)
+
+    def _setup_irq1_capture_handler(self, handler_seg=0x0200, flag_off=0x0500):
+        # Handler at handler_seg:0000:
+        #   push ds; push bx; xor bx, bx; mov ds, bx
+        #   mov [flag_off+0], ax
+        #   mov [flag_off+2], ss
+        #   mov [flag_off+4], sp
+        #   mov byte ptr [flag_off+6], 1
+        #   pop bx; pop ds; iret
+        code = (
+            b"\x1E\x53\x31\xDB\x8E\xDB"
+            + b"\xA3" + struct.pack("<H", flag_off)
+            + b"\x8C\x16" + struct.pack("<H", flag_off + 2)
+            + b"\x89\x26" + struct.pack("<H", flag_off + 4)
+            + b"\xC6\x06" + struct.pack("<H", flag_off + 6) + b"\x01"
+            + b"\x5B\x1F\xCF"
+        )
+        self.lib.pc98_mem_write(self.m, handler_seg << 4, code, len(code))
+        ivt = struct.pack("<HH", 0x0000, handler_seg)
+        self.lib.pc98_mem_write(self.m, 0x09 * 4, ivt, 4)
+        self.lib.pc98_mem_write(self.m, flag_off, b"\x00" * 8, 8)
+        self.lib.pc98_port_out(self.m, 0x02, 0x00, 1)  # unmask IRQ1
+        self.lib.pc98_kbd_push.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+        self.lib.pc98_kbd_push(self.m, b"\x1C", 1)
+
+    def test_wait_for_if_respects_sti_interrupt_shadow(self):
+        self._setup_irq1_capture_handler(handler_seg=0x0200, flag_off=0x0500)
+        # cli (1); mov ax, 1 (2); sti (3); mov ax, 0x1234 (4); nop (5); jmp $
+        guest = b"\xFA\xB8\x01\x00\xFB\xB8\x34\x12\x90\xEB\xFE"
+        self.lib.pc98_mem_write(self.m, 0x01000, guest, len(guest))
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        # Stop right before STI (IF=0) so try_irq1 enters wait_for_if at STI.
+        self.lib.pc98_run(self.m, 0x0100, 0x0000, 2)
+        self.lib.pc98_run_continue.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        self.lib.pc98_run_continue(self.m, 20)
+        buf = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_mem_read(self.m, 0x0500, buf, 8)
+        ax, ss, sp, hit = struct.unpack("<HHHB", bytes(buf[:7]))
+        self.assertEqual(hit, 1, "INT 09h did not fire")
+        self.assertEqual(ax, 0x1234, f"INT 09h fired inside STI shadow (AX={ax:#06x})")
+
+    def test_wait_for_if_respects_mov_ss_interrupt_shadow(self):
+        self._setup_irq1_capture_handler(handler_seg=0x0200, flag_off=0x0510)
+        # cli (1); mov bx, 0x0500 (2); mov cx, 0x0200 (3); mov dx, 0x0300 (4);
+        # mov ss, dx (5); mov sp, cx (6); sti (7); mov ss, bx (8); mov sp, cx (9); nop; jmp $
+        guest = (
+            b"\xFA"              # cli
+            b"\xBB\x00\x05"      # mov bx, 0x0500
+            b"\xB9\x00\x02"      # mov cx, 0x0200
+            b"\xBA\x00\x03"      # mov dx, 0x0300
+            b"\x8E\xD2"          # mov ss, dx
+            b"\xBC\x00\x04"      # mov sp, 0x0400
+            b"\xFB"              # sti
+            b"\x8E\xD3"          # mov ss, bx
+            b"\x89\xCC"          # mov sp, cx
+            b"\x90"              # nop
+            b"\xEB\xFE"          # jmp $
+        )
+        self.lib.pc98_mem_write(self.m, 0x01000, guest, len(guest))
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        # Stop right before STI (IF=0) so wait_for_if steps STI -> MOV SS, BX -> MOV SP, CX.
+        self.lib.pc98_run(self.m, 0x0100, 0x0000, 6)
+        self.lib.pc98_run_continue.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        self.lib.pc98_run_continue(self.m, 20)
+        buf = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_mem_read(self.m, 0x0510, buf, 8)
+        ax, ss, sp, hit = struct.unpack("<HHHB", bytes(buf[:7]))
+        self.assertEqual(hit, 1, "INT 09h did not fire")
+        self.assertEqual(ss, 0x0500, f"INT 09h fired before MOV SS (SS={ss:#06x})")
+        # Handler runs after push IP/CS/FLAGS (6 bytes) + push DS + push BX (4 bytes) = 10 bytes.
+        self.assertEqual(sp, 0x0200 - 10, f"INT 09h fired inside MOV SS shadow (SP={sp:#06x})")
+
+    def test_trace_enabled_does_not_starve_emu_lock(self):
+        import time
+        self.lib.pc98_trace_enable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_emu_lock.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_emu_unlock.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_worker_set_running.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_uint64]
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        self.lib.pc98_mem_write(self.m, 0x01000, b"\xEB\xFE", 2)  # jmp $
+        self.lib.pc98_run(self.m, 0x0100, 0x0000, 1)
+        self.lib.pc98_trace_enable(self.m, 1)
+        self.lib.pc98_worker_set_running(self.m, 1, 0)
+        try:
+            max_wait = 0.0
+            for _ in range(10):
+                time.sleep(0.005)
+                t0 = time.monotonic()
+                self.lib.pc98_emu_lock(self.m)
+                elapsed = time.monotonic() - t0
+                if elapsed > max_wait:
+                    max_wait = elapsed
+                self.lib.pc98_emu_unlock(self.m)
+            self.assertLess(max_wait, 0.25, f"pc98_emu_lock stalled for {max_wait:.3f}s")
+        finally:
+            self.lib.pc98_worker_set_running(self.m, 0, 0)
+            self.lib.pc98_trace_enable(self.m, 0)
+
+    def test_self_overwriting_rep_stosb_completes_loop(self):
+        # Issue #360 minimal reproducer + FD98.COM v3.13 pattern:
+        #   mov ax, cs; mov ds, ax; mov es, ax; cld
+        #   mov ax, 0x1234; push ax
+        #   mov di, wipe_start; mov cx, end_rep - wipe_start; xor al, al
+        # wipe_start: rep stosb
+        # end_rep: pop ax; hlt
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        self.lib.pc98_set_stop_addrs.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32]
+        code_seg = 0x0100
+        code_base = code_seg << 4
+        rep_off = 0x0113
+        end_rep = rep_off + 2
+        hlt_off = end_rep + 1
+        for name, actual_wipe, actual_count in [
+            ("direct_2b", rep_off, 2),                  # DI starts right on F3 AA
+            ("fd98_pattern", 0x0100, end_rep - 0x0100), # wipes earlier bytes through F3 AA
+        ]:
+            with self.subTest(case=name):
+                code = (
+                    b"\x8C\xC8"                                # 0100: mov ax, cs
+                    b"\x8E\xD8"                                # 0102: mov ds, ax
+                    b"\x8E\xC0"                                # 0104: mov es, ax
+                    b"\xFC"                                    # 0106: cld
+                    b"\xB8\x34\x12"                            # 0107: mov ax, 0x1234
+                    b"\x50"                                    # 010A: push ax
+                    b"\xBF" + struct.pack("<H", actual_wipe)   # 010B: mov di, wipe_off
+                    + b"\xB9" + struct.pack("<H", actual_count)  # 010E: mov cx, count
+                    + b"\x32\xC0"                              # 0111: xor al, al
+                    + b"\xF3\xAA"                              # 0113: rep stosb
+                    + b"\x58"                                  # 0115: pop ax
+                    + b"\xF4"                                  # 0116: hlt
+                )
+                self.lib.pc98_mem_write(self.m, code_base + 0x0100, code, len(code))
+                stop = (ctypes.c_uint32 * 1)(code_base + hlt_off)
+                self.lib.pc98_set_stop_addrs(self.m, stop, 1)
+                try:
+                    self.lib.pc98_run(self.m, code_seg, 0x0100, 500)
+                finally:
+                    self.lib.pc98_set_stop_addrs(self.m, None, 0)
+                regs = Pc98Regs()
+                self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+                wiped = (ctypes.c_uint8 * actual_count)()
+                self.lib.pc98_mem_read(self.m, code_base + actual_wipe, wiped, actual_count)
+                self.assertEqual(regs.ip, hlt_off, f"IP={regs.ip:#x} expected {hlt_off:#x}")
+                self.assertEqual(regs.ax, 0x1234, f"AX={regs.ax:#x}")
+                self.assertEqual(regs.cx, 0, f"CX={regs.cx:#x}")
+                self.assertEqual(regs.di, end_rep, f"DI={regs.di:#x}")
+                self.assertEqual(bytes(wiped), b"\x00" * actual_count)
+
+    def test_self_overwriting_rep_stosb_reverse_and_stosw(self):
+        self.lib.pc98_run.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint64]
+        self.lib.pc98_set_stop_addrs.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32]
+        code_seg = 0x0100
+        code_base = code_seg << 4
+        # Reverse (STD) rep stosb wiping 0114..0112 (inclusive of F3 AA at 0113..0114)
+        code = (
+            b"\x8C\xC8\x8E\xD8\x8E\xC0"  # 0100..0105: ds=es=cs
+            b"\xFD"                      # 0106: std
+            b"\xB8\x78\x56"              # 0107: mov ax, 0x5678
+            b"\x50"                      # 010A: push ax
+            b"\xBF\x14\x01"              # 010B: mov di, 0x0114 (last byte of F3 AA)
+            b"\xB9\x03\x00"              # 010E: mov cx, 3
+            b"\x32\xC0"                  # 0111: xor al, al
+            b"\xF3\xAA"                  # 0113: rep stosb
+            b"\xFC"                      # 0115: cld
+            b"\x58"                      # 0116: pop ax
+            b"\xF4"                      # 0117: hlt
+        )
+        self.lib.pc98_mem_write(self.m, code_base + 0x0100, code, len(code))
+        stop = (ctypes.c_uint32 * 1)(code_base + 0x0117)
+        self.lib.pc98_set_stop_addrs(self.m, stop, 1)
+        try:
+            self.lib.pc98_run(self.m, code_seg, 0x0100, 500)
+        finally:
+            self.lib.pc98_set_stop_addrs(self.m, None, 0)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        wiped = (ctypes.c_uint8 * 3)()
+        self.lib.pc98_mem_read(self.m, code_base + 0x0112, wiped, 3)
+        self.assertEqual(regs.ip, 0x0117)
+        self.assertEqual(regs.ax, 0x5678)
+        self.assertEqual(regs.cx, 0)
+        self.assertEqual(regs.di, 0x0111)
+        self.assertEqual(bytes(wiped), b"\x00\x00\x00")
+
+        # Forward (CLD) rep stosw wiping 0211..0214 (overlapping F3 AB at 0213..0214)
+        code_w = (
+            b"\x8C\xC8\x8E\xD8\x8E\xC0"  # 0200..0205
+            b"\xFC"                      # 0206: cld
+            b"\xB8\xBC\x9A"              # 0207: mov ax, 0x9ABC
+            b"\x50"                      # 020A: push ax
+            b"\xBF\x11\x02"              # 020B: mov di, 0x0211
+            b"\xB9\x02\x00"              # 020E: mov cx, 2 (writes 0211..0214)
+            b"\x33\xC0"                  # 0211: xor ax, ax
+            b"\xF3\xAB"                  # 0213: rep stosw
+            b"\x58"                      # 0215: pop ax
+            b"\xF4"                      # 0216: hlt
+        )
+        self.lib.pc98_mem_write(self.m, code_base + 0x0200, code_w, len(code_w))
+        stop = (ctypes.c_uint32 * 1)(code_base + 0x0216)
+        self.lib.pc98_set_stop_addrs(self.m, stop, 1)
+        try:
+            self.lib.pc98_run(self.m, code_seg, 0x0200, 500)
+        finally:
+            self.lib.pc98_set_stop_addrs(self.m, None, 0)
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        wiped_w = (ctypes.c_uint8 * 4)()
+        self.lib.pc98_mem_read(self.m, code_base + 0x0211, wiped_w, 4)
+        self.assertEqual(regs.ip, 0x0216)
+        self.assertEqual(regs.ax, 0x9ABC)
+        self.assertEqual(regs.cx, 0)
+        self.assertEqual(regs.di, 0x0215)
+        self.assertEqual(bytes(wiped_w), b"\x00\x00\x00\x00")
 
 
 if __name__ == "__main__":

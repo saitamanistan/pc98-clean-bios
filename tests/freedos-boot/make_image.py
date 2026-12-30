@@ -80,7 +80,6 @@ def extract(img, name):
             c = (v >> 4) if c & 1 else (v & 0xFFF)
         return out
 
-    want = name.encode().ljust(11, b" ")
     stem, _, ext = name.partition(".")
     want = stem.encode().ljust(8, b" ") + ext.encode().ljust(3, b" ")
     for i in range(rootn):
@@ -96,7 +95,7 @@ def extract(img, name):
                 img[data_off + (c - 2) * bps: data_off + (c - 1) * bps]
                 for c in chain(cl))
             return data[:size]
-    raise SystemExit("file not found in source image: %s" % name)
+    raise ValueError("file not found in source image: %s" % name)
 
 
 def build(boot_sector, files):
@@ -156,7 +155,10 @@ def main():
             or len(src) != TOTSEC * BPS:
         raise SystemExit("source image geometry differs from the expected "
                          "fd98_2hd.img layout; refusing to build")
-    files = [(name, extract(src, name)) for name in WANTED]
+    try:
+        files = [(name, extract(src, name)) for name in WANTED]
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     files.append(("FDCONFIG.SYS", FDCONFIG))
     files.append(("AUTOEXEC.BAT", AUTOEXEC))
     # KERNEL.SYS must be the first root entry (boot-sector convention).

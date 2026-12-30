@@ -18,6 +18,7 @@ import glob
 import math
 import os
 import shutil
+import signal
 import struct
 import sys
 import tempfile
@@ -84,7 +85,7 @@ PC98_IO_PORT_NAMES = {
     0x27: "DMAC Ch0 Bank",
     0x29: "DMAC Addr/Bank Mode",
     0x30: "RS-232C (8251A) Data",
-    0x31: "System PPI Port A (DIPSW1)",
+    0x31: "System PPI Port A (DIPSW2)",
     0x32: "RS-232C (8251A) Ctrl/Stat",
     0x33: "System PPI Port B (Status)",
     0x35: "System PPI Port C (Beep/RS)",
@@ -95,6 +96,10 @@ PC98_IO_PORT_NAMES = {
     0x43: "Keyboard (8251A) Ctrl/Stat",
     0x44: "Printer PPI Port C",
     0x46: "Printer PPI Control",
+    0x841E: "Software DIPSW 1",
+    0x851E: "Software DIPSW 2",
+    0x861E: "Software DIPSW 3",
+    0x8F1F: "Software DIPSW Ctrl",
     0x5F: "CPU Wait (0.6us)",
     0x60: "Text GDC (7220) Stat/Param",
     0x62: "Text GDC (7220) Read/Cmd",
@@ -546,6 +551,12 @@ def load_core():
     lib.pc98_fdc_get_write_protect_drive.restype = ctypes.c_int
     lib.pc98_fdc_is_dirty_drive.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.pc98_fdc_is_dirty_drive.restype = ctypes.c_int
+    if hasattr(lib, "pc98_set_fdd_latency"):
+        lib.pc98_set_fdd_latency.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_fdd_latency.restype = None
+    if hasattr(lib, "pc98_get_fdd_latency"):
+        lib.pc98_get_fdd_latency.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_fdd_latency.restype = ctypes.c_int
     lib.pc98_fdc_save_file_drive.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_fdc_save_file_drive.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
@@ -618,6 +629,16 @@ def load_core():
         lib.pc98_set_machine_model.restype = None
         lib.pc98_get_machine_model.argtypes = [ctypes.c_void_p]
         lib.pc98_get_machine_model.restype = ctypes.c_int
+    if hasattr(lib, "pc98_set_dipsw"):
+        lib.pc98_set_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_set_dipsw.restype = None
+        lib.pc98_get_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_get_dipsw.restype = None
+    if hasattr(lib, "pc98_set_memsw"):
+        lib.pc98_set_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_set_memsw.restype = None
+        lib.pc98_get_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_get_memsw.restype = None
     lib.pc98_load_opna_rhythm_rom.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
     lib.pc98_load_opna_rhythm_rom.restype = ctypes.c_int
     lib.pc98_get_opna_ssg_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
@@ -867,6 +888,9 @@ class Pc98Screen(QtWidgets.QWidget):
         super().mouseMoveEvent(event)
 
     def mousePressEvent(self, event):
+        win = self.window()
+        if win is not None:
+            win.setFocus(QtCore.Qt.MouseFocusReason)
         self._last_mouse_pos = event.position().toPoint()
         if self.mouse_event_cb is not None:
             self.mouse_event_cb(0, 0, self._qt_buttons_mask(event.buttons()))
@@ -1100,6 +1124,157 @@ class FmKeyboard(QtWidgets.QWidget):
                 painter.drawRect(QtCore.QRectF(x, 0, width * 0.62, 14))
 
 
+_DEFAULT_DIPSW = (0x3E, 0x73, 0x7B)
+_DEFAULT_MEMSW = (0x48, 0x05, 0x04, 0x00, 0x01, 0x00, 0x00, 0x6E)
+
+
+def _parse_memsw(raw):
+    if isinstance(raw, (list, tuple)) and len(raw) == 8:
+        try:
+            return [int(v) & 0xFF for v in raw]
+        except Exception:
+            return None
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        if len(parts) == 8:
+            try:
+                return [int(p, 16) & 0xFF for p in parts]
+            except Exception:
+                return None
+    return None
+
+_DIPSW_LABELS = (
+    (
+        "SW1-1: Graphics / CRT (ON=Std)",
+        "SW1-2: Reserved",
+        "SW1-3: Fixed disk / Ext ROM",
+        "SW1-4: Internal RAM / Ext",
+        "SW1-5: Disk / Modem",
+        "SW1-6: Text / Kana",
+        "SW1-7: Boot mode",
+        "SW1-8: GDC clock (ON=5MHz / OFF=2.5MHz)",
+    ),
+    (
+        "SW2-1: System mode (LT / Normal)",
+        "SW2-2: Startup (ON=Terminal / OFF=BASIC)",
+        "SW2-3: Columns (ON=80 / OFF=40)",
+        "SW2-4: Lines (ON=25 / OFF=20)",
+        "SW2-5: Memory switch (ON=Hold / OFF=Init)",
+        "SW2-6: Internal HDD (ON=Disable / OFF=Enable)",
+        "SW2-7: FDD motor / Reserved",
+        "SW2-8: GDC / Graphics mode",
+    ),
+    (
+        "SW3-1: System / Reserved",
+        "SW3-2: System / Reserved",
+        "SW3-3: System / Reserved",
+        "SW3-4: System / Reserved",
+        "SW3-5: System / Reserved",
+        "SW3-6: System / Reserved",
+        "SW3-7: System / Reserved",
+        "SW3-8: System / Reserved",
+    ),
+)
+
+
+def _parse_dipsw(raw):
+    if isinstance(raw, (list, tuple)) and len(raw) == 3:
+        try:
+            return [int(v) & 0xFF for v in raw]
+        except Exception:
+            return list(_DEFAULT_DIPSW)
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        if len(parts) == 3:
+            try:
+                return [int(p, 16) & 0xFF for p in parts]
+            except Exception:
+                return list(_DEFAULT_DIPSW)
+    return list(_DEFAULT_DIPSW)
+
+
+class DipSwitchDialog(QtWidgets.QDialog):
+    """Modal editor for PC-98 body/software DIP switches (active-low: ON=0, OFF=1)."""
+
+    def __init__(self, dipsw, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("DIP Switches (SW1-SW3)")
+        self._reset_requested = False
+        self._checkboxes = [[], [], []]
+        cur = _parse_dipsw(dipsw)
+
+        layout = QtWidgets.QVBoxLayout(self)
+        note = QtWidgets.QLabel(
+            "Checked = ON (bit 0), Unchecked = OFF (bit 1). "
+            "Changes to SW2-5 (Memory switch hold) typically require a reset.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        grid = QtWidgets.QHBoxLayout()
+        bank_titles = ("SW1 (841Eh)", "SW2 (31h / 851Eh)", "SW3 (861Eh)")
+        for b_idx, title in enumerate(bank_titles):
+            box = QtWidgets.QGroupBox(title)
+            v = QtWidgets.QVBoxLayout(box)
+            for bit in range(8):
+                cb = QtWidgets.QCheckBox(_DIPSW_LABELS[b_idx][bit])
+                cb.setChecked((cur[b_idx] & (1 << bit)) == 0)
+                cb.toggled.connect(self._update_hex_label)
+                v.addWidget(cb)
+                self._checkboxes[b_idx].append(cb)
+            grid.addWidget(box)
+        layout.addLayout(grid)
+
+        self._hex_label = QtWidgets.QLabel()
+        self._hex_label.setStyleSheet("font-family: monospace;")
+        layout.addWidget(self._hex_label)
+        self._update_hex_label()
+
+        btns = QtWidgets.QHBoxLayout()
+        btn_def = QtWidgets.QPushButton("Defaults (NP21W)")
+        btn_def.clicked.connect(self._reset_defaults)
+        btns.addWidget(btn_def)
+        btns.addStretch(1)
+        btn_apply_reset = QtWidgets.QPushButton("Apply && Cold Reset")
+        btn_apply_reset.clicked.connect(self._accept_with_reset)
+        btns.addWidget(btn_apply_reset)
+        bb = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        btns.addWidget(bb)
+        layout.addLayout(btns)
+
+    def _accept_with_reset(self):
+        self._reset_requested = True
+        self.accept()
+
+    @property
+    def reset_requested(self):
+        return self._reset_requested
+
+    def values(self):
+        out = []
+        for b_idx in range(3):
+            byte_val = 0
+            for bit in range(8):
+                if not self._checkboxes[b_idx][bit].isChecked():
+                    byte_val |= (1 << bit)
+            out.append(byte_val)
+        return out
+
+    def _reset_defaults(self):
+        for b_idx in range(3):
+            for bit in range(8):
+                self._checkboxes[b_idx][bit].setChecked(
+                    (_DEFAULT_DIPSW[b_idx] & (1 << bit)) == 0)
+        self._update_hex_label()
+
+    def _update_hex_label(self):
+        vals = self.values()
+        self._hex_label.setText(
+            f"Raw bytes (active-low): SW1={vals[0]:02X}h  SW2={vals[1]:02X}h  SW3={vals[2]:02X}h")
+
+
 class BackConsoleWindow(QtWidgets.QMainWindow):
     frame_available = QtCore.Signal()
     opna_output_configured = QtCore.Signal(object, object, bool, int)
@@ -1117,22 +1292,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.gdc_vsync = 1
         self.cfg.gdc_vsync_period = 20
         self.cfg.timer_irq = int(os.environ.get("PC98_TIMER_IRQ", "2"))
-        self.cfg.ide_present = 1 if (getattr(args, "hdd1", None) or
-                                     getattr(args, "hdd2", None)) else 0
+        self._settings = getattr(args, "settings", None) or QtCore.QSettings(
+            "pc98-clean-bios", "BackConsole")
+        self._fdd1_path = args.fdd1 or self._restore_saved_media_path("fdd1")
+        self._fdd2_path = args.fdd2 or self._restore_saved_media_path("fdd2")
+        self._hdd1_path = getattr(args, "hdd1", None) or self._restore_saved_media_path("hdd1")
+        self._hdd2_path = getattr(args, "hdd2", None) or self._restore_saved_media_path("hdd2")
+        self.cfg.ide_present = 1 if (self._hdd1_path or self._hdd2_path) else 0
+        self._boot_drive = self._restore_saved_boot_drive()
         self.cfg.fd_drives_mask = 0x3
         self.machine_model = 2
         self.cfg.machine_model = self.machine_model
+        self.dipsw = _parse_dipsw(self._settings.value("hardware/dipsw", ""))
+        self.memsw = _parse_memsw(self._settings.value("hardware/memsw", ""))
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.lib.set_machine(self.machine)
-        self._fdd1_path = args.fdd1
-        self._fdd2_path = args.fdd2
-        self._hdd1_path = getattr(args, "hdd1", None)
-        self._hdd2_path = getattr(args, "hdd2", None)
+        self._apply_dipsw_to_machine()
         self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
+        self._apply_memsw_to_machine()
 
         self.running = False
         self.cpu_ips_limit = 0
+        self.fdd_auto_save = True
+        self.fdd_latency = False
         self._last_limited_cpu_ips = 1_000_000
         self.opna_buffer_ms = 80
         self.gdc_clock_override = -1
@@ -1142,7 +1325,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.display_filter = "auto"
         self.crt_scanlines = False
         self.pixel_1to1 = True
-        self._last_media_dir = ROOT
+        saved_dir = str(self._settings.value("media/last_dir", "", type=str) or "")
+        self._last_media_dir = saved_dir if (saved_dir and os.path.isdir(saved_dir)) else ROOT
         self.rgb_buf = (ctypes.c_uint8 * (640 * 400 * 3))()
         self.prev_counters = Pc98AccessCounters()
         self.last_fps_t = time.monotonic()
@@ -1231,8 +1415,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._paste_timer.setInterval(10)
         self._paste_timer.timeout.connect(self._paste_pump)
         self.screen_active = True
-        self._settings = getattr(args, "settings", None) or QtCore.QSettings(
-            "pc98-clean-bios", "BackConsole")
         self.frame_worker = _FrameWorker(self)
         self.frame_worker.start()
         self._setup_opna_audio()
@@ -1340,6 +1522,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if self._hdd2_path and os.path.isfile(self._hdd2_path):
             self.lib.pc98_swap_media(self.machine, 4, self._hdd2_path.encode("utf-8"))
         self.lib.pc98_reset_cpu(self.machine)
+        self._apply_boot_drive_request()
 
     def _build_toolbar(self):
         tb = QtWidgets.QToolBar("Controls")
@@ -1360,14 +1543,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.lib.pc98_fdc_set_write_protect_drive(self.machine, 1, 1)
             self.lib.pc98_fdc_set_write_protect_drive(self.machine, 2, 1)
         self._update_fdd_btn_labels()
-        hdd1_label = os.path.basename(self._hdd1_path) if self._hdd1_path else "[None]"
-        self.btn_hdd1 = QtWidgets.QPushButton(f"HDD1: {hdd1_label}")
+        self.btn_hdd1 = QtWidgets.QPushButton()
         self.btn_hdd1.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd1.clicked.connect(lambda: self._hdd_menu(3, self.btn_hdd1, "HDD1"))
-        hdd2_label = os.path.basename(self._hdd2_path) if self._hdd2_path else "[None]"
-        self.btn_hdd2 = QtWidgets.QPushButton(f"HDD2: {hdd2_label}")
+        self.btn_hdd2 = QtWidgets.QPushButton()
         self.btn_hdd2.setFocusPolicy(QtCore.Qt.NoFocus)
         self.btn_hdd2.clicked.connect(lambda: self._hdd_menu(4, self.btn_hdd2, "HDD2"))
+        self._update_hdd_btn_labels()
         tb.addWidget(self.btn_fdd1)
         tb.addWidget(self.btn_fdd2)
         tb.addWidget(self.btn_hdd1)
@@ -1424,6 +1606,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         top_row = QtWidgets.QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
         self.layer_tabs = QtWidgets.QTabBar()
+        self.layer_tabs.setFocusPolicy(QtCore.Qt.NoFocus)
+        for child in self.layer_tabs.findChildren(QtWidgets.QToolButton):
+            child.setFocusPolicy(QtCore.Qt.NoFocus)
         self.layer_tabs.addTab("Composite (Std)")
         self.layer_tabs.addTab("TVRAM")
         self.layer_tabs.addTab("GVRAM")
@@ -1500,6 +1685,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     btn.pressed.connect(lambda sc=scancode: self._send_key(sc, 0))
                     btn.released.connect(lambda sc=scancode: self._send_key(sc, 1))
                 h.addWidget(btn)
+            if row_keys is row2:
+                self._alt_grph_btn = QtWidgets.QPushButton("Alt=GRPH")
+                self._alt_grph_btn.setFocusPolicy(QtCore.Qt.NoFocus)
+                self._alt_grph_btn.setCheckable(True)
+                self._alt_grph_btn.setToolTip(
+                    "When ON, Left Alt sends GRPH (0x73); when OFF, Left Alt sends NFER (0x51)"
+                )
+                self._alt_grph_btn.setStyleSheet(
+                    "QPushButton { font-size: 11px; padding: 3px 6px; }"
+                    "QPushButton:checked { background: #1f4d2e; color: #e8ffe8; }"
+                )
+                h.addWidget(self._alt_grph_btn)
             h.addStretch(1)
             vbox.addLayout(h)
         return box
@@ -1524,7 +1721,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         QtCore.Qt.Key_0: 0x0A, QtCore.Qt.Key_Minus: 0x0B,
         QtCore.Qt.Key_Equal: 0x0C, QtCore.Qt.Key_AsciiCircum: 0x0C,
         QtCore.Qt.Key_Backslash: 0x0D, QtCore.Qt.Key_Backspace: 0x0E,
-        QtCore.Qt.Key_Tab: 0x0F,
+        QtCore.Qt.Key_Tab: 0x0F, QtCore.Qt.Key_Backtab: 0x0F,
         QtCore.Qt.Key_Q: 0x10, QtCore.Qt.Key_W: 0x11, QtCore.Qt.Key_E: 0x12,
         QtCore.Qt.Key_R: 0x13, QtCore.Qt.Key_T: 0x14, QtCore.Qt.Key_Y: 0x15,
         QtCore.Qt.Key_U: 0x16, QtCore.Qt.Key_I: 0x17, QtCore.Qt.Key_O: 0x18,
@@ -1587,7 +1784,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         "`": (0x1A, True), "[": (0x1B, False), "{": (0x1B, True), ";": (0x26, False),
         "+": (0x26, True), ":": (0x27, False), "*": (0x27, True), "]": (0x28, False),
         "}": (0x28, True), ",": (0x30, False), "<": (0x30, True), ".": (0x31, False),
-        ">": (0x31, True), "/": (0x32, False), "?": (0x32, True), "_": (0x33, False),
+        ">": (0x31, True), "/": (0x32, False), "?": (0x32, True), "_": (0x33, True),
         " ": (0x34, False),
     }
 
@@ -1658,6 +1855,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _handle_host_key(self, event, is_break):
         mods = event.modifiers()
         key = event.key()
+        if key == QtCore.Qt.Key_Backtab:
+            key = QtCore.Qt.Key_Tab
         if self._is_alt_meta(event):
             key = QtCore.Qt.Key_Alt
         modifier_scancodes = {QtCore.Qt.Key_Shift: 0x70,
@@ -1682,8 +1881,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 return False
             if key not in self._active_host_keys:
                 sc = modifier_scancodes[key]
-                if key == QtCore.Qt.Key_Alt and self._is_right_alt(event):
-                    sc = 0x35
+                if key == QtCore.Qt.Key_Alt:
+                    if self._is_right_alt(event):
+                        sc = 0x35
+                    elif getattr(self, "_alt_grph_btn", None) is not None and self._alt_grph_btn.isChecked():
+                        sc = 0x73
                 self._active_host_keys[key] = (sc, None)
                 self._send_key(sc, 0)
             return True
@@ -1768,13 +1970,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._send_key(sc, 0)
         return True
 
+    def focusNextPrevChild(self, next):
+        fw = self.focusWidget()
+        if isinstance(fw, (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)):
+            if super().focusNextPrevChild(next):
+                return True
+            self.setFocus(QtCore.Qt.TabFocusReason)
+            return True
+        return False
+
     def keyPressEvent(self, event):
         if event.isAutoRepeat():
-            if event.key() in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control,
-                               QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
+            key = QtCore.Qt.Key_Tab if event.key() == QtCore.Qt.Key_Backtab else event.key()
+            if key in (QtCore.Qt.Key_Shift, QtCore.Qt.Key_Control,
+                       QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event):
                 event.accept()
                 return
-            entry = self._active_host_keys.get(event.key())
+            entry = self._active_host_keys.get(key)
             if entry is not None:
                 sc, synth_mod = entry
                 if synth_mod == "shift":
@@ -1942,6 +2154,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             f"Copied {len(text.splitlines())} line(s) of screen text", 3000)
         return text
 
+    def _render_screen_qimage(self):
+        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
+        mode = self.layer_mode | (0x200 if self.scanlines_200 else 0)
+        n = self.lib.pc98_render_frame_rgb24(
+            self.machine, buf, ctypes.sizeof(buf), mode)
+        if n != 640 * 400 * 3:
+            return None
+        return QtGui.QImage(
+            buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888).copy()
+
+    def _copy_screen_image(self):
+        img = self._render_screen_qimage()
+        if img is None or img.isNull():
+            self.statusBar().showMessage(
+                "Copy image failed: renderer returned no frame", 5000)
+            return None
+        QtWidgets.QApplication.clipboard().setImage(img)
+        self.statusBar().showMessage(
+            f"Copied screen image ({img.width()}x{img.height()})", 3000)
+        return img
+
     def _save_screenshot(self, path=None):
         if path is None:
             pictures = os.path.join(os.path.expanduser("~"), "Pictures")
@@ -1955,16 +2188,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 return None
         if not path.lower().endswith(".png"):
             path += ".png"
-        buf = (ctypes.c_uint8 * (640 * 400 * 3))()
-        mode = self.layer_mode | (0x200 if self.scanlines_200 else 0)
-        n = self.lib.pc98_render_frame_rgb24(
-            self.machine, buf, ctypes.sizeof(buf), mode)
-        if n != 640 * 400 * 3:
+        img = self._render_screen_qimage()
+        if img is None:
             self.statusBar().showMessage(
                 "Screenshot failed: renderer returned no frame", 5000)
             return None
-        img = QtGui.QImage(
-            buf, 640, 400, 640 * 3, QtGui.QImage.Format_RGB888)
         if not img.save(path, "PNG"):
             self.statusBar().showMessage(
                 f"Screenshot failed: {path}", 5000)
@@ -2049,21 +2277,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._update_status()
         self._refresh_debugger()
 
-    def on_reset(self):
+    def on_reset(self, interactive=True):
+        if not self._maybe_save_dirty_fdd("resetting", interactive=interactive):
+            return
         was_running = self.running
         self.running = False
         self._stop_opna_audio()
         self._cancel_paste()
         self.frame_worker.stop()
-        self.frame_worker.join(timeout=2.0)
+        self.frame_worker.join(timeout=0.5)
         for btn in self._kbd_led_btns.values():
             with QtCore.QSignalBlocker(btn):
                 btn.setChecked(False)
         self._active_host_keys.clear()
+        old_machine = self.machine
+        # Preserve guest-updated memory switches across Cold Reset when SW2-5 is ON (Hold).
+        if (getattr(self, "dipsw", _DEFAULT_DIPSW)[1] & 0x10) == 0:
+            captured_memsw = self._read_memsw_from_machine(old_machine)
+            if captured_memsw is not None:
+                self.memsw = captured_memsw
+        else:
+            self.memsw = None
+        self.cfg.ide_present = 1 if (self._hdd1_path or self._hdd2_path) else 0
         with self.lib.lock:
-            if self.machine:
-                self.lib.set_machine(None)
-                self.lib.pc98_destroy(self.machine)
+            self.lib.set_machine(None)
             self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
             wps = getattr(self, "_watchpoints", {})
             if wps:
@@ -2074,12 +2311,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                         new_wps[nid] = (ws, we)
                 self._watchpoints = new_wps
             self.lib.set_machine(self.machine)
+            self._apply_dipsw_to_machine()
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
             self._heat_levels = [0.0] * 256
             self._heat_counts = [0] * 256
             self._exec_bps.clear()
             self._load_initial_roms_and_media()
+            self._apply_memsw_to_machine()
+            if hasattr(self.lib, "pc98_set_fdd_latency"):
+                self.lib.pc98_set_fdd_latency(
+                    self.machine, 1 if getattr(self, "fdd_latency", False) else 0)
+        if old_machine:
+            self._destroy_machine_async(old_machine)
         self.running = was_running
         self.frame_worker = _FrameWorker(self)
         self.frame_worker.start()
@@ -2094,12 +2338,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         with self.lib.lock:
             if self.machine:
                 self.lib.pc98_reset_cpu(self.machine)
+                self._apply_boot_drive_request()
         self._refresh_screen()
         self._update_status()
         self._refresh_debugger()
         self._refresh_hex_dump()
 
-    def on_reload_app(self):
+    def on_reload_app(self, interactive=True):
+        if not self._maybe_save_dirty_fdd("reloading", interactive=interactive):
+            return
         self._save_ui_settings()
         self._cancel_paste()
         self.running = False
@@ -2133,7 +2380,45 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             argv.extend(["--mcp-port", str(self.args.mcp_port)])
         os.execv(sys.executable, argv)
 
+    _BOOT_DRIVE_CODES = {
+        None: 0,      # Auto: FD -> IDE#0 -> BASIC
+        "fdd1": 1,    # FD only
+        "hdd1": 2,    # IDE#0 only
+    }
+
+    def _restore_saved_boot_drive(self):
+        val = str(self._settings.value("media/boot_drive", "", type=str) or "").strip().lower()
+        return val if val in ("fdd1", "hdd1") else None
+
+    def _apply_boot_drive_request(self):
+        if not getattr(self, "machine", None):
+            return
+        code = self._BOOT_DRIVE_CODES.get(getattr(self, "_boot_drive", None), 0)
+        buf = ctypes.c_uint8(code)
+        self.lib.pc98_mem_write(self.machine, 0x04D0, ctypes.byref(buf), 1)
+
+    def _set_boot_drive(self, drive_key):
+        key = drive_key if drive_key in ("fdd1", "hdd1") else None
+        self._boot_drive = key
+        self._update_fdd_btn_labels()
+        self._update_hdd_btn_labels()
+        self._apply_boot_drive_request()
+
+    def _update_hdd_btn_labels(self):
+        boot_drive = getattr(self, "_boot_drive", None)
+        for key, btn, prefix, path in (
+            ("hdd1", getattr(self, "btn_hdd1", None), "HDD1", self._hdd1_path),
+            ("hdd2", getattr(self, "btn_hdd2", None), "HDD2", self._hdd2_path),
+        ):
+            if btn is not None:
+                suffix = " [BOOT]" if boot_drive == key else ""
+                if path:
+                    btn.setText(f"{prefix}: {os.path.basename(path)}{suffix}")
+                else:
+                    btn.setText(f"{prefix}: [None]{suffix}")
+
     def _update_fdd_btn_labels(self):
+        boot_drive = getattr(self, "_boot_drive", None)
         for drive_id, btn, prefix, path in (
             (1, getattr(self, "btn_fdd1", None), "FDD1", self._fdd1_path),
             (2, getattr(self, "btn_fdd2", None), "FDD2", self._fdd2_path),
@@ -2142,6 +2427,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 wp = bool(self.machine and self.lib.pc98_fdc_get_write_protect_drive(
                     self.machine, drive_id))
                 suffix = " [WP]" if wp else ""
+                if boot_drive == f"fdd{drive_id}":
+                    suffix += " [BOOT]"
                 btn.setText(f"{prefix}: {os.path.basename(path)}{suffix}" if path else f"{prefix}: [Empty]")
         act_wp = getattr(self, "act_fdd_wp", None)
         if act_wp is not None:
@@ -2160,15 +2447,55 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self.machine, drive, 1 if wp else 0)
         self._update_fdd_btn_labels()
 
-    def _maybe_save_dirty_fdd(self, action_label="closing", drive_id=None):
+    def _set_fdd_auto_save(self, enabled):
+        self.fdd_auto_save = bool(enabled)
+        act = getattr(self, "act_fdd_auto_save", None)
+        if act is not None and act.isChecked() != self.fdd_auto_save:
+            with QtCore.QSignalBlocker(act):
+                act.setChecked(self.fdd_auto_save)
+
+    def _set_fdd_latency(self, enabled):
+        self.fdd_latency = bool(enabled)
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_fdd_latency"):
+            self.lib.pc98_set_fdd_latency(self.machine, 1 if self.fdd_latency else 0)
+
+    def _auto_save_dirty_fdd(self, drive_id=None, show_warning=False):
+        if not self.machine or not getattr(self, "fdd_auto_save", True):
+            return True
+        if getattr(self.args, "headless_smoke", False):
+            return True
+        drives = (drive_id,) if drive_id in (1, 2) else (1, 2)
+        ok = True
+        for drive in drives:
+            if self.lib.pc98_fdc_get_write_protect_drive(self.machine, drive):
+                continue
+            if not self.lib.pc98_fdc_is_dirty_drive(self.machine, drive):
+                continue
+            with self.lib.lock:
+                rc = self.lib.pc98_fdc_save_file_drive(self.machine, drive, None)
+            if rc != 0:
+                ok = False
+                if show_warning:
+                    QtWidgets.QMessageBox.warning(
+                        self, "Save Error",
+                        f"Failed to write changes back to the FDD{drive} image."
+                    )
+        return ok
+
+    def _maybe_save_dirty_fdd(self, action_label="closing", drive_id=None, interactive=True):
         if not self.machine:
             return True
+        if getattr(self.args, "headless_smoke", False):
+            return True
+        if getattr(self, "fdd_auto_save", True):
+            if not self._auto_save_dirty_fdd(drive_id=drive_id, show_warning=interactive):
+                return False
         drives = (drive_id,) if drive_id in (1, 2) else (1, 2)
         dirty_drives = [d for d in drives
                         if self.lib.pc98_fdc_is_dirty_drive(self.machine, d)]
         if not dirty_drives:
             return True
-        if getattr(self.args, "headless_smoke", False):
+        if not interactive:
             return True
         ans = QtWidgets.QMessageBox.question(
             self,
@@ -2182,7 +2509,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             return False
         if ans == QtWidgets.QMessageBox.Yes:
             for drive in dirty_drives:
-                if self.lib.pc98_fdc_save_file_drive(self.machine, drive, None) != 0:
+                with self.lib.lock:
+                    rc = self.lib.pc98_fdc_save_file_drive(self.machine, drive, None)
+                if rc != 0:
                     QtWidgets.QMessageBox.warning(
                         self, "Save Error",
                         f"Failed to write changes back to the FDD{drive} image."
@@ -2193,6 +2522,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _fdd_menu(self, drive_id, btn, prefix):
         menu = QtWidgets.QMenu(self)
         act_swap = menu.addAction("Insert / Swap Image...")
+        act_mount_dir = menu.addAction("Mount Directory...")
         act_eject = menu.addAction("Eject")
         act_eject.setEnabled(not btn.text().endswith("[Empty]"))
         menu.addSeparator()
@@ -2200,15 +2530,47 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_wp.setCheckable(True)
         act_wp.setChecked(bool(self.machine and self.lib.pc98_fdc_get_write_protect_drive(
             self.machine, drive_id)))
+        act_latency = menu.addAction("FDD Latency (2HD)")
+        act_latency.setCheckable(True)
+        act_latency.setChecked(bool(getattr(self, "fdd_latency", False)))
+        act_boot = None
+        if drive_id == 1:
+            menu.addSeparator()
+            act_boot = menu.addAction("Boot Flag (BOOT)")
+            act_boot.setCheckable(True)
+            act_boot.setChecked(getattr(self, "_boot_drive", None) == "fdd1")
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
         if chosen == act_swap:
             self._swap_dialog(drive_id, btn, prefix)
+        elif chosen == act_mount_dir:
+            self._mount_directory_dialog(drive_id, btn, prefix)
         elif chosen == act_eject:
             self._eject_drive(drive_id, btn, prefix)
         elif chosen == act_wp:
             self._set_fdd_write_protect(act_wp.isChecked(), drive_id)
+        elif chosen == act_latency:
+            self._set_fdd_latency(act_latency.isChecked())
+        elif act_boot is not None and chosen == act_boot:
+            self._set_boot_drive("fdd1" if act_boot.isChecked() else None)
 
     def _resolve_media_path(self, drive_id, path, prefix):
+        if os.path.isdir(path):
+            tmp_dir = self._archive_session.make_drive_dir(drive_id)
+            packed_name = "__dir__.hdm" if drive_id in (1, 2) else "__dir__.hdi"
+            packed_path = os.path.join(tmp_dir, packed_name)
+            try:
+                if drive_id in (1, 2):
+                    fat_pack.pack_dir_to_fdd(path, packed_path)
+                else:
+                    fat_pack.pack_dir_to_hdd(path, packed_path)
+                return packed_path
+            except Exception as exc:
+                self._archive_session.cleanup_drive(drive_id)
+                QtWidgets.QMessageBox.warning(
+                    self, "Directory Mount Error",
+                    f"Failed to pack {prefix} directory into virtual disk:\n{path}\n\n{exc}",
+                )
+                return None
         if not archive_mount.is_archive(path):
             self._archive_session.cleanup_drive(drive_id)
             return path
@@ -2260,6 +2622,43 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             return None
         return candidates[rel_items.index(chosen)]
 
+    def _mount_media_path(self, drive_id, selected_path, prefix):
+        path = self._resolve_media_path(drive_id, selected_path, prefix)
+        if not path:
+            return False
+        rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode("utf-8"))
+        if rc == 0:
+            if drive_id == 1:
+                self._fdd1_path = path
+            elif drive_id == 2:
+                self._fdd2_path = path
+            elif drive_id == 3:
+                self._hdd1_path = path
+            elif drive_id == 4:
+                self._hdd2_path = path
+            if drive_id in (1, 2):
+                self._update_fdd_btn_labels()
+            else:
+                self._update_hdd_btn_labels()
+            self._refresh_disk_explorer()
+            return True
+        QtWidgets.QMessageBox.warning(
+            self, "Media Load Error",
+            f"Failed to load {prefix} image:\n{path}\n(rc={rc})"
+        )
+        return False
+
+    def _mount_directory_dialog(self, drive_id, btn, prefix):
+        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd(
+                "swapping the floppy", drive_id):
+            return
+        selected_dir = QtWidgets.QFileDialog.getExistingDirectory(
+            self, f"Select {prefix} Directory", self._last_media_dir
+        )
+        if selected_dir:
+            self._last_media_dir = os.path.dirname(selected_dir) or selected_dir
+            self._mount_media_path(drive_id, selected_dir, prefix)
+
     def _swap_dialog(self, drive_id, btn, prefix, filters=None):
         if drive_id in (1, 2) and not self._maybe_save_dirty_fdd(
                 "swapping the floppy", drive_id):
@@ -2279,35 +2678,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if files:
                 selected_path = files[0]
                 self._last_media_dir = os.path.dirname(selected_path) or self._last_media_dir
-                path = self._resolve_media_path(drive_id, selected_path, prefix)
-                if not path:
-                    return
-                rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode("utf-8"))
-                if rc == 0:
-                    if drive_id == 1:
-                        self._fdd1_path = path
-                    elif drive_id == 2:
-                        self._fdd2_path = path
-                    elif drive_id == 3:
-                        self._hdd1_path = path
-                    elif drive_id == 4:
-                        self._hdd2_path = path
-                    if drive_id in (1, 2):
-                        self._update_fdd_btn_labels()
-                    else:
-                        btn.setText(f"{prefix}: {os.path.basename(path)}")
-                    self._refresh_disk_explorer()
-                else:
-                    QtWidgets.QMessageBox.warning(
-                        self, "Media Load Error",
-                        f"Failed to load {prefix} image:\n{path}\n(rc={rc})"
-                    )
+                self._mount_media_path(drive_id, selected_path, prefix)
 
     def _hdd_menu(self, drive_id, btn, prefix):
         menu = QtWidgets.QMenu(self)
         act_swap = menu.addAction("Mount / Swap HDD Image...")
+        act_mount_dir = menu.addAction("Mount Directory...")
         act_eject = menu.addAction("Unmount")
-        act_eject.setEnabled(not btn.text().endswith("[None]"))
+        act_eject.setEnabled(not btn.text().startswith(f"{prefix}: [None]"))
+        act_boot = None
+        if drive_id == 3:
+            menu.addSeparator()
+            act_boot = menu.addAction("Boot Flag (BOOT)")
+            act_boot.setCheckable(True)
+            act_boot.setChecked(getattr(self, "_boot_drive", None) == "hdd1")
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
         if chosen == act_swap:
             self._swap_dialog(
@@ -2319,14 +2703,21 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     "All Files (*)",
                 ],
             )
+        elif chosen == act_mount_dir:
+            self._mount_directory_dialog(drive_id, btn, prefix)
         elif chosen == act_eject:
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
                 self._archive_session.cleanup_drive(drive_id)
                 if drive_id == 3:
                     self._hdd1_path = None
+                    if getattr(self, "_boot_drive", None) == "hdd1":
+                        self._boot_drive = None
+                        self._apply_boot_drive_request()
                 elif drive_id == 4:
                     self._hdd2_path = None
-                btn.setText(f"{prefix}: [None]")
+                self._update_hdd_btn_labels()
+        elif act_boot is not None and chosen == act_boot:
+            self._set_boot_drive("hdd1" if act_boot.isChecked() else None)
 
     HDD_BYTES_PER_CYLINDER = 512 * 17 * 8
 
@@ -2458,8 +2849,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if not self.running:
                 self._refresh_debugger()
                 self._refresh_hex_dump()
-        if self._tick_div == 0 and self.heatmap_dock.isVisible():
-            self._refresh_heatmap_hex()
+        if self._tick_div == 0:
+            self._auto_save_dirty_fdd()
+            if self.heatmap_dock.isVisible():
+                self._refresh_heatmap_hex()
 
     def _build_debugger_dock(self):
         dock = QtWidgets.QDockWidget("Disasm", self)
@@ -2505,6 +2898,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         bp_row = QtWidgets.QHBoxLayout()
         self.bp_edit = QtWidgets.QLineEdit()
+        self.bp_edit.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.bp_edit.setPlaceholderText("Phys 0x1FE00 or IO 0x92")
         btn_bp = QtWidgets.QPushButton("+ BP")
         btn_bp.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -2543,6 +2937,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.act_fdd_wp.setCheckable(True)
         self.act_fdd_wp.setChecked(True)
         self.act_fdd_wp.toggled.connect(self._set_fdd_write_protect)
+        self.act_fdd_auto_save = m_file.addAction("FDD: Auto-Save Writes")
+        self.act_fdd_auto_save.setCheckable(True)
+        self.act_fdd_auto_save.setChecked(True)
+        self.act_fdd_auto_save.toggled.connect(self._set_fdd_auto_save)
         m_file.addAction("Create FDD Image...", lambda: self._create_fdd_dialog())
         m_file.addAction("Create HDD Image...", lambda: self._create_hdd_dialog())
         m_file.addSeparator()
@@ -2578,6 +2976,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_clip = mb.addMenu("&Clipboard")
         m_clip.addAction("Copy Screen Text\tCtrl+Shift+C",
                          lambda: self._copy_screen_text())
+        m_clip.addAction("Copy as Image",
+                         lambda: self._copy_screen_image())
         m_clip.addAction("Paste Text to Guest\tCtrl+Shift+V",
                          lambda: self._paste_from_clipboard())
         m_clip.addSeparator()
@@ -2669,6 +3069,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_gdc_clock_title()
 
         m_hw.addSeparator()
+        m_hw.addAction("DIP Switches...", self._on_open_dipsw_dialog)
+        m_hw.addSeparator()
         self.m_mcp = m_hw.addMenu("MCP Server")
         self._act_mcp_enable = self.m_mcp.addAction("Enable MCP Server")
         self._act_mcp_enable.setCheckable(True)
@@ -2734,6 +3136,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._act_side_panel.setChecked(True)
         self._act_side_panel.setShortcut(QtGui.QKeySequence("Ctrl+B"))
         self._act_side_panel.toggled.connect(self._set_side_panel_visible)
+        m_view.addSeparator()
+        m_view.addAction("DIP Switches...", self._on_open_dipsw_dialog)
         m_view.addAction("Reset Dock Tabs", self._reset_dock_tabs)
         for dock in (*self._all_docks(), self.keys_dock):
             dock.visibilityChanged.connect(lambda _v: self._schedule_dock_tab_close_buttons())
@@ -2752,6 +3156,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         hl.setContentsMargins(6, 6, 6, 6)
         hrow = QtWidgets.QHBoxLayout()
         self.hex_addr_edit = QtWidgets.QLineEdit("0x00500")
+        self.hex_addr_edit.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.hex_addr_edit.setPlaceholderText("0x00500 or 0000:0500")
         self.hex_addr_edit.returnPressed.connect(self._jump_hex_addr)
         btn_go = QtWidgets.QPushButton("Go")
@@ -2834,6 +3239,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         sl.addWidget(self.serial_view, 1)
         stx_row = QtWidgets.QHBoxLayout()
         self.serial_tx_edit = QtWidgets.QLineEdit()
+        self.serial_tx_edit.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.serial_tx_edit.setPlaceholderText("Type text to send to COM1 RX (adds CR)...")
         self.serial_tx_edit.returnPressed.connect(self._send_com1_line)
         btn_ssend = QtWidgets.QPushButton("Send")
@@ -2941,6 +3347,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.gdc_dock = QtWidgets.QDockWidget("GDC / Palette", self)
         self.gdc_dock.setObjectName("gdc_dock")
         self.gdc_view = QtWidgets.QTextBrowser()
+        self.gdc_view.setFocusPolicy(QtCore.Qt.NoFocus)
         self.gdc_dock.setWidget(self.gdc_view)
         self._last_gdc_debug = None
         self.gdc_dock.visibilityChanged.connect(self._refresh_gdc_view)
@@ -2953,10 +3360,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         output_row = QtWidgets.QHBoxLayout()
         output_row.addWidget(QtWidgets.QLabel("Output"))
         self.opna_output = QtWidgets.QComboBox()
+        self.opna_output.setFocusPolicy(QtCore.Qt.NoFocus)
         self.opna_output.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.opna_output.setMinimumContentsLength(12)
         output_row.addWidget(self.opna_output, 1)
         self.opna_mute = QtWidgets.QPushButton("Mute")
+        self.opna_mute.setFocusPolicy(QtCore.Qt.NoFocus)
         self.opna_mute.setCheckable(True)
         output_row.addWidget(self.opna_mute)
         opna_layout.addLayout(output_row)
@@ -2988,6 +3397,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             lbl_title.setMinimumWidth(46)
             row.addWidget(lbl_title)
             slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+            slider.setFocusPolicy(QtCore.Qt.NoFocus)
             slider.setRange(0, maximum)
             slider.setValue(default)
             slider.setTickInterval(tick)
@@ -3053,6 +3463,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         opna_layout.addLayout(rhythm_row)
         opna_layout.addStretch()
         scroll = QtWidgets.QScrollArea()
+        scroll.setFocusPolicy(QtCore.Qt.NoFocus)
         scroll.setWidgetResizable(True)
         scroll.setWidget(opna_panel)
         self.opna_dock.setWidget(scroll)
@@ -3105,6 +3516,39 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if reboot and changed and getattr(self, "machine", None) and hasattr(self, "frame_worker"):
             self.on_reset()
 
+    def _apply_dipsw_to_machine(self):
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_dipsw"):
+            arr = (ctypes.c_uint8 * 3)(*self.dipsw)
+            self.lib.pc98_set_dipsw(self.machine, arr)
+
+    def _read_memsw_from_machine(self, machine=None):
+        target = machine if machine is not None else getattr(self, "machine", None)
+        if target and hasattr(self.lib, "pc98_get_memsw"):
+            out = (ctypes.c_uint8 * 8)()
+            self.lib.pc98_get_memsw(target, out)
+            return [int(v) & 0xFF for v in out]
+        return None
+
+    def _apply_memsw_to_machine(self):
+        memsw = getattr(self, "memsw", None)
+        if memsw is not None and getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_memsw"):
+            arr = (ctypes.c_uint8 * 8)(*memsw)
+            self.lib.pc98_set_memsw(self.machine, arr)
+
+    def _set_dipsw(self, dipsw, reboot=False):
+        self.dipsw = _parse_dipsw(dipsw)
+        self._apply_dipsw_to_machine()
+        if hasattr(self, "_settings"):
+            self._settings.setValue(
+                "hardware/dipsw", ",".join(f"{v:02x}" for v in self.dipsw))
+        if reboot and getattr(self, "machine", None) and hasattr(self, "frame_worker"):
+            self.on_reset()
+
+    def _on_open_dipsw_dialog(self):
+        dlg = DipSwitchDialog(getattr(self, "dipsw", _DEFAULT_DIPSW), parent=self)
+        if dlg.exec() == QtWidgets.QDialog.Accepted:
+            self._set_dipsw(dlg.values(), reboot=dlg.reset_requested)
+
     def _set_gdc_clock_override(self, v):
         self.gdc_clock_override = -1 if v < 0 else (int(v) & 3)
         act = self._gdc_clock_actions.get(self.gdc_clock_override)
@@ -3143,6 +3587,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         for tb in self.findChildren(QtWidgets.QTabBar, options=QtCore.Qt.FindDirectChildrenOnly):
             if tb is layer_tabs:
                 continue
+            tb.setFocusPolicy(QtCore.Qt.NoFocus)
+            for child in tb.findChildren(QtWidgets.QToolButton):
+                child.setFocusPolicy(QtCore.Qt.NoFocus)
             for i in range(tb.count()):
                 existing = tb.tabButton(i, QtWidgets.QTabBar.RightSide)
                 if existing is not None and existing.objectName() == "DockTabCloseBtn":
@@ -3843,7 +4290,16 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             etype in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease)
             and (event.key() in (QtCore.Qt.Key_Alt, QtCore.Qt.Key_AltGr) or self._is_alt_meta(event))
         )
-        if obj in (self, mb) and etype == QtCore.QEvent.ShortcutOverride and is_alt:
+        is_tab = (
+            etype == QtCore.QEvent.ShortcutOverride
+            and event.key() in (QtCore.Qt.Key_Tab, QtCore.Qt.Key_Backtab)
+            and not (event.modifiers() & QtCore.Qt.AltModifier)
+            and not isinstance(
+                self.focusWidget(),
+                (QtWidgets.QLineEdit, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit),
+            )
+        )
+        if obj in (self, mb) and etype == QtCore.QEvent.ShortcutOverride and (is_alt or is_tab):
             event.accept()
             return True
         if obj is mb and etype in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
@@ -4062,6 +4518,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
             if drive_id == 1:
                 self._fdd1_path = None
+                if getattr(self, "_boot_drive", None) == "fdd1":
+                    self._boot_drive = None
+                    self._apply_boot_drive_request()
             elif drive_id == 2:
                 self._fdd2_path = None
             if drive_id in (1, 2):
@@ -4267,6 +4726,22 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 f"KBD: Rep={rep:02X} LED={leds:02X}"
             )
 
+    def _restore_saved_media_path(self, key):
+        saved = str(self._settings.value(f"media/{key}", "", type=str) or "")
+        if saved and os.path.isfile(saved) and not archive_mount.is_archive(saved):
+            return saved
+        return None
+
+    def _is_temp_archive_path(self, drive_id, path):
+        if not path:
+            return False
+        tmp_dir = self._archive_session._drive_dirs.get(drive_id)
+        if not tmp_dir:
+            return False
+        tmp_real = os.path.realpath(tmp_dir)
+        path_real = os.path.realpath(path)
+        return path_real == tmp_real or path_real.startswith(tmp_real + os.sep)
+
     def _save_ui_settings(self):
         s = self._settings
         s.setValue("dock_state", self.saveState())
@@ -4289,7 +4764,36 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         s.setValue("opna/mute", self.opna_mute.isChecked())
         s.setValue("opna/buffer_ms", self.opna_buffer_ms)
         s.setValue("hardware/machine_model", getattr(self, "machine_model", 2))
+        s.setValue(
+            "hardware/dipsw",
+            ",".join(f"{v:02x}" for v in getattr(self, "dipsw", _DEFAULT_DIPSW)))
+        if (getattr(self, "dipsw", _DEFAULT_DIPSW)[1] & 0x10) == 0:
+            cur_memsw = self._read_memsw_from_machine() or getattr(self, "memsw", None)
+            if cur_memsw is not None:
+                self.memsw = cur_memsw
+                s.setValue("hardware/memsw", ",".join(f"{v:02x}" for v in cur_memsw))
+        else:
+            s.remove("hardware/memsw")
         s.setValue("hardware/cpu_ips_limit", getattr(self, "cpu_ips_limit", 0))
+        s.setValue("fdd/auto_save", getattr(self, "fdd_auto_save", True))
+        s.setValue("fdd/latency", getattr(self, "fdd_latency", False))
+        if self._last_media_dir:
+            s.setValue("media/last_dir", self._last_media_dir)
+        for drive_id, key, path in (
+            (1, "fdd1", self._fdd1_path),
+            (2, "fdd2", self._fdd2_path),
+            (3, "hdd1", self._hdd1_path),
+            (4, "hdd2", self._hdd2_path),
+        ):
+            if path and not self._is_temp_archive_path(drive_id, path):
+                s.setValue(f"media/{key}", path)
+            else:
+                s.remove(f"media/{key}")
+        boot_drive = getattr(self, "_boot_drive", None)
+        if boot_drive in ("fdd1", "hdd1"):
+            s.setValue("media/boot_drive", boot_drive)
+        else:
+            s.remove("media/boot_drive")
         s.sync()
 
     def _restore_ui_settings(self):
@@ -4330,9 +4834,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._set_opna_buffer_ms(int(s.value("opna/buffer_ms", 80, type=int)))
         mm = int(s.value("hardware/machine_model", 2, type=int))
         self._set_machine_model(mm, reboot=False)
+        dipsw_raw = s.value("hardware/dipsw", "")
+        if dipsw_raw:
+            self._set_dipsw(dipsw_raw, reboot=False)
         ips = s.value("hardware/cpu_ips_limit", None)
         if ips is not None:
             self._set_cpu_ips_limit(int(ips))
+        self._set_fdd_auto_save(bool(s.value("fdd/auto_save", True, type=bool)))
+        self._set_fdd_latency(bool(s.value("fdd/latency", False, type=bool)))
 
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):
@@ -4356,8 +4865,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._archive_session.cleanup_all()
         super().closeEvent(event)
 
+    def _destroy_machine_async(self, machine):
+        destroy_fn = getattr(self.lib, "pc98_destroy", None)
+        if not destroy_fn:
+            return
+        th = threading.Thread(
+            target=lambda: destroy_fn(machine),
+            name="pc98-machine-destroy",
+            daemon=True,
+        )
+        th.start()
+
     def mcp_call_tool(self, name, args):
-        self._pulse_mcp_lamp()
+        if QtCore.QThread.currentThread() == self.thread():
+            self._pulse_mcp_lamp()
+        else:
+            QtCore.QMetaObject.invokeMethod(
+                self, "_pulse_mcp_lamp", QtCore.Qt.QueuedConnection)
         if name == "pc98_get_state":
             regs = Pc98Regs()
             self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
@@ -4468,9 +4992,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             elif act == "pause":
                 self.on_stop()
             elif act == "reset":
-                self.on_reset()
+                self.on_reset(interactive=False)
             elif act == "reload_app":
-                QtCore.QTimer.singleShot(150, self.on_reload_app)
+                QtCore.QTimer.singleShot(150, lambda: self.on_reload_app(interactive=False))
                 return {"ok": True, "reloading": True}
             elif act == "step_into":
                 self.running = False
@@ -4780,6 +5304,77 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         raise ValueError(f"Unknown tool: {name}")
 
 
+class _SigintController:
+    """Handle console Ctrl+C (SIGINT) safely during Qt app.exec() or C hangs."""
+
+    def __init__(self, app, on_quit, force_exit=os._exit, force_exit_timeout=1.5):
+        self._app = app
+        self._on_quit = on_quit
+        self._force_exit = force_exit
+        self._force_exit_timeout = force_exit_timeout
+        self._count = 0
+        self._quit_requested = False
+        self._quit_dispatched = False
+        self._prev_handler = signal.getsignal(signal.SIGINT)
+        self.watchdog = None
+
+        # Qt's C++ event loop does not yield to Python signal handlers unless
+        # awakened periodically. Keep the signal handler itself Qt-free.
+        self.timer = QtCore.QTimer(app)
+        self.timer.setInterval(100)
+        self.timer.timeout.connect(self._poll)
+        self.timer.start()
+
+        signal.signal(signal.SIGINT, self.handler)
+
+    def _poll(self):
+        if self._quit_requested and not self._quit_dispatched:
+            self._quit_dispatched = True
+            self._on_quit()
+
+    def _write_notice(self, msg):
+        try:
+            os.write(2, msg)
+        except OSError:
+            pass
+
+    def handler(self, _signum, _frame):
+        self._count += 1
+        if self._count == 1:
+            self._quit_requested = True
+            self._write_notice(b"\nReceived Ctrl+C, shutting down...\n")
+            if self.watchdog is None:
+                timer = threading.Timer(
+                    self._force_exit_timeout, self._force_exit, args=(130,)
+                )
+                timer.daemon = True
+                timer.start()
+                self.watchdog = timer
+            return
+        self._write_notice(b"\nReceived Ctrl+C again, forcing exit.\n")
+        self._force_exit(130)
+
+    def cleanup(self):
+        if self.watchdog is not None:
+            self.watchdog.cancel()
+            self.watchdog = None
+        if self.timer is not None:
+            self.timer.stop()
+        try:
+            signal.signal(signal.SIGINT, self._prev_handler)
+        except (OSError, ValueError):
+            pass
+
+
+def _install_sigint_handler(app, on_quit, force_exit=os._exit, force_exit_timeout=1.5):
+    return _SigintController(
+        app,
+        on_quit=on_quit,
+        force_exit=force_exit,
+        force_exit_timeout=force_exit_timeout,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description="pc98-clean-bios GUI Back Console")
     ap.add_argument("preset", nargs="?", choices=["freedos"],
@@ -4837,7 +5432,14 @@ def main():
         print("HEADLESS_SMOKE_OK")
         return 0
     win.show()
-    return app.exec()
+    sigint_ctl = _install_sigint_handler(
+        app,
+        on_quit=lambda: (win.close(), app.quit()),
+    )
+    try:
+        return app.exec()
+    finally:
+        sigint_ctl.cleanup()
 
 
 if __name__ == "__main__":

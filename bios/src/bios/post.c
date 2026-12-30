@@ -443,6 +443,15 @@ void post_main(uint16_t seg)
      * sees a 386+ system instead of 00h (8086/286). */
     wa_wr8(0x0480, 0x53);
 
+    /* Publish the DIP-switch result byte at 0000:05C0h
+     * (spec/bios/boot-sequence.md): invert port 31h (SW2) when
+     * present; fall back to the documented no-disk default CEh
+     * when older stubs return FFh. */
+    {
+        uint8_t sw2 = inb(0x31);
+        wa_wr8(0x05C0, (sw2 == 0xFFu) ? 0xCEu : (uint8_t)~sw2);
+    }
+
     uint16_t conv_blocks = 0;
     uint16_t ext_units = size_memory(&conv_blocks);
 
@@ -481,6 +490,7 @@ void post_main(uint16_t seg)
     ivt_set(0xA6, 0xF800, (uint16_t)&lio_pset_entry);
     ivt_set(0xA7, 0xF800, (uint16_t)&lio_line_entry);
     ivt_set(0xA8, 0xF800, (uint16_t)&lio_circle_entry);
+    ivt_set(0xAD, 0xF800, (uint16_t)&lio_gput2_entry);
     lio_init_state();
     ivt_set(0x1C, 0xF800, (uint16_t)&int1c_entry);
     ivt_set(0x1D, 0xF800, (uint16_t)&iret_stub);

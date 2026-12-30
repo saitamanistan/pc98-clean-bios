@@ -22,7 +22,7 @@
  * This macro is the single place to bump when the
  * version changes; the harness case CORE-POST-BANNER
  * pins the banner text built from it. */
-#define BIOS_VERSION "0.1.28"
+#define BIOS_VERSION "0.1.29"
 
 /* Saved-register frame built by the interrupt entry stubs:
  * ES lowest, AX highest (push order AX..ES).  Handlers return
@@ -246,6 +246,7 @@ void lio_color2_entry(void);
 void lio_cls_entry(void);
 void lio_pset_entry(void);
 void lio_line_entry(void);
+void lio_gput2_entry(void);
 void lio_gscreen_entry(void);
 void lio_init_dispatch(struct saved_regs __far *r);
 void lio_view_dispatch(struct saved_regs __far *r);
@@ -254,6 +255,7 @@ void lio_color2_dispatch(struct saved_regs __far *r);
 void lio_cls_dispatch(struct saved_regs __far *r);
 void lio_pset_dispatch(struct saved_regs __far *r);
 void lio_line_dispatch(struct saved_regs __far *r);
+void lio_gput2_dispatch(struct saved_regs __far *r);
 
 /* ---- keyboard module (keyboard.c) ---- */
 int  kbd_dispatch(struct saved_regs __far *r, uint16_t seg);

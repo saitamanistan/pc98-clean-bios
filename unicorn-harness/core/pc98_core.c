@@ -269,7 +269,28 @@ typedef struct {
     uint16_t read_id_idx[4];
     uint8_t last_unit;
     int seek_done;
+    int latency_enabled;
+    uint64_t ready_ns;
 } fdc_t;
+
+static uint64_t fdc_clock_ns(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 0;
+    return (uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec;
+}
+
+static void fdc_add_latency_ns(fdc_t *f, uint64_t delay_ns)
+{
+    uint64_t now;
+    if (!f->latency_enabled || delay_ns == 0)
+        return;
+    now = fdc_clock_ns();
+    if (f->ready_ns < now)
+        f->ready_ns = now;
+    f->ready_ns += delay_ns;
+}
 
 static uint8_t sector_n_from_len(uint32_t len)
 {
@@ -433,6 +454,7 @@ static void fdc_reset(fdc_t *f)
     memset(f->last_cyl, 0, sizeof(f->last_cyl));
     f->last_unit = 0;
     f->seek_done = 0;
+    f->ready_ns = 0;
 }
 
 static void fdc_set_result(fdc_t *f, const uint8_t *bytes, int n)
@@ -464,6 +486,11 @@ static uint8_t fdc_msr(const fdc_t *f)
         return 0xFF;
     if (f->dma_stalled)
         return 0x10;
+    if (f->latency_enabled && f->ready_ns > 0) {
+        if (fdc_clock_ns() < f->ready_ns)
+            return 0x10; /* BUSY / RQM=0; cb_in yields so BGM/VSYNC keep running */
+        ((fdc_t *)f)->ready_ns = 0;
+    }
     if (f->data_out_pos < f->data_out_len)
         return 0xF0;
     if (f->res_pos < f->res_len)
@@ -557,17 +584,32 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         return;
     }
     if (cmd == 0x07) {
+        uint8_t diff = f->cyl[unit];
         f->cyl[unit] = 0;
         f->read_id_idx[unit] = 0;
         f->seek_done = 1;
+        if (diff > 0) {
+            uint64_t ms = (uint64_t)diff * 3u + 6u;
+            if (ms > 60u) ms = 60u;
+            fdc_add_latency_ns(f, ms * 1000000ULL);
+        }
         return;
     }
     if (cmd == 0x0F) {
-        if (f->cyl[unit] != p[1])
+        uint8_t old_cyl = f->cyl[unit];
+        uint8_t new_cyl = p[1];
+        uint8_t diff = (new_cyl > old_cyl) ? (uint8_t)(new_cyl - old_cyl)
+                                           : (uint8_t)(old_cyl - new_cyl);
+        if (old_cyl != new_cyl)
             f->read_id_idx[unit] = 0;
-        f->cyl[unit] = p[1];
+        f->cyl[unit] = new_cyl;
         f->last_cyl[unit] = f->cyl[unit];
         f->seek_done = 1;
+        if (diff > 0) {
+            uint64_t ms = (uint64_t)diff * 3u + 6u;
+            if (ms > 60u) ms = 60u;
+            fdc_add_latency_ns(f, ms * 1000000ULL);
+        }
         return;
     }
     if (cmd == 0x0A || cmd == 0x4A) {
@@ -686,6 +728,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         }
         {
             uint8_t ok[7] = {0, 0, 0, c, h, r, n};
+            fdc_add_latency_ns(f, (uint64_t)s->len * 20000ULL + 6000000ULL);
             fdc_set_result(f, ok, 7);
         }
         return;
@@ -732,6 +775,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
             free(tmp);
             {
                 uint8_t ok[7] = {0, 0, 0, c, h, r, n};
+                fdc_add_latency_ns(f, (uint64_t)sz * 20000ULL + 6000000ULL);
                 fdc_set_result(f, ok, 7);
             }
         }
@@ -1787,6 +1831,11 @@ struct pc98_machine {
     int mouse_irq_pending;
     int mouse_slave_isr, mouse_master_isr;
 
+    /* Body / software DIP switches (active-low: 0=ON, 1=OFF).
+     * NP21W defaults: SW1=3Eh, SW2=73h, SW3=7Bh. */
+    uint8_t dipsw[3];
+    uint8_t swdip_ctrl;
+
     /* Calendar */
     uint8_t cal_mode;
     uint8_t cal_port;
@@ -1801,6 +1850,7 @@ struct pc98_machine {
     /* GDC VSYNC */
     uint64_t vsync_frame;
     uint64_t vsync_pulse_end_ns;
+    int vsync_pulse_seen;
     int vsync_armed, vsync_pending, irq2_in_service;
 
     /* Keyboard / COM1 / Printer */
@@ -1838,6 +1888,7 @@ struct pc98_machine {
     uint16_t pm_ss0;
     int in_hw_irq;
     int clear_old_excp;
+    int rep_fixup;
     int dos_idle_yield;
     uc_context *excp_ctx;
     uint64_t diag_fixups;
@@ -1860,6 +1911,7 @@ struct pc98_machine {
     uc_hook h_intr;
     uc_hook h_in;
     uc_hook h_out;
+    uc_hook h_rep_block;
     uc_hook h_code;
     int code_hook_armed;
 
@@ -1911,15 +1963,26 @@ struct pc98_machine {
     pthread_cond_t worker_cond;
     pthread_t worker_thread;
     int worker_started;
-    int worker_running;
-    int worker_exit;
+    atomic_int worker_running;
+    atomic_int worker_exit;
     int worker_stop_pending;
     pc98_stop_info_t worker_stop_info;
     uint64_t worker_ips_limit;
     atomic_int emu_waiters;
+    atomic_int emu_contended;
+    int worker_in_slice;
+    int fdc_spin_yield;
     void *gfx_snap;
     uint8_t *tvram_snap;
     uint8_t bda_snap[16];
+    uint8_t tgdc_cmd;
+    uint8_t tgdc_param_cnt;
+    uint32_t tgdc_cur_addr;
+    uint8_t tgdc_fifo[5];
+    uint8_t tgdc_fifo_pos;
+    uint8_t tgdc_fifo_len;
+    uint8_t ggdc_cmd;
+    uint8_t ggdc_param_cnt;
 };
 
 static void record_port(pc98_machine_t *m, int is_out, uint16_t port,
@@ -2451,6 +2514,119 @@ static void cb_code(uc_engine *uc, uint64_t address, uint32_t size,
     }
 }
 
+static int rep_range_overlaps(uint32_t start, uint32_t end,
+                              uint64_t target_start, uint64_t target_end)
+{
+    return (uint64_t)start < target_end && (uint64_t)end > target_start;
+}
+
+static int rep_stos_overlaps_code(uint32_t es_base, uint16_t di, uint16_t cx,
+                                  uint32_t unit, int df,
+                                  uint64_t target_start, uint64_t target_end)
+{
+    uint32_t total = (uint32_t)cx * unit;
+    if (cx == 0 || es_base + 0x10000u <= target_start || es_base >= target_end)
+        return 0;
+    if (!df) {
+        uint32_t end_off = (uint32_t)di + total;
+        if (end_off <= 0x10000u)
+            return rep_range_overlaps(es_base + di, es_base + end_off,
+                                      target_start, target_end);
+        return rep_range_overlaps(es_base + di, es_base + 0x10000u,
+                                  target_start, target_end) ||
+               rep_range_overlaps(es_base, es_base + (end_off & 0xFFFFu),
+                                  target_start, target_end);
+    } else {
+        uint32_t span = (uint32_t)(cx - 1u) * unit;
+        uint32_t lo_off = ((uint32_t)di - span) & 0xFFFFu;
+        uint32_t hi_end = (uint32_t)di + unit;
+        if ((uint32_t)di >= span) {
+            if (hi_end <= 0x10000u)
+                return rep_range_overlaps(es_base + lo_off, es_base + hi_end,
+                                          target_start, target_end);
+            return rep_range_overlaps(es_base + lo_off, es_base + 0x10000u,
+                                      target_start, target_end) ||
+                   rep_range_overlaps(es_base, es_base + (hi_end & 0xFFFFu),
+                                      target_start, target_end);
+        }
+        return rep_range_overlaps(es_base + lo_off, es_base + 0x10000u,
+                                  target_start, target_end) ||
+               rep_range_overlaps(es_base,
+                                  es_base + (hi_end <= 0x10000u ? hi_end : 0x10000u),
+                                  target_start, target_end);
+    }
+}
+
+/* Issue #360: QEMU/Unicorn TCG re-fetches CS:IP after a self-modifying
+ * rep stosb/rep stosw overwrites its own opcode bytes, skipping instructions
+ * after the loop. Complete overlapping 16-bit rep stos loops atomically. */
+static void cb_rep_block(uc_engine *uc, uint64_t address, uint32_t size,
+                         void *user_data)
+{
+    pc98_machine_t *m = user_data;
+    uint8_t op[2];
+    uint32_t cr0 = 0, eflags = 0, es_base, unit;
+    uint16_t es = 0, ax = 0, cx = 0, di = 0, ip = 0, cur_di, k;
+    uint64_t min_p = 0, max_p = 0;
+    int df, wrote_any = 0;
+
+    if (size != 2 || !m)
+        return;
+    if (uc_mem_read(uc, address, op, 2) != UC_ERR_OK)
+        return;
+    if (op[0] != 0xF3 || (op[1] != 0xAA && op[1] != 0xAB))
+        return;
+    uc_reg_read(uc, UC_X86_REG_CR0, &cr0);
+    uc_reg_read(uc, UC_X86_REG_EFLAGS, &eflags);
+    if ((cr0 & 1u) && !(eflags & 0x20000u))
+        return;
+    uc_reg_read(uc, UC_X86_REG_CX, &cx);
+    if (cx == 0)
+        return;
+    uc_reg_read(uc, UC_X86_REG_ES, &es);
+    uc_reg_read(uc, UC_X86_REG_DI, &di);
+    es_base = (uint32_t)es << 4;
+    unit = (op[1] == 0xAB) ? 2u : 1u;
+    df = (eflags & 0x0400u) ? 1 : 0;
+    if (!rep_stos_overlaps_code(es_base, di, cx, unit, df, address, address + 2u))
+        return;
+
+    uc_reg_read(uc, UC_X86_REG_AX, &ax);
+    uc_reg_read(uc, UC_X86_REG_IP, &ip);
+    cur_di = di;
+    for (k = 0; k < cx; k++) {
+        uint64_t p0 = (uint64_t)es_base + cur_di;
+        uint8_t lo = (uint8_t)(ax & 0xFFu);
+        if (uc_mem_write(uc, p0, &lo, 1) != UC_ERR_OK)
+            break;
+        if (!wrote_any || p0 < min_p) min_p = p0;
+        if (!wrote_any || p0 > max_p) max_p = p0;
+        wrote_any = 1;
+        if (unit == 2u) {
+            uint64_t p1 = (uint64_t)es_base + (uint16_t)(cur_di + 1u);
+            uint8_t hi = (uint8_t)(ax >> 8);
+            if (uc_mem_write(uc, p1, &hi, 1) != UC_ERR_OK)
+                break;
+            if (p1 < min_p) min_p = p1;
+            if (p1 > max_p) max_p = p1;
+            cur_di = (uint16_t)(df ? cur_di - 2u : cur_di + 2u);
+        } else {
+            cur_di = (uint16_t)(df ? cur_di - 1u : cur_di + 1u);
+        }
+    }
+    if (wrote_any)
+        uc_ctl_remove_cache(uc, min_p, max_p + 1u);
+    {
+        uint16_t new_cx = (uint16_t)(cx - k);
+        uint16_t new_ip = (k == cx) ? (uint16_t)(ip + 2u) : ip;
+        uc_reg_write(uc, UC_X86_REG_DI, &cur_di);
+        uc_reg_write(uc, UC_X86_REG_CX, &new_cx);
+        uc_reg_write(uc, UC_X86_REG_IP, &new_ip);
+    }
+    m->rep_fixup = 1;
+    uc_emu_stop(uc);
+}
+
 static void update_code_hook(pc98_machine_t *m)
 {
     if (!m->uc)
@@ -2601,15 +2777,34 @@ static uint64_t vsync_clock_ns(void)
     return (uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec;
 }
 
-static uint8_t gdc_status(const pc98_machine_t *m)
+static uint8_t gdc_status(pc98_machine_t *m)
 {
     uint64_t now_ns;
+    int vsync_on;
     if (!m->cfg.gdc_vsync)
         return 0x04u;
     now_ns = vsync_clock_ns();
+    vsync_on = now_ns < m->vsync_pulse_end_ns;
+    if (vsync_on)
+        m->vsync_pulse_seen = 1;
     return 0x04u |
-           (now_ns < m->vsync_pulse_end_ns ? 0x20u : 0u) |
+           (vsync_on ? 0x20u : 0u) |
            ((now_ns % 40274ULL) < 8000ULL ? 0x40u : 0u);
+}
+
+static uint8_t tgdc_status(pc98_machine_t *m)
+{
+    uint8_t st = gdc_status(m);
+    if (m->tgdc_fifo_pos < m->tgdc_fifo_len)
+        st |= 0x01u;
+    return st;
+}
+
+static uint8_t tgdc_read_data(pc98_machine_t *m)
+{
+    if (m->tgdc_fifo_pos < m->tgdc_fifo_len)
+        return m->tgdc_fifo[m->tgdc_fifo_pos++];
+    return 0x00u;
 }
 
 /* ---- PC-98 bus mouse: uPD8255 PPI at 7FD9h-7FDFh ----------------
@@ -2671,9 +2866,9 @@ static uint8_t mouseif_read_portc(pc98_machine_t *m)
     if (m->mouse_mode & 0x01u) {
         ret &= 0xF0u;
         ret |= 0x08u;
-        /* Body DIP switches, NP21W defaults 3e 73 7b. */
-        ret |= (uint8_t)((0x7Bu >> 5) & 0x04u);
-        ret |= (uint8_t)(((~0x3Eu) >> 4) & 0x03u);
+        /* Body DIP switches (active-low: 0=ON, 1=OFF). */
+        ret |= (uint8_t)((m->dipsw[2] >> 5) & 0x04u);
+        ret |= (uint8_t)(((~m->dipsw[0]) >> 4) & 0x03u);
     }
     return ret;
 }
@@ -2744,8 +2939,8 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         return sasi_read_data(&m->sasi);
     if (port == 0x82)
         return sasi_read_status(&m->sasi);
-    if (port == 0x60) return gdc_status(m);
-    if (port == 0x62) return 0x00;
+    if (port == 0x60) return tgdc_status(m);
+    if (port == 0x62) return tgdc_read_data(m);
     if (port == 0xA0) return gdc_status(m);
     if (port == 0xA2) return 0x00;
     if (port == 0x43)
@@ -2818,8 +3013,13 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (port == 0x21 || port == 0x23 || port == 0x25 || port == 0x27)
         return m->dmac.chan[((port >> 1) + 1) & 3u].page;
     if (port == 0x22) return m->cal_mode;
+    if (port == 0x31) return m->dipsw[1];
     if (port == 0x33) return 0xF0u | (uint32_t)(m->cal_out & 1u);
     if (port == 0x35) return m->sys_port_c;
+    if (port == 0x841E) return m->dipsw[0];
+    if (port == 0x851E) return m->dipsw[1];
+    if (port == 0x861E) return m->dipsw[2];
+    if (port == 0x8F1F) return m->swdip_ctrl;
     if (port == 0xF6) return 0x5Eu | (m->a20_open ? 0u : 1u);
     if (port == 0xF2) return 0x2Eu | (m->a20_open ? 0u : 1u);
     if (m->gfx) {
@@ -2991,6 +3191,14 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         m->cal_mode = b;
     } else if (port == 0x20) {
         cal_serial_write(m, b);
+    } else if (port == 0x8F1F) {
+        m->swdip_ctrl = b;
+    } else if (port == 0x841E && m->swdip_ctrl == 0x80u) {
+        m->dipsw[0] = b;
+    } else if (port == 0x851E && m->swdip_ctrl == 0x80u) {
+        m->dipsw[1] = b;
+    } else if (port == 0x861E && m->swdip_ctrl == 0x80u) {
+        m->dipsw[2] = b;
     }
 
     if (port == 0x35) {
@@ -3147,6 +3355,43 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
             fdc_reset(&m->fdc);
     } else if (port == 0xBE) {
         m->fdc.mode = b;
+    } else if (port == 0x62) {
+        m->tgdc_cmd = b;
+        m->tgdc_param_cnt = 0;
+        if (b == 0xE0u) {
+            m->tgdc_fifo[0] = (uint8_t)(m->tgdc_cur_addr & 0xFFu);
+            m->tgdc_fifo[1] = (uint8_t)((m->tgdc_cur_addr >> 8) & 0xFFu);
+            m->tgdc_fifo[2] = (uint8_t)((m->tgdc_cur_addr >> 16) & 0x03u);
+            m->tgdc_fifo[3] = 0x00u;
+            m->tgdc_fifo[4] = 0x00u;
+            m->tgdc_fifo_pos = 0;
+            m->tgdc_fifo_len = 5;
+        } else {
+            m->tgdc_fifo_pos = 0;
+            m->tgdc_fifo_len = 0;
+        }
+    } else if (port == 0x60) {
+        if (m->tgdc_cmd == 0x49u) {
+            if (m->tgdc_param_cnt == 0u)
+                m->tgdc_cur_addr = (m->tgdc_cur_addr & ~0xFFu) | b;
+            else if (m->tgdc_param_cnt == 1u)
+                m->tgdc_cur_addr = (m->tgdc_cur_addr & 0xFFu) | ((uint32_t)(b & 0x3Fu) << 8);
+            else if (m->tgdc_param_cnt == 2u)
+                m->tgdc_cur_addr = (m->tgdc_cur_addr & 0x3FFFu) | ((uint32_t)(b & 0x03u) << 16);
+        }
+        m->tgdc_param_cnt++;
+    } else if (port == 0xA2) {
+        m->ggdc_cmd = b;
+        m->ggdc_param_cnt = 0;
+    } else if (port == 0xA0) {
+        /* Close the active polled VSYNC pulse once SAD1 high byte is written
+         * so fast CPUs cannot blow through multiple page flips in one frame. */
+        if ((m->ggdc_cmd == 0x70u && m->ggdc_param_cnt == 1u) ||
+            (m->ggdc_cmd == 0x71u && m->ggdc_param_cnt == 0u)) {
+            m->vsync_pulse_end_ns = 0;
+            m->vsync_pulse_seen = 0;
+        }
+        m->ggdc_param_cnt++;
     } else if (port >= 0x140 && port <= 0x14E) {
         pp1284_write(&m->pp1284, port, b);
     }
@@ -3161,6 +3406,11 @@ static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
     uint32_t v = pc98_port_in(m, port, size);
     (void)uc;
     v &= (size == 1 ? 0xFFu : 0xFFFFu);
+    if (port == 0x90 && m->fdc.latency_enabled && m->fdc.ready_ns > 0 &&
+        v == 0x10u && m->worker_in_slice) {
+        m->fdc_spin_yield = 1;
+        uc_emu_stop(m->uc);
+    }
     count_port_activity(m, port, v, 0);
     check_io_bp(m, port, v, 0);
     return v;
@@ -3287,6 +3537,19 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     m->mouse_latch_y = -1;
     m->mouse_buttons = 0xE0u;
     m->cal_mode = 0xFF;
+    m->dipsw[0] = 0x3Eu;
+    m->dipsw[1] = 0x73u;
+    m->dipsw[2] = 0x7Bu;
+    m->swdip_ctrl = 0xC0u;
+    {
+        /* Factory-default PC-98 memory switches at A3FE2h + 4n. */
+        static const uint8_t def_memsw[8] = {
+            0x48u, 0x05u, 0x04u, 0x00u, 0x01u, 0x00u, 0x00u, 0x6Eu
+        };
+        unsigned i;
+        for (i = 0; i < 8; i++)
+            uc_mem_write(uc, 0xA3FE2u + 4u * i, &def_memsw[i], 1);
+    }
     {
         static const uint8_t init_cal[7] = {0x26, 1, 4, 0x01, 0x00, 0x00, 0x00};
         memcpy(m->cal_time, init_cal, 7);
@@ -3323,12 +3586,15 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
                 1, 0, UC_X86_INS_IN);
     uc_hook_add(uc, &m->h_out, UC_HOOK_INSN, (void *)cb_out, m,
                 1, 0, UC_X86_INS_OUT);
+    uc_hook_add(uc, &m->h_rep_block, UC_HOOK_BLOCK,
+                (void *)cb_rep_block, m, 1, 0);
     uc_context_alloc(uc, &m->excp_ctx);
 
     pthread_mutex_init(&m->emu_lock, NULL);
     pthread_mutex_init(&m->render_lock, NULL);
     pthread_cond_init(&m->worker_cond, NULL);
     atomic_init(&m->emu_waiters, 0);
+    atomic_init(&m->emu_contended, 0);
     m->gfx_snap = malloc(gfx_snapshot_size());
     m->tvram_snap = (uint8_t *)malloc(0x4000u);
 
@@ -3359,9 +3625,11 @@ void pc98_destroy(pc98_machine_t *m)
     if (!m)
         return;
     if (m->worker_started) {
+        atomic_store(&m->worker_exit, 1);
+        atomic_store(&m->worker_running, 0);
+        atomic_fetch_add(&m->emu_contended, 1);
         pthread_mutex_lock(&m->emu_lock);
-        m->worker_exit = 1;
-        m->worker_running = 0;
+        atomic_fetch_sub(&m->emu_contended, 1);
         pthread_cond_broadcast(&m->worker_cond);
         pthread_mutex_unlock(&m->emu_lock);
         pthread_join(m->worker_thread, NULL);
@@ -3892,6 +4160,20 @@ int pc98_fdc_get_write_protect_drive(const pc98_machine_t *m, int drive_id)
         ? m->fdc.media[drive_id - 1].write_protected : 1;
 }
 
+void pc98_set_fdd_latency(pc98_machine_t *m, int enabled)
+{
+    if (!m)
+        return;
+    m->fdc.latency_enabled = enabled ? 1 : 0;
+    if (!m->fdc.latency_enabled)
+        m->fdc.ready_ns = 0;
+}
+
+int pc98_get_fdd_latency(const pc98_machine_t *m)
+{
+    return m ? m->fdc.latency_enabled : 0;
+}
+
 int pc98_fdc_is_dirty_drive(const pc98_machine_t *m, int drive_id)
 {
     return (m && drive_id >= 1 && drive_id <= 4)
@@ -4018,6 +4300,17 @@ void pc98_kbd_clear(pc98_machine_t *m)
 }
 
 uint32_t pc98_kbd_len(const pc98_machine_t *m) { return m ? m->kbd_len : 0; }
+
+uint32_t pc98_kbd_peek(const pc98_machine_t *m, uint8_t *out, uint32_t cap)
+{
+    uint32_t i, n;
+    if (!m || !out || !cap || !m->kbd_rx || !m->kbd_cap)
+        return 0;
+    n = m->kbd_len < cap ? m->kbd_len : cap;
+    for (i = 0; i < n; i++)
+        out[i] = m->kbd_rx[(m->kbd_head + i) % m->kbd_cap];
+    return n;
+}
 
 void pc98_kbd_get_state(const pc98_machine_t *m, uint8_t *out_repeat_cfg,
                         uint8_t *out_leds)
@@ -4190,6 +4483,7 @@ static uint64_t timer_interval_ns(pc98_machine_t *m)
 static void apply_soft_reset(pc98_machine_t *m);
 static void apply_pm_ss_fixup(pc98_machine_t *m);
 static void clear_unicorn_old_exception(pc98_machine_t *m);
+static int is_in_irq_shadow(pc98_machine_t *m);
 
 static void deliver_hw_irq(pc98_machine_t *m, uint32_t vec)
 {
@@ -4200,6 +4494,26 @@ static void deliver_hw_irq(pc98_machine_t *m, uint32_t vec)
         apply_pm_ss_fixup(m);
 }
 
+static int insn_creates_irq_shadow(pc98_machine_t *m, uint64_t lin_pc)
+{
+    uint8_t buf[8];
+    uint32_t i = 0;
+    if (uc_mem_read(m->uc, lin_pc, buf, sizeof(buf)) != UC_ERR_OK)
+        return 0;
+    while (i < sizeof(buf)) {
+        uint8_t b = buf[i++];
+        if (b == 0x26u || b == 0x2Eu || b == 0x36u || b == 0x3Eu ||
+            b == 0x64u || b == 0x65u || b == 0x66u || b == 0x67u)
+            continue;
+        if (b == 0xFBu || b == 0x17u) /* STI or POP SS */
+            return 1;
+        if (b == 0x8Eu && i < sizeof(buf) && ((buf[i] >> 3) & 7u) == 2u) /* MOV SS, r/m */
+            return 1;
+        return 0;
+    }
+    return 0;
+}
+
 static int wait_for_if(pc98_machine_t *m)
 {
     uint32_t eflags = 0;
@@ -4207,10 +4521,17 @@ static int wait_for_if(pc98_machine_t *m)
     if (m->pm_ss_fixup)
         apply_pm_ss_fixup(m);
     uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-    if (eflags & 0x200u)
+    if ((eflags & 0x200u) && !is_in_irq_shadow(m))
         return 1;
     for (i = 0; i < 512; i++) {
-        uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, 1);
+        uint64_t pc_before;
+        int shadowed;
+        if (m->worker_in_slice &&
+            atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0)
+            return 0;
+        pc_before = pc98_current_pc(m);
+        shadowed = insn_creates_irq_shadow(m, pc_before);
+        uc_emu_start(m->uc, pc_before, 0, 0, 1);
         if (m->clear_old_excp)
             clear_unicorn_old_exception(m);
         if (m->soft_reset_pending)
@@ -4219,8 +4540,10 @@ static int wait_for_if(pc98_machine_t *m)
             apply_pm_ss_fixup(m);
         if (m->was_stopped)
             return 0;
+        if (shadowed)
+            continue;
         uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-        if (eflags & 0x200u)
+        if ((eflags & 0x200u) && !is_in_irq_shadow(m))
             return 1;
     }
     return 0;
@@ -4277,7 +4600,7 @@ static void mouseif_try_irq(pc98_machine_t *m)
         (m->pic[0].has_mask && (m->pic[0].mask & 0x80u)))
         return;                 /* slave IR5 or the cascade is masked */
     uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
-    if (!(eflags & 0x200u))
+    if (!(eflags & 0x200u) || is_in_irq_shadow(m))
         return;                 /* pending until the guest re-enables IF */
     m->in_hw_irq = 1;
     /* PC-98 slave PIC base 10h, mouse on IR5: IRQ13 lands on INT 15h. */
@@ -4319,10 +4642,16 @@ static void vsync_advance(pc98_machine_t *m)
     if (frame != m->vsync_frame) {
         m->vsync_frame = frame;
         m->vsync_pulse_end_ns = now_ns + VSYNC_PULSE_NS;
+        m->vsync_pulse_seen = 0;
         if (m->vsync_armed) {
             m->vsync_armed = 0;
             m->vsync_pending = 1;
         }
+    } else if (m->vsync_pulse_seen) {
+        /* Close the pulse once the guest has observed it and advanced a slice,
+         * so fast CPUs do not burn through VSYNC-polled loops without PRAM 70h. */
+        m->vsync_pulse_end_ns = 0;
+        m->vsync_pulse_seen = 0;
     }
     if (!m->vsync_pending || m->irq2_in_service || m->irq0_in_service ||
         !m->pic[0].has_mask || (m->pic[0].mask & 4u))
@@ -4496,6 +4825,106 @@ static void clear_unicorn_old_exception(pc98_machine_t *m)
     uc_context_restore(m->uc, m->excp_ctx);
 }
 
+static int detect_irq_shadow_offset(uint32_t *out_mask)
+{
+    static int cached_off = -2;
+    static uint32_t cached_mask = 0;
+    uc_engine *tmp = NULL;
+    uc_context *c0 = NULL, *c1 = NULL, *c2 = NULL, *cs1 = NULL, *cs2 = NULL;
+    /* 90=nop, 8E D0=mov ss,ax, 90=nop, FA=cli, FB=sti, 90=nop */
+    static const uint8_t code[] = { 0x90u, 0x8Eu, 0xD0u, 0x90u, 0xFAu, 0xFBu, 0x90u };
+    uint32_t ax = 0, ss = 0, sp = 0x2000u, eflags = 0x0202u;
+    size_t sz, off;
+    int found = -1, nfound = 0;
+    uint32_t found_mask = 0;
+
+    if (cached_off != -2) {
+        if (out_mask)
+            *out_mask = cached_mask;
+        return cached_off;
+    }
+    cached_off = -1;
+    cached_mask = 0;
+    if (uc_open(UC_ARCH_X86, UC_MODE_16, &tmp) != UC_ERR_OK || !tmp)
+        return -1;
+    if (uc_mem_map(tmp, 0, 0x10000u, UC_PROT_ALL) != UC_ERR_OK) {
+        uc_close(tmp);
+        return -1;
+    }
+    uc_mem_write(tmp, 0x1000u, code, sizeof(code));
+    uc_reg_write(tmp, UC_X86_REG_AX, &ax);
+    uc_reg_write(tmp, UC_X86_REG_SS, &ss);
+    uc_reg_write(tmp, UC_X86_REG_SP, &sp);
+    uc_reg_write(tmp, UC_X86_REG_EFLAGS, &eflags);
+    sz = uc_context_size(tmp);
+    if (uc_context_alloc(tmp, &c0) == UC_ERR_OK &&
+        uc_context_alloc(tmp, &c1) == UC_ERR_OK &&
+        uc_context_alloc(tmp, &c2) == UC_ERR_OK &&
+        uc_context_alloc(tmp, &cs1) == UC_ERR_OK &&
+        uc_context_alloc(tmp, &cs2) == UC_ERR_OK) {
+        if (uc_emu_start(tmp, 0x1000u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, c0) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1001u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, c1) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1003u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, c2) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1004u, 0, 0, 1) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1005u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, cs1) == UC_ERR_OK &&
+            uc_emu_start(tmp, 0x1006u, 0, 0, 1) == UC_ERR_OK &&
+            uc_context_save(tmp, cs2) == UC_ERR_OK) {
+            const uint8_t *b0 = (const uint8_t *)c0;
+            const uint8_t *b1 = (const uint8_t *)c1;
+            const uint8_t *b2 = (const uint8_t *)c2;
+            const uint8_t *bs1 = (const uint8_t *)cs1;
+            const uint8_t *bs2 = (const uint8_t *)cs2;
+            for (off = 0; off + 4u <= sz; off += 4u) {
+                uint32_t v0, v1, v2, d, vs1, vs2;
+                memcpy(&v0, b0 + off, 4u);
+                memcpy(&v1, b1 + off, 4u);
+                memcpy(&v2, b2 + off, 4u);
+                if (v0 != v2 || v1 == v0)
+                    continue;
+                d = v1 ^ v0;
+                if ((d & (d - 1u)) != 0 || (v1 & d) == 0)
+                    continue;
+                memcpy(&vs1, bs1 + off, 4u);
+                memcpy(&vs2, bs2 + off, 4u);
+                if ((vs1 & d) != 0 && (vs2 & d) == 0) {
+                    found = (int)off;
+                    found_mask = d;
+                    nfound++;
+                }
+            }
+            if (nfound == 1) {
+                cached_off = found;
+                cached_mask = found_mask;
+            }
+        }
+    }
+    if (c0) uc_context_free(c0);
+    if (c1) uc_context_free(c1);
+    if (c2) uc_context_free(c2);
+    if (cs1) uc_context_free(cs1);
+    if (cs2) uc_context_free(cs2);
+    uc_close(tmp);
+    if (out_mask)
+        *out_mask = cached_mask;
+    return cached_off;
+}
+
+static int is_in_irq_shadow(pc98_machine_t *m)
+{
+    uint32_t mask = 0, v = 0;
+    int off = detect_irq_shadow_offset(&mask);
+    if (off < 0 || !m || !m->excp_ctx)
+        return 0;
+    if (uc_context_save(m->uc, m->excp_ctx) != UC_ERR_OK)
+        return 0;
+    memcpy(&v, (const uint8_t *)m->excp_ctx + off, 4u);
+    return (v & mask) != 0;
+}
+
 static void apply_pm_ss_fixup(pc98_machine_t *m)
 {
     uint32_t cr0 = 0, cr3 = 0, eip = 0, cs_base = 0, saved_eax = 0;
@@ -4532,15 +4961,22 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
     m->dos_idle_yield = 0;
     if ((!m->cfg.timer_irq || m->timer_suspend) && !m->cfg.gdc_vsync && !m->opna) {
         while (remaining > 0) {
-            uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, remaining);
+            uint64_t chunk = (m->worker_in_slice && remaining > 4096u) ? 4096u : remaining;
+            uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, chunk);
             if (m->soft_reset_pending) {
-                uint64_t cost = remaining < 500u ? remaining : 500u;
+                uint64_t cost = chunk < 500u ? chunk : 500u;
                 apply_soft_reset(m);
                 remaining -= cost;
                 continue;
             }
+            if (m->rep_fixup) {
+                uint64_t cost = chunk < 2u ? chunk : 2u;
+                m->rep_fixup = 0;
+                remaining -= cost;
+                continue;
+            }
             if (m->pm_ss_fixup) {
-                uint64_t cost = remaining < 500u ? remaining : 500u;
+                uint64_t cost = chunk < 500u ? chunk : 500u;
                 apply_pm_ss_fixup(m);
                 remaining -= cost;
                 try_irq1(m);
@@ -4551,7 +4987,7 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
                 continue;
             }
             if (m->clear_old_excp) {
-                uint64_t cost = remaining < 500u ? remaining : 500u;
+                uint64_t cost = chunk < 500u ? chunk : 500u;
                 clear_unicorn_old_exception(m);
                 remaining -= cost;
                 try_irq1(m);
@@ -4562,8 +4998,13 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
                 try_irq1(m);
                 break;
             }
+            if (m->worker_in_slice &&
+                atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0)
+                break;
+            remaining -= chunk;
             try_irq1(m);
-            break;
+            if (m->was_stopped)
+                break;
         }
         return;
     }
@@ -4579,6 +5020,18 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
             uint64_t cost = chunk < 500u ? chunk : 500u;
             apply_soft_reset(m);
             remaining -= cost;
+            continue;
+        }
+        if (m->rep_fixup) {
+            uint64_t cost = chunk < 2u ? chunk : 2u;
+            m->rep_fixup = 0;
+            remaining -= cost;
+            timer_advance(m, cost);
+            if (m->pm_ss_fixup)
+                apply_pm_ss_fixup(m);
+            try_irq1(m);
+            if (m->was_stopped)
+                break;
             continue;
         }
         if (m->pm_ss_fixup) {
@@ -4620,6 +5073,16 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
             try_irq1(m);
             break;
         }
+        if (m->fdc_spin_yield) {
+            timer_advance(m, chunk);
+            if (m->pm_ss_fixup)
+                apply_pm_ss_fixup(m);
+            try_irq1(m);
+            break;
+        }
+        if (m->worker_in_slice &&
+            atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0)
+            break;
         remaining -= chunk;
         timer_advance(m, chunk);
         if (m->pm_ss_fixup)
@@ -5736,6 +6199,11 @@ static void cb_trace_code(uc_engine *uc, uint64_t address, uint32_t size,
     (void)size;
     if (!m || !m->trace_enabled || !m->trace_ring)
         return;
+    if (m->worker_in_slice &&
+        atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0) {
+        uc_emu_stop(uc);
+        return;
+    }
     e = &m->trace_ring[m->trace_head];
     uc_reg_read(uc, UC_X86_REG_CS, &e->cs);
     uc_reg_read(uc, UC_X86_REG_IP, &e->ip);
@@ -5749,8 +6217,7 @@ static void cb_trace_code(uc_engine *uc, uint64_t address, uint32_t size,
     if (m->trace_len < PC98_TRACE_RING_CAP)
         m->trace_len++;
     if (m->trace_stop_cs >= 0 || m->trace_stop_sp >= 0) {
-        uint32_t cs32 = 0;
-        uc_reg_read(uc, UC_X86_REG_CS, &cs32);
+        uint32_t cs32 = e->cs;
         if (m->trace_stop_sp >= 0 && (int)e->sp <= m->trace_stop_sp &&
             (m->trace_stop_cs < 0 ||
              (int)(cs32 & 0xFFFFu) == m->trace_stop_cs)) {
@@ -6064,6 +6531,55 @@ int pc98_get_machine_model(const pc98_machine_t *m)
     return m->cfg.machine_model;
 }
 
+void pc98_set_dipsw(pc98_machine_t *m, const uint8_t dipsw[3])
+{
+    if (!m || !dipsw)
+        return;
+    m->dipsw[0] = dipsw[0];
+    m->dipsw[1] = dipsw[1];
+    m->dipsw[2] = dipsw[2];
+}
+
+void pc98_get_dipsw(const pc98_machine_t *m, uint8_t out[3])
+{
+    if (!out)
+        return;
+    if (!m) {
+        out[0] = 0x3Eu;
+        out[1] = 0x73u;
+        out[2] = 0x7Bu;
+        return;
+    }
+    out[0] = m->dipsw[0];
+    out[1] = m->dipsw[1];
+    out[2] = m->dipsw[2];
+}
+
+void pc98_set_memsw(pc98_machine_t *m, const uint8_t memsw[8])
+{
+    unsigned i;
+    if (!m || !m->uc || !memsw)
+        return;
+    for (i = 0; i < 8; i++)
+        uc_mem_write(m->uc, 0xA3FE2u + 4u * i, &memsw[i], 1);
+}
+
+void pc98_get_memsw(const pc98_machine_t *m, uint8_t out[8])
+{
+    unsigned i;
+    if (!out)
+        return;
+    if (!m || !m->uc) {
+        static const uint8_t def_memsw[8] = {
+            0x48u, 0x05u, 0x04u, 0x00u, 0x01u, 0x00u, 0x00u, 0x6Eu
+        };
+        memcpy(out, def_memsw, 8);
+        return;
+    }
+    for (i = 0; i < 8; i++)
+        uc_mem_read(m->uc, 0xA3FE2u + 4u * i, &out[i], 1);
+}
+
 int pc98_load_opna_rhythm_rom(pc98_machine_t *m, const uint8_t *data, uint32_t len)
 {
     return opna_load_rhythm_rom(m ? m->opna : NULL, data, len);
@@ -6242,7 +6758,16 @@ void pc98_emu_lock(pc98_machine_t *m)
     if (!m)
         return;
     atomic_fetch_add(&m->emu_waiters, 1);
-    pthread_mutex_lock(&m->emu_lock);
+    if (pthread_mutex_trylock(&m->emu_lock) != 0) {
+        /* Never call uc_emu_stop(m->uc) from another thread: Unicorn/QEMU TCG
+         * is not thread-safe against asynchronous uc_emu_stop() and corrupts
+         * guest CPU registers/IP/SP. Instead, signal emu_contended so the
+         * worker thread yields cleanly at the next chunk boundary (<= 4096
+         * insns) or inside cb_trace_code on the worker thread itself. */
+        atomic_fetch_add(&m->emu_contended, 1);
+        pthread_mutex_lock(&m->emu_lock);
+        atomic_fetch_sub(&m->emu_contended, 1);
+    }
 }
 
 void pc98_emu_unlock(pc98_machine_t *m)
@@ -6263,15 +6788,24 @@ static void *worker_thread_fn(void *arg)
         uint64_t ips_limit;
         uint64_t slice = 20000u;
         pthread_mutex_lock(&m->emu_lock);
-        while (!m->worker_exit &&
-               (!m->worker_running || atomic_load(&m->emu_waiters) > 0)) {
+        while (!atomic_load(&m->worker_exit) &&
+               (!atomic_load(&m->worker_running) || atomic_load(&m->emu_waiters) > 0)) {
             pthread_cond_wait(&m->worker_cond, &m->emu_lock);
             win_start = mono_ns();
             win_insns = 0;
         }
-        if (m->worker_exit) {
+        if (atomic_load(&m->worker_exit)) {
             pthread_mutex_unlock(&m->emu_lock);
             break;
+        }
+        if (m->fdc_spin_yield) {
+            /* Yield briefly during FDC MSR polling so OPNA BGM (INT 14h),
+             * VSYNC (INT 0Ah), and host UI keep running instead of halting. */
+            m->fdc_spin_yield = 0;
+            pthread_mutex_unlock(&m->emu_lock);
+            struct timespec req = {0, 200000};
+            nanosleep(&req, NULL);
+            continue;
         }
         ips_limit = m->worker_ips_limit;
         if (ips_limit > 0) {
@@ -6293,11 +6827,13 @@ static void *worker_thread_fn(void *arg)
             if (rem < slice)
                 slice = rem ? rem : 1;
         }
+        m->worker_in_slice = 1;
         pc98_run_continue(m, slice);
+        m->worker_in_slice = 0;
         win_insns += slice;
         if (m->last_stop.reason == 2 || m->last_stop.reason == 3 ||
             m->last_stop.reason == 4 || m->last_stop.reason == 6) {
-            m->worker_running = 0;
+            atomic_store(&m->worker_running, 0);
             m->worker_stop_pending = 1;
             m->worker_stop_info = m->last_stop;
         }
@@ -6315,7 +6851,7 @@ void pc98_worker_set_running(pc98_machine_t *m, int running, uint64_t ips_limit)
         if (pthread_create(&m->worker_thread, NULL, worker_thread_fn, m) == 0)
             m->worker_started = 1;
     }
-    m->worker_running = running ? 1 : 0;
+    atomic_store(&m->worker_running, running ? 1 : 0);
     m->worker_ips_limit = ips_limit;
     pc98_emu_unlock(m);
 }

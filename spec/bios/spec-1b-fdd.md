@@ -170,9 +170,11 @@ until measured otherwise:
 - The transfer starts at (CL, DH, DL) and runs BX bytes,
   advancing sector, then head, then cylinder, by the medium's
   geometry (see § Geometry).
-- N=3 → 1024-byte sectors, 8 per track. N=0 or N=2 →
-  **512-byte sectors** (the reference rounds N=0 up to 512;
-  Ref-observed), 18 per track. N greater than 3 → AH=20h.
+- N=3 → 1024-byte sectors, 8 per track. N=2 → 512-byte
+  sectors, 18 per track. N=0 → **128-byte sectors, 26 per
+  track** (used by single-density/game IPL tracks such as
+  26-sector Track 0 loaders; updated 2026-12-28). N greater
+  than 3 → AH=20h.
 - **N=1 → 256-byte sectors, 26 per track on the 1.2 MB 2HD
   media (classes 1xh/3xh/9xh) and 16 per track on the
   640-KB-class media (class 7xh).** The 2HD figure is an
