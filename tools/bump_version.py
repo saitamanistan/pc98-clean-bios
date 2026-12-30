@@ -57,6 +57,10 @@ TARGETS = (
      r'[MZ]26-BASIC Ver (?P<v>\d+(?:\.\d+)+)', None),
     ("bios/basic/tests/cases/error-display.toml",
      r'M26-BASIC Ver (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/kanji-convert.toml",
+     r'M26-BASIC Ver (?P<v>\d+(?:\.\d+)+)', None),
+    ("bios/basic/tests/cases/keyword-registration.toml",
+     r'M26-BASIC Ver (?P<v>\d+(?:\.\d+)+)', None),
 )
 
 
