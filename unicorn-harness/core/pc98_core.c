@@ -486,8 +486,6 @@ static uint8_t fdc_msr(const fdc_t *f)
         return 0xFF;
     if (f->dma_stalled)
         return 0x10;
-    if (f->latency_enabled && f->ready_ns > 0 && fdc_clock_ns() < f->ready_ns)
-        return 0x10; /* BUSY / RQM=0 while simulated 2HD seek or transfer runs */
     if (f->data_out_pos < f->data_out_len)
         return 0xF0;
     if (f->res_pos < f->res_len)
@@ -586,8 +584,8 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         f->read_id_idx[unit] = 0;
         f->seek_done = 1;
         if (diff > 0) {
-            uint64_t ms = (uint64_t)diff * 3u + 3u;
-            if (ms > 45u) ms = 45u;
+            uint64_t ms = (uint64_t)diff * 8u + 15u;
+            if (ms > 180u) ms = 180u;
             fdc_add_latency_ns(f, ms * 1000000ULL);
         }
         return;
@@ -603,8 +601,8 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         f->last_cyl[unit] = f->cyl[unit];
         f->seek_done = 1;
         if (diff > 0) {
-            uint64_t ms = (uint64_t)diff * 3u + 3u;
-            if (ms > 45u) ms = 45u;
+            uint64_t ms = (uint64_t)diff * 8u + 15u;
+            if (ms > 180u) ms = 180u;
             fdc_add_latency_ns(f, ms * 1000000ULL);
         }
         return;
@@ -725,7 +723,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         }
         {
             uint8_t ok[7] = {0, 0, 0, c, h, r, n};
-            fdc_add_latency_ns(f, (uint64_t)s->len * 22000ULL + 3000000ULL);
+            fdc_add_latency_ns(f, (uint64_t)s->len * 45000ULL + 12000000ULL);
             fdc_set_result(f, ok, 7);
         }
         return;
@@ -772,7 +770,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
             free(tmp);
             {
                 uint8_t ok[7] = {0, 0, 0, c, h, r, n};
-                fdc_add_latency_ns(f, (uint64_t)sz * 22000ULL + 3000000ULL);
+                fdc_add_latency_ns(f, (uint64_t)sz * 45000ULL + 12000000ULL);
                 fdc_set_result(f, ok, 7);
             }
         }
@@ -6781,6 +6779,18 @@ static void *worker_thread_fn(void *arg)
         if (atomic_load(&m->worker_exit)) {
             pthread_mutex_unlock(&m->emu_lock);
             break;
+        }
+        if (m->fdc.latency_enabled && m->fdc.ready_ns > 0) {
+            uint64_t now = fdc_clock_ns();
+            if (now < m->fdc.ready_ns) {
+                uint64_t rem = m->fdc.ready_ns - now;
+                uint64_t sleep_ns = rem < 2000000ull ? rem : 2000000ull;
+                struct timespec req = {0, (long)sleep_ns};
+                pthread_mutex_unlock(&m->emu_lock);
+                nanosleep(&req, NULL);
+                continue;
+            }
+            m->fdc.ready_ns = 0;
         }
         ips_limit = m->worker_ips_limit;
         if (ips_limit > 0) {

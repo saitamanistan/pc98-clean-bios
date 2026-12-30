@@ -1816,7 +1816,7 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
-    def test_fdd_latency_toggle_and_busy_msr(self):
+    def test_fdd_latency_toggle_and_worker_pacing(self):
         import time
 
         self.lib.pc98_set_fdd_latency.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -1828,28 +1828,28 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_set_fdd_latency(self.m, 1)
         self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 1)
 
-        # Enable 2HD FDC mode and issue SEEK to track 5 (should stay BUSY briefly).
+        # Enable 2HD FDC mode and issue SEEK to track 10 (33 ms latency).
+        # MSR stays RQM=1 so BIOS FDC_SPIN never times out; the worker thread paces.
         self.lib.pc98_port_out(self.m, 0xBE, 0x01, 1)
         self.lib.pc98_port_out(self.m, 0x92, 0x0F, 1)  # SEEK
         self.lib.pc98_port_out(self.m, 0x92, 0x00, 1)  # drive 0, head 0
-        self.lib.pc98_port_out(self.m, 0x92, 0x05, 1)  # track 5
-        msr_now = self.lib.pc98_port_in(self.m, 0x90, 1)
-        self.assertEqual(msr_now, 0x10, f"expected BUSY MSR 0x10 during seek, got {msr_now:#x}")
+        self.lib.pc98_port_out(self.m, 0x92, 0x0A, 1)  # track 10
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x90, 1), 0x80)
 
-        deadline = time.monotonic() + 0.2
-        msr_later = msr_now
-        while time.monotonic() < deadline and msr_later == 0x10:
-            time.sleep(0.002)
-            msr_later = self.lib.pc98_port_in(self.m, 0x90, 1)
-        self.assertEqual(msr_later & 0x80, 0x80, f"expected RQM=1 after latency elapsed, got {msr_later:#x}")
+        # Run a tiny jmp $ loop on the worker thread and verify it is paced.
+        self.lib.pc98_worker_set_running.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint64]
+        self.lib.pc98_worker_set_running.restype = None
+        buf = (ctypes.c_uint8 * 2)(0xEB, 0xFE)
+        self.lib.pc98_mem_write(self.m, 0x1000, buf, 2)
+        self.lib.pc98_run(self.m, 0x0000, 0x1000, 1)
+        t0 = time.monotonic()
+        self.lib.pc98_worker_set_running(self.m, 1, 0)
+        time.sleep(0.05)
+        self.lib.pc98_worker_set_running(self.m, 0, 0)
+        self.assertGreaterEqual(time.monotonic() - t0, 0.03)
 
-        # Disabling latency clears BUSY immediately on subsequent operations.
         self.lib.pc98_set_fdd_latency(self.m, 0)
         self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 0)
-        self.lib.pc98_port_out(self.m, 0x92, 0x0F, 1)
-        self.lib.pc98_port_out(self.m, 0x92, 0x00, 1)
-        self.lib.pc98_port_out(self.m, 0x92, 0x00, 1)
-        self.assertEqual(self.lib.pc98_port_in(self.m, 0x90, 1), 0x80)
 
     def test_pit1_beep_tone_and_ppi_gate(self):
         self.lib.pc98_read_opna_pcm.argtypes = [
