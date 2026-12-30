@@ -174,9 +174,13 @@ The clean ROM publishes the graph-LIO entry table at physical
 F9900h (`F990:0000`, bank-7 offset 1900h). The layout follows the
 genuine table: byte 0 is the entry count, bytes 1-3 are zero, and
 each record is two little-endian words (interrupt-vector ID, handler
-offset within segment F990h). The clean table advertises only the
-implemented services (9 records: A0h-A8h; count 09h); A9h-AFh and
-CEh are omitted because their implementations remain absent.
+offset within segment F990h). The clean table advertises contiguous slots `A0h–ADh` (14 records:
+count `0Eh`); `AEh–AFh` and `CEh` remain omitted. Contiguous
+ordering is required because DOS callers such as `JW_CAD` v2.22H
+install slot `i` directly into `IVT[A0h + i]` by reading offset
+`F990:(i*4 + 6)` without matching vector IDs. `A9h–ACh` and `ADh`
+(`GPUT2`) currently route to a minimal `AH=00h` (AL preserved)
+no-op stub pending verification of their full parameter contracts.
 
 The table and its F990-segment trampolines are assembled in
 `bios/src/bios/lio_table.asm`. Each trampoline is a far jump to the

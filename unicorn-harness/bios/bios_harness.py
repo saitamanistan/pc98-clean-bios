@@ -9105,16 +9105,19 @@ def case_lio_f990_table(banks):
     if bytes(m.uc.mem_read(0xF9901, 3)) != b"\0\0\0":
         problems.append("table header tail bytes are not zero")
     count = m.byte(0xF9900)
-    if count != 9:
-        return "fail", "F9900 entry count %d, want 9" % count
+    if count != 14:
+        return "fail", "F9900 entry count %d, want 14" % count
     entries = {}
     for i in range(count):
         vec = m.word(0xF9904 + i * 4)
         off = m.word(0xF9906 + i * 4)
+        if vec != 0xA0 + i:
+            problems.append("slot %d vector %02xh, want %02xh"
+                            % (i, vec, 0xA0 + i))
         if vec in entries:
             problems.append("duplicate vector %02xh in table" % vec)
         entries[vec] = off
-    want = set(range(0xA0, 0xA9))
+    want = set(range(0xA0, 0xAE))
     if set(entries) != want:
         problems.append("table vectors %s, want %s"
                         % (sorted(entries), sorted(want)))
@@ -9180,10 +9183,17 @@ def case_lio_f990_table(banks):
         problems.append("GPSET did not set plane-0 bit at (0,0)")
     if (m.byte(0xB0000) & 0x80) or (m.byte(0xB8000) & 0x80):
         problems.append("GPSET set bits outside plane 0")
+    # AD GPUT2 minimal stub returns AH=00h with AL preserved.
+    out = _call_int(m, 0xAD,
+                    {UC_X86_REG_AX: 0x015A,
+                     UC_X86_REG_BX: 0x0100,
+                     UC_X86_REG_DS: 0x0800})
+    if out["AX"] != 0x005A:
+        problems.append("GPUT2 AX=%04x, want 005a" % out["AX"])
     if problems:
         return "fail", "; ".join(problems)
-    return "pass", ("F990 table lists A0h-A8h; DOS-style reinstall "
-                    "reaches GINIT/GSCREEN/GPSET without trapping")
+    return "pass", ("F990 table lists A0h-A8h, ADh; DOS-style reinstall "
+                    "reaches GINIT/GSCREEN/GPSET/GPUT2 without trapping")
 
 
 CASE_FUNCS = {

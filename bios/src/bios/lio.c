@@ -425,6 +425,15 @@ void lio_line_dispatch(struct saved_regs __far *r)
     lio_set_ah(r, 0);
 }
 
+/* Minimal GPUT2 (INT ADh) stub: returns AH=00h with AL preserved.
+ * Published in F990:0000 so DOS callers such as JW_CAD v2.22H
+ * that install vectors from the table do not jump to 0000:0000.
+ * Full glyph-drawing parameter contract remains UNVERIFIED. */
+void lio_gput2_dispatch(struct saved_regs __far *r)
+{
+    lio_set_ah(r, 0);
+}
+
 #ifdef __WATCOMC__
 #pragma code_seg()
 #endif
@@ -543,6 +552,21 @@ __asm__(
     "\tmov %sp, %bp\n"
     "\tpush %ss\n\tpush %bp\n"
     "\tcall lio_line_dispatch\n"
+    "\tadd $4, %sp\n"
+    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
+    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
+    "\tiret\n"
+);
+
+__asm__(
+    ".text\n"
+    ".globl lio_gput2_entry\n"
+    "lio_gput2_entry:\n"
+    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
+    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
+    "\tmov %sp, %bp\n"
+    "\tpush %ss\n\tpush %bp\n"
+    "\tcall lio_gput2_dispatch\n"
     "\tadd $4, %sp\n"
     "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
     "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
