@@ -1789,6 +1789,61 @@ class GuiCoreAbiTests(unittest.TestCase):
         # Once drained, DATA READY clears again.
         self.assertEqual(self.lib.pc98_port_in(self.m, 0x60, 1) & 0x01, 0)
 
+    def test_dipsw_ports_and_api(self):
+        self.lib.pc98_set_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        self.lib.pc98_set_dipsw.restype = None
+        self.lib.pc98_get_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        self.lib.pc98_get_dipsw.restype = None
+
+        out = (ctypes.c_uint8 * 3)()
+        self.lib.pc98_get_dipsw(self.m, out)
+        self.assertEqual(list(out), [0x3E, 0x73, 0x7B])
+
+        # Port 0x31 exposes SW2 (dipsw[1]); software DIPSW ports expose all three.
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x31, 1), 0x73)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x841E, 1), 0x3E)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x851E, 1), 0x73)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x861E, 1), 0x7B)
+
+        # Writes to software DIPSW ports are gated by port 0x8F1F (0x80 unlocks, 0xC0 locks).
+        self.lib.pc98_port_out(self.m, 0x851E, 0x63, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x851E, 1), 0x73)
+        self.lib.pc98_port_out(self.m, 0x8F1F, 0x80, 1)
+        self.lib.pc98_port_out(self.m, 0x851E, 0x63, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x851E, 1), 0x63)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x31, 1), 0x63)
+        self.lib.pc98_port_out(self.m, 0x8F1F, 0xC0, 1)
+        self.lib.pc98_port_out(self.m, 0x851E, 0x73, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x851E, 1), 0x63)
+
+        # API setter updates all three banks including 0x7FDD mirror bits.
+        vals = (ctypes.c_uint8 * 3)(0x2E, 0x63, 0x5B)
+        self.lib.pc98_set_dipsw(self.m, vals)
+        self.lib.pc98_get_dipsw(self.m, out)
+        self.assertEqual(list(out), [0x2E, 0x63, 0x5B])
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x31, 1), 0x63)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x841E, 1), 0x2E)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x861E, 1), 0x5B)
+
+    def test_memsw_defaults_and_api_roundtrip(self):
+        self.lib.pc98_set_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        self.lib.pc98_set_memsw.restype = None
+        self.lib.pc98_get_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        self.lib.pc98_get_memsw.restype = None
+
+        out = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_get_memsw(self.m, out)
+        self.assertEqual(list(out), [0x48, 0x05, 0x04, 0x00, 0x01, 0x00, 0x00, 0x6E])
+
+        custom = (ctypes.c_uint8 * 8)(0x48, 0x05, 0x04, 0x08, 0x01, 0x10, 0x20, 0x6E)
+        self.lib.pc98_set_memsw(self.m, custom)
+        self.lib.pc98_get_memsw(self.m, out)
+        self.assertEqual(list(out), [0x48, 0x05, 0x04, 0x08, 0x01, 0x10, 0x20, 0x6E])
+        for i, expected in enumerate([0x48, 0x05, 0x04, 0x08, 0x01, 0x10, 0x20, 0x6E]):
+            buf = (ctypes.c_uint8 * 1)()
+            self.lib.pc98_mem_read(self.m, 0xA3FE2 + 4 * i, buf, 1)
+            self.assertEqual(buf[0], expected)
+
     def _setup_irq1_capture_handler(self, handler_seg=0x0200, flag_off=0x0500):
         # Handler at handler_seg:0000:
         #   push ds; push bx; xor bx, bx; mov ds, bx
