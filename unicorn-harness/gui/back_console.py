@@ -18,6 +18,7 @@ import glob
 import math
 import os
 import shutil
+import signal
 import struct
 import sys
 import tempfile
@@ -5303,6 +5304,77 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         raise ValueError(f"Unknown tool: {name}")
 
 
+class _SigintController:
+    """Handle console Ctrl+C (SIGINT) safely during Qt app.exec() or C hangs."""
+
+    def __init__(self, app, on_quit, force_exit=os._exit, force_exit_timeout=1.5):
+        self._app = app
+        self._on_quit = on_quit
+        self._force_exit = force_exit
+        self._force_exit_timeout = force_exit_timeout
+        self._count = 0
+        self._quit_requested = False
+        self._quit_dispatched = False
+        self._prev_handler = signal.getsignal(signal.SIGINT)
+        self.watchdog = None
+
+        # Qt's C++ event loop does not yield to Python signal handlers unless
+        # awakened periodically. Keep the signal handler itself Qt-free.
+        self.timer = QtCore.QTimer(app)
+        self.timer.setInterval(100)
+        self.timer.timeout.connect(self._poll)
+        self.timer.start()
+
+        signal.signal(signal.SIGINT, self.handler)
+
+    def _poll(self):
+        if self._quit_requested and not self._quit_dispatched:
+            self._quit_dispatched = True
+            self._on_quit()
+
+    def _write_notice(self, msg):
+        try:
+            os.write(2, msg)
+        except OSError:
+            pass
+
+    def handler(self, _signum, _frame):
+        self._count += 1
+        if self._count == 1:
+            self._quit_requested = True
+            self._write_notice(b"\nReceived Ctrl+C, shutting down...\n")
+            if self.watchdog is None:
+                timer = threading.Timer(
+                    self._force_exit_timeout, self._force_exit, args=(130,)
+                )
+                timer.daemon = True
+                timer.start()
+                self.watchdog = timer
+            return
+        self._write_notice(b"\nReceived Ctrl+C again, forcing exit.\n")
+        self._force_exit(130)
+
+    def cleanup(self):
+        if self.watchdog is not None:
+            self.watchdog.cancel()
+            self.watchdog = None
+        if self.timer is not None:
+            self.timer.stop()
+        try:
+            signal.signal(signal.SIGINT, self._prev_handler)
+        except (OSError, ValueError):
+            pass
+
+
+def _install_sigint_handler(app, on_quit, force_exit=os._exit, force_exit_timeout=1.5):
+    return _SigintController(
+        app,
+        on_quit=on_quit,
+        force_exit=force_exit,
+        force_exit_timeout=force_exit_timeout,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description="pc98-clean-bios GUI Back Console")
     ap.add_argument("preset", nargs="?", choices=["freedos"],
@@ -5360,7 +5432,14 @@ def main():
         print("HEADLESS_SMOKE_OK")
         return 0
     win.show()
-    return app.exec()
+    sigint_ctl = _install_sigint_handler(
+        app,
+        on_quit=lambda: (win.close(), app.quit()),
+    )
+    try:
+        return app.exec()
+    finally:
+        sigint_ctl.cleanup()
 
 
 if __name__ == "__main__":
