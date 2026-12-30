@@ -589,8 +589,8 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         f->read_id_idx[unit] = 0;
         f->seek_done = 1;
         if (diff > 0) {
-            uint64_t ms = (uint64_t)diff * 8u + 15u;
-            if (ms > 180u) ms = 180u;
+            uint64_t ms = (uint64_t)diff * 3u + 6u;
+            if (ms > 60u) ms = 60u;
             fdc_add_latency_ns(f, ms * 1000000ULL);
         }
         return;
@@ -606,8 +606,8 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         f->last_cyl[unit] = f->cyl[unit];
         f->seek_done = 1;
         if (diff > 0) {
-            uint64_t ms = (uint64_t)diff * 8u + 15u;
-            if (ms > 180u) ms = 180u;
+            uint64_t ms = (uint64_t)diff * 3u + 6u;
+            if (ms > 60u) ms = 60u;
             fdc_add_latency_ns(f, ms * 1000000ULL);
         }
         return;
@@ -728,7 +728,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         }
         {
             uint8_t ok[7] = {0, 0, 0, c, h, r, n};
-            fdc_add_latency_ns(f, (uint64_t)s->len * 45000ULL + 12000000ULL);
+            fdc_add_latency_ns(f, (uint64_t)s->len * 20000ULL + 6000000ULL);
             fdc_set_result(f, ok, 7);
         }
         return;
@@ -775,7 +775,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
             free(tmp);
             {
                 uint8_t ok[7] = {0, 0, 0, c, h, r, n};
-                fdc_add_latency_ns(f, (uint64_t)sz * 45000ULL + 12000000ULL);
+                fdc_add_latency_ns(f, (uint64_t)sz * 20000ULL + 6000000ULL);
                 fdc_set_result(f, ok, 7);
             }
         }
