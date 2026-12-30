@@ -5,8 +5,10 @@
 ; offset 1900h).  Genuine format: count byte, three zero bytes,
 ; then (interrupt-vector word, F990-segment offset word) pairs.
 ; Each offset lands on a local far-jump trampoline that transfers
-; to the existing F800 entry point.  Only implemented services
-; (A0h-A8h) are listed; A9h-AFh and CEh remain absent.
+; to the existing F800 entry point.  Slots A0h-ADh are published
+; contiguously (count 14) because DOS callers such as JW_CAD v2.22H
+; install slot i directly into IVT[A0h + i] by table offset.
+; AEh-AFh and CEh remain absent.
 ;
 ; build_ow_bios.py pads before LIO_F990 so lio_table_start is at
 ; bank-7 offset 1900h.  The offsets below are segment-relative,
@@ -24,12 +26,13 @@ extrn lio_cls_entry_       : near
 extrn lio_pset_entry_      : near
 extrn lio_line_entry_      : near
 extrn lio_circle_entry_    : near
+extrn lio_gput2_entry_     : near
 
 LIO_F990 segment byte public 'LIO_F990'
 assume cs:LIO_F990
 
 lio_table_start:
-    db 9, 0, 0, 0
+    db 14, 0, 0, 0
     dw 0A0h, lio_tramp_init - lio_table_start
     dw 0A1h, lio_tramp_gscreen - lio_table_start
     dw 0A2h, lio_tramp_view - lio_table_start
@@ -39,6 +42,11 @@ lio_table_start:
     dw 0A6h, lio_tramp_pset - lio_table_start
     dw 0A7h, lio_tramp_line - lio_table_start
     dw 0A8h, lio_tramp_circle - lio_table_start
+    dw 0A9h, lio_tramp_paint1 - lio_table_start
+    dw 0AAh, lio_tramp_paint2 - lio_table_start
+    dw 0ABh, lio_tramp_gget - lio_table_start
+    dw 0ACh, lio_tramp_gput1 - lio_table_start
+    dw 0ADh, lio_tramp_gput2 - lio_table_start
 
 lio_tramp_init:
     db 0EAh
@@ -75,6 +83,26 @@ lio_tramp_line:
 lio_tramp_circle:
     db 0EAh
     dw offset lio_circle_entry_
+    dw 0F800h
+lio_tramp_paint1:
+    db 0EAh
+    dw offset lio_gput2_entry_
+    dw 0F800h
+lio_tramp_paint2:
+    db 0EAh
+    dw offset lio_gput2_entry_
+    dw 0F800h
+lio_tramp_gget:
+    db 0EAh
+    dw offset lio_gput2_entry_
+    dw 0F800h
+lio_tramp_gput1:
+    db 0EAh
+    dw offset lio_gput2_entry_
+    dw 0F800h
+lio_tramp_gput2:
+    db 0EAh
+    dw offset lio_gput2_entry_
     dw 0F800h
 
 LIO_F990 ends
