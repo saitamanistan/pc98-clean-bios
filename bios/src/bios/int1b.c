@@ -61,6 +61,12 @@ __asm__(
     "  push %ds\n"
     "  push %es\n"
     "  mov %sp, %bp\n"
+    /* Preserve caller interruptability (IF=1) during slow FDD polling so
+     * OPNA BGM (INT 14h) and VSYNC (INT 0Ah) continue playing on disk loads. */
+    "  testw $0x0200, 22(%bp)\n"
+    "  jz 0f\n"
+    "  sti\n"
+    "0:\n"
     /* Look the class up inline.  The class is the high
      * nibble of the caller's AL (frame offset 16); the
      * class segment is the word at 0000:04B0h + 2*class.

@@ -550,6 +550,12 @@ def load_core():
     lib.pc98_fdc_get_write_protect_drive.restype = ctypes.c_int
     lib.pc98_fdc_is_dirty_drive.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.pc98_fdc_is_dirty_drive.restype = ctypes.c_int
+    if hasattr(lib, "pc98_set_fdd_latency"):
+        lib.pc98_set_fdd_latency.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_fdd_latency.restype = None
+    if hasattr(lib, "pc98_get_fdd_latency"):
+        lib.pc98_get_fdd_latency.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_fdd_latency.restype = ctypes.c_int
     lib.pc98_fdc_save_file_drive.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
     lib.pc98_fdc_save_file_drive.restype = ctypes.c_int
     lib.pc98_inject_key.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_int]
@@ -1308,6 +1314,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.running = False
         self.cpu_ips_limit = 0
         self.fdd_auto_save = True
+        self.fdd_latency = False
         self._last_limited_cpu_ips = 1_000_000
         self.opna_buffer_ms = 80
         self.gdc_clock_override = -1
@@ -2311,6 +2318,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._exec_bps.clear()
             self._load_initial_roms_and_media()
             self._apply_memsw_to_machine()
+            if hasattr(self.lib, "pc98_set_fdd_latency"):
+                self.lib.pc98_set_fdd_latency(
+                    self.machine, 1 if getattr(self, "fdd_latency", False) else 0)
         if old_machine:
             self._destroy_machine_async(old_machine)
         self.running = was_running
@@ -2443,6 +2453,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             with QtCore.QSignalBlocker(act):
                 act.setChecked(self.fdd_auto_save)
 
+    def _set_fdd_latency(self, enabled):
+        self.fdd_latency = bool(enabled)
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_fdd_latency"):
+            self.lib.pc98_set_fdd_latency(self.machine, 1 if self.fdd_latency else 0)
+
     def _auto_save_dirty_fdd(self, drive_id=None, show_warning=False):
         if not self.machine or not getattr(self, "fdd_auto_save", True):
             return True
@@ -2514,6 +2529,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         act_wp.setCheckable(True)
         act_wp.setChecked(bool(self.machine and self.lib.pc98_fdc_get_write_protect_drive(
             self.machine, drive_id)))
+        act_latency = menu.addAction("FDD Latency (2HD)")
+        act_latency.setCheckable(True)
+        act_latency.setChecked(bool(getattr(self, "fdd_latency", False)))
         act_boot = None
         if drive_id == 1:
             menu.addSeparator()
@@ -2529,6 +2547,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._eject_drive(drive_id, btn, prefix)
         elif chosen == act_wp:
             self._set_fdd_write_protect(act_wp.isChecked(), drive_id)
+        elif chosen == act_latency:
+            self._set_fdd_latency(act_latency.isChecked())
         elif act_boot is not None and chosen == act_boot:
             self._set_boot_drive("fdd1" if act_boot.isChecked() else None)
 
@@ -4755,6 +4775,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             s.remove("hardware/memsw")
         s.setValue("hardware/cpu_ips_limit", getattr(self, "cpu_ips_limit", 0))
         s.setValue("fdd/auto_save", getattr(self, "fdd_auto_save", True))
+        s.setValue("fdd/latency", getattr(self, "fdd_latency", False))
         if self._last_media_dir:
             s.setValue("media/last_dir", self._last_media_dir)
         for drive_id, key, path in (
@@ -4819,6 +4840,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if ips is not None:
             self._set_cpu_ips_limit(int(ips))
         self._set_fdd_auto_save(bool(s.value("fdd/auto_save", True, type=bool)))
+        self._set_fdd_latency(bool(s.value("fdd/latency", False, type=bool)))
 
     def closeEvent(self, event):
         if not self._maybe_save_dirty_fdd("closing"):

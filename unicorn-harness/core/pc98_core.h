@@ -155,6 +155,8 @@ int pc98_fdc_save_file_drive(pc98_machine_t *m, int drive_id,
 void pc98_fdc_set_write_protect_drive(pc98_machine_t *m, int drive_id, int wp);
 int pc98_fdc_get_write_protect_drive(const pc98_machine_t *m, int drive_id);
 int pc98_fdc_is_dirty_drive(const pc98_machine_t *m, int drive_id);
+void pc98_set_fdd_latency(pc98_machine_t *m, int enabled);
+int pc98_get_fdd_latency(const pc98_machine_t *m);
 
 /* CMT / Keyboard / COM1 / Printer / Calendar */
 void pc98_cmt_set_stream(pc98_machine_t *m, const uint8_t *data, uint32_t len);

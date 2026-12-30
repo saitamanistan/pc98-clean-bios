@@ -269,7 +269,28 @@ typedef struct {
     uint16_t read_id_idx[4];
     uint8_t last_unit;
     int seek_done;
+    int latency_enabled;
+    uint64_t ready_ns;
 } fdc_t;
+
+static uint64_t fdc_clock_ns(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 0;
+    return (uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec;
+}
+
+static void fdc_add_latency_ns(fdc_t *f, uint64_t delay_ns)
+{
+    uint64_t now;
+    if (!f->latency_enabled || delay_ns == 0)
+        return;
+    now = fdc_clock_ns();
+    if (f->ready_ns < now)
+        f->ready_ns = now;
+    f->ready_ns += delay_ns;
+}
 
 static uint8_t sector_n_from_len(uint32_t len)
 {
@@ -433,6 +454,7 @@ static void fdc_reset(fdc_t *f)
     memset(f->last_cyl, 0, sizeof(f->last_cyl));
     f->last_unit = 0;
     f->seek_done = 0;
+    f->ready_ns = 0;
 }
 
 static void fdc_set_result(fdc_t *f, const uint8_t *bytes, int n)
@@ -464,6 +486,11 @@ static uint8_t fdc_msr(const fdc_t *f)
         return 0xFF;
     if (f->dma_stalled)
         return 0x10;
+    if (f->latency_enabled && f->ready_ns > 0) {
+        if (fdc_clock_ns() < f->ready_ns)
+            return 0x10; /* BUSY / RQM=0; cb_in yields so BGM/VSYNC keep running */
+        ((fdc_t *)f)->ready_ns = 0;
+    }
     if (f->data_out_pos < f->data_out_len)
         return 0xF0;
     if (f->res_pos < f->res_len)
@@ -557,17 +584,32 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         return;
     }
     if (cmd == 0x07) {
+        uint8_t diff = f->cyl[unit];
         f->cyl[unit] = 0;
         f->read_id_idx[unit] = 0;
         f->seek_done = 1;
+        if (diff > 0) {
+            uint64_t ms = (uint64_t)diff * 3u + 6u;
+            if (ms > 60u) ms = 60u;
+            fdc_add_latency_ns(f, ms * 1000000ULL);
+        }
         return;
     }
     if (cmd == 0x0F) {
-        if (f->cyl[unit] != p[1])
+        uint8_t old_cyl = f->cyl[unit];
+        uint8_t new_cyl = p[1];
+        uint8_t diff = (new_cyl > old_cyl) ? (uint8_t)(new_cyl - old_cyl)
+                                           : (uint8_t)(old_cyl - new_cyl);
+        if (old_cyl != new_cyl)
             f->read_id_idx[unit] = 0;
-        f->cyl[unit] = p[1];
+        f->cyl[unit] = new_cyl;
         f->last_cyl[unit] = f->cyl[unit];
         f->seek_done = 1;
+        if (diff > 0) {
+            uint64_t ms = (uint64_t)diff * 3u + 6u;
+            if (ms > 60u) ms = 60u;
+            fdc_add_latency_ns(f, ms * 1000000ULL);
+        }
         return;
     }
     if (cmd == 0x0A || cmd == 0x4A) {
@@ -686,6 +728,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         }
         {
             uint8_t ok[7] = {0, 0, 0, c, h, r, n};
+            fdc_add_latency_ns(f, (uint64_t)s->len * 20000ULL + 6000000ULL);
             fdc_set_result(f, ok, 7);
         }
         return;
@@ -732,6 +775,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
             free(tmp);
             {
                 uint8_t ok[7] = {0, 0, 0, c, h, r, n};
+                fdc_add_latency_ns(f, (uint64_t)sz * 20000ULL + 6000000ULL);
                 fdc_set_result(f, ok, 7);
             }
         }
@@ -1806,6 +1850,7 @@ struct pc98_machine {
     /* GDC VSYNC */
     uint64_t vsync_frame;
     uint64_t vsync_pulse_end_ns;
+    int vsync_pulse_seen;
     int vsync_armed, vsync_pending, irq2_in_service;
 
     /* Keyboard / COM1 / Printer */
@@ -1926,6 +1971,7 @@ struct pc98_machine {
     atomic_int emu_waiters;
     atomic_int emu_contended;
     int worker_in_slice;
+    int fdc_spin_yield;
     void *gfx_snap;
     uint8_t *tvram_snap;
     uint8_t bda_snap[16];
@@ -1935,6 +1981,8 @@ struct pc98_machine {
     uint8_t tgdc_fifo[5];
     uint8_t tgdc_fifo_pos;
     uint8_t tgdc_fifo_len;
+    uint8_t ggdc_cmd;
+    uint8_t ggdc_param_cnt;
 };
 
 static void record_port(pc98_machine_t *m, int is_out, uint16_t port,
@@ -2729,18 +2777,22 @@ static uint64_t vsync_clock_ns(void)
     return (uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec;
 }
 
-static uint8_t gdc_status(const pc98_machine_t *m)
+static uint8_t gdc_status(pc98_machine_t *m)
 {
     uint64_t now_ns;
+    int vsync_on;
     if (!m->cfg.gdc_vsync)
         return 0x04u;
     now_ns = vsync_clock_ns();
+    vsync_on = now_ns < m->vsync_pulse_end_ns;
+    if (vsync_on)
+        m->vsync_pulse_seen = 1;
     return 0x04u |
-           (now_ns < m->vsync_pulse_end_ns ? 0x20u : 0u) |
+           (vsync_on ? 0x20u : 0u) |
            ((now_ns % 40274ULL) < 8000ULL ? 0x40u : 0u);
 }
 
-static uint8_t tgdc_status(const pc98_machine_t *m)
+static uint8_t tgdc_status(pc98_machine_t *m)
 {
     uint8_t st = gdc_status(m);
     if (m->tgdc_fifo_pos < m->tgdc_fifo_len)
@@ -3328,6 +3380,18 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 m->tgdc_cur_addr = (m->tgdc_cur_addr & 0x3FFFu) | ((uint32_t)(b & 0x03u) << 16);
         }
         m->tgdc_param_cnt++;
+    } else if (port == 0xA2) {
+        m->ggdc_cmd = b;
+        m->ggdc_param_cnt = 0;
+    } else if (port == 0xA0) {
+        /* Close the active polled VSYNC pulse once SAD1 high byte is written
+         * so fast CPUs cannot blow through multiple page flips in one frame. */
+        if ((m->ggdc_cmd == 0x70u && m->ggdc_param_cnt == 1u) ||
+            (m->ggdc_cmd == 0x71u && m->ggdc_param_cnt == 0u)) {
+            m->vsync_pulse_end_ns = 0;
+            m->vsync_pulse_seen = 0;
+        }
+        m->ggdc_param_cnt++;
     } else if (port >= 0x140 && port <= 0x14E) {
         pp1284_write(&m->pp1284, port, b);
     }
@@ -3342,6 +3406,11 @@ static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
     uint32_t v = pc98_port_in(m, port, size);
     (void)uc;
     v &= (size == 1 ? 0xFFu : 0xFFFFu);
+    if (port == 0x90 && m->fdc.latency_enabled && m->fdc.ready_ns > 0 &&
+        v == 0x10u && m->worker_in_slice) {
+        m->fdc_spin_yield = 1;
+        uc_emu_stop(m->uc);
+    }
     count_port_activity(m, port, v, 0);
     check_io_bp(m, port, v, 0);
     return v;
@@ -4091,6 +4160,20 @@ int pc98_fdc_get_write_protect_drive(const pc98_machine_t *m, int drive_id)
         ? m->fdc.media[drive_id - 1].write_protected : 1;
 }
 
+void pc98_set_fdd_latency(pc98_machine_t *m, int enabled)
+{
+    if (!m)
+        return;
+    m->fdc.latency_enabled = enabled ? 1 : 0;
+    if (!m->fdc.latency_enabled)
+        m->fdc.ready_ns = 0;
+}
+
+int pc98_get_fdd_latency(const pc98_machine_t *m)
+{
+    return m ? m->fdc.latency_enabled : 0;
+}
+
 int pc98_fdc_is_dirty_drive(const pc98_machine_t *m, int drive_id)
 {
     return (m && drive_id >= 1 && drive_id <= 4)
@@ -4559,10 +4642,16 @@ static void vsync_advance(pc98_machine_t *m)
     if (frame != m->vsync_frame) {
         m->vsync_frame = frame;
         m->vsync_pulse_end_ns = now_ns + VSYNC_PULSE_NS;
+        m->vsync_pulse_seen = 0;
         if (m->vsync_armed) {
             m->vsync_armed = 0;
             m->vsync_pending = 1;
         }
+    } else if (m->vsync_pulse_seen) {
+        /* Close the pulse once the guest has observed it and advanced a slice,
+         * so fast CPUs do not burn through VSYNC-polled loops without PRAM 70h. */
+        m->vsync_pulse_end_ns = 0;
+        m->vsync_pulse_seen = 0;
     }
     if (!m->vsync_pending || m->irq2_in_service || m->irq0_in_service ||
         !m->pic[0].has_mask || (m->pic[0].mask & 4u))
@@ -4978,6 +5067,13 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
         }
         if (m->dos_idle_yield) {
             m->dos_idle_yield = 0;
+            timer_advance(m, chunk);
+            if (m->pm_ss_fixup)
+                apply_pm_ss_fixup(m);
+            try_irq1(m);
+            break;
+        }
+        if (m->fdc_spin_yield) {
             timer_advance(m, chunk);
             if (m->pm_ss_fixup)
                 apply_pm_ss_fixup(m);
@@ -6701,6 +6797,15 @@ static void *worker_thread_fn(void *arg)
         if (atomic_load(&m->worker_exit)) {
             pthread_mutex_unlock(&m->emu_lock);
             break;
+        }
+        if (m->fdc_spin_yield) {
+            /* Yield briefly during FDC MSR polling so OPNA BGM (INT 14h),
+             * VSYNC (INT 0Ah), and host UI keep running instead of halting. */
+            m->fdc_spin_yield = 0;
+            pthread_mutex_unlock(&m->emu_lock);
+            struct timespec req = {0, 200000};
+            nanosleep(&req, NULL);
+            continue;
         }
         ips_limit = m->worker_ips_limit;
         if (ips_limit > 0) {

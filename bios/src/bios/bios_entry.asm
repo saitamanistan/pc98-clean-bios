@@ -480,6 +480,12 @@ int1b_entry_ proc near
     push ds
     push es
     mov bp, sp
+    ; Preserve caller interruptability (IF=1) during slow FDD polling so
+    ; OPNA BGM (INT 14h) and VSYNC (INT 0Ah) keep running during disk loads.
+    test word ptr [bp+22], 0200h
+    jz short int1b_if_ok
+    sti
+int1b_if_ok:
     mov bx, [bp+16]
     xor bh, bh
     shr bx, 1

@@ -1735,6 +1735,117 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def _make_vsync_machine(self):
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+                ("machine_model", ctypes.c_int),
+            ]
+
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.gdc_vsync = 1
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        return m
+
+    def _wait_vsync_high(self, m):
+        import time
+
+        # Execute a tiny jmp $ loop so vsync_advance() opens a fresh pulse.
+        buf = (ctypes.c_uint8 * 2)(0xEB, 0xFE)
+        self.lib.pc98_mem_write(m, 0x1000, buf, 2)
+        self.lib.pc98_run(m, 0x0000, 0x1000, 1)
+        deadline = time.monotonic() + 0.05
+        while time.monotonic() < deadline:
+            st = self.lib.pc98_port_in(m, 0xA0, 1)
+            if st & 0x20:
+                return st
+            self.lib.pc98_run_continue(m, 16)
+        self.fail("GDC A0h bit 5 (VSYNC) never went high within 50 ms")
+
+    def test_gdc_pram_70_closes_active_vsync_pulse(self):
+        m = self._make_vsync_machine()
+        try:
+            self._wait_vsync_high(m)
+            self.lib.pc98_port_out(m, 0xA2, 0x70, 1)
+            self.lib.pc98_port_out(m, 0xA0, 0x00, 1)  # SAD1 low
+            st_mid = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertTrue(st_mid & 0x20, f"VSYNC should stay high after SAD1 low, got {st_mid:#x}")
+            self.lib.pc98_port_out(m, 0xA0, 0x20, 1)  # SAD1 high completes flip
+            st_after = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertFalse(st_after & 0x20, f"VSYNC should close after PRAM 70h high byte, got {st_after:#x}")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_gdc_pram_71_closes_active_vsync_pulse(self):
+        m = self._make_vsync_machine()
+        try:
+            self._wait_vsync_high(m)
+            self.lib.pc98_port_out(m, 0xA2, 0x71, 1)
+            self.lib.pc98_port_out(m, 0xA0, 0x20, 1)  # SAD1 high
+            st_after = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertFalse(st_after & 0x20, f"VSYNC should close after PRAM 71h high byte, got {st_after:#x}")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_gdc_vsync_pulse_closes_after_slice_once_observed(self):
+        m = self._make_vsync_machine()
+        try:
+            self._wait_vsync_high(m)
+            # Re-reading immediately within the same slice still sees VSYNC=1.
+            st_repeat = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertTrue(st_repeat & 0x20, f"VSYNC should remain high on back-to-back read, got {st_repeat:#x}")
+            # Advancing one CPU slice after observing VSYNC=1 closes the pulse
+            # even if the guest never writes PRAM 70h/71h (e.g. YS2 TIT013 loop).
+            self.lib.pc98_run_continue(m, 64)
+            st_after = self.lib.pc98_port_in(m, 0xA0, 1)
+            self.assertFalse(st_after & 0x20, f"VSYNC should close on next slice after being seen, got {st_after:#x}")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_fdd_latency_toggle_and_nonblocking_msr(self):
+        import time
+
+        self.lib.pc98_set_fdd_latency.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_fdd_latency.restype = None
+        self.lib.pc98_get_fdd_latency.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_get_fdd_latency.restype = ctypes.c_int
+
+        self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 0)
+        self.lib.pc98_set_fdd_latency(self.m, 1)
+        self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 1)
+
+        # Enable 2HD FDC mode and issue SEEK to track 5 (55 ms latency).
+        # MSR reports BUSY (0x10) while the worker loop stays free to deliver IRQs.
+        self.lib.pc98_port_out(self.m, 0xBE, 0x01, 1)
+        self.lib.pc98_port_out(self.m, 0x92, 0x0F, 1)  # SEEK
+        self.lib.pc98_port_out(self.m, 0x92, 0x00, 1)  # drive 0, head 0
+        self.lib.pc98_port_out(self.m, 0x92, 0x05, 1)  # track 5
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x90, 1), 0x10)
+
+        deadline = time.monotonic() + 0.25
+        msr = 0x10
+        while time.monotonic() < deadline and msr == 0x10:
+            time.sleep(0.002)
+            msr = self.lib.pc98_port_in(self.m, 0x90, 1)
+        self.assertEqual(msr, 0x80, f"expected RQM=1 after latency elapsed, got {msr:#x}")
+
+        self.lib.pc98_set_fdd_latency(self.m, 0)
+        self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 0)
+
     def test_pit1_beep_tone_and_ppi_gate(self):
         self.lib.pc98_read_opna_pcm.argtypes = [
             ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]
