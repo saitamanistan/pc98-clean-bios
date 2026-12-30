@@ -60,8 +60,8 @@ jobs:
 
       - name: Download m26dos boot FDI
         env:
-          M26DOS_TAG: v0.1.1
-          M26DOS_FDI_SHA256: 6539e321d47e96e37cb2c76238c576ac0c75c3dbbe8616342d931fbda94778db
+          M26DOS_TAG: v0.1.2
+          M26DOS_FDI_SHA256: e0854742ffaaac5b4a0d25a1eb7372a1e05fae7d3484b4993f41c41dd6fdc6ed
         run: |
           set -eu
           mkdir -p build/m26dos
