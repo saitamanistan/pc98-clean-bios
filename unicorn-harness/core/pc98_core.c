@@ -5073,6 +5073,13 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
             try_irq1(m);
             break;
         }
+        if (m->fdc_spin_yield) {
+            timer_advance(m, chunk);
+            if (m->pm_ss_fixup)
+                apply_pm_ss_fixup(m);
+            try_irq1(m);
+            break;
+        }
         if (m->worker_in_slice &&
             atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0)
             break;
@@ -6796,7 +6803,7 @@ static void *worker_thread_fn(void *arg)
              * VSYNC (INT 0Ah), and host UI keep running instead of halting. */
             m->fdc_spin_yield = 0;
             pthread_mutex_unlock(&m->emu_lock);
-            struct timespec req = {0, 500000};
+            struct timespec req = {0, 200000};
             nanosleep(&req, NULL);
             continue;
         }
