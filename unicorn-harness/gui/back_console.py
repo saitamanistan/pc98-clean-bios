@@ -2455,10 +2455,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def _set_fdd_latency(self, enabled):
         self.fdd_latency = bool(enabled)
-        act = getattr(self, "act_fdd_latency", None)
-        if act is not None and act.isChecked() != self.fdd_latency:
-            with QtCore.QSignalBlocker(act):
-                act.setChecked(self.fdd_latency)
         if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_fdd_latency"):
             self.lib.pc98_set_fdd_latency(self.machine, 1 if self.fdd_latency else 0)
 
@@ -2944,10 +2940,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.act_fdd_auto_save.setCheckable(True)
         self.act_fdd_auto_save.setChecked(True)
         self.act_fdd_auto_save.toggled.connect(self._set_fdd_auto_save)
-        self.act_fdd_latency = m_file.addAction("FDD: Latency (2HD)")
-        self.act_fdd_latency.setCheckable(True)
-        self.act_fdd_latency.setChecked(False)
-        self.act_fdd_latency.toggled.connect(self._set_fdd_latency)
         m_file.addAction("Create FDD Image...", lambda: self._create_fdd_dialog())
         m_file.addAction("Create HDD Image...", lambda: self._create_hdd_dialog())
         m_file.addSeparator()
