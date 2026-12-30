@@ -2328,6 +2328,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _fdd_menu(self, drive_id, btn, prefix):
         menu = QtWidgets.QMenu(self)
         act_swap = menu.addAction("Insert / Swap Image...")
+        act_mount_dir = menu.addAction("Mount Directory...")
         act_eject = menu.addAction("Eject")
         act_eject.setEnabled(not btn.text().endswith("[Empty]"))
         menu.addSeparator()
@@ -2344,6 +2345,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         chosen = menu.exec(btn.mapToGlobal(QtCore.QPoint(0, btn.height())))
         if chosen == act_swap:
             self._swap_dialog(drive_id, btn, prefix)
+        elif chosen == act_mount_dir:
+            self._mount_directory_dialog(drive_id, btn, prefix)
         elif chosen == act_eject:
             self._eject_drive(drive_id, btn, prefix)
         elif chosen == act_wp:
@@ -2352,6 +2355,23 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._set_boot_drive("fdd1" if act_boot.isChecked() else None)
 
     def _resolve_media_path(self, drive_id, path, prefix):
+        if os.path.isdir(path):
+            tmp_dir = self._archive_session.make_drive_dir(drive_id)
+            packed_name = "__dir__.hdm" if drive_id in (1, 2) else "__dir__.hdi"
+            packed_path = os.path.join(tmp_dir, packed_name)
+            try:
+                if drive_id in (1, 2):
+                    fat_pack.pack_dir_to_fdd(path, packed_path)
+                else:
+                    fat_pack.pack_dir_to_hdd(path, packed_path)
+                return packed_path
+            except Exception as exc:
+                self._archive_session.cleanup_drive(drive_id)
+                QtWidgets.QMessageBox.warning(
+                    self, "Directory Mount Error",
+                    f"Failed to pack {prefix} directory into virtual disk:\n{path}\n\n{exc}",
+                )
+                return None
         if not archive_mount.is_archive(path):
             self._archive_session.cleanup_drive(drive_id)
             return path
@@ -2403,6 +2423,43 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             return None
         return candidates[rel_items.index(chosen)]
 
+    def _mount_media_path(self, drive_id, selected_path, prefix):
+        path = self._resolve_media_path(drive_id, selected_path, prefix)
+        if not path:
+            return False
+        rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode("utf-8"))
+        if rc == 0:
+            if drive_id == 1:
+                self._fdd1_path = path
+            elif drive_id == 2:
+                self._fdd2_path = path
+            elif drive_id == 3:
+                self._hdd1_path = path
+            elif drive_id == 4:
+                self._hdd2_path = path
+            if drive_id in (1, 2):
+                self._update_fdd_btn_labels()
+            else:
+                self._update_hdd_btn_labels()
+            self._refresh_disk_explorer()
+            return True
+        QtWidgets.QMessageBox.warning(
+            self, "Media Load Error",
+            f"Failed to load {prefix} image:\n{path}\n(rc={rc})"
+        )
+        return False
+
+    def _mount_directory_dialog(self, drive_id, btn, prefix):
+        if drive_id in (1, 2) and not self._maybe_save_dirty_fdd(
+                "swapping the floppy", drive_id):
+            return
+        selected_dir = QtWidgets.QFileDialog.getExistingDirectory(
+            self, f"Select {prefix} Directory", self._last_media_dir
+        )
+        if selected_dir:
+            self._last_media_dir = os.path.dirname(selected_dir) or selected_dir
+            self._mount_media_path(drive_id, selected_dir, prefix)
+
     def _swap_dialog(self, drive_id, btn, prefix, filters=None):
         if drive_id in (1, 2) and not self._maybe_save_dirty_fdd(
                 "swapping the floppy", drive_id):
@@ -2422,33 +2479,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             if files:
                 selected_path = files[0]
                 self._last_media_dir = os.path.dirname(selected_path) or self._last_media_dir
-                path = self._resolve_media_path(drive_id, selected_path, prefix)
-                if not path:
-                    return
-                rc = self.lib.pc98_swap_media(self.machine, drive_id, path.encode("utf-8"))
-                if rc == 0:
-                    if drive_id == 1:
-                        self._fdd1_path = path
-                    elif drive_id == 2:
-                        self._fdd2_path = path
-                    elif drive_id == 3:
-                        self._hdd1_path = path
-                    elif drive_id == 4:
-                        self._hdd2_path = path
-                    if drive_id in (1, 2):
-                        self._update_fdd_btn_labels()
-                    else:
-                        self._update_hdd_btn_labels()
-                    self._refresh_disk_explorer()
-                else:
-                    QtWidgets.QMessageBox.warning(
-                        self, "Media Load Error",
-                        f"Failed to load {prefix} image:\n{path}\n(rc={rc})"
-                    )
+                self._mount_media_path(drive_id, selected_path, prefix)
 
     def _hdd_menu(self, drive_id, btn, prefix):
         menu = QtWidgets.QMenu(self)
         act_swap = menu.addAction("Mount / Swap HDD Image...")
+        act_mount_dir = menu.addAction("Mount Directory...")
         act_eject = menu.addAction("Unmount")
         act_eject.setEnabled(not btn.text().startswith(f"{prefix}: [None]"))
         act_boot = None
@@ -2468,6 +2504,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     "All Files (*)",
                 ],
             )
+        elif chosen == act_mount_dir:
+            self._mount_directory_dialog(drive_id, btn, prefix)
         elif chosen == act_eject:
             if self.lib.pc98_swap_media(self.machine, drive_id, None) == 0:
                 self._archive_session.cleanup_drive(drive_id)
