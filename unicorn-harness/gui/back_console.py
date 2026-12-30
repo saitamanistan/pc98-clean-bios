@@ -1607,7 +1607,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         "`": (0x1A, True), "[": (0x1B, False), "{": (0x1B, True), ";": (0x26, False),
         "+": (0x26, True), ":": (0x27, False), "*": (0x27, True), "]": (0x28, False),
         "}": (0x28, True), ",": (0x30, False), "<": (0x30, True), ".": (0x31, False),
-        ">": (0x31, True), "/": (0x32, False), "?": (0x32, True), "_": (0x33, False),
+        ">": (0x31, True), "/": (0x32, False), "?": (0x32, True), "_": (0x33, True),
         " ": (0x34, False),
     }
 

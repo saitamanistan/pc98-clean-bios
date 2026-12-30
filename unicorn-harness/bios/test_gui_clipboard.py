@@ -242,6 +242,9 @@ class GuiClipboardTest(unittest.TestCase):
         actions["Cancel Paste"].trigger()
         self.assertEqual(calls, ["screenshot", "copy", "copy_image", "paste", "cancel"])
 
+    def test_underscore_maps_to_shifted_0x33(self):
+        self.assertEqual(back_console.BackConsoleWindow._CHAR_TO_PC98["_"], (0x33, True))
+
 
 if __name__ == "__main__":
     unittest.main()
