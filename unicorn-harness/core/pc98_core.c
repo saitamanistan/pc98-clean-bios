@@ -2779,7 +2779,7 @@ static void cal_serial_write(pc98_machine_t *m, uint8_t value)
  * Arm a 250 us VSYNC=1 window from when the CPU observes the frame edge so
  * host-thread pauses never cause polled VSYNC loops to miss a frame. */
 #define VSYNC_FRAME_NS (100000000000ULL / 5642u)
-#define VSYNC_PULSE_NS 250000ULL
+#define VSYNC_PULSE_NS 1500000ULL
 
 static uint64_t vsync_clock_ns(void)
 {
