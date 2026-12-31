@@ -112,7 +112,7 @@ assert main_end <= 0x4000, f"main overflows 0x4000: 0x{main_end:04x}"
 # slack after the BASIC cold image (pack.py overlays
 # basic_cold.bin at 0x4000 and rejects a cold image that
 # reaches 0x6600); the FD section follows at 0x7500.
-LIO_OFF = 0x6600
+LIO_OFF = 0x6180
 assert LIO_OFF + lio_size <= 0x7500, f"lio overflows 0x7500: 0x{LIO_OFF+lio_size:04x}"
 p0 = LIO_OFF - main_end
 p0b = 0x7500 - (LIO_OFF + lio_size)

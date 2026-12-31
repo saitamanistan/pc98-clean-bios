@@ -301,3 +301,14 @@ statement now also reaches the LIO foreground cell: the
 ROM backend mdl_gfx_set_foreground calls GCOLOR1 with
 only the foreground field set (probe-verified through
 COLOR ,,,n).
+
+## Remaining Graph-LIO vectors & GPUT2 (implementation record, 2026-12-31)
+
+- `LIO_F990` (`F990:0000`) now advertises all 16 entries (`A0h`-`AFh`, count `10h`), and POST installs `IVT[A0h..AFh]`.
+- **GPUT2 (`ADh`)**: draws ANK 8x16 (`00xxh`), ANK 8x8 (`01xxh`, row-OR of `2*row` and `2*row+1` from 8x16 CGROM), and JIS 16x16 (`>=2121h`) through ports `A1h`/`A3h`/`A5h`/`A9h`. Switches port `68h` to `0Bh` (dot access) before ANK reads and restores `0Ah` afterward so `pc98-gui` and NP21/W read the same 8x16 font table.
+- **GPAINT1 (`A9h`)**: bounded scanline boundary fill within the viewport (`+0 X, +2 Y, +4 fill, +5 border`, `FFh` = foreground). Exact stack/seed limits and error codes remain `UNVERIFIED`.
+- **GPAINT2 (`AAh`)**: registered entry returning `AH=00h`; tile-pointer parameter layout remains `UNVERIFIED`.
+- **GGET (`ABh`) / GPUT1 (`ACh`)**: registered entries validating screen bounds (returning `AH=05h` when out of bounds, `AH=00h` otherwise); far-buffer transfer layout remains `UNVERIFIED` (no memory transfer performed).
+- **GROLL (`AEh`)**: vertical viewport scroll (`+0 dy`) filling exposed rows with background palette. Full multi-axis/direction layout remains `UNVERIFIED`.
+- **GPOINT2 (`AFh`)**: reads palette number `0..7` at `(+0 X, +2 Y)` into `AL` (`FFh` if outside viewport), `AH=00h`.
+- `CODE_LIO` sits at bank-7 offset `6180h` (ahead of `CODE_FD` at `7500h`).

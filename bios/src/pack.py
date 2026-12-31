@@ -50,6 +50,7 @@ BIOS_ROOT = os.path.join(ROOT, "bios")
 SRC = os.path.join(BIOS_ROOT, "src")
 BIOS = os.path.join(SRC, "bios")
 OUT = os.path.join(ROOT, "dist", "banks")
+ROMS_OUT = os.path.join(ROOT, "dist", "roms")
 BANK = 32768
 # At F800:7FF0 (FFFF0h): switch F8000h window to bank 7 (port 043Dh = 12h)
 # and far-jump to BIOS entry at F800:0000. Placed identically in bank 4 (ITF)
@@ -162,7 +163,7 @@ def main():
         print("bios.bin spans %d bytes; the bank 7 image must end by 0x7FF0"
               % len(bios))
         return 1
-    LIO_OFF = 0x6600
+    LIO_OFF = 0x6180
     if COLD_OFF + len(cold) > LIO_OFF:
         print("basic_cold.bin (%d bytes) overruns the graph-LIO "
               "section at 0x%x" % (len(cold), LIO_OFF))
@@ -189,22 +190,25 @@ def main():
         finish(b7),                 # 7: BIOS + reset vector (F8000h-FFFFFh)
     ]
     os.makedirs(OUT, exist_ok=True)
+    os.makedirs(ROMS_OUT, exist_ok=True)
+    outputs = {}
     for i, data in enumerate(banks):
-        write_atomic(os.path.join(OUT, "pc98bank%d.bin" % i), data)
-    write_atomic(os.path.join(OUT, "pc98bios.bin"),
-                 banks[5] + banks[6] + banks[7])
-    write_atomic(os.path.join(OUT, "pc98itf.bin"), banks[4])
-    write_atomic(os.path.join(OUT, "pc98ide.bin"), bytes(ide_img))
-    write_atomic(os.path.join(OUT, "pc98sasi.bin"), bytes(sasi_img))
-    write_atomic(os.path.join(OUT, "pc98basic.bin"), banks[2])
+        outputs["pc98bank%d.bin" % i] = data
+    outputs["pc98bios.bin"] = banks[5] + banks[6] + banks[7]
+    outputs["pc98itf.bin"] = banks[4]
+    outputs["pc98ide.bin"] = bytes(ide_img)
+    outputs["pc98sasi.bin"] = bytes(sasi_img)
+    outputs["pc98basic.bin"] = banks[2]
     # NP21W naming convention
-    write_atomic(os.path.join(OUT, "BIOS.ROM"),
-                 banks[5] + banks[6] + banks[7])
-    write_atomic(os.path.join(OUT, "ITF.ROM"), banks[4])
-    print("banks written to %s (BASIC 64 KiB, BIOS %d bytes, BASIC cold code %d bytes,"
+    outputs["BIOS.ROM"] = banks[5] + banks[6] + banks[7]
+    outputs["ITF.ROM"] = banks[4]
+    for name, data in outputs.items():
+        write_atomic(os.path.join(OUT, name), data)
+        write_atomic(os.path.join(ROMS_OUT, name), data)
+    print("banks written to %s and %s (BASIC 64 KiB, BIOS %d bytes, BASIC cold code %d bytes,"
           " %d bytes free in bank 7 before reset vector, ITF %d bytes, IDE ROM %d bytes,"
           " BASIC numeric module %d bytes and kanji/DATA module %d bytes in bank 2)"
-          % (OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold), len(itf), len(ide),
+          % (OUT, ROMS_OUT, len(bios), len(cold), 0x7FF0 - COLD_OFF - len(cold), len(itf), len(ide),
              len(num_ext), len(kanji_ext)))
     return 0
 

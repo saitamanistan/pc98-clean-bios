@@ -16,6 +16,12 @@ extrn lio_cls_dispatch_     : near
 extrn lio_pset_dispatch_    : near
 extrn lio_line_dispatch_    : near
 extrn lio_gput2_dispatch_   : near
+extrn lio_paint1_dispatch_  : near
+extrn lio_paint2_dispatch_  : near
+extrn lio_gget_dispatch_    : near
+extrn lio_gput1_dispatch_   : near
+extrn lio_groll_dispatch_   : near
+extrn lio_gpoint2_dispatch_ : near
 extrn fd_dispatch_          : near
 extrn fd_can_use_caller_stack_ : near
 extrn fd_deliver_           : near
@@ -407,6 +413,48 @@ lio_gput2_entry_ proc near
     mov ax, offset lio_gput2_dispatch_
     jmp short irq_common
 lio_gput2_entry_ endp
+
+public lio_paint1_entry_
+lio_paint1_entry_ proc near
+    push ax
+    mov ax, offset lio_paint1_dispatch_
+    jmp irq_common
+lio_paint1_entry_ endp
+
+public lio_paint2_entry_
+lio_paint2_entry_ proc near
+    push ax
+    mov ax, offset lio_paint2_dispatch_
+    jmp irq_common
+lio_paint2_entry_ endp
+
+public lio_gget_entry_
+lio_gget_entry_ proc near
+    push ax
+    mov ax, offset lio_gget_dispatch_
+    jmp irq_common
+lio_gget_entry_ endp
+
+public lio_gput1_entry_
+lio_gput1_entry_ proc near
+    push ax
+    mov ax, offset lio_gput1_dispatch_
+    jmp irq_common
+lio_gput1_entry_ endp
+
+public lio_groll_entry_
+lio_groll_entry_ proc near
+    push ax
+    mov ax, offset lio_groll_dispatch_
+    jmp irq_common
+lio_groll_entry_ endp
+
+public lio_gpoint2_entry_
+lio_gpoint2_entry_ proc near
+    push ax
+    mov ax, offset lio_gpoint2_dispatch_
+    jmp irq_common
+lio_gpoint2_entry_ endp
 
 ; Minimal GSCREEN (INT A1h) handler shared with the BASIC bank's
 ; observed disk-boot forms: (0,0) draw page 0 + START, (0,0,0,1)
