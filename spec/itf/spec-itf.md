@@ -311,7 +311,7 @@ the phase proceeds, where the genuine screen above has
 three lines. The specified project form is:
 
 ```
-M26-ITF  Ver 0.1.30
+M26-ITF  Ver 0.1.31
 Copyright (C) 2026 @saitamanistan
 CPU MODE  High
 DISPLAY: TEXT GDC 80X25, PRAM LOADED, FONTSEL ON, DISP ON

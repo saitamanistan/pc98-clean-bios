@@ -1595,6 +1595,7 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                 int reverse = (attr & 0x04u) != 0;
                 int simple_graph = g && (g->mode_68 & 0x01u) &&
                                    (attr & 0x10u) && ch_hi == 0;
+                int vline = (!simple_graph) && (attr & 0x10u) != 0;
                 uint8_t grb = (uint8_t)((attr >> 5) & 0x07u);
                 uint8_t fg_r, fg_g, fg_b;
                 int cell_is_right = 0;
@@ -1683,6 +1684,8 @@ uint32_t gfx_render_rgb24_tvram(void *vg, const uint8_t *bda_053e,
                             on = visible ? ((ch_lo & (1u << pbit)) != 0) : 0;
                         } else {
                             on = visible ? ((bits & (0x80u >> (px / text_scale))) != 0) : 0;
+                            if (visible && vline && (px / text_scale) == 4u)
+                                on = 1;
                         }
                         if (visible && (on ^ reverse)) {
                             dst[px * 3u + 0u] = fg_r;

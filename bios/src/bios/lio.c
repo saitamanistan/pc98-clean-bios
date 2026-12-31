@@ -425,12 +425,173 @@ void lio_line_dispatch(struct saved_regs __far *r)
     lio_set_ah(r, 0);
 }
 
-/* Minimal GPUT2 (INT ADh) stub: returns AH=00h with AL preserved.
- * Published in F990:0000 so DOS callers such as JW_CAD v2.22H
- * that install vectors from the table do not jump to 0000:0000.
- * Full glyph-drawing parameter contract remains UNVERIFIED. */
+/* GPUT2 (INT ADh): draw an ANK or kanji glyph onto the graphics
+ * screen through the CGROM port window (A1h/A3h/A5h/A9h).
+ * Parameter block (DS:BX):
+ *   +0 word X, +2 word Y, +4 word char code (00xx=ANK 8x16,
+ *   01xx=ANK 8x8, >=2121=JIS 16x16), +6 byte mode (0=PSET,
+ *   1=PRESET, 2=OR), +7 byte color switch (nonzero uses +8 bg,
+ *   +9 fg), +8 byte bg, +9 byte fg. */
+static uint8_t lio_cg_read(uint8_t hi, uint8_t lo, uint8_t line, int right)
+{
+    outb(0xA1, hi);
+    outb(0xA3, lo);
+    outb(0xA5, (uint8_t)((line & 0x1Fu) | (right ? 0x00u : 0x20u)));
+    return inb(0xA9);
+}
+
+static void lio_plot_row(int x, int y, uint8_t pat, uint8_t mode,
+                         uint8_t fg, uint8_t bg)
+{
+    int bit;
+    for (bit = 0; bit < 8; bit++) {
+        int on = (pat >> (7 - bit)) & 1;
+        if (mode == 2) {
+            if (on) lio_pixel(x + bit, y, fg);
+        } else {
+            lio_pixel(x + bit, y, (on ^ (mode == 1)) ? fg : bg);
+        }
+    }
+}
+
 void lio_gput2_dispatch(struct saved_regs __far *r)
 {
+    int x = (int)(int16_t)lio_w16(r, 0);
+    int y = (int)(int16_t)lio_w16(r, 2);
+    uint16_t code = lio_w16(r, 4);
+    uint8_t mode = lio_b8(r, 6);
+    uint8_t csw = lio_b8(r, 7);
+    uint8_t bg = csw ? lio_b8(r, 8) : wa_rd8(WA_LIO_BG);
+    uint8_t fg = csw ? lio_b8(r, 9) : wa_rd8(WA_LIO_FG);
+    uint8_t hi = (uint8_t)(code >> 8);
+    uint8_t lo = (uint8_t)(code & 0xFFu);
+    int row;
+
+    if (hi <= 0x01u) {
+        int h = hi ? 8 : 16;
+        outb(0x68, 0x0B);
+        for (row = 0; row < h; row++) {
+            uint8_t pat = hi
+                ? (uint8_t)(lio_cg_read(0, lo, (uint8_t)(row * 2), 0) |
+                            lio_cg_read(0, lo, (uint8_t)(row * 2 + 1), 0))
+                : lio_cg_read(0, lo, (uint8_t)row, 0);
+            lio_plot_row(x, y + row, pat, mode, fg, bg);
+        }
+        outb(0x68, 0x0A);
+    } else if (code >= 0x2121u) {
+        uint8_t chi = (uint8_t)(hi - 0x20u);
+        for (row = 0; row < 16; row++) {
+            lio_plot_row(x, y + row,
+                         lio_cg_read(lo, chi, (uint8_t)row, 0), mode, fg, bg);
+            lio_plot_row(x + 8, y + row,
+                         lio_cg_read(lo, chi, (uint8_t)row, 1), mode, fg, bg);
+        }
+    }
+    lio_set_ah(r, 0);
+}
+
+static uint8_t lio_get_pixel(int x, int y)
+{
+    uint8_t c = 0, mask = (uint8_t)(0x80u >> (x & 7));
+    uint16_t off = (uint16_t)(y * 80 + (x >> 3));
+    uint8_t p;
+    for (p = 0; p < 3; p++) {
+        uint8_t __far *q = (uint8_t __far *)
+            (((uint32_t)(0xA800u + (uint16_t)p * 0x800u) << 16) | off);
+        if (*q & mask) c |= (uint8_t)(1u << p);
+    }
+    return c;
+}
+
+static int lio_in_vp(int x, int y)
+{
+    return x >= (int)wa_rd16(WA_LIO_VX1) && x <= (int)wa_rd16(WA_LIO_VX2) &&
+           y >= (int)wa_rd16(WA_LIO_VY1) && y <= (int)wa_rd16(WA_LIO_VY2);
+}
+
+#ifdef __WATCOMC__
+#pragma code_seg("CODE_HI", "CODE_HI")
+#endif
+
+/* GPOINT2 (INT AFh): +0 X, +2 Y -> AL=palette 0..7 (FFh if clipped), AH=0. */
+void lio_gpoint2_dispatch(struct saved_regs __far *r)
+{
+    int x = lio_s16(r, 0), y = lio_s16(r, 2);
+    r->ax = lio_in_vp(x, y) ? lio_get_pixel(x, y) : 0xFFu;
+}
+
+/* GPAINT1 (INT A9h): +0 X, +2 Y, +4 fill (FFh=fg), +5 border (FFh=fg).
+ * Bounded iterative fill inside viewport. */
+void lio_paint1_dispatch(struct saved_regs __far *r)
+{
+    int sx = lio_s16(r, 0), sy = lio_s16(r, 2);
+    uint8_t fill = lio_b8(r, 4), border = lio_b8(r, 5);
+    int qx[32], qy[32], sp = 1;
+    if (fill == 0xFFu) fill = wa_rd8(WA_LIO_FG);
+    if (border == 0xFFu) border = wa_rd8(WA_LIO_FG);
+    if (!lio_in_vp(sx, sy)) { lio_set_ah(r, 0); return; }
+    qx[0] = sx; qy[0] = sy;
+    while (sp > 0) {
+        int x = qx[--sp], y = qy[sp], c, d;
+        c = lio_get_pixel(x, y);
+        if (c == border || c == fill) continue;
+        graphics_lio_pixel(x, y, fill);
+        for (d = -1; d <= 1; d += 2) {
+            if (sp < 32 && lio_in_vp(x + d, y)) { qx[sp] = x + d; qy[sp++] = y; }
+            if (sp < 32 && lio_in_vp(x, y + d)) { qx[sp] = x; qy[sp++] = y + d; }
+        }
+    }
+    lio_set_ah(r, 0);
+}
+
+/* GPAINT2 (INT AAh): tile-pointer layout is UNVERIFIED; return AH=00h. */
+void lio_paint2_dispatch(struct saved_regs __far *r)
+{
+    lio_set_ah(r, 0);
+}
+
+/* GGET (INT ABh) / GPUT1 (INT ACh): far-buffer layout is UNVERIFIED. */
+void lio_gget_dispatch(struct saved_regs __far *r)
+{
+    int x1 = lio_s16(r, 0), y1 = lio_s16(r, 2);
+    int x2 = lio_s16(r, 4), y2 = lio_s16(r, 6);
+    lio_set_ah(r, (x1 < 0 || y1 < 0 || x2 > 639 || y2 > 399 ||
+                   x1 > x2 || y1 > y2) ? 0x05 : 0);
+}
+
+void lio_gput1_dispatch(struct saved_regs __far *r)
+{
+    int x = lio_s16(r, 0), y = lio_s16(r, 2);
+    lio_set_ah(r, (x < 0 || y < 0 || x > 639 || y > 399) ? 0x05 : 0);
+}
+
+#ifdef __WATCOMC__
+#pragma code_seg("CODE_LIO", "CODE_LIO")
+#endif
+
+/* GROLL (INT AEh): +0 signed dy (vertical scroll in pixels). */
+void lio_groll_dispatch(struct saved_regs __far *r)
+{
+    int dy = lio_s16(r, 0);
+    int y, b, step, start, end;
+    int vy1 = (int)wa_rd16(WA_LIO_VY1), vy2 = (int)wa_rd16(WA_LIO_VY2);
+    int b1 = (int)wa_rd16(WA_LIO_VX1) >> 3;
+    int b2 = (int)wa_rd16(WA_LIO_VX2) >> 3;
+    uint8_t bg = wa_rd8(WA_LIO_BG), p;
+    if (!dy) { lio_set_ah(r, 0); return; }
+    if (dy > 0) { start = vy1; end = vy2 + 1; step = 1; }
+    else { start = vy2; end = vy1 - 1; step = -1; }
+    for (y = start; y != end; y += step) {
+        int sy = y + dy;
+        for (p = 0; p < 3; p++) {
+            uint32_t seg = (uint32_t)(0xA800u + (uint16_t)p * 0x800u) << 16;
+            uint8_t __far *dst = (uint8_t __far *)(seg | (uint16_t)(y * 80));
+            uint8_t __far *src = (uint8_t __far *)(seg | (uint16_t)(sy * 80));
+            uint8_t fill = (uint8_t)(((bg >> p) & 1) ? 0xFFu : 0);
+            for (b = b1; b <= b2; b++)
+                dst[b] = (sy >= vy1 && sy <= vy2) ? src[b] : fill;
+        }
+    }
     lio_set_ah(r, 0);
 }
 
@@ -552,21 +713,6 @@ __asm__(
     "\tmov %sp, %bp\n"
     "\tpush %ss\n\tpush %bp\n"
     "\tcall lio_line_dispatch\n"
-    "\tadd $4, %sp\n"
-    "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
-    "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
-    "\tiret\n"
-);
-
-__asm__(
-    ".text\n"
-    ".globl lio_gput2_entry\n"
-    "lio_gput2_entry:\n"
-    "push %ax\n\tpush %bx\n\tpush %cx\n\tpush %dx\n"
-    "\tpush %si\n\tpush %di\n\tpush %bp\n\tpush %ds\n\tpush %es\n"
-    "\tmov %sp, %bp\n"
-    "\tpush %ss\n\tpush %bp\n"
-    "\tcall lio_gput2_dispatch\n"
     "\tadd $4, %sp\n"
     "\tpop %es\n\tpop %ds\n\tpop %bp\n\tpop %di\n"
     "\tpop %si\n\tpop %dx\n\tpop %cx\n\tpop %bx\n\tpop %ax\n"
