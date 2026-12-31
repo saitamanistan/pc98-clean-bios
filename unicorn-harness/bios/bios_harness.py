@@ -9105,8 +9105,8 @@ def case_lio_f990_table(banks):
     if bytes(m.uc.mem_read(0xF9901, 3)) != b"\0\0\0":
         problems.append("table header tail bytes are not zero")
     count = m.byte(0xF9900)
-    if count != 14:
-        return "fail", "F9900 entry count %d, want 14" % count
+    if count != 16:
+        return "fail", "F9900 entry count %d, want 16" % count
     entries = {}
     for i in range(count):
         vec = m.word(0xF9904 + i * 4)
@@ -9117,7 +9117,7 @@ def case_lio_f990_table(banks):
         if vec in entries:
             problems.append("duplicate vector %02xh in table" % vec)
         entries[vec] = off
-    want = set(range(0xA0, 0xAE))
+    want = set(range(0xA0, 0xB0))
     if set(entries) != want:
         problems.append("table vectors %s, want %s"
                         % (sorted(entries), sorted(want)))
