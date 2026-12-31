@@ -1846,6 +1846,71 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_set_fdd_latency(self.m, 0)
         self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 0)
 
+    def test_fdc_seek_raises_irq11_int13(self):
+        # Unmask master cascade (IR7) and slave FDC (IR3).
+        self.lib.pc98_port_out(self.m, 0x02, 0x7F, 1)
+        self.lib.pc98_port_out(self.m, 0x0A, 0xF7, 1)
+        # Install minimal INT 13h (IRQ11) handler at 0000:0500:
+        #   push ax
+        #   inc byte ptr cs:[0x0580]   ; counter
+        #   mov al, 0x20
+        #   out 0x08, al               ; slave EOI
+        #   out 0x00, al               ; master EOI
+        #   pop ax
+        #   iret
+        handler = bytes([
+            0x50,
+            0x2E, 0xFE, 0x06, 0x80, 0x05,
+            0xB0, 0x20,
+            0xE6, 0x08,
+            0xE6, 0x00,
+            0x58,
+            0xCF,
+        ])
+        self.lib.pc98_mem_write(self.m, 0x0500, handler, len(handler))
+        self.lib.pc98_mem_write(self.m, 0x0580, b"\x00", 1)
+        self.lib.pc98_mem_write(self.m, 0x13 * 4, bytes([0x00, 0x05, 0x00, 0x00]), 4)
+        # Guest code at 0000:2000:
+        #   xor ax, ax; mov ds, ax; mov ss, ax; mov sp, 0x0700
+        #   sti
+        #   mov al, 0x01; out 0xBE, al ; 2HD mode
+        #   mov al, 0x0F; out 0x92, al ; SEEK
+        #   mov al, 0x00; out 0x92, al ; drive 0, head 0
+        #   mov al, 0x03; out 0x92, al ; cylinder 3
+        # wait_loop:
+        #   cmp byte ptr ds:[0x0580], 0
+        #   je wait_loop
+        #   hlt
+        code = bytes([
+            0x31, 0xC0, 0x8E, 0xD8, 0x8E, 0xD0, 0xBC, 0x00, 0x07,
+            0xFB,
+            0xB0, 0x01, 0xE6, 0xBE,
+            0xB0, 0x0F, 0xE6, 0x92,
+            0xB0, 0x00, 0xE6, 0x92,
+            0xB0, 0x03, 0xE6, 0x92,
+            0x80, 0x3E, 0x80, 0x05, 0x00,
+            0x74, 0xF9,
+            0xF4,
+        ])
+        self.lib.pc98_mem_write(self.m, 0x2000, code, len(code))
+        # First slice issues SEEK and enters the wait loop; subsequent slices
+        # deliver IRQ11 (INT 13h) and execute the handler to completion.
+        self.lib.pc98_run(self.m, 0x0000, 0x2000, 200)
+        for _ in range(4):
+            regs = Pc98Regs()
+            self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+            self.lib.pc98_run(self.m, regs.cs, regs.ip, 200)
+
+        out = (ctypes.c_uint8 * 1)()
+        self.lib.pc98_mem_read(self.m, 0x0580, out, 1)
+        self.assertEqual(out[0], 1, "expected INT 13h (IRQ11) handler to run after FDC SEEK")
+        # SENSE INTERRUPT STATUS (08h) should report SE (0x20) and cylinder 3.
+        self.lib.pc98_port_out(self.m, 0x92, 0x08, 1)
+        st0 = self.lib.pc98_port_in(self.m, 0x92, 1)
+        pcn = self.lib.pc98_port_in(self.m, 0x92, 1)
+        self.assertEqual(st0 & 0xF0, 0x20)
+        self.assertEqual(pcn, 0x03)
+
     def test_pit1_beep_tone_and_ppi_gate(self):
         self.lib.pc98_read_opna_pcm.argtypes = [
             ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]

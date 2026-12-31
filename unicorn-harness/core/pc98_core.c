@@ -269,6 +269,7 @@ typedef struct {
     uint16_t read_id_idx[4];
     uint8_t last_unit;
     int seek_done;
+    int irq_pending;
     int latency_enabled;
     uint64_t ready_ns;
 } fdc_t;
@@ -454,6 +455,7 @@ static void fdc_reset(fdc_t *f)
     memset(f->last_cyl, 0, sizeof(f->last_cyl));
     f->last_unit = 0;
     f->seek_done = 0;
+    f->irq_pending = 0;
     f->ready_ns = 0;
 }
 
@@ -462,6 +464,8 @@ static void fdc_set_result(fdc_t *f, const uint8_t *bytes, int n)
     memcpy(f->result, bytes, (size_t)n);
     f->res_len = n;
     f->res_pos = 0;
+    if (n == 7)
+        f->irq_pending = 1;
 }
 
 static int fdc_need_params(uint8_t cmd)
@@ -588,6 +592,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         f->cyl[unit] = 0;
         f->read_id_idx[unit] = 0;
         f->seek_done = 1;
+        f->irq_pending = 1;
         if (diff > 0) {
             uint64_t ms = (uint64_t)diff * 3u + 6u;
             if (ms > 60u) ms = 60u;
@@ -605,6 +610,7 @@ static void fdc_execute(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t cmd,
         f->cyl[unit] = new_cyl;
         f->last_cyl[unit] = f->cyl[unit];
         f->seek_done = 1;
+        f->irq_pending = 1;
         if (diff > 0) {
             uint64_t ms = (uint64_t)diff * 3u + 6u;
             if (ms > 60u) ms = 60u;
@@ -815,6 +821,7 @@ static void fdc_write_data(fdc_t *f, dmac_t *dma, uc_engine *uc, uint8_t byte)
         if (byte == 0x08) {
             uint8_t u = f->last_unit;
             uint8_t res[2] = {(uint8_t)(0x20u | u), f->cyl[u]};
+            f->irq_pending = 0;
             fdc_set_result(f, res, 2);
             f->has_cmd = 0;
         } else if (f->need == 0) {
@@ -837,8 +844,12 @@ static uint8_t fdc_read_data(fdc_t *f)
         return 0xFF;
     if (f->data_out_pos < f->data_out_len)
         return f->data_out[f->data_out_pos++];
-    if (f->res_pos < f->res_len)
-        return f->result[f->res_pos++];
+    if (f->res_pos < f->res_len) {
+        uint8_t b = f->result[f->res_pos++];
+        if (f->res_pos >= f->res_len)
+            f->irq_pending = 0;
+        return b;
+    }
     return 0xFF;
 }
 
@@ -1784,6 +1795,7 @@ struct pc98_machine {
 
     pc98_opna_t *opna;
     int opna_irq_level, opna_irq_pending, opna_slave_isr, opna_master_isr;
+    int fdc_slave_isr, fdc_master_isr;
 
     /* PIC & PIT */
     pc98_pic_state_t pic[2]; /* 0 = master (02h), 1 = slave (0Ah) */
@@ -2979,16 +2991,20 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (port >= 0x140 && port <= 0x14E)
         return pp1284_read(&m->pp1284, port);
     if (port == 0x00 || port == 0x08) {
-        uint8_t slave_irr = (uint8_t)((m->opna_irq_pending ? 0x10u : 0u) |
+        int fdc_irr = m->fdc.irq_pending &&
+                      !(m->fdc.latency_enabled && m->fdc.ready_ns > 0);
+        uint8_t slave_irr = (uint8_t)((fdc_irr ? 0x08u : 0u) |
+                                      (m->opna_irq_pending ? 0x10u : 0u) |
                                       (m->mouse_irq_pending ? 0x20u : 0u));
-        uint8_t slave_isr = (uint8_t)((m->opna_slave_isr ? 0x10u : 0u) |
+        uint8_t slave_isr = (uint8_t)((m->fdc_slave_isr ? 0x08u : 0u) |
+                                      (m->opna_slave_isr ? 0x10u : 0u) |
                                       (m->mouse_slave_isr ? 0x20u : 0u));
         if (port == 0x08) {
             return m->pic_read_isr[1] ? slave_isr : slave_irr;
         } else {
             if (m->pic_read_isr[0]) {
-                uint8_t cas_isr = (m->opna_master_isr || m->mouse_master_isr ||
-                                   slave_isr != 0) ? 0x80u : 0u;
+                uint8_t cas_isr = (m->fdc_master_isr || m->opna_master_isr ||
+                                   m->mouse_master_isr || slave_isr != 0) ? 0x80u : 0u;
                 return (uint8_t)((m->irq0_in_service ? 0x01u : 0u) |
                                  (m->irq2_in_service ? 0x04u : 0u) |
                                  cas_isr);
@@ -3151,11 +3167,14 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
             else if ((b & 0x40u) ? (b & 7u) == 2 : m->irq2_in_service)
                 m->irq2_in_service = 0;
             else if (!(b & 0x40u) || (b & 7u) == 7) {
+                m->fdc_master_isr = 0;
                 m->opna_master_isr = 0;
                 m->mouse_master_isr = 0;
             }
         } else if (port == 0x08 && (b & 0x20u)) {
-            if ((b & 0x40u) ? (b & 7u) == 4 : m->opna_slave_isr)
+            if ((b & 0x40u) ? (b & 7u) == 3 : m->fdc_slave_isr)
+                m->fdc_slave_isr = 0;
+            else if ((b & 0x40u) ? (b & 7u) == 4 : m->opna_slave_isr)
                 m->opna_slave_isr = 0;
             else if ((b & 0x40u) ? (b & 7u) == 5 : m->mouse_slave_isr)
                 m->mouse_slave_isr = 0;
@@ -3351,8 +3370,13 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         fdc_write_data(&m->fdc, &m->dmac, m->uc, b);
     } else if (port == 0x94) {
         m->fdc.ctrl = b;
-        if (!(b & 0x80u))
-            fdc_reset(&m->fdc);
+        /* Do not clear head/cylinder position on 0x94 DMAE/control writes
+         * (e.g. Xanadu writes 0x10/0x00 between SEEK and READ DATA). */
+        if (!(b & 0x80u) && (b & 0x10u) == 0 && b == 0) {
+            m->fdc.has_cmd = 0;
+            m->fdc.nparams = 0;
+            m->fdc.need = 0;
+        }
     } else if (port == 0xBE) {
         m->fdc.mode = b;
     } else if (port == 0x62) {
@@ -4681,6 +4705,27 @@ static void opna_advance_machine(pc98_machine_t *m)
     deliver_hw_irq(m, 0x14u);
 }
 
+static void fdc_try_irq(pc98_machine_t *m)
+{
+    if (!m->fdc.irq_pending || m->fdc_slave_isr || m->fdc_master_isr ||
+        m->irq0_in_service || m->irq2_in_service)
+        return;
+    if (m->fdc.latency_enabled && m->fdc.ready_ns > 0) {
+        if (fdc_clock_ns() < m->fdc.ready_ns)
+            return;
+        m->fdc.ready_ns = 0;
+    }
+    if (!m->pic[0].has_mask || !m->pic[1].has_mask ||
+        (m->pic[0].mask & 0x80u) || (m->pic[1].mask & 0x08u))
+        return;
+    if (!wait_for_if(m))
+        return;
+    m->fdc.irq_pending = 0;
+    m->fdc_slave_isr = m->fdc_master_isr = 1;
+    /* PC-98 slave PIC base 10h, 1MB FDD on IR3: IRQ11 lands on INT 13h. */
+    deliver_hw_irq(m, 0x13u);
+}
+
 static void timer_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
@@ -4689,6 +4734,8 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
         vsync_advance(m);
     if (!m->was_stopped)
         opna_advance_machine(m);
+    if (!m->was_stopped)
+        fdc_try_irq(m);
     if (!m->was_stopped && m->cfg.timer_irq && !m->timer_suspend) {
         if (m->cfg.timer_irq == 2) {
             uint64_t now = vsync_clock_ns();
@@ -5002,6 +5049,7 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
                 atomic_load_explicit(&m->emu_contended, memory_order_relaxed) > 0)
                 break;
             remaining -= chunk;
+            fdc_try_irq(m);
             try_irq1(m);
             if (m->was_stopped)
                 break;
@@ -5011,7 +5059,7 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
     while (remaining > 0) {
         uint64_t iv = timer_interval(m);
         uint64_t chunk = remaining < iv ? remaining : iv;
-        if (m->opna && chunk > 512u)
+        if ((m->opna || m->fdc.irq_pending) && chunk > 512u)
             chunk = 512u;
         if ((m->cfg.gdc_vsync || m->cfg.timer_irq == 2) && chunk > 4096u)
             chunk = 4096u;
@@ -5979,6 +6027,7 @@ void pc98_reset_cpu(pc98_machine_t *m)
     opna_reset(m->opna);
     m->opna_irq_level = m->opna_irq_pending = 0;
     m->opna_master_isr = m->opna_slave_isr = 0;
+    m->fdc_master_isr = m->fdc_slave_isr = 0;
     m->mouse_slave_isr = m->mouse_master_isr = 0;
     m->pic_read_isr[0] = m->pic_read_isr[1] = 0;
     if (m->gfx)
