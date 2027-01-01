@@ -65,7 +65,7 @@ class GuiOpnaTest(unittest.TestCase):
                 win._refresh_opna_view()
                 self.assertIsNone(win.opna_ssg[0][1].note)
                 _, _, vol_lbl = win.opna_ssg_noise_lamps[0]
-                self.assertIn("#ffe066", vol_lbl.text())
+                self.assertIn("#6cb2ff", vol_lbl.text())
             finally:
                 win.frame_worker = orig_worker
         finally:

@@ -866,6 +866,8 @@ class Pc98Screen(QtWidgets.QWidget):
         self._frame = None
         self._image = QtGui.QImage()
         self._last_mouse_pos = None
+        self._mouse_rem_x = 0.0
+        self._mouse_rem_y = 0.0
         self.mouse_event_cb = None
 
     @staticmethod
@@ -879,11 +881,24 @@ class Pc98Screen(QtWidgets.QWidget):
             mask |= 4
         return mask
 
+    def _scale_mouse_delta(self, raw_dx, raw_dy):
+        rect = self.target_rect()
+        if rect.width() <= 0 or rect.height() <= 0:
+            return raw_dx, raw_dy
+        fx = raw_dx * (640.0 / rect.width()) + self._mouse_rem_x
+        fy = raw_dy * (400.0 / rect.height()) + self._mouse_rem_y
+        dx = int(fx)
+        dy = int(fy)
+        self._mouse_rem_x = fx - dx
+        self._mouse_rem_y = fy - dy
+        return dx, dy
+
     def mouseMoveEvent(self, event):
         pos = event.position().toPoint()
         if self._last_mouse_pos is not None and self.mouse_event_cb is not None:
-            dx = pos.x() - self._last_mouse_pos.x()
-            dy = pos.y() - self._last_mouse_pos.y()
+            raw_dx = pos.x() - self._last_mouse_pos.x()
+            raw_dy = pos.y() - self._last_mouse_pos.y()
+            dx, dy = self._scale_mouse_delta(raw_dx, raw_dy)
             if dx != 0 or dy != 0:
                 self.mouse_event_cb(dx, dy, self._qt_buttons_mask(event.buttons()))
         self._last_mouse_pos = pos
@@ -906,6 +921,8 @@ class Pc98Screen(QtWidgets.QWidget):
 
     def leaveEvent(self, event):
         self._last_mouse_pos = None
+        self._mouse_rem_x = 0.0
+        self._mouse_rem_y = 0.0
         super().leaveEvent(event)
 
     def set_frame(self, frame):
@@ -1569,10 +1586,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addSeparator()
 
         self.lamps.update({
-            "fdd1": ActivityLamp("FDD1", "#c93a22"),
-            "fdd2": ActivityLamp("FDD2", "#c93a22"),
-            "hdd": ActivityLamp("HDD", "#c93a22"),
-            "cmt": ActivityLamp("CMT", "#c93a22"),
+            "fdd1": ActivityLamp("FDD1", "#d95a1a"),
+            "fdd2": ActivityLamp("FDD2", "#d95a1a"),
+            "hdd": ActivityLamp("HDD", "#d95a1a"),
+            "cmt": ActivityLamp("CMT", "#d95a1a"),
             "com": ActivityLamp("COM1 TX/RX", "#2b6cb0"),
             "fm_opna": ActivityLamp("FM OPNA", "#2b6cb0"),
             "kbd": ActivityLamp("KBD", "#2b6cb0"),
@@ -3021,9 +3038,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._cpu_speed_actions = {}
         for label, ips in (
             ("Unlimited", 0),
+            ("8086 5MHz (~0.3 MIPS)", 300_000),
             ("V30 8MHz (~1 MIPS)", 1_000_000),
+            ("286 10MHz (~1.5 MIPS)", 1_500_000),
+            ("286 12MHz (~2 MIPS)", 2_000_000),
             ("386SX 16MHz (~2.5 MIPS)", 2_500_000),
+            ("386DX 20MHz (~4 MIPS)", 4_000_000),
             ("386DX 33MHz (~6 MIPS)", 6_000_000),
+            ("486SX 25MHz (~10 MIPS)", 10_000_000),
+            ("486DX 33MHz (~14 MIPS)", 14_000_000),
             ("486DX2 66MHz (~20 MIPS)", 20_000_000),
         ):
             act_cpu = m_cpu.addAction(label)
@@ -3356,7 +3379,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_dock = QtWidgets.QDockWidget("FM / OPNA", self)
         self.opna_dock.setObjectName("opna_dock")
         opna_panel = QtWidgets.QWidget()
-        opna_panel.setStyleSheet("QLabel { color: #a8c7fa; }")
+        opna_panel.setObjectName("OpnaMdxPanel")
+        opna_panel.setStyleSheet(
+            "QWidget#OpnaMdxPanel { background-color: #070b12; }"
+            "QLabel { color: #4b7ec4; background: transparent; }"
+        )
         opna_layout = QtWidgets.QVBoxLayout(opna_panel)
         opna_layout.setContentsMargins(6, 6, 6, 6)
         opna_layout.setSpacing(2)
@@ -3844,7 +3871,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _rhythm_box_style(level_norm):
         base = _FIXED_STYLE + " font-size: 11px; font-weight: bold; border-radius: 3px; padding: 2px 4px;"
         if level_norm <= 0.02:
-            return base + " background: #1b2028; color: #5b6575; border: 1px solid #2d3542;"
+            return base + " background: #0d1522; color: #36507a; border: 1px solid #1d2d44;"
         t = max(0.0, min(1.0, level_norm))
         if t < 0.5:
             u = t * 2.0
@@ -3880,26 +3907,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._last_opna_debug = state
         def heat_span(key, text, raw_val):
             prev_vals = getattr(self, "_opna_prev_fields", None)
-            heats = getattr(self, "_opna_field_heat", None)
             if prev_vals is None:
                 prev_vals = {}
                 self._opna_prev_fields = prev_vals
-            if heats is None:
-                heats = {}
-                self._opna_field_heat = heats
-            if key in prev_vals and prev_vals[key] != raw_val:
-                heats[key] = 1.0
-            else:
-                heats[key] = max(0.0, heats.get(key, 0.0) - 0.25)
+            changed = key in prev_vals and prev_vals[key] != raw_val
             prev_vals[key] = raw_val
-            h = heats[key]
             esc = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            if h >= 0.75:
-                return f'<span style="color:#ffe066;font-weight:bold;">{esc}</span>'
-            if h >= 0.45:
-                return f'<span style="color:#fcc419;">{esc}</span>'
-            if h >= 0.15:
-                return f'<span style="color:#fab005;">{esc}</span>'
+            if changed:
+                return f'<span style="color:#6cb2ff;">{esc}</span>'
             return esc
 
         names = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
