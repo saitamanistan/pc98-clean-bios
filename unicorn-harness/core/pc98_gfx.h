@@ -15,6 +15,8 @@ extern "C" {
 void *gfx_create(void);
 void gfx_destroy(void *vg);
 void gfx_reset(void *vg);
+void *gfx_debug_save(void *vg);
+void gfx_debug_restore(void *vg, const void *saved);
 void gfx_attach(void *vg, void *uc_engine_handle, int attach_io);
 void gfx_set_gaiji(void *vg, const uint8_t *gaiji, uint32_t gaiji_len);
 int gfx_port_in(void *vg, uint32_t port, uint32_t *value);
@@ -34,6 +36,7 @@ int gfx_clock_effective(const void *vg);
 void gfx_set_machine_model(void *vg, int model);
 int gfx_machine_model(const void *vg);
 int gfx_is_200(void *vg);
+unsigned gfx_debug_flags(const void *vg);
 void gfx_debug_state(const void *vg, uint8_t out[72]);
 int gfx_pegc_state(const void *vg, uint8_t pal_out[768]);
 void gfx_gdc_sync_params(const void *vg, uint8_t gfx_out[8],

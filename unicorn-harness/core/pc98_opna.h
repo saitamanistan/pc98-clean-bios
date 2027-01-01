@@ -8,6 +8,9 @@ extern "C" {
 
 typedef struct pc98_opna pc98_opna_t;
 pc98_opna_t *opna_create(void);
+void *opna_debug_save(pc98_opna_t *opna);
+void opna_debug_restore(pc98_opna_t *opna, void *state);
+void opna_debug_free(void *state);
 void opna_destroy(pc98_opna_t *opna);
 void opna_reset(pc98_opna_t *opna);
 uint8_t opna_read(pc98_opna_t *opna, unsigned offset);

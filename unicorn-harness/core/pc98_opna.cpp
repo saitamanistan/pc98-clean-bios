@@ -263,6 +263,83 @@ void advance_locked(pc98_opna_t *opna) {
 }
 }
 
+// Same-process only. Save device values, never mutexes or synth pointers.
+namespace {
+using DebugAudio = std::vector<uint8_t>;
+
+void audio_state(pc98_opna_t &o, DebugAudio &data, bool saving) {
+    std::lock_guard<std::mutex> guard(o.lock);
+    ymfm::ymfm_saved_state state(data, saving);
+    Chip &c = o.control;
+    c.synth.save_restore(state);
+    auto field = [&](auto &v) {
+        auto *bytes = reinterpret_cast<uint8_t *>(&v);
+        for (size_t i = 0; i < sizeof(v); ++i)
+            state.save_restore(bytes[i]);
+    };
+    auto latch = [&](auto &v) {
+        auto value = v.load();
+        field(value);
+        if (!saving) v.store(value);
+    };
+    field(c.clock);
+    field(c.busy_end);
+    field(c.timer);
+    latch(c.irq);
+    for (auto &b : c.adpcm_ram) state.save_restore(b);
+    field(o.pcm_remainder);
+    field(o.control_phase);
+    field(o.last_sample.data);
+    field(o.address);
+    field(o.keys);
+    field(o.pitch);
+    field(o.ssg);
+    field(o.adpcm);
+    latch(o.rhythm_latch);
+    latch(o.rhythm_tl);
+    field(o.rhythm_ch);
+    auto &p = o.pcm86;
+    field(p.fifo);
+    field(p.head);
+    field(p.count);
+    field(p.mask);
+    field(p.vol);
+    field(p.fifoctrl);
+    field(p.dactrl);
+    field(p.irq_size);
+    field(p.irq_req);
+    latch(p.irq);
+    field(p.phase);
+    field(p.cur_l);
+    field(p.cur_r);
+    field(p.clk_bit);
+    if (!saving) {
+        o.head = o.size = 0;
+        o.control_time = Clock::now();
+    }
+}
+}
+
+void *opna_debug_save(pc98_opna_t *opna) {
+    auto *data = new (std::nothrow) DebugAudio;
+    if (!data) return nullptr;
+    try {
+        audio_state(*opna, *data, true);
+        return data;
+    } catch (...) {
+        delete data;
+        return nullptr;
+    }
+}
+
+void opna_debug_restore(pc98_opna_t *opna, void *state) {
+    audio_state(*opna, *static_cast<DebugAudio *>(state), false);
+}
+
+void opna_debug_free(void *state) {
+    delete static_cast<DebugAudio *>(state);
+}
+
 pc98_opna_t *opna_create(void) {
     try { return new pc98_opna; }
     catch (...) { return nullptr; }

@@ -190,6 +190,76 @@ class GuiCoreAbiTests(unittest.TestCase):
         buf = (ctypes.c_uint8 * len(code))(*code)
         self.lib.pc98_mem_write(self.m, phys, buf, len(code))
 
+    def test_debug_history(self):
+        self.lib.pc98_debug_config.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        self.lib.pc98_debug_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+        self.assertEqual(self.lib.pc98_debug_config(self.m, 1, 1), 0)
+        self._write_code(0x10000, bytes.fromhex("b0 05 e6 5f e4 33 a2 00 04 0f 0b"))
+        self.lib.pc98_run(self.m, 0x1000, 0, 30)
+        events = ((ctypes.c_uint32 * 16) * 16)()
+        n = self.lib.pc98_debug_read(self.m, events, 16)
+        rows = [tuple(row[4:7]) for row in events[:n]]
+        self.assertIn((3, 0x5f, 5), rows)
+        self.assertIn((2, 0x33, 0xf8), rows)
+        self.assertIn((5, 0x400, 0xf8), rows)
+        self.assertEqual(rows[-1][0], 6)
+        self.assertEqual(self.lib.pc98_debug_config(self.m, 0, 1), 0)
+        self.assertEqual(self.lib.pc98_debug_read(self.m, events, 16), 0)
+
+    def test_debug_disk(self):
+        self.lib.pc98_debug_trap.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_debug_trap(self.m, 1)
+        self.lib.pc98_port_out(self.m, 0xbe, 1, 1)
+        for val in [0x46, 0, 1, 0, 2, 3, 8, 0x1b, 0xff]:
+            self.lib.pc98_port_out(self.m, 0x92, val, 1)
+        stop = Pc98StopInfo()
+        self.lib.pc98_last_stop_reason(self.m, ctypes.byref(stop))
+        self.assertEqual(stop.reason, 8)
+
+    def test_debug_checkpoint(self):
+        self.lib.pc98_debug_slot.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int]
+        slot = self.lib.pc98_debug_slot
+        self.assertLess(slot(self.m, 0, 0), 0)
+        self._write_code(0x10000, bytes.fromhex("90 b8 34 12 40 f4"))
+        self.lib.pc98_run(self.m, 0x1000, 0, 1)
+        self.assertEqual(slot(self.m, 0, 1), 0)
+        self.lib.pc98_step_into(self.m)
+        self.assertEqual(slot(self.m, 1, 1), 0)
+        self._write_code(0x10001, bytes.fromhex("90 90 90"))
+        self.assertEqual(slot(self.m, 0, 0), 0)
+        self.lib.pc98_step_into(self.m)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual((regs.ip, regs.ax), (4, 0x1234))
+        self.lib.pc98_step_into(self.m)
+        self.assertEqual(slot(self.m, 1, 0), 0)
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual((regs.ip, regs.ax), (4, 0x1234))
+        self.assertLess(slot(self.m, 9, 1), 0)
+
+    def test_debug_audio(self):
+        self.lib.pc98_debug_slot.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int]
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_get_opna_adpcm_debug.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.assertEqual(self.lib.pc98_enable_opna(self.m), 0)
+        self.lib.pc98_port_out(self.m, 0x18c, 9, 1)
+        self.lib.pc98_port_out(self.m, 0x18e, 0xba, 1)
+        self.assertEqual(self.lib.pc98_debug_slot(self.m, 0, 1), 0)
+        self.lib.pc98_port_out(self.m, 0x18e, 0x12, 1)
+        self.assertEqual(self.lib.pc98_debug_slot(self.m, 0, 0), 0)
+        out = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_get_opna_adpcm_debug(self.m, out)
+        self.assertEqual(out[2], 0xba)
+
+    def test_debug_invalid_instruction(self):
+        self._write_code(0x10000, bytes.fromhex("90 0f 0b"))
+        self.lib.pc98_run(self.m, 0x1000, 0, 5)
+        stop = Pc98StopInfo()
+        self.lib.pc98_last_stop_reason(self.m, ctypes.byref(stop))
+        self.assertEqual(stop.reason, 7)
+        self.assertEqual(stop.value, unicorn.UC_ERR_INSN_INVALID)
+        self.assertEqual(self.lib.pc98_step_into(self.m), 7)
+
     def test_step_into_and_step_over(self):
         # 1000:0000: NOP; MOV AX, 0x1234; CALL +2; HLT; MOV BX, 0x5678; RET
         code = bytes([
@@ -540,6 +610,13 @@ class GuiCoreAbiTests(unittest.TestCase):
             # Read 2 sectors across 64 KiB boundary: 0x1FE40..0x1FFFF (0x1C0) + 0x20000..0x2023F (0x240)
             write_prd([(0x1FE40, 0x01C0), (0x20000, 0x0240)])
             run_bmdma(0, 2, is_write=False)
+            self.lib.pc98_debug_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+            events = ((ctypes.c_uint32 * 16) * 4)()
+            self.assertEqual(self.lib.pc98_debug_read(self.m, events, 4), 4)
+            self.assertEqual([(e[4], e[5], e[7], e[8]) for e in events[:3]],
+                             [(8, 0x1fe40, 448, 0), (8, 0x20000, 64, 0), (8, 0x20040, 512, 1)])
+            self.lib.pc98_debug_slot.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int]
+            self.assertEqual(self.lib.pc98_debug_slot(self.m, 0, 1), 0)
             out_buf = (ctypes.c_uint8 * 1024)()
             self.lib.pc98_mem_read(self.m, 0x1FE40, out_buf, 1024)
             self.assertEqual(bytes(out_buf), disk_data[:1024])
@@ -547,6 +624,7 @@ class GuiCoreAbiTests(unittest.TestCase):
             self._write_code(0x22000, disk_data[1024:1536])
             write_prd([(0x22000, 512)])
             run_bmdma(2, 1, is_write=True)
+            self.assertEqual(self.lib.pc98_debug_slot(self.m, 0, 0), -3)
             with open(img_path, "rb") as image:
                 self.assertEqual(image.read(), disk_data)
 
@@ -693,6 +771,10 @@ class GuiCoreAbiTests(unittest.TestCase):
             for val in (0x46, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x1B, 0xFF):
                 self.lib.pc98_port_out(self.m, 0x92, val, 1)
 
+            self.lib.pc98_debug_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+            row = (ctypes.c_uint32 * 16)()
+            self.assertEqual(self.lib.pc98_debug_read(self.m, row, 1), 1)
+            self.assertEqual(row[4:9], [7, 0x20000, 6, 512, 0x02010000])
             got = (ctypes.c_uint8 * 4)()
             self.lib.pc98_mem_read(self.m, 0x20000, got, 4)
             self.assertEqual(bytes(got), bytes.fromhex("b83412f4"))

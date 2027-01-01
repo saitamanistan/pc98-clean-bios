@@ -144,6 +144,7 @@ import archive_mount  # noqa: E402
 import fat_pack  # noqa: E402
 import fat_reader  # noqa: E402
 import mcp_server  # noqa: E402
+import pc98_debug  # noqa: E402
 
 
 class Pc98Config(ctypes.Structure):
@@ -432,15 +433,20 @@ class _FrameWorker(threading.Thread):
             window = self.window
             machine = window.machine
             if machine:
-                state = (machine, bool(window.running), int(window.cpu_ips_limit))
-                if state != last_worker_state:
-                    window.lib.pc98_worker_set_running(
-                        machine, 1 if state[1] else 0, state[2])
-                    last_worker_state = state
-                if window.running:
-                    stop = Pc98StopInfo()
-                    if window.lib.pc98_worker_take_stop(machine, ctypes.byref(stop)):
-                        self.stop_pending = True
+                with window.lib.lock:
+                    # A conditional run owns start/stop and consumes the stop once.
+                    managed = getattr(window, "_debug_running", False)
+                    state = (machine, bool(window.running), int(window.cpu_ips_limit))
+                    if managed:
+                        last_worker_state = None
+                    elif state != last_worker_state:
+                        window.lib.pc98_worker_set_running(
+                            machine, 1 if state[1] else 0, state[2])
+                        last_worker_state = state
+                    if not managed and window.running:
+                        stop = Pc98StopInfo()
+                        if window.lib.pc98_worker_take_stop(machine, ctypes.byref(stop)):
+                            self.stop_pending = True
                 now = time.monotonic()
                 if now >= next_snapshot:
                     with window.lib.lock:
@@ -521,6 +527,7 @@ def load_core():
             lib = ctypes.CDLL(local_core)
     else:
         lib = ctypes.CDLL(core_path)
+    pc98_debug.bind(lib)
     lib.pc98_config_default.argtypes = [ctypes.POINTER(Pc98Config)]
     lib.pc98_create_standalone.argtypes = [ctypes.POINTER(Pc98Config)]
     lib.pc98_create_standalone.restype = ctypes.c_void_p
@@ -2309,6 +2316,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             with QtCore.QSignalBlocker(btn):
                 btn.setChecked(False)
         self._active_host_keys.clear()
+        if getattr(self, "_debugger", None):
+            self._debugger.cleanup()
+            self._debugger.timer.deleteLater()
+            self._debugger = None
         old_machine = self.machine
         # Preserve guest-updated memory switches across Cold Reset when SW2-5 is ON (Hold).
         if (getattr(self, "dipsw", _DEFAULT_DIPSW)[1] & 0x10) == 0:
@@ -2343,6 +2354,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                     self.machine, 1 if getattr(self, "fdd_latency", False) else 0)
         if old_machine:
             self._destroy_machine_async(old_machine)
+        if not self.debug_recording.isChecked():
+            self._debug_action("history", recording=False, limit=1)
+        elif self.debug_detail.isChecked():
+            self._debug_action("history", detail=True, limit=1)
         self.running = was_running
         self.frame_worker = _FrameWorker(self)
         self.frame_worker.start()
@@ -2366,6 +2381,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def on_reload_app(self, interactive=True):
         if not self._maybe_save_dirty_fdd("reloading", interactive=interactive):
             return
+        if getattr(self, "_debugger", None):
+            self._debugger.cleanup()
         self._save_ui_settings()
         self._cancel_paste()
         self.running = False
@@ -2942,6 +2959,29 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         dock.setWidget(panel)
         self._refresh_debugger()
 
+    def _debug_action(self, tool, **args):
+        import json
+        try:
+            report = self.mcp_call_tool("pc98_" + tool, args)
+        except (ValueError, RuntimeError) as exc:
+            if "detail" in args:
+                self.debug_detail.setChecked(not args["detail"])
+            QtWidgets.QMessageBox.warning(self, "Debugger", str(exc))
+            return
+        if "recording" in args or "detail" in args or tool in ("checkpoint", "restore", "reverse"):
+            self.statusBar().showMessage(f"Debug / {tool} complete", 3000)
+            return
+        dialog = QtWidgets.QDialog(self)
+        dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        dialog.setWindowTitle("Debug / " + tool.replace("_", " ").title())
+        view = QtWidgets.QPlainTextEdit(dialog)
+        view.setReadOnly(True)
+        view.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
+        view.setPlainText(json.dumps(report, indent=2))
+        QtWidgets.QVBoxLayout(dialog).addWidget(view)
+        dialog.resize(760, 560)
+        dialog.show()
+
     def _build_menubar(self):
         mb = self.menuBar()
         mb.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -3015,6 +3055,30 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._turbo_action.setCheckable(True)
         self._turbo_action.setChecked(self.cpu_ips_limit == 0)
         self._turbo_action.triggered.connect(self._toggle_turbo_mode)
+
+        debug = mb.addMenu("&Debug")
+        debug.setEnabled(hasattr(self.lib, "pc98_debug_read"))
+        self.debug_recording = debug.addAction("Record Event History")
+        self.debug_recording.setCheckable(True)
+        self.debug_recording.setChecked(True)
+        self.debug_recording.triggered.connect(
+            lambda enabled: self._debug_action("history", recording=enabled, limit=1))
+        self.debug_detail = debug.addAction("Record Instructions and Writes")
+        self.debug_detail.setCheckable(True)
+        self.debug_detail.triggered.connect(
+            lambda enabled: self._debug_action("history", detail=enabled, limit=1))
+        for label, tool, params in [
+            ("Diagnosis…", "diagnose", {}),
+            ("Recent Events…", "history", {"limit": 64}),
+            ("BIOS Calls…", "bios_log", {}),
+            ("Disk Transfers…", "disk_log", {}),
+            ("I/O Events…", "io_log", {}),
+            ("Save Checkpoint", "checkpoint", {}),
+            ("Restore Checkpoint", "restore", {}),
+            ("Record One Step", "reverse", {"op": "step"}),
+            ("Step Back", "reverse", {"op": "back"}),
+        ]:
+            debug.addAction(label, lambda checked=False, t=tool, a=params: self._debug_action(t, **a))
 
         m_hw = mb.addMenu("&Hardware")
         m_model = m_hw.addMenu("Machine Model")
@@ -4746,7 +4810,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             )
         stop = Pc98StopInfo()
         self.lib.pc98_last_stop_reason(self.machine, ctypes.byref(stop))
-        if stop.reason == 2:
+        if stop.reason == 7:
+            self.bp_status_lbl.setText(f"STOP: {unicorn.UcError(stop.value)} @ 0x{stop.phys_addr:05X}")
+        elif stop.reason == 8:
+            self.bp_status_lbl.setText(f"STOP: Disk error 0x{stop.value:X}")
+        elif stop.reason == 2:
             self.bp_status_lbl.setText(f"STOP: EXEC BP @ 0x{stop.phys_addr:05X}")
         elif stop.reason == 3:
             rw = "OUT" if stop.is_out else "IN"
@@ -4972,6 +5040,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if not self._maybe_save_dirty_fdd("closing"):
             event.ignore()
             return
+        if getattr(self, "_debugger", None):
+            self._debugger.cleanup()
         self._save_ui_settings()
         self._cancel_paste()
         self.timer.stop()
@@ -5092,6 +5162,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         else:
             QtCore.QMetaObject.invokeMethod(
                 self, "_pulse_mcp_lamp", QtCore.Qt.QueuedConnection)
+        if name.startswith("pc98_") and name[5:] in pc98_debug.SPECS:
+            if not getattr(self, "_debugger", None):
+                self._debugger = pc98_debug.Debugger(
+                    self, PC98_IO_PORT_NAMES, Pc98Regs, Pc98StopInfo)
+            return self._debugger.call(name[5:], args)
+
         if name == "pc98_get_opna_state":
             return self._get_mcp_opna_state()
 

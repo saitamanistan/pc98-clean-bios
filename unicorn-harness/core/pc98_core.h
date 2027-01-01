@@ -291,7 +291,9 @@ typedef enum {
     PC98_STOP_IO_BP = 3,
     PC98_STOP_MAGIC = 4,
     PC98_STOP_USER = 5,
-    PC98_STOP_MEM_WP = 6
+    PC98_STOP_MEM_WP = 6,
+    PC98_STOP_CPU_ERROR = 7,
+    PC98_STOP_DISK_ERROR = 8
 } pc98_stop_reason_t;
 
 typedef struct {
@@ -387,6 +389,21 @@ void pc98_get_mode(pc98_machine_t *m, pc98_mode_t *out);
 int pc98_mem_read_linear(pc98_machine_t *m, uint32_t linear, uint8_t *buf,
                          uint32_t len);
 
+/* Rolling debugger history. Call under the emulation lock. */
+enum { DBG_INT = 1, DBG_IN, DBG_OUT, DBG_CODE, DBG_WRITE, DBG_ERROR, DBG_FDC, DBG_IDE };
+typedef struct {
+    uint64_t seq, ticks;
+    uint32_t kind, address, value, size, aux;
+    pc98_regs_t regs;
+} pc98_debug_event_t;
+/* detail: -1 suspend, 0 lightweight, 1 instruction/write hooks. */
+int pc98_debug_config(pc98_machine_t *m, int detail, int clear);
+int pc98_debug_blocks(pc98_machine_t *m, uint32_t *out, unsigned cap);
+int pc98_debug_read(pc98_machine_t *m, pc98_debug_event_t *out, unsigned cap);
+int pc98_debug_slot(pc98_machine_t *m, unsigned slot, int save);
+/* disk: -1 disarm, 0 start without disk trap, 1 start with disk trap. */
+void pc98_debug_trap(pc98_machine_t *m, int disk);
+
 /* Execution & I/O breakpoints */
 int pc98_bp_add(pc98_machine_t *m, uint32_t phys_addr);
 int pc98_bp_remove(pc98_machine_t *m, uint32_t phys_addr);
@@ -439,6 +456,7 @@ void pc98_get_opna_adpcm_debug(const pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_rhythm_debug(pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_pcm86_debug(pc98_machine_t *m, uint8_t out[8]);
 void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24]);
+unsigned pc98_debug_flags(const pc98_machine_t *m);
 void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72]);
 int pc98_get_pegc_state(const pc98_machine_t *m, uint8_t out[768]);
 void pc98_get_crt_info(const pc98_machine_t *m, pc98_crt_info_t *out);

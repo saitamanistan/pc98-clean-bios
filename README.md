@@ -148,6 +148,8 @@ bios/basic/tools/n86basic --instructions 200M --screenshot-view graphics --scree
 
 ### GUI Back Console & Debugger
 
+See the [Debug menu and MCP investigation guide](spec/debugger.md) for rolling history, conditional stops, transfer tracing, checkpoints and reverse stepping.
+
 An interactive PySide6 debugger and emulator front-end (`unicorn-harness/gui/back_console.py`) built on top of `libunicorn_pc98.so`:
 
 - **Display**: Live 640×400 **Composite / TVRAM / GVRAM** views with 1:1 pixel toggle and CRT mode indicator (`Digital8`/`Analog16`, `200L`/`400L`, `68h`, `053Ch`/`054Ch`, keyboard LEDs/`CAPS` host sync/`INS` lamp/repeat). The toolbar's far-right **MCP** lamp pulses on every embedded MCP request.

@@ -10,6 +10,8 @@ import threading
 
 from PySide6 import QtCore
 
+import pc98_debug
+
 
 class _UiDispatcher(QtCore.QObject):
     """Marshals MCP tool calls safely onto the Qt main thread."""
@@ -217,6 +219,8 @@ TOOLS = [
     },
 ]
 
+
+TOOLS.extend(pc98_debug.TOOLS)
 
 DIRECT_READ_TOOLS = frozenset({
     "pc98_get_state",
