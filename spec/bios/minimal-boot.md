@@ -200,10 +200,17 @@ SHOULD:
 
 | AH | Function | Note |
 |---|---|---|
-| 05h | Key dequeue | Out AX = key code, BH = 1 if a key was taken, 0 if the buffer was empty (census §2.1). The non-blocking twin of AH=00h; DOS-era callers use it directly |
-| 01h | Key sense | Non-blocking sense; the break-check path a running BASIC program needs (the current BASIC core polls only via AH=00h — this is for the surface, not for M0's REPL) |
+| 05h | Key dequeue | Out AX = key code, BH = 1 if a key was taken, 0 if the buffer was empty (census §2.1). When BH = 0, AX is preserved (verified against reference ROM, #386). The non-blocking twin of AH=00h; DOS-era callers use it directly |
+| 01h | Key sense | Non-blocking, non-destructive sense; when BH = 1, returns AX = key code without advancing head or decrementing count. When BH = 0, AX is undefined (reference ROM returns the stale word at `[KB_HEAD]`; clean BIOS preserves AX — #386) |
 | 02h | Shift sense | Provided; part of the keyboard surface |
 | 04h | Key-group state sense | In AL = group, out AH = state byte from the [052Ah]-based table (census §2.1) |
+
+Note on AH=0Bh (`CRT mode sense`): verified against the reference ROM across
+`[053Ch]` values `00h, 04h, 40h, 80h, 84h, 87h, FFh` that AH=0Bh returns
+`AL = [053Ch]` verbatim while preserving `AH = 0Bh` (#387). The `0B04h` vs
+`0B80h` difference seen in `bios_compare.py` reflects initial post-boot
+`[053Ch]` (`04h` after the genuine N88-BASIC cold start vs `80h` after clean
+POST's `disp_mode_set(0x80)`), not AH=0Bh behavior.
 
 OUT:
 
