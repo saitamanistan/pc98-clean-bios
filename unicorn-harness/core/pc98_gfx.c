@@ -909,6 +909,37 @@ static void pegc_sync_lfb(gfx_dev *g)
     }
 }
 
+/* Same-machine only. Never reinstall stale Unicorn hook handles. */
+void *gfx_debug_save(void *vg)
+{
+    gfx_dev *g = vg;
+    gfx_dev *copy = malloc(sizeof(*copy) + PEGC_VRAM_SIZE);
+    if (copy) {
+        *copy = *g;
+        if (g->pegc_vram)
+            memcpy(copy + 1, g->pegc_vram, PEGC_VRAM_SIZE);
+    }
+    return copy;
+}
+
+void gfx_debug_restore(void *vg, const void *saved)
+{
+    gfx_dev *g = vg;
+    const gfx_dev *copy = saved;
+    /* pc98_snapshot_restore already reset the device and removed hooks. */
+    *g = *copy;
+    g->pegc_lfb_mapped = 0;
+    g->n_mem_hooks = 0;
+    if (g->pegc_vram)
+        memcpy(g->pegc_vram, copy + 1, PEGC_VRAM_SIZE);
+    pegc_sync_lfb(g);
+    if (copy->n_mem_hooks) {
+        arm_vram_hooks(g, 1);
+        memcpy(g->gvram, copy->gvram, sizeof(g->gvram));
+        memcpy(g->vram_dirty, copy->vram_dirty, sizeof(g->vram_dirty));
+    }
+}
+
 void gfx_reset(void *vg)
 {
     gfx_dev *g = vg;
@@ -1372,6 +1403,25 @@ int gfx_is_200(void *vg)
 }
 
 /* Command, pitch, display zoom, mode 6Ah, PRAM, digital, analog RGB. */
+unsigned gfx_debug_flags(const void *vg)
+{
+    const gfx_dev *g = vg;
+    if (!g) return 0;
+    const uint8_t *pal = g->palette;
+    size_t len = sizeof(g->palette);
+    if (g->pegc_256) {
+        pal = (const uint8_t *)g->pegc_pal;
+        len = sizeof(g->pegc_pal);
+    } else if (g->mode_6a & 1) {
+        pal = (const uint8_t *)g->analog_pal;
+        len = sizeof(g->analog_pal);
+    }
+    unsigned flags = g->text_gdc_display_on | (g->gdc_display_on << 1);
+    for (size_t i = 0; i < len; i++)
+        if (pal[i]) return flags;
+    return flags | 4;
+}
+
 void gfx_debug_state(const void *vg, uint8_t out[72])
 {
     const gfx_dev *g = vg;

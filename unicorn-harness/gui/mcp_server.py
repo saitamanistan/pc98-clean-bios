@@ -7,8 +7,14 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 from PySide6 import QtCore
+
+import pc98_debug
 
 
 class _UiDispatcher(QtCore.QObject):
@@ -218,6 +224,17 @@ TOOLS = [
 ]
 
 
+TOOLS.append(dict(
+    name="pc98_bios_compare",
+    description="Run fixed genuine vs clean BIOS calls on local disposable Unicorn sessions. "
+                "Requires the source tree, local ROMs and built differential rig. Does not resume the GUI.",
+    inputSchema={"type": "object", "additionalProperties": False,
+                 "properties": {"suite": {"type": "string", "enum": ["keyboard", "display"]}}},
+))
+TOOLS.append(pc98_debug.GUIDE_TOOL)
+BASE_TOOLS = TOOLS.copy()
+TOOLS.extend(pc98_debug.TOOLS)
+
 DIRECT_READ_TOOLS = frozenset({
     "pc98_get_state",
     "pc98_get_opna_state",
@@ -230,8 +247,47 @@ DIRECT_READ_TOOLS = frozenset({
 })
 
 
+_comparison_lock = threading.Lock()
+
+
+def compare_bios(args):
+    suite = args.get("suite", "keyboard")
+    if suite not in ("keyboard", "display") or set(args) - {"suite"}:
+        raise ValueError("expected keyboard or display suite only")
+    root = Path(__file__).resolve().parents[2]
+    script = Path("unicorn-harness/diff/bios_compare.py")
+    if getattr(sys, "frozen", False) or not (root / script).is_file():
+        return dict(status="unavailable", reason="Run the debugger from the source checkout.")
+    cmd = [sys.executable, str(script), "--suite", suite]
+    if sys.platform == "win32":
+        cmd = ["wsl.exe", "--cd", str(root), "--exec", ".venv/bin/python",
+               script.as_posix(), "--suite", suite]
+        if os.getenv("PC98_GENUINE_DIR"):
+            directory = Path(os.environ["PC98_GENUINE_DIR"]).resolve()
+            if not directory.is_relative_to(root):
+                return dict(status="unavailable", reason="Choose a local ROM directory under the checkout for WSL.")
+            cmd.extend(["--genuine-dir", directory.relative_to(root).as_posix()])
+    elif os.getenv("PC98_GENUINE_DIR"):
+        cmd.extend(["--genuine-dir", str(Path(os.environ["PC98_GENUINE_DIR"]).resolve())])
+    if not _comparison_lock.acquire(blocking=False):
+        return dict(status="busy")
+    try:
+        result = subprocess.run(cmd, cwd=root, capture_output=True, timeout=60,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if result.returncode in (0, 2):
+            return json.loads(result.stdout)
+        return dict(status="incomplete", reason="Probe process failed")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return dict(status="incomplete", reason="Probe unavailable or timed out")
+    finally:
+        _comparison_lock.release()
+
+
 def start_mcp_server(window, host="127.0.0.1", port=9800):
     dispatcher = _UiDispatcher(window)
+    available = hasattr(getattr(window, "lib", None), "pc98_debug_read")
+    guide = pc98_debug.guide(available)
+    advertised = TOOLS if available else BASE_TOOLS
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # noqa: A002
@@ -275,6 +331,7 @@ def start_mcp_server(window, host="127.0.0.1", port=9800):
                     "id": req_id,
                     "result": {
                         "protocolVersion": "2024-11-05",
+                        "instructions": guide["instructions"],
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": "pc98-back-console", "version": "0.1.0"},
                     },
@@ -287,14 +344,18 @@ def start_mcp_server(window, host="127.0.0.1", port=9800):
                 return
 
             if method == "tools/list":
-                self._send_json(200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+                self._send_json(200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": advertised}})
                 return
 
             if method == "tools/call":
                 name = params.get("name", "")
                 args = params.get("arguments") or {}
                 try:
-                    if name in DIRECT_READ_TOOLS:
+                    if name == "pc98_debug_guide":
+                        res = guide
+                    elif name == "pc98_bios_compare":
+                        res = compare_bios(args)
+                    elif name in DIRECT_READ_TOOLS:
                         res = window.mcp_call_tool(name, args)
                     else:
                         res = dispatcher.call(lambda: window.mcp_call_tool(name, args))

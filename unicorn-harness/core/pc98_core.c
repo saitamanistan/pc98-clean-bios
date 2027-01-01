@@ -1135,7 +1135,10 @@ static int ide_next_prd(uc_engine *uc, uint32_t prd_phys, uint32_t *prd_idx,
     return 1;
 }
 
-static void ide_exec_dma(ide_t *ide, uc_engine *uc, int is_write)
+static void debug_record(pc98_machine_t *m, unsigned kind, uint32_t addr,
+                         uint32_t val, uint32_t size, uint32_t aux);
+
+static void ide_exec_dma(ide_t *ide, uc_engine *uc, int is_write, pc98_machine_t *m)
 {
     ide_drive_t *d = ide_selected(ide);
     uint32_t lba = ide_get_lba(ide);
@@ -1175,6 +1178,8 @@ static void ide_exec_dma(ide_t *ide, uc_engine *uc, int is_write)
                 uc_ctl_remove_cache(uc, (uint64_t)buf_phys,
                                     (uint64_t)buf_phys + take);
             }
+            debug_record(m, DBG_IDE, buf_phys, d->command |
+                         ((ide->device & 0x10u) << 4) | (off << 16), take, lba);
             buf_phys += take;
             rem -= take;
             off += take;
@@ -1190,7 +1195,8 @@ static void ide_exec_dma(ide_t *ide, uc_engine *uc, int is_write)
     ide->bmdma_status |= 0x04u;
 }
 
-static void ide_write_reg(ide_t *ide, uc_engine *uc, uint32_t port, uint8_t value)
+static void ide_write_reg(ide_t *ide, uc_engine *uc, uint32_t port, uint8_t value,
+                          pc98_machine_t *m)
 {
     if (port == 0x644) ide->reg_644 = value;
     else if (port == 0x646) ide->reg_646 = value;
@@ -1244,7 +1250,7 @@ static void ide_write_reg(ide_t *ide, uc_engine *uc, uint32_t port, uint8_t valu
                                 ? 0x48
                                 : 0x41;
         } else if ((value == 0xC8 || value == 0xCA) && d->present) {
-            ide_exec_dma(ide, uc, value == 0xCA);
+            ide_exec_dma(ide, uc, value == 0xCA, m);
         } else {
             d->status = d->present ? 0x41 : 0x00;
         }
@@ -1359,6 +1365,7 @@ typedef struct {
     uint8_t heads;
     uint8_t sectors;
     uint16_t sector_size;
+    uint64_t writes;
 } sasi_t;
 
 static void sasi_close_image(sasi_t *s)
@@ -1427,6 +1434,7 @@ static int sasi_read_sector_lba(sasi_t *s, uint32_t lba, uint8_t *out)
 
 static int sasi_write_sector_lba(sasi_t *s, uint32_t lba, const uint8_t *in)
 {
+    s->writes++;
     uint32_t bps = s->sector_size;
     if (!s->present || lba >= s->img_total_lbas)
         return -1;
@@ -1760,7 +1768,12 @@ static void pp1284_write(pp1284_t *p, uint32_t port, uint8_t val)
 }
 
 /* ---- Main machine struct ------------------------------------ */
+typedef struct debug_slot debug_slot_t;
+#define DEBUG_CAP 4096u
 struct pc98_machine {
+    uint32_t blocks[DEBUG_CAP], block_head, block_len;
+    debug_slot_t *slots[9];
+    uint64_t disk_epoch;
     uc_engine *uc;
     int owns_uc;
     pc98_config_t cfg;
@@ -1961,6 +1974,11 @@ struct pc98_machine {
     pc98_wp_hit_t last_wp_hit;
     uc_hook h_trace;
     int trace_enabled;
+    pc98_debug_event_t *history;
+    uint64_t history_seq;
+    unsigned history_len;
+    uc_hook debug_code, debug_write;
+    int debug_disk_trap, debug_suspended;
     int trace_stop_cs;
     int trace_stop_ip;
     int trace_stop_sp;
@@ -1972,6 +1990,7 @@ struct pc98_machine {
     /* Native C CPU worker thread & lock-free render snapshot (#142) */
     pthread_mutex_t emu_lock;
     pthread_mutex_t render_lock;
+    pthread_mutex_t beep_lock;
     pthread_cond_t worker_cond;
     pthread_t worker_thread;
     int worker_started;
@@ -1996,6 +2015,155 @@ struct pc98_machine {
     uint8_t ggdc_cmd;
     uint8_t ggdc_param_cnt;
 };
+
+struct debug_slot {
+    pc98_snapshot_t *base;
+    uc_context *cpu;
+    void *gfx, *ext, *audio;
+    int opna_irq_level, opna_irq_pending, opna_slave_isr, opna_master_isr;
+    uint8_t *keys;
+    uint32_t key_count;
+    fdc_t fdc;
+    uint8_t *media[4];
+    uint64_t disk_epoch;
+    ide_t ide;
+    uint64_t captured_ns;
+    /* Pointer-free spans of inline device state. Do not extend across
+     * buffers, host handles, locks or the native worker control fields. */
+    uint8_t timers[offsetof(pc98_machine_t, kbd_rx) - offsetof(pc98_machine_t, fdc_slave_isr)];
+    uint8_t keyboard[offsetof(pc98_machine_t, com_rx) - offsetof(pc98_machine_t, kbd_cmd_wait)];
+    uint8_t control[offsetof(pc98_machine_t, excp_ctx) - offsetof(pc98_machine_t, sys_port_c)];
+    uint8_t display[offsetof(pc98_machine_t, ggdc_param_cnt) + sizeof(uint8_t)
+                    - offsetof(pc98_machine_t, tgdc_cmd)];
+    pp1284_t pp;
+    int prt_ready, fdc_spin_yield;
+    uint32_t com_len, prt_len;
+    uint8_t *com, *printer;
+    cmt_t tape;
+    sasi_t sasi;
+};
+
+static void debug_free(debug_slot_t *s)
+{
+    if (!s) return;
+    pc98_snapshot_free(s->base);
+    if (s->cpu) uc_context_free(s->cpu);
+    opna_debug_free(s->audio);
+    free(s->gfx);
+    free(s->ext);
+    free(s->keys);
+    free(s->com);
+    free(s->printer);
+    free(s->tape.stream);
+    free(s->tape.tx);
+    free(s->tape.latches);
+    free(s->sasi.buf);
+    free(s->fdc.data_in);
+    free(s->fdc.data_out);
+    for (int i = 0; i < 4; i++) free(s->media[i]);
+    free(s);
+}
+
+_Static_assert(sizeof(pc98_debug_event_t) == 64, "debug ABI");
+
+static void debug_record(pc98_machine_t *m, unsigned kind, uint32_t addr,
+                         uint32_t val, uint32_t size, uint32_t aux)
+{
+    if (m->debug_suspended) return;
+    if (!m->history) {
+        m->history = calloc(DEBUG_CAP, sizeof(*m->history));
+        if (!m->history)
+            return;
+    }
+    pc98_debug_event_t *e = &m->history[m->history_seq % DEBUG_CAP];
+    e->seq = ++m->history_seq;
+    e->ticks = m->timer_ticks;
+    e->kind = kind;
+    e->address = addr;
+    e->value = val;
+    e->size = size;
+    e->aux = aux;
+    if (kind == DBG_IN || kind == DBG_OUT) {
+        memset(&e->regs, 0, sizeof(e->regs));
+        uc_reg_read(m->uc, UC_X86_REG_CS, &e->regs.cs);
+        uc_reg_read(m->uc, UC_X86_REG_IP, &e->regs.ip);
+    } else {
+        pc98_get_regs(m, &e->regs);
+    }
+    if (m->history_len < DEBUG_CAP)
+        m->history_len++;
+}
+
+static void debug_code_cb(uc_engine *uc, uint64_t addr, uint32_t size, void *data)
+{
+    uint64_t bytes = 0;
+    if (size && size <= 15)
+        uc_mem_read(uc, addr, &bytes, size < 8 ? size : 8);
+    debug_record(data, DBG_CODE, addr, (uint32_t)bytes, size, bytes >> 32);
+}
+
+static void debug_memory_cb(uc_engine *uc, uc_mem_type type, uint64_t addr,
+                           int size, int64_t val, void *data)
+{
+    (void)uc;
+    if (type == UC_MEM_READ)
+        debug_record(data, DBG_READ, addr, 0, size, 0);
+    else
+        debug_record(data, DBG_WRITE, addr, (uint32_t)val, size, 0);
+}
+
+int pc98_debug_config(pc98_machine_t *m, int detail, int clear)
+{
+    if (!m) return -1;
+    int gap = m->debug_suspended || (detail == 1 && !m->debug_code);
+    if (detail == 1 && !m->debug_code) {
+        if (uc_hook_add(m->uc, &m->debug_code, UC_HOOK_CODE,
+                        (void *)debug_code_cb, m, 1, 0) != UC_ERR_OK)
+            return -1;
+        if (uc_hook_add(m->uc, &m->debug_write, UC_HOOK_MEM_WRITE | UC_HOOK_MEM_READ,
+                        (void *)debug_memory_cb, m, 1, 0) != UC_ERR_OK) {
+            uc_hook_del(m->uc, m->debug_code);
+            m->debug_code = 0;
+            return -1;
+        }
+        uc_ctl_flush_tb(m->uc);
+    } else if (detail <= 0 && m->debug_code) {
+        uc_hook_del(m->uc, m->debug_code);
+        uc_hook_del(m->uc, m->debug_write);
+        m->debug_code = m->debug_write = 0;
+        uc_ctl_flush_tb(m->uc);
+    }
+    m->debug_suspended = detail < 0;
+    if (clear) m->history_len = m->block_len = 0;
+    else if (gap && m->history_len && !m->debug_suspended)
+        debug_record(m, DBG_GAP, 0, 0, 0, 0);
+    return 0;
+}
+
+void pc98_debug_trap(pc98_machine_t *m, int disk)
+{
+    if (!m) return;
+    m->debug_disk_trap = disk > 0;
+    if (disk >= 0) memset(&m->last_stop, 0, sizeof(m->last_stop));
+}
+
+int pc98_debug_blocks(pc98_machine_t *m, uint32_t *out, unsigned cap)
+{
+    if (!m || !out) return -1;
+    if (cap > m->block_len) cap = m->block_len;
+    for (unsigned i = 0; i < cap; i++)
+        out[i] = m->blocks[(m->block_head - cap + i) % DEBUG_CAP];
+    return (int)cap;
+}
+
+int pc98_debug_read(pc98_machine_t *m, pc98_debug_event_t *out, unsigned cap)
+{
+    if (!m || !out) return -1;
+    if (cap > m->history_len) cap = m->history_len;
+    for (unsigned i = 0; i < cap; i++)
+        out[i] = m->history[(m->history_seq - cap + i) % DEBUG_CAP];
+    return (int)cap;
+}
 
 static void record_port(pc98_machine_t *m, int is_out, uint16_t port,
                         uint16_t val)
@@ -2422,6 +2590,7 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
     uc_reg_read(uc, UC_X86_REG_CS, &cs);
     uc_reg_read(uc, UC_X86_REG_EIP, &eip);
 
+    if (m) debug_record(m, DBG_INT, intno, 0, 0, 0);
     if (m && m->trace_enabled && m->int_ring) {
         pc98_int_log_entry_t *e = &m->int_ring[m->int_head];
         e->ticks = m->timer_ticks;
@@ -2582,7 +2751,12 @@ static void cb_rep_block(uc_engine *uc, uint64_t address, uint32_t size,
     uint64_t min_p = 0, max_p = 0;
     int df, wrote_any = 0;
 
-    if (size != 2 || !m)
+    if (!m) return;
+    if (!m->debug_suspended) {
+        m->blocks[m->block_head++ % DEBUG_CAP] = (uint32_t)address;
+        if (m->block_len < DEBUG_CAP) m->block_len++;
+    }
+    if (size != 2)
         return;
     if (uc_mem_read(uc, address, op, 2) != UC_ERR_OK)
         return;
@@ -2605,12 +2779,16 @@ static void cb_rep_block(uc_engine *uc, uint64_t address, uint32_t size,
 
     uc_reg_read(uc, UC_X86_REG_AX, &ax);
     uc_reg_read(uc, UC_X86_REG_IP, &ip);
+    if (m->debug_code)
+        debug_record(m, DBG_CODE, address, op[0] | (op[1] << 8), 2, 0);
     cur_di = di;
     for (k = 0; k < cx; k++) {
         uint64_t p0 = (uint64_t)es_base + cur_di;
         uint8_t lo = (uint8_t)(ax & 0xFFu);
         if (uc_mem_write(uc, p0, &lo, 1) != UC_ERR_OK)
             break;
+        if (m->debug_code && (unit == 1 || cur_di == 0xffffu))
+            debug_record(m, DBG_WRITE, p0, lo, 1, 0);
         if (!wrote_any || p0 < min_p) min_p = p0;
         if (!wrote_any || p0 > max_p) max_p = p0;
         wrote_any = 1;
@@ -2619,6 +2797,12 @@ static void cb_rep_block(uc_engine *uc, uint64_t address, uint32_t size,
             uint8_t hi = (uint8_t)(ax >> 8);
             if (uc_mem_write(uc, p1, &hi, 1) != UC_ERR_OK)
                 break;
+            if (m->debug_code) {
+                if (cur_di == 0xffffu)
+                    debug_record(m, DBG_WRITE, p1, hi, 1, 0);
+                else
+                    debug_record(m, DBG_WRITE, p0, ax, 2, 0);
+            }
             if (p1 < min_p) min_p = p1;
             if (p1 > max_p) max_p = p1;
             cur_di = (uint16_t)(df ? cur_di - 2u : cur_di + 2u);
@@ -2909,6 +3093,25 @@ static void opna_sync_irq(pc98_machine_t *m)
     m->opna_irq_level = level;
 }
 
+static void debug_disk_error(pc98_machine_t *m, unsigned status)
+{
+    if (!m->debug_disk_trap || m->was_stopped) return;
+    m->was_stopped = 1;
+    m->last_stop.reason = PC98_STOP_DISK_ERROR;
+    m->last_stop.value = status;
+    m->last_stop.phys_addr = pc98_current_lin(m);
+    uc_emu_stop(m->uc);
+}
+
+static void debug_ide(pc98_machine_t *m, uint32_t lba, int completion)
+{
+    ide_drive_t *d = ide_selected(&m->ide);
+    unsigned info = d->command | ((m->ide.device & 0x10u) << 4) |
+                    (completion << 9) | ((uint32_t)d->status << 16);
+    debug_record(m, DBG_IDE, 0, info, 0, lba);
+    if (d->status & 1u) debug_disk_error(m, d->status);
+}
+
 uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
 {
     uint32_t ext_val = 0;
@@ -2934,8 +3137,15 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         return (m->mouse_mode & 0x02u) ? 0x40u : m->mouse_portb;
     if (port == 0x7FDD)
         return mouseif_read_portc(m);
-    if (port == 0x640)
-        return (size == 2) ? ide_read_data_word(&m->ide) : 0xFFu;
+    if (port == 0x640) {
+        if (size != 2) return 0xffu;
+        ide_drive_t *d = ide_selected(&m->ide);
+        int last = d->command == 0x20 && (d->status & 8) && d->transfer_pos == 255;
+        uint32_t lba = d->transfer_lba;
+        uint16_t word = ide_read_data_word(&m->ide);
+        if (last) debug_ide(m, lba, 1);
+        return word;
+    }
     if (port == 0x642 || port == 0x644 || port == 0x646 || port == 0x648 ||
         port == 0x64A || port == 0x64C || port == 0x64E)
         return ide_read_reg(&m->ide, port);
@@ -3273,8 +3483,16 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     }
 
     if (port == 0x640) {
-        if (size == 2)
+        if (size == 2) {
+            ide_drive_t *d = ide_selected(&m->ide);
+            int last = d->command == 0x30 && (d->status & 8) && d->transfer_pos == 255;
+            uint32_t lba = d->transfer_lba;
             ide_write_data_word(&m->ide, (uint16_t)(val & 0xFFFFu));
+            if (last) {
+                m->disk_epoch++;
+                debug_ide(m, lba, 1);
+            }
+        }
         return;
     }
     if (port == 0x430 || port == 0x432)
@@ -3289,7 +3507,11 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
     }
     if (port == 0x642 || port == 0x644 || port == 0x646 || port == 0x648 ||
         port == 0x64A || port == 0x64C || port == 0x64E) {
-        ide_write_reg(&m->ide, m->uc, port, b);
+        ide_write_reg(&m->ide, m->uc, port, b, m);
+        if (port == 0x64e) {
+            if (b == 0x30 || b == 0xca) m->disk_epoch++;
+            debug_ide(m, ide_get_lba(&m->ide), 0);
+        }
         return;
     }
     if (port == 0x750) {
@@ -3371,7 +3593,26 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         m->cmt.latch_hi = b;
         cmt_record_latch(&m->cmt, b);
     } else if (port == 0x92) {
-        fdc_write_data(&m->fdc, &m->dmac, m->uc, b);
+        fdc_t *f = &m->fdc;
+        int pending = f->has_cmd;
+        int end_write = f->data_in_kind == 1 && f->data_in_need &&
+                        f->data_in_len + 1 == f->data_in_need;
+        dma_chan_t before = m->dmac.chan[2];
+        fdc_write_data(f, &m->dmac, m->uc, b);
+        unsigned op = f->cmd & 0x3fu;
+        if ((pending || end_write) && !f->has_cmd && (op == 5 || op == 6) && !f->data_in_need) {
+            unsigned status = f->dma_stalled ? 0x100u : f->result[0];
+            uint32_t info = op | ((f->params[0] & 3u) << 8) | (status << 16);
+            uint32_t id = 0, start = dma_phys(&before);
+            uint32_t moved = m->dmac.chan[2].now_count - before.now_count;
+            memcpy(&id, f->params + 1, 4);
+            if (status || f->ndma || dma_dir(&before) < 0 ||
+                (before.mode & 0x0c) != (op == 6 ? 4 : 8) ||
+                moved > 0x10000u - (start & 0xffffu))
+                moved = 0;
+            debug_record(m, DBG_FDC, start, info, moved, id);
+            if (status) debug_disk_error(m, status);
+        }
     } else if (port == 0x94) {
         m->fdc.ctrl = b;
         /* Do not clear head/cylinder position on 0x94 DMAE/control writes
@@ -3439,6 +3680,7 @@ static uint64_t cb_in(uc_engine *uc, uint32_t port, int size, void *user_data)
         m->fdc_spin_yield = 1;
         uc_emu_stop(m->uc);
     }
+    if (!m->debug_suspended) debug_record(m, DBG_IN, port, v, size, 0);
     count_port_activity(m, port, v, 0);
     check_io_bp(m, port, v, 0);
     return v;
@@ -3450,6 +3692,7 @@ static void cb_out(uc_engine *uc, uint32_t port, int size, uint32_t value,
     pc98_machine_t *m = user_data;
     uint32_t masked = value & (size == 1 ? 0xFFu : 0xFFFFu);
     (void)uc;
+    if (!m->debug_suspended) debug_record(m, DBG_OUT, port, masked, size, 0);
     pc98_port_out(m, port, masked, size);
     count_port_activity(m, port, masked, 1);
     check_io_bp(m, port, masked, 1);
@@ -3476,6 +3719,7 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     pc98_machine_t *m = calloc(1, sizeof(*m));
     if (!m)
         return NULL;
+    pthread_mutex_init(&m->beep_lock, NULL);
     if (cfg)
         m->cfg = *cfg;
     else
@@ -3664,8 +3908,10 @@ void pc98_destroy(pc98_machine_t *m)
         m->worker_started = 0;
     }
     pthread_cond_destroy(&m->worker_cond);
+    pthread_mutex_destroy(&m->beep_lock);
     pthread_mutex_destroy(&m->render_lock);
     pthread_mutex_destroy(&m->emu_lock);
+    for (int i = 0; i < 9; i++) debug_free(m->slots[i]);
     free(m->gfx_snap);
     free(m->tvram_snap);
     opna_destroy(m->opna);
@@ -3697,6 +3943,7 @@ void pc98_destroy(pc98_machine_t *m)
     free(m->bp_hooks);
     free(m->io_bps);
     free(m->wps);
+    free(m->history);
     free(m->trace_ring);
     free(m->int_ring);
     free(m->hole_pages);
@@ -5012,6 +5259,22 @@ static void apply_pm_ss_fixup(pc98_machine_t *m)
     m->was_stopped = 0;
 }
 
+static int debug_execute(pc98_machine_t *m, uint64_t count)
+{
+    uc_err err = uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, count);
+    if (err == UC_ERR_OK)
+        return 0;
+    if (!m->was_stopped) {
+        m->was_stopped = 1;
+        m->stopped_addr = (uint32_t)pc98_current_lin(m);
+        m->last_stop.reason = PC98_STOP_CPU_ERROR;
+        m->last_stop.phys_addr = m->stopped_addr;
+        m->last_stop.value = (uint16_t)err;
+        debug_record(m, DBG_ERROR, m->stopped_addr, err, 0, 0);
+    }
+    return -1;
+}
+
 static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
 {
     uint64_t remaining = budget;
@@ -5019,7 +5282,8 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
     if ((!m->cfg.timer_irq || m->timer_suspend) && !m->cfg.gdc_vsync && !m->opna) {
         while (remaining > 0) {
             uint64_t chunk = (m->worker_in_slice && remaining > 4096u) ? 4096u : remaining;
-            uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, chunk);
+            if (debug_execute(m, chunk))
+                break;
             if (m->soft_reset_pending) {
                 uint64_t cost = chunk < 500u ? chunk : 500u;
                 apply_soft_reset(m);
@@ -5073,7 +5337,8 @@ static void pc98_run_loop(pc98_machine_t *m, uint64_t budget)
             chunk = 512u;
         if ((m->cfg.gdc_vsync || m->cfg.timer_irq == 2) && chunk > 4096u)
             chunk = 4096u;
-        uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, chunk);
+        if (debug_execute(m, chunk))
+            break;
         if (m->soft_reset_pending) {
             uint64_t cost = chunk < 500u ? chunk : 500u;
             apply_soft_reset(m);
@@ -5157,6 +5422,7 @@ void pc98_run(pc98_machine_t *m, uint16_t cs, uint16_t ip, uint64_t budget)
     m->was_stopped = 0;
     m->stopped_addr = 0;
     m->stopped_magic = 0;
+    memset(&m->last_stop, 0, sizeof(m->last_stop));
     uc_reg_write(m->uc, UC_X86_REG_CS, &cs);
     uc_reg_write(m->uc, UC_X86_REG_IP, &ip);
     pc98_run_loop(m, budget);
@@ -5885,6 +6151,210 @@ void pc98_snapshot_free(pc98_snapshot_t *s)
     free(s);
 }
 
+/* A restore must never discard a guest disk edit. Validate sector contents
+ * before changing the machine. No saved sector pointers are dereferenced. */
+static int debug_media(debug_slot_t *s, fdc_t *fdc, int save)
+{
+    for (int i = 0; i < 4; i++) {
+        fd_media_t *d = &fdc->media[i], *old = &s->fdc.media[i];
+        size_t n = 0;
+        if (old->has_media != d->has_media || old->n_sectors != d->n_sectors ||
+            old->default_n != d->default_n || old->write_protected != d->write_protected ||
+            strcmp(old->img_path, d->img_path))
+            return -1;
+        for (size_t j = 0; j < d->n_sectors; j++)
+            n += 6u + d->sectors[j].len;
+        if (save && n && !(s->media[i] = malloc(n))) return -1;
+        uint8_t *pos = s->media[i];
+        for (size_t j = 0; j < d->n_sectors; j++) {
+            fd_sector_t *sec = d->sectors + j;
+            uint8_t id[6] = {sec->c, sec->h, sec->r, sec->phys_track,
+                             (uint8_t)sec->len, (uint8_t)(sec->len >> 8)};
+            if (save) {
+                memcpy(pos, id, sizeof(id));
+                memcpy(pos + sizeof(id), sec->data, sec->len);
+            } else if (memcmp(pos, id, sizeof(id)) ||
+                       memcmp(pos + sizeof(id), sec->data, sec->len))
+                return -1;
+            pos += sizeof(id) + sec->len;
+        }
+    }
+    return 0;
+}
+
+static uint8_t *debug_copy(const uint8_t *src, size_t len)
+{
+    if (!src || !len) return NULL;
+    uint8_t *dst = malloc(len);
+    if (dst) memcpy(dst, src, len);
+    return dst;
+}
+
+/* Clone all owned buffers before installing any of them. A slot can be
+ * restored repeatedly, even after the guest consumed or replaced a buffer. */
+static int debug_buffers(debug_slot_t *s, const fdc_t *f, const cmt_t *c,
+                         const sasi_t *d, const uint8_t *printer, uint32_t len,
+                         const uint8_t *com, uint32_t head, uint32_t count, uint32_t cap)
+{
+    s->fdc = *f;
+    s->fdc.data_in = debug_copy(f->data_in, f->data_in_need);
+    s->fdc.data_out = debug_copy(f->data_out, f->data_out_len);
+    s->tape = *c;
+    s->tape.stream = debug_copy(c->stream, c->stream_len);
+    s->tape.tx = debug_copy(c->tx, c->tx_len);
+    s->tape.tx_cap = c->tx_len;
+    s->tape.latches = debug_copy(c->latches, c->latches_len);
+    s->tape.latches_cap = c->latches_len;
+    s->sasi = *d;
+    s->sasi.buf = debug_copy(d->buf, d->buf_cap);
+    s->prt_len = len;
+    s->printer = debug_copy(printer, len);
+    s->com_len = count;
+    s->com = count ? malloc(count) : NULL;
+    if (s->com)
+        for (uint32_t i = 0; i < count; ++i)
+            s->com[i] = com[(head + i) % cap];
+    return (f->data_in_need && !s->fdc.data_in) ||
+           (f->data_out_len && !s->fdc.data_out) ||
+           (c->stream_len && !s->tape.stream) ||
+           (c->tx_len && !s->tape.tx) ||
+           (c->latches_len && !s->tape.latches) ||
+           (d->buf_cap && !s->sasi.buf) || (len && !s->printer) || (count && !s->com);
+}
+
+static void debug_install_buffers(pc98_machine_t *m, debug_slot_t *copy)
+{
+    free(m->fdc.data_in);
+    free(m->fdc.data_out);
+    memcpy(copy->fdc.media, m->fdc.media, sizeof(m->fdc.media));
+    m->fdc = copy->fdc;
+    free(m->cmt.stream);
+    free(m->cmt.tx);
+    free(m->cmt.latches);
+    m->cmt = copy->tape;
+    free(m->sasi.buf);
+    memcpy(&m->sasi, &copy->sasi, offsetof(sasi_t, img_fp));
+    free(m->prt_data);
+    m->prt_data = copy->printer;
+    m->prt_len = m->prt_cap = copy->prt_len;
+    free(m->com_rx);
+    m->com_rx = copy->com;
+    m->com_head = 0;
+    m->com_len = m->com_cap = copy->com_len;
+    free(copy); /* buffer ownership transferred to the machine */
+}
+
+static void debug_devices(pc98_machine_t *m, debug_slot_t *s, int save)
+{
+    uint8_t *base = (uint8_t *)m;
+#define TRANSFER(field, member) do {                                         \
+    void *ptr = base + offsetof(pc98_machine_t, member);                      \
+    if (save) memcpy(s->field, ptr, sizeof(s->field));                       \
+    else memcpy(ptr, s->field, sizeof(s->field));                            \
+} while (0)
+    pthread_mutex_lock(&m->beep_lock);
+    TRANSFER(timers, fdc_slave_isr);
+    TRANSFER(keyboard, kbd_cmd_wait);
+    TRANSFER(control, sys_port_c);
+    TRANSFER(display, tgdc_cmd);
+#undef TRANSFER
+    if (save) {
+        s->captured_ns = vsync_clock_ns();
+        s->pp = m->pp1284;
+        s->prt_ready = m->prt_ready;
+        s->fdc_spin_yield = m->fdc_spin_yield;
+    } else {
+        m->pp1284 = s->pp;
+        m->prt_ready = s->prt_ready;
+        m->fdc_spin_yield = s->fdc_spin_yield;
+        uint64_t now = vsync_clock_ns();
+        uint64_t dt = now >= s->captured_ns ? now - s->captured_ns : 0;
+        m->pit_last_ns = now;
+        m->vsync_frame = now / VSYNC_FRAME_NS;
+        if (m->vsync_pulse_end_ns) m->vsync_pulse_end_ns += dt;
+        if (m->fdc.ready_ns) m->fdc.ready_ns += dt;
+        if (m->beep_mix_ns) m->beep_mix_ns += dt;
+        for (unsigned i = 0; i < 1024; i++)
+            if (m->beep_events[i].time_ns) m->beep_events[i].time_ns += dt;
+    }
+    pthread_mutex_unlock(&m->beep_lock);
+}
+
+int pc98_debug_slot(pc98_machine_t *m, unsigned slot, int save)
+{
+    if (!m || slot >= 9 || atomic_load(&m->worker_running)) return -1;
+    size_t ext = m->ext_buf ? (size_t)m->cfg.ext_mib << 20 : 0;
+    debug_slot_t *s = m->slots[slot];
+    if (save) {
+        s = calloc(1, sizeof(*s));
+        if (!s) return -1;
+        debug_devices(m, s, 1);
+        if (debug_buffers(s, &m->fdc, &m->cmt, &m->sasi, m->prt_data, m->prt_len,
+                          m->com_rx, m->com_head, m->com_len, m->com_cap)) {
+            debug_free(s);
+            return -1;
+        }
+        s->disk_epoch = m->disk_epoch;
+        s->ide = m->ide;
+        s->opna_irq_level = m->opna_irq_level;
+        s->opna_irq_pending = m->opna_irq_pending;
+        s->opna_slave_isr = m->opna_slave_isr;
+        s->opna_master_isr = m->opna_master_isr;
+        s->key_count = m->kbd_len;
+        if (!(s->base = pc98_snapshot_capture(m)) ||
+            uc_context_alloc(m->uc, &s->cpu) != UC_ERR_OK ||
+            uc_context_save(m->uc, s->cpu) != UC_ERR_OK ||
+            (m->opna && !(s->audio = opna_debug_save(m->opna))) ||
+            (m->gfx && !(s->gfx = gfx_debug_save(m->gfx))) ||
+            (ext && !(s->ext = malloc(ext))) ||
+            (s->key_count && !(s->keys = malloc(s->key_count))) ||
+            debug_media(s, &m->fdc, 1)) {
+            debug_free(s);
+            return -1;
+        }
+        if (ext) memcpy(s->ext, m->ext_buf, ext);
+        pc98_kbd_peek(m, s->keys, s->key_count);
+        debug_free(m->slots[slot]);
+        m->slots[slot] = s;
+        return 0;
+    }
+    if (!s) return -1;
+    if (!!m->opna != !!s->audio) return -4;
+    if (s->disk_epoch != m->disk_epoch || s->sasi.writes != m->sasi.writes ||
+        debug_media(s, &m->fdc, 0)) return -3;
+    debug_slot_t *copy = calloc(1, sizeof(*copy));
+    if (!copy) return -1;
+    if (debug_buffers(copy, &s->fdc, &s->tape, &s->sasi, s->printer, s->prt_len,
+                      s->com, 0, s->com_len, s->com_len) ||
+        pc98_snapshot_restore(m, s->base) ||
+        uc_context_restore(m->uc, s->cpu) != UC_ERR_OK) {
+        debug_free(copy);
+        return -1;
+    }
+    debug_install_buffers(m, copy);
+    debug_devices(m, s, 0);
+    /* Preserve file handles, mutable image buffers and sector indexes. */
+    for (int i = 0; i < 2; ++i)
+        memcpy(&m->ide.drive[i], &s->ide.drive[i], offsetof(ide_drive_t, img_fp));
+    memcpy(&m->ide.device, &s->ide.device, sizeof(ide_t) - offsetof(ide_t, device));
+    if (ext) memcpy(m->ext_buf, s->ext, ext);
+    if (m->opna) opna_debug_restore(m->opna, s->audio);
+    m->opna_irq_level = s->opna_irq_level;
+    m->opna_irq_pending = s->opna_irq_pending;
+    m->opna_slave_isr = s->opna_slave_isr;
+    m->opna_master_isr = s->opna_master_isr;
+    if (m->gfx) gfx_debug_restore(m->gfx, s->gfx);
+    pc98_kbd_clear(m);
+    pc98_kbd_push(m, s->keys, s->key_count);
+    m->worker_stop_pending = m->was_stopped = 0;
+    memset(&m->last_stop, 0, sizeof(m->last_stop));
+    memset(&m->last_wp_hit, 0, sizeof(m->last_wp_hit));
+    m->history_len = m->block_len = 0;
+    pc98_trace_clear(m);
+    uc_ctl_flush_tb(m->uc);
+    return 0;
+}
+
 /* ---- GUI Back Console & Debugger ABI (#43) ---- */
 static void cb_exec_bp(uc_engine *uc, uint64_t address, uint32_t size,
                        void *user_data)
@@ -5957,7 +6427,8 @@ int pc98_step_into(pc98_machine_t *m)
     m->stopped_addr = 0;
     m->stopped_magic = 0;
     memset(&m->last_stop, 0, sizeof(m->last_stop));
-    uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, 1);
+    if (debug_execute(m, 1))
+        return m->last_stop.reason;
     m->dos_idle_yield = 0;
     if (m->clear_old_excp)
         clear_unicorn_old_exception(m);
@@ -6551,7 +7022,9 @@ size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
         memset(pcm, 0, frames * 2u * sizeof(*pcm));
         got = frames;
     }
+    pthread_mutex_lock(&m->beep_lock);
     beep_mix_pcm(m, pcm, got);
+    pthread_mutex_unlock(&m->beep_lock);
     return got;
 }
 
@@ -6672,6 +7145,11 @@ void pc98_get_opna_debug(const pc98_machine_t *m, uint8_t out[24])
 {
     if (out)
         opna_debug(m ? m->opna : NULL, out);
+}
+
+unsigned pc98_debug_flags(const pc98_machine_t *m)
+{
+    return gfx_debug_flags(m ? m->gfx : NULL);
 }
 
 void pc98_get_gdc_debug(const pc98_machine_t *m, uint8_t out[72])
@@ -6891,7 +7369,9 @@ static void *worker_thread_fn(void *arg)
         m->worker_in_slice = 0;
         win_insns += slice;
         if (m->last_stop.reason == 2 || m->last_stop.reason == 3 ||
-            m->last_stop.reason == 4 || m->last_stop.reason == 6) {
+            m->last_stop.reason == 4 || m->last_stop.reason == 6 ||
+            m->last_stop.reason == PC98_STOP_CPU_ERROR ||
+            m->last_stop.reason == PC98_STOP_DISK_ERROR) {
             atomic_store(&m->worker_running, 0);
             m->worker_stop_pending = 1;
             m->worker_stop_info = m->last_stop;
@@ -7035,6 +7515,7 @@ int pc98_swap_media(pc98_machine_t *m, int drive_id, const char *path_or_null)
         pc98_fdc_set_drives_mask(m, mask);
         return pc98_fdc_load_file_drive(m, drive_id, path_or_null);
     }
+    if (drive_id == 3 || drive_id == 4) m->disk_epoch++;
     if (drive_id == 3) {
         FILE *fp = NULL;
         long file_len = 0;
@@ -7084,6 +7565,7 @@ int pc98_sasi_load_file(pc98_machine_t *m, const char *path)
     copy = malloc(strlen(path) + 1);
     if (!copy) { fclose(fp); return -1; }
     strcpy(copy, path);
+    m->disk_epoch++;
     sasi_init(&m->sasi, 1);
     m->sasi.img_path = copy;
     m->sasi.img_fp = fp;
@@ -7118,6 +7600,7 @@ static int ide_load_file_slot(pc98_machine_t *m, int slot, const char *path)
     const char *ext;
     if (!m || !path || slot < 0 || slot > 1)
         return -1;
+    m->disk_epoch++;
     d = &m->ide.drive[slot];
     fp = pc98_fopen_utf8(path, "r+b");
     if (!fp)

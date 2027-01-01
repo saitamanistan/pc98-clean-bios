@@ -59,6 +59,9 @@ class GuiMcpServerTests(unittest.TestCase):
             try:
                 results["init"] = rpc("initialize", {}, 1)
                 results["list"] = rpc("tools/list", {}, 2)
+                results["guide"] = rpc("tools/call", {"name": "pc98_debug_guide"}, 12)
+                results["diagnosis"] = rpc("tools/call", {
+                    "name": "pc98_diagnose", "arguments": {}}, 11)
                 results["state"] = rpc("tools/call", {"name": "pc98_get_state", "arguments": {}}, 3)
                 results["opna"] = rpc("tools/call", {"name": "pc98_get_opna_state", "arguments": {}}, 10)
                 results["gdc"] = rpc("tools/call", {"name": "pc98_get_gdc_state", "arguments": {}}, 7)
@@ -102,7 +105,18 @@ class GuiMcpServerTests(unittest.TestCase):
         self.assertNotIn("err", results)
         self.assertEqual(results["init"]["result"]["serverInfo"]["name"], "pc98-back-console")
         tool_names = {t["name"] for t in results["list"]["result"]["tools"]}
+        instructions = results["init"]["result"]["instructions"]
+        self.assertIn("pc98_diagnose", instructions)
+        self.assertIn("pc98_debug_guide", instructions)
+        self.assertIn("pc98_debug_guide", tool_names)
+        self.assertIn("pc98_bios_compare", tool_names)
+        guide = json.loads(results["guide"]["result"]["content"][0]["text"])
+        self.assertTrue(guide["available"])
+        self.assertIn("pc98_memory_origin", guide["workflows"]["memory"])
         self.assertIn("pc98_get_state", tool_names)
+        self.assertTrue({tool["name"] for tool in back_console.pc98_debug.TOOLS} <= tool_names)
+        report = json.loads(results["diagnosis"]["result"]["content"][0]["text"])
+        self.assertIn("palette_all_zero", report["display"])
         self.assertIn("pc98_get_opna_state", tool_names)
         self.assertIn("pc98_get_settings", tool_names)
         self.assertIn("pc98_set_settings", tool_names)
