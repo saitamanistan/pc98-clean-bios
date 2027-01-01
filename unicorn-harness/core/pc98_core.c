@@ -3028,7 +3028,13 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         return m->dmac.chan[((port >> 1) + 1) & 3u].page;
     if (port == 0x22) return m->cal_mode;
     if (port == 0x31) return m->dipsw[1];
-    if (port == 0x33) return 0xF0u | (uint32_t)(m->cal_out & 1u);
+    if (port == 0x33) {
+        /* Bit 0 is the uPD4990A RTC serial data bit.  Bit 3 indicates
+         * 400-line / 24 kHz CRT support (checked by drivers such as BROOM
+         * before calling INT 18h AH=42h). */
+        uint32_t base = (m->cfg.machine_model == 0) ? 0xF0u : 0xF8u;
+        return base | (uint32_t)(m->cal_out & 1u);
+    }
     if (port == 0x35) return m->sys_port_c;
     if (port == 0x841E) return m->dipsw[0];
     if (port == 0x851E) return m->dipsw[1];

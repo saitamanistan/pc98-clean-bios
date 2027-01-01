@@ -1160,6 +1160,78 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_port_33_bit3_reports_400_line_crt_on_analog_models(self):
+        v = self.lib.pc98_port_in(self.m, 0x33, 1)
+        self.assertTrue(
+            v & 0x08,
+            f"port 0x33 bit 3 should be set for 400-line CRT model, got {v:#x}",
+        )
+
+    def test_gdc_figd_routes_planes_from_ead_high_bits(self):
+        # PC-98 graphics GDC EAD bits 15:14 select B/R/G/I plane:
+        # 0x4000->B(A8000), 0x8000->R(B0000), 0xC000->G(B8000), 0x0000->I(E0000)
+        bases = (0xA8000, 0xB0000, 0xB8000, 0xE0000)
+        for ead, target in (
+            (0x4000, 0xA8000),
+            (0x8000, 0xB0000),
+            (0xC000, 0xB8000),
+            (0x0000, 0xE0000),
+        ):
+            zero = bytes(1)
+            for b in bases:
+                self.lib.pc98_mem_write(self.m, b, zero, 1)
+            # PRAM[8..9] = 0xFFFF (solid pattern)
+            self.lib.pc98_port_out(self.m, 0xA2, 0x78, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, 0xFF, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, 0xFF, 1)
+            # WDAT mod=3 (SET)
+            self.lib.pc98_port_out(self.m, 0xA2, 0x23, 1)
+            # CSRW = ead, dad = 0
+            self.lib.pc98_port_out(self.m, 0xA2, 0x49, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, ead & 0xFF, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, (ead >> 8) & 0xFF, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+            # FIGS (single dot) + FIGD
+            self.lib.pc98_port_out(self.m, 0xA2, 0x4C, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+            self.lib.pc98_port_out(self.m, 0xA2, 0x6C, 1)
+            for b in bases:
+                buf = (ctypes.c_uint8 * 1)()
+                self.lib.pc98_mem_read(self.m, b, buf, 1)
+                expected = 0x80 if b == target else 0x00
+                self.assertEqual(
+                    buf[0],
+                    expected,
+                    f"EAD={ead:#06x}: plane {b:#x} got {buf[0]:#x}, expected {expected:#x}",
+                )
+
+    def test_gdc_figd_masks_dc_to_14_bits(self):
+        # Clear first row of B plane (y=0, x=0..15)
+        self.lib.pc98_mem_write(self.m, 0xA8000, bytes(2), 2)
+        # PRAM[8..9] = 0xFFFF (solid pattern)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x78, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0xFF, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0xFF, 1)
+        # WDAT mod=3 (SET)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x23, 1)
+        # CSRW = 0x4000 (B plane, x=0, y=0)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x49, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0x40, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+        # FIGS: line (0x08), DIR=1 (right), DC=0x4004 (bit 14 set, low 14 bits = 4 -> 5 px)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x4C, 1)
+        for p in (0x09, 0x04, 0x40, 0xFC, 0xFF, 0xF8, 0xFF, 0x00, 0x00):
+            self.lib.pc98_port_out(self.m, 0xA0, p, 1)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x6C, 1)
+        buf = (ctypes.c_uint8 * 2)()
+        self.lib.pc98_mem_read(self.m, 0xA8000, buf, 2)
+        self.assertEqual(
+            (buf[0], buf[1]),
+            (0xF8, 0x00),
+            f"expected 5 pixels (0xF8, 0x00), got ({buf[0]:#x}, {buf[1]:#x})",
+        )
+
     def _egc_registers(self, values):
         self.lib.pc98_port_out(self.m, 0x6A, 0x07, 1)
         self.lib.pc98_port_out(self.m, 0x6A, 0x05, 1)
