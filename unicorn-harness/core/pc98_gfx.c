@@ -554,16 +554,19 @@ static void gdc_plot_xy(gfx_dev *g, int x, int y, int pat_bit)
         return;
     bank = g->draw_bank & 1u;
     {
-        uint8_t ov = g->gvram[bank][0][off];
+        /* PC-98 graphics GDC EAD bits 15:14 select the target plane:
+         * 0x4000 -> B (0), 0x8000 -> R (1), 0xC000 -> G (2), 0x0000 -> I (3). */
+        int plane = (int)(((g->gdc_ead >> 14) - 1u) & 3u);
+        uint8_t ov = g->gvram[bank][plane][off];
         uint8_t nv;
         switch (g->gdc_mod & 3) {
         case 0: case 3: nv = (uint8_t)(ov | mask); break;
         case 1: nv = (uint8_t)(ov ^ mask); break;
         default: nv = (uint8_t)(ov & (uint8_t)~mask); break;
         }
-        g->gvram[bank][0][off] = nv;
+        g->gvram[bank][plane][off] = nv;
         if (g->uc)
-            uc_mem_write(g->uc, k_plane_base[0] + off, &nv, 1);
+            uc_mem_write(g->uc, k_plane_base[plane] + off, &nv, 1);
     }
 }
 
@@ -575,11 +578,11 @@ static void gdc_exec_figd(gfx_dev *g)
     static const int8_t dir_dy[8] = {  1,  1, -1, -1, -1, -1,  1,  1 };
     uint8_t fig = g->gdc_params[0] & 0xF8u;
     uint8_t dir = g->gdc_params[0] & 0x07u;
-    uint32_t dc = (uint32_t)(g->gdc_params[1] | (g->gdc_params[2] << 8));
+    uint32_t dc = (uint32_t)(g->gdc_params[1] | (g->gdc_params[2] << 8)) & 0x3FFFu;
     int16_t d  = se14((uint16_t)(g->gdc_params[3] | (g->gdc_params[4] << 8)));
     int16_t d2 = se14((uint16_t)(g->gdc_params[5] | (g->gdc_params[6] << 8)));
     int16_t d1 = se14((uint16_t)(g->gdc_params[7] | (g->gdc_params[8] << 8)));
-    uint32_t dm = (uint32_t)(g->gdc_params[9] | (g->gdc_params[10] << 8));
+    uint32_t dm = (uint32_t)(g->gdc_params[9] | (g->gdc_params[10] << 8)) & 0x3FFFu;
     uint16_t pat = (uint16_t)(g->gdc_pram[8] | (g->gdc_pram[9] << 8));
     uint32_t word_off = g->gdc_ead & 0x3FFFu;
     int pitch = (int)(gdc_row_stride(g) / 2u);
@@ -656,7 +659,8 @@ static void gdc_exec_figd(gfx_dev *g)
     }
 
     if (x >= 0 && x < 640 && y >= 0 && y < 400) {
-        g->gdc_ead = (uint16_t)(0x4000u + (uint32_t)y * (uint32_t)pitch +
+        g->gdc_ead = (uint16_t)((g->gdc_ead & 0xC000u) +
+                                (uint32_t)y * (uint32_t)pitch +
                                 (uint32_t)(x >> 4));
         g->gdc_dad = (uint8_t)(x & 0x0Fu);
     }
@@ -684,7 +688,7 @@ static void gdc_exec_gchrd(gfx_dev *g)
     static const int8_t dir_dx[8] = {  1,  1,  1,  1, -1, -1, -1, -1 };
     static const int8_t dir_dy[8] = {  1,  1, -1, -1, -1, -1,  1,  1 };
     uint8_t dir = g->gdc_params[0] & 0x07u;
-    uint32_t dc = (uint32_t)(g->gdc_params[1] | (g->gdc_params[2] << 8));
+    uint32_t dc = (uint32_t)(g->gdc_params[1] | (g->gdc_params[2] << 8)) & 0x3FFFu;
     int along = se14((uint16_t)(g->gdc_params[3] | (g->gdc_params[4] << 8)));
     uint32_t word_off = g->gdc_ead & 0x3FFFu;
     int pitch = (int)(gdc_row_stride(g) / 2u);
@@ -710,7 +714,8 @@ static void gdc_exec_gchrd(gfx_dev *g)
     x += vx * (along - 1) + px * (int)dc;
     y += vy * (along - 1) + py * (int)dc;
     if (x >= 0 && x < 640 && y >= 0 && y < 400) {
-        g->gdc_ead = (uint16_t)(0x4000u + (uint32_t)y * (uint32_t)pitch +
+        g->gdc_ead = (uint16_t)((g->gdc_ead & 0xC000u) +
+                                (uint32_t)y * (uint32_t)pitch +
                                 (uint32_t)(x >> 4));
         g->gdc_dad = (uint8_t)(x & 0x0Fu);
     }
