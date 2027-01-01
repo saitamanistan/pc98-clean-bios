@@ -2674,7 +2674,15 @@ def case_disp_mode(banks):
     if m.uc.reg_read(UC_X86_REG_AX) & 0xFF != 0x00:
         return "fail", "AH=0Bh returned AL=%02x, want the stored 00h" \
             % (m.uc.reg_read(UC_X86_REG_AX) & 0xFF)
-    return "pass", "mode byte round-trips through [053Ch]"
+    for val in (0x00, 0x04, 0x40, 0x80, 0x84, 0x87, 0xFF):
+        m.uc.mem_write(0x053C, bytes([val]))
+        m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0B5A})
+        got_ax = m.uc.reg_read(UC_X86_REG_AX)
+        want_ax = 0x0B00 | val
+        if got_ax != want_ax:
+            return "fail", "AH=0Bh with [053Ch]=%02x returned AX=%04x, want %04x" \
+                % (val, got_ax, want_ax)
+    return "pass", "mode byte round-trips through [053Ch] and AH=0Bh returns it verbatim"
 
 
 def case_disp_atrsel(banks):
@@ -2944,14 +2952,39 @@ def case_kbd_dequeue(banks):
     m = Machine(banks, media=None)
     run_post(m)
     seg, off = ivt(m, 0x18)
-    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0500})
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x055A})
     if m.uc.reg_read(UC_X86_REG_BX) >> 8 != 0:
         return "fail", "AH=05h on an empty buffer returned BH=%d" \
             % (m.uc.reg_read(UC_X86_REG_BX) >> 8)
+    if m.uc.reg_read(UC_X86_REG_AX) != 0x055A:
+        return "fail", "AH=05h on an empty buffer changed AX to %04x, want 055a" \
+            % m.uc.reg_read(UC_X86_REG_AX)
+    # Empty AH=01h with stale bytes at KB_HEAD must report BH=0 without leaking stale data.
+    m.uc.mem_write(0x0502, bytes([0x41, 0x1D]))
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x015A, UC_X86_REG_BX: 0x01AA})
+    if m.uc.reg_read(UC_X86_REG_BX) != 0x00AA:
+        return "fail", "AH=01h on an empty buffer returned BX=%04x, want 00aa" \
+            % m.uc.reg_read(UC_X86_REG_BX)
+    if m.uc.reg_read(UC_X86_REG_AX) != 0x015A:
+        return "fail", "AH=01h on an empty buffer changed AX to %04x, want 015a" \
+            % m.uc.reg_read(UC_X86_REG_AX)
+    m.uc.mem_write(0x0502, bytes([0x00, 0x00]))
     for make in (0x1D, 0x2D):          # A, B make codes
         m.kbd_rx += bytes([make])
         s9, o9 = ivt(m, 0x09)
         m.invoke(s9, o9)
+    # AH=01h senses the head entry without consuming it.
+    head_before = m.word(0x0524)
+    count_before = m.byte(0x0528)
+    m.invoke(seg, off, regs={UC_X86_REG_AX: 0x015A, UC_X86_REG_BX: 0x00AA})
+    if m.uc.reg_read(UC_X86_REG_BX) != 0x01AA:
+        return "fail", "AH=01h with queued keys returned BX=%04x, want 01aa" \
+            % m.uc.reg_read(UC_X86_REG_BX)
+    if m.uc.reg_read(UC_X86_REG_AX) != 0x1D61:
+        return "fail", "AH=01h returned AX=%04x, want 1d61" \
+            % m.uc.reg_read(UC_X86_REG_AX)
+    if m.word(0x0524) != head_before or m.byte(0x0528) != count_before:
+        return "fail", "AH=01h consumed or altered the keyboard queue"
     for want in (0x61, 0x62):
         m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0500})
         if m.uc.reg_read(UC_X86_REG_BX) >> 8 != 1:
