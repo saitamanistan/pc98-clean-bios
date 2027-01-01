@@ -1,0 +1,43 @@
+import os
+import sys
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6 import QtCore, QtWidgets
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "gui"))
+import back_console
+
+
+class GuiMouseScalingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _make_screen(self, width, height, *, pixel_1to1=False, aspect_4_3=False):
+        s = back_console.Pc98Screen()
+        s.pixel_1to1 = pixel_1to1
+        s.aspect_4_3 = aspect_4_3
+        s.resize(width, height)
+        return s
+
+    def test_zoomed_2x_scales_and_accumulates_fractional_deltas(self):
+        s = self._make_screen(1280, 800, pixel_1to1=False, aspect_4_3=False)
+        self.assertEqual(s._scale_mouse_delta(1, 1), (0, 0))
+        self.assertEqual(s._scale_mouse_delta(1, 1), (1, 1))
+        self.assertEqual(s._scale_mouse_delta(-1, -1), (0, 0))
+        self.assertEqual(s._scale_mouse_delta(-1, -1), (-1, -1))
+
+    def test_aspect_4_3_scales_vertical_delta_to_400_lines(self):
+        s = self._make_screen(640, 480, pixel_1to1=True, aspect_4_3=True)
+        self.assertEqual(s._scale_mouse_delta(0, 6), (0, 5))
+
+    def test_leave_event_clears_pending_remainder(self):
+        s = self._make_screen(1280, 800, pixel_1to1=False, aspect_4_3=False)
+        self.assertEqual(s._scale_mouse_delta(1, 1), (0, 0))
+        s.leaveEvent(QtCore.QEvent(QtCore.QEvent.Leave))
+        self.assertEqual(s._scale_mouse_delta(1, 1), (0, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
