@@ -756,6 +756,9 @@ int fd_try_ipl(void)
             r++;
         }
     }
+    /* Clear POST/ITF messages before entering disk IPL (matching genuine/NP21W
+     * boot state; memory-switch bytes in the last 16 words are preserved). */
+    disp_vram_clear(0x20, 0xE1);
     wa_wr8(WA_DISK_BOOT, 0x90);
 #ifdef __WATCOMC__
     fd_jump_ipl_ow();

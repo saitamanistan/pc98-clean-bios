@@ -684,15 +684,17 @@ class ActivityLamp(QtWidgets.QWidget):
         self._active_color = QtGui.QColor(active_color)
         self._intensity = 0.0
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(2)
+        layout.setContentsMargins(4 if label else 0, 2 if label else 0, 4 if label else 0, 2 if label else 0)
+        layout.setSpacing(2 if label else 0)
         self._led = QtWidgets.QLabel()
         self._led.setFixedSize(12, 12)
-        self._lbl = QtWidgets.QLabel(label)
-        self._lbl.setStyleSheet("color: #9aa5b4; font-size: 10px;")
-        self._lbl.setAlignment(QtCore.Qt.AlignCenter)
         layout.addWidget(self._led, 0, QtCore.Qt.AlignCenter)
-        layout.addWidget(self._lbl, 0, QtCore.Qt.AlignCenter)
+        self._lbl = None
+        if label:
+            self._lbl = QtWidgets.QLabel(label)
+            self._lbl.setStyleSheet("color: #8fb8ff; font-size: 10px; font-weight: bold;")
+            self._lbl.setAlignment(QtCore.Qt.AlignCenter)
+            layout.addWidget(self._lbl, 0, QtCore.Qt.AlignCenter)
         self._update_style()
 
     def pulse(self):
@@ -864,6 +866,8 @@ class Pc98Screen(QtWidgets.QWidget):
         self._frame = None
         self._image = QtGui.QImage()
         self._last_mouse_pos = None
+        self._mouse_rem_x = 0.0
+        self._mouse_rem_y = 0.0
         self.mouse_event_cb = None
 
     @staticmethod
@@ -877,11 +881,24 @@ class Pc98Screen(QtWidgets.QWidget):
             mask |= 4
         return mask
 
+    def _scale_mouse_delta(self, raw_dx, raw_dy):
+        rect = self.target_rect()
+        if rect.width() <= 0 or rect.height() <= 0:
+            return raw_dx, raw_dy
+        fx = raw_dx * (640.0 / rect.width()) + self._mouse_rem_x
+        fy = raw_dy * (400.0 / rect.height()) + self._mouse_rem_y
+        dx = int(fx)
+        dy = int(fy)
+        self._mouse_rem_x = fx - dx
+        self._mouse_rem_y = fy - dy
+        return dx, dy
+
     def mouseMoveEvent(self, event):
         pos = event.position().toPoint()
         if self._last_mouse_pos is not None and self.mouse_event_cb is not None:
-            dx = pos.x() - self._last_mouse_pos.x()
-            dy = pos.y() - self._last_mouse_pos.y()
+            raw_dx = pos.x() - self._last_mouse_pos.x()
+            raw_dy = pos.y() - self._last_mouse_pos.y()
+            dx, dy = self._scale_mouse_delta(raw_dx, raw_dy)
             if dx != 0 or dy != 0:
                 self.mouse_event_cb(dx, dy, self._qt_buttons_mask(event.buttons()))
         self._last_mouse_pos = pos
@@ -904,6 +921,8 @@ class Pc98Screen(QtWidgets.QWidget):
 
     def leaveEvent(self, event):
         self._last_mouse_pos = None
+        self._mouse_rem_x = 0.0
+        self._mouse_rem_y = 0.0
         super().leaveEvent(event)
 
     def set_frame(self, frame):
@@ -1531,7 +1550,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.addToolBar(tb)
 
         # Add the MCP lamp with the other access indicators below.
-        self.lamps = {"mcp": ActivityLamp("MCP", "#4ea1ff")}
+        self.lamps = {"mcp": ActivityLamp("MCP", "#2b6cb0")}
 
         self.btn_fdd1 = QtWidgets.QPushButton()
         self.btn_fdd1.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -1567,13 +1586,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         tb.addSeparator()
 
         self.lamps.update({
-            "fdd1": ActivityLamp("FDD1", "#38d96c"),
-            "fdd2": ActivityLamp("FDD2", "#38d96c"),
-            "hdd": ActivityLamp("HDD", "#f5a623"),
-            "cmt": ActivityLamp("CMT", "#f5a623"),
-            "com": ActivityLamp("COM1 TX/RX", "#3dc2ff"),
-            "fm_opna": ActivityLamp("FM OPNA", "#e056fd"),
-            "kbd": ActivityLamp("KBD", "#7bed9f"),
+            "fdd1": ActivityLamp("FDD1", "#d95a1a"),
+            "fdd2": ActivityLamp("FDD2", "#d95a1a"),
+            "hdd": ActivityLamp("HDD", "#d95a1a"),
+            "cmt": ActivityLamp("CMT", "#d95a1a"),
+            "com": ActivityLamp("COM1 TX/RX", "#2b6cb0"),
+            "fm_opna": ActivityLamp("FM OPNA", "#2b6cb0"),
+            "kbd": ActivityLamp("KBD", "#2b6cb0"),
         })
         for lamp in self.lamps.values():
             tb.addWidget(lamp)
@@ -3019,9 +3038,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._cpu_speed_actions = {}
         for label, ips in (
             ("Unlimited", 0),
+            ("8086 5MHz (~0.3 MIPS)", 300_000),
             ("V30 8MHz (~1 MIPS)", 1_000_000),
+            ("286 10MHz (~1.5 MIPS)", 1_500_000),
+            ("286 12MHz (~2 MIPS)", 2_000_000),
             ("386SX 16MHz (~2.5 MIPS)", 2_500_000),
+            ("386DX 20MHz (~4 MIPS)", 4_000_000),
             ("386DX 33MHz (~6 MIPS)", 6_000_000),
+            ("486SX 25MHz (~10 MIPS)", 10_000_000),
+            ("486DX 33MHz (~14 MIPS)", 14_000_000),
             ("486DX2 66MHz (~20 MIPS)", 20_000_000),
         ):
             act_cpu = m_cpu.addAction(label)
@@ -3354,6 +3379,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_dock = QtWidgets.QDockWidget("FM / OPNA", self)
         self.opna_dock.setObjectName("opna_dock")
         opna_panel = QtWidgets.QWidget()
+        opna_panel.setObjectName("OpnaMdxPanel")
+        opna_panel.setStyleSheet(
+            "QWidget#OpnaMdxPanel { background-color: #070b12; }"
+            "QLabel { color: #4b7ec4; background: transparent; }"
+        )
         opna_layout = QtWidgets.QVBoxLayout(opna_panel)
         opna_layout.setContentsMargins(6, 6, 6, 6)
         opna_layout.setSpacing(2)
@@ -3374,16 +3404,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         # same advances and nearly the same look on both platforms.
         fixed_font = QtGui.QFont()
         _fixed_families = QtGui.QFontDatabase.families()
-        for _family in ("Menlo", "Courier New", "Liberation Mono",
-                        "DejaVu Sans Mono", "Consolas", "Monospace"):
+        for _family in ("Unifont", "Unifont-JP", "DejaVu Sans Mono",
+                        "Consolas", "Liberation Mono", "Menlo",
+                        "Courier New", "Monospace"):
             if _family in _fixed_families:
                 fixed_font.setFamily(_family)
                 break
         else:
             fixed_font = QtGui.QFontDatabase.systemFont(
                 QtGui.QFontDatabase.FixedFont)
-        fixed_font.setPixelSize(12)
+        fixed_font.setPixelSize(16 if "Unifont" in fixed_font.family() else 12)
         fixed_font.setFixedPitch(True)
+        fixed_font.setStyleStrategy(QtGui.QFont.NoAntialias)
+        fixed_font.setBold(False if "Unifont" in fixed_font.family() else True)
         fixed_fm = QtGui.QFontMetrics(fixed_font)
 
         def pin_label(label, lines=1):
@@ -3413,7 +3446,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.opna_ssg_volume, self.opna_ssg_volume_label = add_slider_row("SSG")
         self.opna_view = QtWidgets.QLabel()
         self.opna_view.setWordWrap(False)
-        pin_label(self.opna_view, 3)
+        pin_label(self.opna_view, 4)
         self.opna_view.setSizePolicy(
             QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         opna_layout.addWidget(self.opna_view)
@@ -3425,12 +3458,31 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             opna_layout.addWidget(keyboard)
             self.opna_channels.append((label, keyboard))
         self.opna_ssg = []
+        self.opna_ssg_noise_lamps = []
         for channel in ("A", "B", "C"):
             label = pin_label(QtWidgets.QLabel(f"SSG {channel} · —"))
+            tone_lbl = pin_label(QtWidgets.QLabel("· Tone"))
+            tone_lamp = ActivityLamp("", "#2b6cb0")
+            tone_lamp.setToolTip(f"SSG {channel} Tone LED")
+            noise_lbl = pin_label(QtWidgets.QLabel("· Noise"))
+            noise_lamp = ActivityLamp("", "#2b6cb0")
+            noise_lamp.setToolTip(f"SSG {channel} Noise LED")
+            vol_lbl = pin_label(QtWidgets.QLabel("· Vol  0"))
+            row = QtWidgets.QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(4)
+            row.addWidget(label, 0)
+            row.addWidget(tone_lbl, 0)
+            row.addWidget(tone_lamp, 0, QtCore.Qt.AlignVCenter)
+            row.addWidget(noise_lbl, 0)
+            row.addWidget(noise_lamp, 0, QtCore.Qt.AlignVCenter)
+            row.addWidget(vol_lbl, 0)
+            row.addStretch(1)
             keyboard = FmKeyboard()
-            opna_layout.addWidget(label)
+            opna_layout.addLayout(row)
             opna_layout.addWidget(keyboard)
             self.opna_ssg.append((label, keyboard))
+            self.opna_ssg_noise_lamps.append((tone_lamp, noise_lamp, vol_lbl))
         self.opna_adpcm_label = pin_label(QtWidgets.QLabel("ADPCM · STOP"))
         opna_layout.addWidget(self.opna_adpcm_label)
         self.opna_rhythm_label = pin_label(QtWidgets.QLabel("Rhythm"))
@@ -3819,18 +3871,18 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _rhythm_box_style(level_norm):
         base = _FIXED_STYLE + " font-size: 11px; font-weight: bold; border-radius: 3px; padding: 2px 4px;"
         if level_norm <= 0.02:
-            return base + " background: #1b2028; color: #5b6575; border: 1px solid #2d3542;"
+            return base + " background: #0d1522; color: #36507a; border: 1px solid #1d2d44;"
         t = max(0.0, min(1.0, level_norm))
         if t < 0.5:
             u = t * 2.0
-            r = int(28 + u * (34 - 28))
-            g = int(77 + u * (197 - 77))
-            b = int(46 + u * (94 - 46))
+            r = int(18 + u * (37 - 18))
+            g = int(42 + u * (99 - 42))
+            b = int(82 + u * (176 - 82))
         else:
             u = (t - 0.5) * 2.0
-            r = int(34 + u * (245 - 34))
-            g = int(197 + u * (158 - 197))
-            b = int(94 + u * (11 - 94))
+            r = int(37 + u * (59 - 37))
+            g = int(99 + u * (130 - 99))
+            b = int(176 + u * (206 - 176))
         return base + f" background: rgb({r},{g},{b}); color: #ffffff; border: 1px solid #e2e8f0;"
 
     def _refresh_opna_view(self):
@@ -3853,7 +3905,21 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if state == getattr(self, "_last_opna_debug", None):
             return
         self._last_opna_debug = state
+        def heat_span(key, text, raw_val):
+            prev_vals = getattr(self, "_opna_prev_fields", None)
+            if prev_vals is None:
+                prev_vals = {}
+                self._opna_prev_fields = prev_vals
+            changed = key in prev_vals and prev_vals[key] != raw_val
+            prev_vals[key] = raw_val
+            esc = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            if changed:
+                return f'<span style="color:#6cb2ff;">{esc}</span>'
+            return esc
+
         names = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
+        active_sources = []
+        fm_on = False
         for index, (label, keyboard) in enumerate(self.opna_channels):
             key, lo, hi = data[6 + index * 3:9 + index * 3]
             fnum = lo | ((hi & 7) << 8)
@@ -3864,8 +3930,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 hz = fnum * (2.0 ** (block - 1)) * 7987200 / (144 * 2**20)
                 midi = round(69 + 12 * math.log2(hz / 440))
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
-            label.setText(f"FM {index + 1}   {note:<3}   ·   Key-on {key:02X}")
+                fm_on = True
+            note_html = heat_span(f"fm{index}_note", f"{note:<3}", note)
+            key_html = heat_span(f"fm{index}_key", f"{key:02X}", key)
+            label.setText(f'<span style="white-space:pre;">FM {index + 1} {note_html} · Key-on {key_html}</span>')
             keyboard.set_note(midi)
+        if fm_on:
+            active_sources.append("FM")
+        ssg_tone_on = False
+        ssg_noise_on = False
         for index, (label, keyboard) in enumerate(self.opna_ssg):
             tone = not bool(ssg[7] & (1 << index))
             noise = not bool(ssg[7] & (8 << index))
@@ -3878,10 +3951,48 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 hz = 7987200 / (64 * max(1, period))
                 midi = round(69 + 12 * math.log2(hz / 440))
                 note = f"{names[midi % 12]}{midi // 12 - 1}"
-            label.setText(f"SSG {'ABC'[index]}   {note:<3}   ·   "
-                          f"Tone {'on ' if tone else 'off'}   ·   "
-                          f"Noise {'on ' if noise else 'off'}   ·   Vol {volume:>3}")
+                ssg_tone_on = True
+            lamp_entry = (self.opna_ssg_noise_lamps[index]
+                          if index < len(getattr(self, "opna_ssg_noise_lamps", ())) else None)
+            if isinstance(lamp_entry, tuple) and len(lamp_entry) == 3:
+                tone_lamp, noise_lamp, vol_lbl = lamp_entry
+            elif isinstance(lamp_entry, tuple):
+                tone_lamp = None
+                noise_lamp, vol_lbl = lamp_entry
+            else:
+                tone_lamp, noise_lamp, vol_lbl = None, lamp_entry, None
+            if tone and (level & 0x1F):
+                if tone_lamp is not None:
+                    tone_lamp.pulse()
+            elif tone_lamp is not None:
+                tone_lamp.decay()
+            if noise and (level & 0x1F):
+                ssg_noise_on = True
+                if noise_lamp is not None:
+                    noise_lamp.pulse()
+            elif noise_lamp is not None:
+                noise_lamp.decay()
+            note_html = heat_span(f"ssg{index}_note", f"{note:<3}", note)
+            vol_html = heat_span(f"ssg{index}_vol", f"{volume:>3}", volume)
+            if vol_lbl is not None:
+                label.setText(
+                    f'<span style="white-space:pre;">SSG {"ABC"[index]} {note_html}</span>'
+                )
+                vol_lbl.setText(
+                    f'<span style="white-space:pre;">· Vol {vol_html}</span>'
+                )
+            else:
+                tone_html = heat_span(f"ssg{index}_tone", 'on ' if tone else 'off', tone)
+                noise_html = heat_span(f"ssg{index}_noise", 'on ' if noise else 'off', noise)
+                label.setText(
+                    f'<span style="white-space:pre;">SSG {"ABC"[index]} {note_html} · '
+                    f'Tone {tone_html} · Noise {noise_html} · Vol {vol_html}</span>'
+                )
             keyboard.set_note(midi)
+        if ssg_tone_on:
+            active_sources.append("SSG")
+        if ssg_noise_on:
+            active_sources.append("Noise")
         adpcm = snapshot.get("adpcm") or (0,) * 8
         ctrl1, ctrl2 = adpcm[0], adpcm[1]
         delta_n = adpcm[2] | (adpcm[3] << 8)
@@ -3889,13 +4000,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         state = "PLAY" if (ctrl1 & 0x80) else ("REC" if (ctrl1 & 0x40) else "STOP")
         if ctrl1 & 0x10:
             state += " RPT"
+        if ctrl1 & 0x80:
+            active_sources.append("ADPCM")
         pan = ("L" if (ctrl2 & 0x80) else "") + ("R" if (ctrl2 & 0x40) else "") or "--"
         rate_hz = round(delta_n * 55467 / 65536) if delta_n else 0
+        state_html = heat_span("adpcm_state", f"{state:<8}", state)
+        rate_html = heat_span("adpcm_rate", f"{rate_hz:>5}", rate_hz)
+        lvl_html = heat_span("adpcm_lvl", f"{adpcm_lvl:>3}", adpcm_lvl)
         self.opna_adpcm_label.setText(
-            f"ADPCM · {state:<8} · {pan:<2} · {rate_hz:>5} Hz · Lvl {adpcm_lvl:>3}"
+            f'<span style="white-space:pre;">ADPCM · {state_html} · {pan:<2} · {rate_html} Hz · Lvl {lvl_html}</span>'
         )
         rhythm = snapshot.get("rhythm") or (0,) * 8
         r_mask, r_tl = rhythm[0] & 0x3F, rhythm[1] & 0x3F
+        if r_mask:
+            active_sources.append("Rhythm")
         self.opna_rhythm_label.setText(f"Rhythm · TL {r_tl:>2}")
         for bit, name in enumerate(("BD", "SD", "TOP", "HH", "TOM", "RIM")):
             if r_mask & (1 << bit):
@@ -3916,6 +4034,11 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         p_pan = ("L" if (dactrl & 0x20) else "") + ("R" if (dactrl & 0x10) else "") or "--"
         p_play = bool(fifoctrl & 0x80) and (fifo_cnt > 0 or p_lvl > 0)
         p_state = "PLAY" if p_play else ("ARM" if (fifoctrl & 0x80) else "STOP")
+        if p_play:
+            active_sources.append("86PCM")
+        self.opna_pcm86_box.setText(
+            f"86PCM · {p_state}" if p_state != "STOP" else "86PCM"
+        )
         self.opna_pcm86_box.setToolTip(
             f"86PCM · {p_state} · {p_rate} Hz · {p_bits} {p_pan} · FIFO {fifo_cnt}B"
         )
@@ -3926,11 +4049,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             p_norm = 0.0
         self.opna_pcm86_box.setStyleSheet(self._rhythm_box_style(p_norm))
         timers = ", ".join(name for bit, name in ((1, "A"), (2, "B")) if data[2] & bit)
+        active_txt = ", ".join(active_sources) if active_sources else "idle"
         self.opna_view.setText(
             f"YM2608 · {self.opna_audio_label} · {'Muted' if muted else '     '}\n"
             f"IRQ12: {'on ' if data[1] else 'off'} · Timers: {(timers or 'off'):<4} · "
             f"Busy: {'yes' if data[3] else 'no '}\n"
-            f"Address: {data[4]:02X}h / {data[5]:02X}h · I/O: {count:>10}"
+            f"Address: {data[4]:02X}h / {data[5]:02X}h · I/O: {count:>10}\n"
+            f"Active: {active_txt}"
         )
 
     def _jump_hex_addr(self):
@@ -4876,12 +5001,129 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         )
         th.start()
 
+    def _get_mcp_opna_state(self):
+        opna = (ctypes.c_uint8 * 24)()
+        ssg = (ctypes.c_uint8 * 14)()
+        adpcm = (ctypes.c_uint8 * 8)()
+        rhythm = (ctypes.c_uint8 * 8)()
+        pcm86 = (ctypes.c_uint8 * 8)()
+        cnt = Pc98AccessCounters()
+        self.lib.pc98_get_opna_debug(self.machine, opna)
+        self.lib.pc98_get_opna_ssg_debug(self.machine, ssg)
+        self.lib.pc98_get_opna_adpcm_debug(self.machine, adpcm)
+        self.lib.pc98_get_opna_rhythm_debug(self.machine, rhythm)
+        self.lib.pc98_get_opna_pcm86_debug(self.machine, pcm86)
+        self.lib.pc98_get_access_counters(self.machine, ctypes.byref(cnt))
+        fm = []
+        fm_on = False
+        for i in range(6):
+            key, lo, hi = int(opna[6 + i * 3]), int(opna[7 + i * 3]), int(opna[8 + i * 3])
+            fnum = lo | ((hi & 7) << 8)
+            block = (hi >> 3) & 7
+            on = bool(key and fnum)
+            fm_on = fm_on or on
+            fm.append({"ch": i + 1, "key_on": key, "fnum": fnum, "block": block, "active": on})
+        ssg_ch = []
+        ssg_tone_on = False
+        ssg_noise_on = False
+        for i, ch_name in enumerate(("A", "B", "C")):
+            tone = not bool(ssg[7] & (1 << i))
+            noise = not bool(ssg[7] & (8 << i))
+            period = int(ssg[2 * i]) | ((int(ssg[2 * i + 1]) & 15) << 8)
+            level = int(ssg[8 + i])
+            vol = level & 0x1F
+            if tone and vol:
+                ssg_tone_on = True
+            if noise and vol:
+                ssg_noise_on = True
+            ssg_ch.append({"ch": ch_name, "tone": tone, "noise": noise, "period": period, "level": level})
+        adpcm_on = bool(adpcm[0] & 0x80)
+        rhythm_mask = int(rhythm[0]) & 0x3F
+        fifo_cnt = int(pcm86[4]) | (int(pcm86[5]) << 8)
+        pcm86_on = bool(pcm86[0] & 0x80) and (fifo_cnt > 0 or int(pcm86[6]) > 0)
+        active = []
+        if fm_on:
+            active.append("FM")
+        if ssg_tone_on:
+            active.append("SSG")
+        if ssg_noise_on:
+            active.append("Noise")
+        if adpcm_on:
+            active.append("ADPCM")
+        if rhythm_mask:
+            active.append("Rhythm")
+        if pcm86_on:
+            active.append("86PCM")
+        return {
+            "enabled": bool(opna[0]),
+            "irq12": bool(opna[1]),
+            "timers": [n for bit, n in ((1, "A"), (2, "B")) if opna[2] & bit],
+            "busy": bool(opna[3]),
+            "address": [int(opna[4]), int(opna[5])],
+            "io_count": int(cnt.fm_opna),
+            "active": active,
+            "fm": fm,
+            "ssg": ssg_ch,
+            "adpcm": {"playing": adpcm_on, "ctrl1": int(adpcm[0]), "ctrl2": int(adpcm[1]), "level": int(adpcm[4])},
+            "rhythm": {"mask": rhythm_mask, "tl": int(rhythm[1]) & 0x3F},
+            "pcm86": {"playing": pcm86_on, "armed": bool(pcm86[0] & 0x80), "fifo": fifo_cnt, "level": int(pcm86[6])},
+        }
+
+    def _get_mcp_settings(self):
+        return {
+            "cpu_ips_limit": int(getattr(self, "cpu_ips_limit", 0)),
+            "turbo": int(getattr(self, "cpu_ips_limit", 0)) == 0,
+            "machine_model": int(getattr(self, "machine_model", 2)),
+            "gdc_clock_override": int(getattr(self, "gdc_clock_override", -1)),
+            "opna_buffer_ms": int(getattr(self, "opna_buffer_ms", 80)),
+            "fdd_latency": bool(getattr(self, "fdd_latency", False)),
+            "fdd_auto_save": bool(getattr(self, "fdd_auto_save", True)),
+            "boot_drive": getattr(self, "_boot_drive", None) or "auto",
+            "dipsw": [int(v) & 0xFF for v in getattr(self, "dipsw", _DEFAULT_DIPSW)],
+            "fdd1": self._fdd1_path,
+            "fdd2": self._fdd2_path,
+            "hdd1": self._hdd1_path,
+            "hdd2": self._hdd2_path,
+        }
+
     def mcp_call_tool(self, name, args):
         if QtCore.QThread.currentThread() == self.thread():
             self._pulse_mcp_lamp()
         else:
             QtCore.QMetaObject.invokeMethod(
                 self, "_pulse_mcp_lamp", QtCore.Qt.QueuedConnection)
+        if name == "pc98_get_opna_state":
+            return self._get_mcp_opna_state()
+
+        if name == "pc98_get_settings":
+            return self._get_mcp_settings()
+
+        if name == "pc98_set_settings":
+            reboot = bool(args.get("reboot", True))
+            if "turbo" in args and "cpu_ips_limit" not in args:
+                self._set_cpu_ips_limit(0 if args["turbo"] else getattr(self, "_last_limited_cpu_ips", 1_000_000))
+            if "cpu_ips_limit" in args:
+                self._set_cpu_ips_limit(int(args["cpu_ips_limit"]))
+            if "gdc_clock_override" in args:
+                self._set_gdc_clock_override(int(args["gdc_clock_override"]))
+            if "opna_buffer_ms" in args:
+                self._set_opna_buffer_ms(int(args["opna_buffer_ms"]))
+            if "fdd_latency" in args:
+                self._set_fdd_latency(bool(args["fdd_latency"]))
+            if "fdd_auto_save" in args:
+                self._set_fdd_auto_save(bool(args["fdd_auto_save"]))
+            if "boot_drive" in args:
+                bd = str(args["boot_drive"] or "").strip().lower()
+                self._set_boot_drive(bd if bd in ("fdd1", "hdd1") else None)
+            if "dipsw" in args:
+                vals = args["dipsw"]
+                if not isinstance(vals, (list, tuple)) or len(vals) != 3:
+                    raise ValueError("dipsw must be a 3-element array of integers")
+                self._set_dipsw([int(v) & 0xFF for v in vals], reboot=reboot)
+            if "machine_model" in args:
+                self._set_machine_model(int(args["machine_model"]), reboot=reboot)
+            return self._get_mcp_settings()
+
         if name == "pc98_get_state":
             regs = Pc98Regs()
             self.lib.pc98_get_regs(self.machine, ctypes.byref(regs))
@@ -4895,6 +5137,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 "running": self.running,
                 "fdd1": self._fdd1_path,
                 "fdd2": self._fdd2_path,
+                "settings": self._get_mcp_settings(),
                 "regs": {f: int(getattr(regs, f)) for f, _ in Pc98Regs._fields_},
                 "regs_hex": {
                     "cs_ip": f"{regs.cs:04X}:{regs.ip:04X}",

@@ -59,11 +59,13 @@ class GuiOpnaTest(unittest.TestCase):
                 self.assertIsNone(win.opna_ssg[1][1].note)
                 self.assertIsNone(win.opna_ssg[2][1].note)
 
-                # Mute channel A volume -> keyboard note clears
+                # Mute channel A volume -> keyboard note clears & changed field turns hot
                 ssg_data[8] = 0
                 win.frame_worker._snap["ssg"] = tuple(ssg_data)
                 win._refresh_opna_view()
                 self.assertIsNone(win.opna_ssg[0][1].note)
+                _, _, vol_lbl = win.opna_ssg_noise_lamps[0]
+                self.assertIn("#6cb2ff", vol_lbl.text())
             finally:
                 win.frame_worker = orig_worker
         finally:

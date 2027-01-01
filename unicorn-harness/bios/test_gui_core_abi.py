@@ -1065,6 +1065,173 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_opna_irq12_does_not_refire_after_early_eoi_while_level_high(self):
+        import time
+
+        class Pc98Config(ctypes.Structure):
+            _fields_ = [
+                ("ext_mib", ctypes.c_uint32),
+                ("a20_enabled", ctypes.c_int),
+                ("gdc_vsync", ctypes.c_int),
+                ("gdc_vsync_period", ctypes.c_int),
+                ("timer_irq", ctypes.c_int),
+                ("timer_cpu_hz", ctypes.c_uint32),
+                ("ide_present", ctypes.c_int),
+                ("pp1284_present", ctypes.c_int),
+                ("prt_ready", ctypes.c_int),
+                ("gfx_enabled", ctypes.c_int),
+                ("log_ports", ctypes.c_int),
+                ("fd_drives_mask", ctypes.c_uint32),
+                ("machine_model", ctypes.c_int),
+            ]
+
+        self.lib.pc98_enable_opna.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_enable_opna.restype = ctypes.c_int
+        self.lib.pc98_config_default.argtypes = [ctypes.c_void_p]
+        cfg = Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 1
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            self.assertEqual(self.lib.pc98_enable_opna(m), 0)
+            # INT 14h stub that counts entries in [0x3000], sends early EOI, and does NOT reset Timer A.
+            # inc word [0x3000]; mov al, 0x20; out 0x08, al; out 0x00, al; iret
+            stub = bytes([0xFF, 0x06, 0x00, 0x30, 0xB0, 0x20, 0xE6, 0x08, 0xE6, 0x00, 0xCF])
+            self.lib.pc98_mem_write(m, 0x1000, stub, len(stub))
+            self.lib.pc98_mem_write(m, 0x14 * 4, struct.pack("<HH", 0x1000, 0x0000), 4)
+            self.lib.pc98_mem_write(m, 0x3000, bytes([0, 0]), 2)
+            self.lib.pc98_mem_write(m, 0x2000, bytes([0xFB, 0xEB, 0xFE]), 3)
+            self.lib.pc98_port_out(m, 0x02, 0x7F, 1)  # unmask IR7 cascade
+            self.lib.pc98_port_out(m, 0x0A, 0xEF, 1)  # unmask slave IR4 (OPNA)
+
+            for reg, val in ((0x24, 0xFF), (0x25, 0x03), (0x27, 0x3F)):
+                self.lib.pc98_port_out(m, 0x188, reg, 1)
+                self.lib.pc98_port_out(m, 0x18A, val, 1)
+
+            time.sleep(0.002)
+            self.lib.pc98_run(m, 0x0000, 0x2000, 5000)
+
+            cnt = (ctypes.c_uint8 * 2)()
+            self.lib.pc98_mem_read(m, 0x3000, cnt, 2)
+            entries = cnt[0] | (cnt[1] << 8)
+            self.assertEqual(entries, 1, f"INT 14h re-fired {entries} times while OPNA IRQ stayed high")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_soft_reset_port_f0_exits_protected_mode(self):
+        m = self._make_vsync_machine()
+        try:
+            # Build a minimal GDT at 0x0500: null, 16-bit code base 0 limit 64K, data base 0 limit 64K
+            gdt = (
+                struct.pack("<HHHH", 0, 0, 0, 0)
+                + struct.pack("<HHHH", 0xFFFF, 0x0000, 0x9A00, 0x0000)
+                + struct.pack("<HHHH", 0xFFFF, 0x0000, 0x9200, 0x0000)
+            )
+            gdtr = struct.pack("<HI", len(gdt) - 1, 0x0500)
+            self.lib.pc98_mem_write(m, 0x0500, gdt, len(gdt))
+            self.lib.pc98_mem_write(m, 0x0520, gdtr, len(gdtr))
+
+            # Code at 0x0000:1000:
+            #   cli
+            #   lgdt [0x0520]
+            #   smsw ax; or ax, 1; lmsw ax
+            #   out 0xF0, al   ; CPU reset while CR0.PE=1
+            #   hlt
+            code = bytes([
+                0xFA,                               # cli
+                0x0F, 0x01, 0x16, 0x20, 0x05,       # lgdt [0x0520]
+                0x0F, 0x01, 0xE0,                   # smsw ax
+                0x0D, 0x01, 0x00,                   # or ax, 1
+                0x0F, 0x01, 0xF0,                   # lmsw ax
+                0xE6, 0xF0,                         # out 0xF0, al
+                0xF4,                               # hlt
+            ])
+            self.lib.pc98_mem_write(m, 0x1000, code, len(code))
+            # Put a harmless HLT at FFFF:0000 (0xFFFF0) or check regs right after soft reset
+            self.lib.pc98_run(m, 0x0000, 0x1000, 20)
+
+            mode = Pc98Mode()
+            self.lib.pc98_get_mode(m, ctypes.byref(mode))
+            self.assertFalse(mode.is_pm, f"CR0.PE should be cleared after out 0xF0, got CR0={mode.cr0:#x}")
+            regs = Pc98Regs()
+            self.lib.pc98_get_regs(m, ctypes.byref(regs))
+            self.assertEqual((regs.cs, regs.ip), (0xFFFF, 0x0000))
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_port_33_bit3_reports_400_line_crt_on_analog_models(self):
+        v = self.lib.pc98_port_in(self.m, 0x33, 1)
+        self.assertTrue(
+            v & 0x08,
+            f"port 0x33 bit 3 should be set for 400-line CRT model, got {v:#x}",
+        )
+
+    def test_gdc_figd_routes_planes_from_ead_high_bits(self):
+        # PC-98 graphics GDC EAD bits 15:14 select B/R/G/I plane:
+        # 0x4000->B(A8000), 0x8000->R(B0000), 0xC000->G(B8000), 0x0000->I(E0000)
+        bases = (0xA8000, 0xB0000, 0xB8000, 0xE0000)
+        for ead, target in (
+            (0x4000, 0xA8000),
+            (0x8000, 0xB0000),
+            (0xC000, 0xB8000),
+            (0x0000, 0xE0000),
+        ):
+            zero = bytes(1)
+            for b in bases:
+                self.lib.pc98_mem_write(self.m, b, zero, 1)
+            # PRAM[8..9] = 0xFFFF (solid pattern)
+            self.lib.pc98_port_out(self.m, 0xA2, 0x78, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, 0xFF, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, 0xFF, 1)
+            # WDAT mod=3 (SET)
+            self.lib.pc98_port_out(self.m, 0xA2, 0x23, 1)
+            # CSRW = ead, dad = 0
+            self.lib.pc98_port_out(self.m, 0xA2, 0x49, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, ead & 0xFF, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, (ead >> 8) & 0xFF, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+            # FIGS (single dot) + FIGD
+            self.lib.pc98_port_out(self.m, 0xA2, 0x4C, 1)
+            self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+            self.lib.pc98_port_out(self.m, 0xA2, 0x6C, 1)
+            for b in bases:
+                buf = (ctypes.c_uint8 * 1)()
+                self.lib.pc98_mem_read(self.m, b, buf, 1)
+                expected = 0x80 if b == target else 0x00
+                self.assertEqual(
+                    buf[0],
+                    expected,
+                    f"EAD={ead:#06x}: plane {b:#x} got {buf[0]:#x}, expected {expected:#x}",
+                )
+
+    def test_gdc_figd_masks_dc_to_14_bits(self):
+        # Clear first row of B plane (y=0, x=0..15)
+        self.lib.pc98_mem_write(self.m, 0xA8000, bytes(2), 2)
+        # PRAM[8..9] = 0xFFFF (solid pattern)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x78, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0xFF, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0xFF, 1)
+        # WDAT mod=3 (SET)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x23, 1)
+        # CSRW = 0x4000 (B plane, x=0, y=0)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x49, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0x40, 1)
+        self.lib.pc98_port_out(self.m, 0xA0, 0x00, 1)
+        # FIGS: line (0x08), DIR=1 (right), DC=0x4004 (bit 14 set, low 14 bits = 4 -> 5 px)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x4C, 1)
+        for p in (0x09, 0x04, 0x40, 0xFC, 0xFF, 0xF8, 0xFF, 0x00, 0x00):
+            self.lib.pc98_port_out(self.m, 0xA0, p, 1)
+        self.lib.pc98_port_out(self.m, 0xA2, 0x6C, 1)
+        buf = (ctypes.c_uint8 * 2)()
+        self.lib.pc98_mem_read(self.m, 0xA8000, buf, 2)
+        self.assertEqual(
+            (buf[0], buf[1]),
+            (0xF8, 0x00),
+            f"expected 5 pixels (0xF8, 0x00), got ({buf[0]:#x}, {buf[1]:#x})",
+        )
+
     def _egc_registers(self, values):
         self.lib.pc98_port_out(self.m, 0x6A, 0x07, 1)
         self.lib.pc98_port_out(self.m, 0x6A, 0x05, 1)
@@ -1845,6 +2012,71 @@ class GuiCoreAbiTests(unittest.TestCase):
 
         self.lib.pc98_set_fdd_latency(self.m, 0)
         self.assertEqual(self.lib.pc98_get_fdd_latency(self.m), 0)
+
+    def test_fdc_seek_raises_irq11_int13(self):
+        # Unmask master cascade (IR7) and slave FDC (IR3).
+        self.lib.pc98_port_out(self.m, 0x02, 0x7F, 1)
+        self.lib.pc98_port_out(self.m, 0x0A, 0xF7, 1)
+        # Install minimal INT 13h (IRQ11) handler at 0000:0500:
+        #   push ax
+        #   inc byte ptr cs:[0x0580]   ; counter
+        #   mov al, 0x20
+        #   out 0x08, al               ; slave EOI
+        #   out 0x00, al               ; master EOI
+        #   pop ax
+        #   iret
+        handler = bytes([
+            0x50,
+            0x2E, 0xFE, 0x06, 0x80, 0x05,
+            0xB0, 0x20,
+            0xE6, 0x08,
+            0xE6, 0x00,
+            0x58,
+            0xCF,
+        ])
+        self.lib.pc98_mem_write(self.m, 0x0500, handler, len(handler))
+        self.lib.pc98_mem_write(self.m, 0x0580, b"\x00", 1)
+        self.lib.pc98_mem_write(self.m, 0x13 * 4, bytes([0x00, 0x05, 0x00, 0x00]), 4)
+        # Guest code at 0000:2000:
+        #   xor ax, ax; mov ds, ax; mov ss, ax; mov sp, 0x0700
+        #   sti
+        #   mov al, 0x01; out 0xBE, al ; 2HD mode
+        #   mov al, 0x0F; out 0x92, al ; SEEK
+        #   mov al, 0x00; out 0x92, al ; drive 0, head 0
+        #   mov al, 0x03; out 0x92, al ; cylinder 3
+        # wait_loop:
+        #   cmp byte ptr ds:[0x0580], 0
+        #   je wait_loop
+        #   hlt
+        code = bytes([
+            0x31, 0xC0, 0x8E, 0xD8, 0x8E, 0xD0, 0xBC, 0x00, 0x07,
+            0xFB,
+            0xB0, 0x01, 0xE6, 0xBE,
+            0xB0, 0x0F, 0xE6, 0x92,
+            0xB0, 0x00, 0xE6, 0x92,
+            0xB0, 0x03, 0xE6, 0x92,
+            0x80, 0x3E, 0x80, 0x05, 0x00,
+            0x74, 0xF9,
+            0xF4,
+        ])
+        self.lib.pc98_mem_write(self.m, 0x2000, code, len(code))
+        # First slice issues SEEK and enters the wait loop; subsequent slices
+        # deliver IRQ11 (INT 13h) and execute the handler to completion.
+        self.lib.pc98_run(self.m, 0x0000, 0x2000, 200)
+        for _ in range(4):
+            regs = Pc98Regs()
+            self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+            self.lib.pc98_run(self.m, regs.cs, regs.ip, 200)
+
+        out = (ctypes.c_uint8 * 1)()
+        self.lib.pc98_mem_read(self.m, 0x0580, out, 1)
+        self.assertEqual(out[0], 1, "expected INT 13h (IRQ11) handler to run after FDC SEEK")
+        # SENSE INTERRUPT STATUS (08h) should report SE (0x20) and cylinder 3.
+        self.lib.pc98_port_out(self.m, 0x92, 0x08, 1)
+        st0 = self.lib.pc98_port_in(self.m, 0x92, 1)
+        pcn = self.lib.pc98_port_in(self.m, 0x92, 1)
+        self.assertEqual(st0 & 0xF0, 0x20)
+        self.assertEqual(pcn, 0x03)
 
     def test_pit1_beep_tone_and_ppi_gate(self):
         self.lib.pc98_read_opna_pcm.argtypes = [
