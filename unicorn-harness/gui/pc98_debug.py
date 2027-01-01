@@ -30,7 +30,7 @@ def guide(available):
             "reproduce": "Use copied media. pc98_run_until resumes the guest. Poll op=status or use op=cancel.",
             "reverse": "Pause for pc98_checkpoint and pc98_restore. pc98_reverse op=back undoes up to "
                        "eight recorded op=step calls. Host disk writes cannot be undone.",
-            "compare": "Give pc98_compare aligned reference and observed event arrays from two runs.",
+            "compare": "Run pc98_bios_compare for paired BIOS calls. Use pc98_compare for existing event arrays.",
         },
         limits="History retains 4096 events. Recording affects timing. Restore prior recording and detail settings.",
         spec="spec/debugger.md",
@@ -51,7 +51,7 @@ SPECS = {
     "bios_log": ("Read interrupts and observed returns.", dict(limit=LIMIT)),
     "disk_log": ("Read INT 1Bh, FDC and IDE events.", dict(limit=LIMIT)),
     "last_writer": ("Find latest recorded write covering address.", dict(address=ADDRESS)),
-    "memory_origin": ("Trace recorded MOVS and FDC/IDE DMA. Enable history detail before tracing CPU copies.", dict(address=ADDRESS)),
+    "memory_origin": ("Trace data reads, transforms, self-modification and FDC/IDE DMA. Enable history detail before tracing CPU copies.", dict(address=ADDRESS)),
     "find_loop": ("Find a repeated instruction suffix. Uses blocks in lightweight mode.", {}),
     "display_diagnose": ("Inspect CRT pages, GDC and rendered output.", {}),
     "diagnose": ("Start here before reset or resume. Read CPU stop, events, loop and display. See pc98_debug_guide.", {}),
@@ -71,7 +71,7 @@ TOOLS = [dict(name="pc98_" + name, description=desc, inputSchema={
     for name, (desc, props) in SPECS.items()]
 
 REGS = "ax bx cx dx si di bp sp cs ds es ss ip flags".split()
-KINDS = ("", "int", "in", "out", "code", "write", "error", "fdc", "ide")
+KINDS = ("", "int", "in", "out", "code", "write", "error", "fdc", "ide", "read", "gap")
 SERVICES = {0x18: "keyboard/display", 0x1b: "disk", 0x1c: "clock",
             0x1f: "extended BIOS", 0x21: "DOS", 0x33: "mouse", 0xad: "GPUT2"}
 DOS = {0x3d: "open", 0x3e: "close", 0x3f: "read", 0x40: "write",
@@ -107,6 +107,10 @@ def decode(events, ports):
             row["device"] = ports.get(e.address, "OPNA" if 0x188 <= e.address <= 0x18e else "unknown")
         else:
             row["regs"] = {k: getattr(e, k) for k in REGS}
+        if kind == "code":
+            row["bytes"] = (e.value | (e.aux << 32)).to_bytes(8, "little")[:e.size].hex()
+        if kind == "read":
+            row.pop("value")  # address observation, never issue an extra MMIO read
         if kind == "int":
             row["service"] = SERVICES.get(e.address, "interrupt/exception")
             row["ah"] = ah = e.ax >> 8
@@ -154,29 +158,140 @@ def address(value):
     return a
 
 
-def origin(rows, addr, follow):
-    chain = []
-    for i in range(len(rows)-1, -1, -1):
-        r = rows[i]
-        if r["kind"] not in ("write", "fdc", "ide") or not 0 <= addr-r["address"] < r["size"]:
+def lane(name, offset):
+    """Map aliased x86 byte lanes to a register family."""
+    if name in ("ah", "bh", "ch", "dh", "al", "bl", "cl", "dl"):
+        return name[0] + "x", offset + int(name.endswith("h"))
+    return name.removeprefix("e"), offset
+
+
+def writes_lane(name, target):
+    family, start = lane(name, 0)
+    if family != target[0]:
+        return False
+    width = 4 if name.startswith("e") else 2
+    if len(name) == 2 and name[1] in "hl":
+        width = 1
+    return start <= target[1] < start + width
+
+
+def dependency(rows, index, offset, md):
+    """Walk backwards from a store, stopping at an unknown register definition."""
+    import capstone as cs
+    target = None
+    transforms = []
+    reads = []
+    for i in range(index-1, -1, -1):
+        row = rows[i]
+        if row["kind"] == "read":
+            reads.append(row)
             continue
-        if r["kind"] in ("fdc", "ide"):
-            if r["operation"] == "write":
+        if row["kind"] in ("gap", "int", "error"):
+            break
+        if row["kind"] != "code":
+            continue
+        if row["size"] > 8 or not row["size"]:
+            break
+        ins = next(md.disasm(bytes.fromhex(row["bytes"]), 0, 1), None)
+        if not ins or ins.size != row["size"]:
+            break
+        op = ins.mnemonic.split()[-1]
+        operands = ins.operands
+        if target is None:
+            if (row["cs"], row["ip"]) != (rows[index]["cs"], rows[index]["ip"]):
+                break
+            if op.startswith("stos"):
+                target = ("ax", offset)
+                reads.clear()
                 continue
-            chain.append(dict(r, offset=r.get("sector_offset", 0) + addr-r["address"]))
+        else:
+            family, pos = target
+            written = [ins.reg_name(reg) for reg in ins.regs_access()[1]]
+            if not any(writes_lane(reg, target) for reg in written):
+                reads.clear()
+                continue
+            if not operands or operands[0].type != cs.CS_OP_REG:
+                break
+            dest, start = lane(ins.reg_name(operands[0].reg), 0)
+            if dest != family or not start <= pos < start + operands[0].size:
+                break
+            offset = pos - start
+        if op in ("xor", "add", "sub", "and", "or", "inc", "dec", "not",
+                  "neg", "rol", "ror", "shl", "shr", "sar"):
+            if len(operands) > 1 and operands[1].type != cs.CS_OP_IMM:
+                break
+            if operands[0].size != 1 and op not in ("xor", "and", "or", "not"):
+                break
+            transforms.append(op)
+            if target is not None:
+                reads.clear()
+                continue
+        elif op == "mov" or op.startswith(("movs", "lods")) or op == "movzx":
+            if len(operands) < 2:
+                break
+            source = operands[1]
+            if source.size <= offset:
+                break
+            if source.type == cs.CS_OP_REG:
+                target = lane(ins.reg_name(source.reg), offset)
+                reads.clear()
+                continue
+            if source.type != cs.CS_OP_MEM:
+                break
+        else:
             break
-        chain.append(r)
-        if not follow or not i:
+        if len(reads) == 1 and offset < reads[0]["size"]:
+            return reads[0]["address"] + offset, i, transforms[::-1]
+        break
+    return None, index, transforms[::-1]
+
+
+def writer_index(rows, end, addr):
+    for i in range(end - 1, -1, -1):
+        row = rows[i]
+        if row["kind"] == "gap":
+            return None
+        if row["kind"] != "write" and not (
+                row["kind"] in ("fdc", "ide") and row["operation"] == "read"):
+            continue
+        if 0 <= addr - row["address"] < row["size"]:
+            return i
+    return None
+
+
+def origin(rows, addr, follow):
+    import capstone as cs
+    md = cs.Cs(cs.CS_ARCH_X86, cs.CS_MODE_16)
+    md.detail = True
+    chain = []
+    # Retain the historical order of reads: overwriting a source between a
+    # load and a later store must not change the value's original dependency.
+    start = next((j+1 for j in range(len(rows)-1, -1, -1) if rows[j]["kind"] == "gap"), 0)
+    rows = rows[start:]
+    end = len(rows)
+    truncated = False
+    while (i := writer_index(rows, end, addr)) is not None:
+        if len(chain) == 64:
+            truncated = True
             break
-        code = rows[i-1]
-        if code["kind"] != "code" or (code["cs"], code["ip"]) != (r["cs"], r["ip"]):
+        r = rows[i]
+        hits = [j for j, e in enumerate(rows) if e["kind"] == "code" and
+                0 < e["size"] <= 15 and 0 <= addr-e["address"] < e["size"]]
+        event = dict(r, byte=addr, previously_executed=any(j < i for j in hits),
+                     executed_after=any(j > i for j in hits))
+        chain.append(event)
+        if r["kind"] != "write":
+            event["offset"] = r.get("sector_offset", 0) + addr-r["address"]
             break
-        op = code["value"].to_bytes(4, "little").lstrip(bytes.fromhex("f2 f3 66"))
-        if not op or op[0] not in (0xa4, 0xa5):
+        if not follow:
             break
-        regs = code["regs"]
-        addr = (regs["ds"] << 4) + regs["si"] + addr-r["address"]
-    return dict(writer=chain[0] if chain else None, chain=chain, scope="recorded events only")
+        src, end, ops = dependency(rows, i, addr-r["address"], md)
+        event["transforms"] = ops
+        if src is None:
+            break
+        event["source"] = addr = src
+    return dict(writer=chain[0] if chain else None, chain=chain,
+                truncated=truncated, scope="recorded events only")
 
 
 def compare(left, right):
@@ -256,7 +371,7 @@ class Debugger:
             slot = 0
         rc = self.lib.pc98_debug_slot(self.m, slot, int(step or name == "checkpoint"))
         if rc:
-            raise ValueError({-2: "FDC transfer active", -3: "disk changed", -4: "audio configuration changed"}.get(
+            raise ValueError({-3: "disk changed", -4: "audio configuration changed"}.get(
                 rc, "checkpoint unavailable"))
         if step:
             self.stack.append(slot)

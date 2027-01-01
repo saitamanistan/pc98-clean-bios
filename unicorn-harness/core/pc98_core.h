@@ -390,7 +390,7 @@ int pc98_mem_read_linear(pc98_machine_t *m, uint32_t linear, uint8_t *buf,
                          uint32_t len);
 
 /* Rolling debugger history. Call under the emulation lock. */
-enum { DBG_INT = 1, DBG_IN, DBG_OUT, DBG_CODE, DBG_WRITE, DBG_ERROR, DBG_FDC, DBG_IDE };
+enum { DBG_INT = 1, DBG_IN, DBG_OUT, DBG_CODE, DBG_WRITE, DBG_ERROR, DBG_FDC, DBG_IDE, DBG_READ, DBG_GAP };
 typedef struct {
     uint64_t seq, ticks;
     uint32_t kind, address, value, size, aux;

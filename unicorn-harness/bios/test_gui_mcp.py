@@ -109,6 +109,7 @@ class GuiMcpServerTests(unittest.TestCase):
         self.assertIn("pc98_diagnose", instructions)
         self.assertIn("pc98_debug_guide", instructions)
         self.assertIn("pc98_debug_guide", tool_names)
+        self.assertIn("pc98_bios_compare", tool_names)
         guide = json.loads(results["guide"]["result"]["content"][0]["text"])
         self.assertTrue(guide["available"])
         self.assertIn("pc98_memory_origin", guide["workflows"]["memory"])

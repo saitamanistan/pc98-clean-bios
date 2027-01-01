@@ -130,7 +130,7 @@ class RigError(Exception):
 # libunicorn bundled with the installed unicorn package with
 # RTLD_GLOBAL first, and the .so's uc_* symbols resolve from it.
 
-def _load_lib():
+def _load_lib(prebuilt=None):
     import unicorn
     pkg = os.path.dirname(unicorn.__file__)
     for name in ("libunicorn.so.2", "libunicorn.so"):
@@ -138,10 +138,10 @@ def _load_lib():
         if os.path.exists(path):
             ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
             break
-    so = os.path.join(_HERE, "libgenuine_run_c.so")
+    so = prebuilt or os.path.join(_HERE, "libgenuine_run_c.so")
     src = os.path.join(_HERE, "genuine_run_c.c")
-    if (not os.path.exists(so)
-            or os.path.getmtime(so) < os.path.getmtime(src)):
+    if prebuilt is None and (not os.path.exists(so)
+                             or os.path.getmtime(so) < os.path.getmtime(src)):
         subprocess.run(
             ["make", "-C", _HERE,
              "PYTHON=" + sys.executable, "libgenuine_run_c.so"],

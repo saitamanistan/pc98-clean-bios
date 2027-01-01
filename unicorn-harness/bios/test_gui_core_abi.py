@@ -251,6 +251,90 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_get_opna_adpcm_debug(self.m, out)
         self.assertEqual(out[2], 0xba)
 
+    def test_debug_sasi_replay(self):
+        lib, m = self.lib, self.m
+        lib.pc98_debug_slot.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int]
+        lib.pc98_sasi_load_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "debug.raw")
+            with open(path, "wb") as disk:
+                disk.write(bytes(range(256)) * 8)
+            self.assertEqual(lib.pc98_sasi_load_file(m, path.encode()), 0)
+
+            def command(op):
+                lib.pc98_port_out(m, 0x80, 1, 1)
+                lib.pc98_port_out(m, 0x82, 0x20, 1)
+                for value in (op, 0, 0, 0, 1, 0):
+                    lib.pc98_port_out(m, 0x80, value, 1)
+
+            command(8)
+            self.assertEqual(lib.pc98_port_in(m, 0x80, 1), 0)
+            self.assertEqual(lib.pc98_debug_slot(m, 0, 1), 0)
+            for _ in range(2):
+                self.assertEqual([lib.pc98_port_in(m, 0x80, 1) for _ in range(16)], list(range(1, 17)))
+                self.assertEqual(lib.pc98_debug_slot(m, 0, 0), 0)
+            lib.pc98_port_out(m, 0x82, 8, 1)
+            command(10)
+            for _ in range(512):
+                lib.pc98_port_out(m, 0x80, 0x77, 1)
+            self.assertEqual(lib.pc98_debug_slot(m, 0, 0), -3)
+            self.assertEqual(lib.pc98_swap_media(m, 3, None), 0)
+
+    def test_debug_media_identity(self):
+        lib, m = self.lib, self.m
+        lib.pc98_debug_slot.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int]
+        lib.pc98_fdc_clear_media.argtypes = [ctypes.c_void_p]
+        lib.pc98_fdc_set_sector.argtypes = [ctypes.c_void_p] + [ctypes.c_uint8]*3 + [
+            ctypes.c_void_p, ctypes.c_uint32]
+        self.assertEqual(lib.pc98_fdc_set_sector(m, 0, 0, 1, bytes(128), 128), 0)
+        self.assertEqual(lib.pc98_debug_slot(m, 0, 1), 0)
+        lib.pc98_fdc_clear_media(m)
+        self.assertEqual(lib.pc98_fdc_set_sector(m, 0, 0, 2, bytes(128), 128), 0)
+        self.assertEqual(lib.pc98_debug_slot(m, 0, 0), -3)
+
+    def test_debug_devices(self):
+        lib, m = self.lib, self.m
+        lib.pc98_debug_slot.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int]
+        for name in ("pc98_com_push", "pc98_cmt_set_stream", "pc98_prt_get_data", "pc98_cmt_get_tx"):
+            getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+        lib.pc98_mouseif_move.argtypes = [ctypes.c_void_p] + [ctypes.c_int]*3
+        lib.pc98_port_out(m, 0x7fdf, 0x93, 1)
+        lib.pc98_mouseif_move(m, 5, 2, 0)
+        lib.pc98_com_push(m, b"COM", 3)
+        lib.pc98_cmt_set_stream(m, b"TAPE", 4)
+        self.assertEqual(lib.pc98_debug_slot(m, 0, 1), 0)
+
+        def observe():
+            return [lib.pc98_port_in(m, p, 1) for p in (0x30, 0x91, 0x7fd9, 0x35)]
+
+        expected = observe()
+        self.assertEqual(expected[:2], [67, 84])
+        for _ in range(2):
+            lib.pc98_mouseif_move(m, 4, 0, 0)
+            lib.pc98_port_out(m, 0x40, 42, 1)
+            lib.pc98_port_out(m, 0x91, 65, 1)
+            lib.pc98_port_out(m, 0x35, 5, 1)
+            lib.pc98_cmt_set_stream(m, b"NEW", 3)
+            self.assertEqual(lib.pc98_debug_slot(m, 0, 0), 0)
+            self.assertEqual(observe(), expected)
+            self.assertEqual(lib.pc98_prt_get_data(m, None, 0), 0)
+            self.assertEqual(lib.pc98_cmt_get_tx(m, None, 0), 0)
+
+    def test_debug_fdc_inflight(self):
+        lib, m = self.lib, self.m
+        lib.pc98_debug_slot.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int]
+        lib.pc98_fdc_set_sector.argtypes = [ctypes.c_void_p] + [ctypes.c_uint8]*3 + [
+            ctypes.c_void_p, ctypes.c_uint32]
+        self.assertEqual(lib.pc98_fdc_set_sector(m, 0, 0, 1, bytes(range(128)), 128), 0)
+        lib.pc98_port_out(m, 0xbe, 1, 1)
+        for v in [3, 0, 1, 0x46, 0, 0, 0, 1, 0, 1, 0x1b, 128]:
+            lib.pc98_port_out(m, 0x92, v, 1)
+        self.assertEqual([lib.pc98_port_in(m, 0x92, 1) for _ in range(2)], [0, 1])
+        self.assertEqual(lib.pc98_debug_slot(m, 0, 1), 0)
+        for _ in range(2):
+            self.assertEqual([lib.pc98_port_in(m, 0x92, 1) for _ in range(126)], list(range(2, 128)))
+            self.assertEqual(lib.pc98_debug_slot(m, 0, 0), 0)
+
     def test_debug_invalid_instruction(self):
         self._write_code(0x10000, bytes.fromhex("90 0f 0b"))
         self.lib.pc98_run(self.m, 0x1000, 0, 5)

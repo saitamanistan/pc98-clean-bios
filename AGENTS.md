@@ -11,8 +11,13 @@ stop, registers and history before resetting, clearing history or resuming.
   Verify interrupt and I/O activity before calling a wait loop a hang.
 - Corruption: query pc98_last_writer and pc98_memory_origin. A missing event
   is inconclusive. Enable pc98_history with detail=true before reproduction.
+  Follow chain[].source and transforms. Check previously_executed and
+  executed_after for possible self-modification.
 - Disk errors: correlate pc98_disk_log with pc98_bios_log and pc98_io_log.
 - Reproduce on copied media. pc98_run_until resumes execution. Poll op=status.
   Restore the previous recording settings after timing-sensitive tests.
 - Checkpoint while paused. pc98_reverse only undoes explicitly recorded steps.
-  Compare aligned observations with pc98_compare. Report unverified causes.
+  For paired BIOS calls, use pc98_bios_compare (keyboard/display) on a
+  configured local checkout. Check status=completed and review differences.
+  Use pc98_compare for aligned event arrays. Report unverified causes.
+  Keep local reference ROMs and dumps private. Compare public outputs only.

@@ -89,6 +89,47 @@ class DebuggerTests(unittest.TestCase):
         self.assertEqual(call["operation"], "read")
         self.assertEqual(call["return"]["regs"]["ip"], 7)
 
+    def test_transformed_origin(self):
+        self.call("history", detail=True, clear=True)
+        # Write seed, LODSB, XOR, STOSB, MOVSB.
+        self.code("c6 06 00 04 41 be 00 04 bf 00 05 ac 34 20 aa be 00 05 bf 00 06 a4 f4", 10)
+        r = self.call("memory_origin", address=0x600)
+        self.assertEqual([e["address"] for e in r["chain"]], [0x600, 0x500, 0x400])
+        self.assertIn("xor", r["chain"][1]["transforms"])
+        self.assertEqual(r["chain"][1]["value"], 0x61)
+
+    def test_self_modify(self):
+        self.call("history", detail=True, clear=True)
+        # Replace already executed NOP with HLT and jump back.
+        self.code("90 2e c6 06 00 00 f4 eb f7", 8)
+        row = self.call("last_writer", address=0x10000)["writer"]
+        self.assertTrue(row["previously_executed"])
+        self.assertTrue(row["executed_after"])
+
+    def test_rle_and_clobber(self):
+        self.call("history", detail=True, clear=True)
+        self.code("c6 06 00 04 41 be 00 04 bf 00 05 ac b9 04 00 f3 aa b0 30 aa f4", 20)
+        self.assertEqual(self.call("memory_origin", address=0x503)["chain"][-1]["address"], 0x400)
+        self.assertEqual(len(self.call("memory_origin", address=0x504)["chain"]), 1)
+
+    def test_no_stale_links_after_gap(self):
+        self.call("history", detail=True, clear=True)
+        self.code("c6 06 00 04 41 f4", 2)
+        self.call("history", detail=False)
+        self.call("history", detail=True)
+        self.assertEqual(self.call("memory_origin", address=0x400)["status"], "unknown")
+
+    def test_source_overwritten_after_load(self):
+        self.call("history", detail=True, clear=True)
+        self.code("c6 06 00 04 41 a0 00 04 c6 06 00 04 42 a2 00 05 f4", 5)
+        chain = self.call("memory_origin", address=0x500)["chain"]
+        self.assertEqual([r["value"] for r in chain], [65, 65])
+
+    def test_lane(self):
+        self.call("history", detail=True, clear=True)
+        self.code("c6 06 01 04 23 a1 00 04 88 e3 88 1e 00 05 f4", 5)
+        self.assertEqual(self.call("memory_origin", address=0x500)["chain"][-1]["address"], 0x401)
+
     def test_movs(self):
         self.call("history", detail=True, clear=True)
         self.code("b0 42 a2 00 04 be 00 04 bf 00 05 a4 f4", 6)

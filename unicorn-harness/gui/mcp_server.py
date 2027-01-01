@@ -7,6 +7,10 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 from PySide6 import QtCore
 
@@ -220,6 +224,13 @@ TOOLS = [
 ]
 
 
+TOOLS.append(dict(
+    name="pc98_bios_compare",
+    description="Run fixed genuine vs clean BIOS calls on local disposable Unicorn sessions. "
+                "Requires the source tree, local ROMs and built differential rig. Does not resume the GUI.",
+    inputSchema={"type": "object", "additionalProperties": False,
+                 "properties": {"suite": {"type": "string", "enum": ["keyboard", "display"]}}},
+))
 TOOLS.append(pc98_debug.GUIDE_TOOL)
 BASE_TOOLS = TOOLS.copy()
 TOOLS.extend(pc98_debug.TOOLS)
@@ -234,6 +245,42 @@ DIRECT_READ_TOOLS = frozenset({
     "pc98_get_crt_info",
     "pc98_get_gdc_state",
 })
+
+
+_comparison_lock = threading.Lock()
+
+
+def compare_bios(args):
+    suite = args.get("suite", "keyboard")
+    if suite not in ("keyboard", "display") or set(args) - {"suite"}:
+        raise ValueError("expected keyboard or display suite only")
+    root = Path(__file__).resolve().parents[2]
+    script = Path("unicorn-harness/diff/bios_compare.py")
+    if getattr(sys, "frozen", False) or not (root / script).is_file():
+        return dict(status="unavailable", reason="Run the debugger from the source checkout.")
+    cmd = [sys.executable, str(script), "--suite", suite]
+    if sys.platform == "win32":
+        cmd = ["wsl.exe", "--cd", str(root), "--exec", ".venv/bin/python",
+               script.as_posix(), "--suite", suite]
+        if os.getenv("PC98_GENUINE_DIR"):
+            directory = Path(os.environ["PC98_GENUINE_DIR"]).resolve()
+            if not directory.is_relative_to(root):
+                return dict(status="unavailable", reason="Choose a local ROM directory under the checkout for WSL.")
+            cmd.extend(["--genuine-dir", directory.relative_to(root).as_posix()])
+    elif os.getenv("PC98_GENUINE_DIR"):
+        cmd.extend(["--genuine-dir", str(Path(os.environ["PC98_GENUINE_DIR"]).resolve())])
+    if not _comparison_lock.acquire(blocking=False):
+        return dict(status="busy")
+    try:
+        result = subprocess.run(cmd, cwd=root, capture_output=True, timeout=60,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if result.returncode in (0, 2):
+            return json.loads(result.stdout)
+        return dict(status="incomplete", reason="Probe process failed")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return dict(status="incomplete", reason="Probe unavailable or timed out")
+    finally:
+        _comparison_lock.release()
 
 
 def start_mcp_server(window, host="127.0.0.1", port=9800):
@@ -306,6 +353,8 @@ def start_mcp_server(window, host="127.0.0.1", port=9800):
                 try:
                     if name == "pc98_debug_guide":
                         res = guide
+                    elif name == "pc98_bios_compare":
+                        res = compare_bios(args)
                     elif name in DIRECT_READ_TOOLS:
                         res = window.mcp_call_tool(name, args)
                     else:
