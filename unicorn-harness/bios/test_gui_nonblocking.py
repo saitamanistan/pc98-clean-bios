@@ -93,6 +93,19 @@ class GuiNonBlockingTest(unittest.TestCase):
             payload = json.loads(body["result"]["content"][0]["text"])
             self.assertEqual(payload["tool"], "pc98_get_state")
             self.assertTrue(payload["direct"])
+            for method in ("tools/list", "tools/call"):
+                req.data = json.dumps({
+                    "jsonrpc": "2.0", "id": 2, "method": method,
+                    "params": {"name": "pc98_debug_guide"} if method == "tools/call" else {},
+                }).encode()
+                with urllib.request.urlopen(req, timeout=2.0) as resp:
+                    result = json.load(resp)["result"]
+                if method == "tools/list":
+                    names = {tool["name"] for tool in result["tools"]}
+                    self.assertIn("pc98_debug_guide", names)
+                    self.assertNotIn("pc98_diagnose", names)
+                else:
+                    self.assertFalse(json.loads(result["content"][0]["text"])["available"])
         finally:
             srv.shutdown()
             srv.server_close()

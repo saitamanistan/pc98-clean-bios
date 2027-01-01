@@ -107,3 +107,12 @@ implicitly resumes recording. Use this control for timing comparisons.
    reference and observed arrays to pc98_compare. Raw addresses and register
    values may differ between ROMs. Align the same logical operation before
    comparing. This tool neither reads ROM internals nor launches another VM.
+
+## Agent discovery
+
+MCP initialize.instructions points to pc98_diagnose and pc98_debug_guide.
+The guide is read-only and needs no running guest. It reports whether the
+loaded core supports the extended tools and offers symptom-specific paths.
+Legacy cores advertise only the guide and their original tools. A writer
+lookup reports current recording and detail flags. No match means unknown
+within retained observations, even when both flags are true.

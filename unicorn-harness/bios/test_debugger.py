@@ -152,6 +152,17 @@ class DebuggerTests(unittest.TestCase):
         self.assertEqual(self.wait_for([dict(event="execute", address=0x10002)]), "execute")
         self.assertEqual(self.win.lib.pc98_bp_remove(self.win.machine, 0x10002), 0)
 
+    def test_unknown_writer(self):
+        self.call("history", recording=False, clear=True)
+        result = self.call("last_writer", address=0x400)
+        self.assertFalse(result["recording"])
+        self.assertEqual(result["status"], "unknown")
+        self.assertIsNone(result["writer"])
+        self.call("history", detail=True)
+        result = self.call("memory_origin", address=0x400)
+        self.assertTrue(result["detail"])
+        self.assertEqual(result["status"], "unknown")
+
     def test_wrap(self):
         self.call("history", detail=True, clear=True)
         self.code("90 eb fe", 4200)

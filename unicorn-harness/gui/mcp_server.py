@@ -220,6 +220,8 @@ TOOLS = [
 ]
 
 
+TOOLS.append(pc98_debug.GUIDE_TOOL)
+BASE_TOOLS = TOOLS.copy()
 TOOLS.extend(pc98_debug.TOOLS)
 
 DIRECT_READ_TOOLS = frozenset({
@@ -236,6 +238,9 @@ DIRECT_READ_TOOLS = frozenset({
 
 def start_mcp_server(window, host="127.0.0.1", port=9800):
     dispatcher = _UiDispatcher(window)
+    available = hasattr(getattr(window, "lib", None), "pc98_debug_read")
+    guide = pc98_debug.guide(available)
+    advertised = TOOLS if available else BASE_TOOLS
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # noqa: A002
@@ -279,6 +284,7 @@ def start_mcp_server(window, host="127.0.0.1", port=9800):
                     "id": req_id,
                     "result": {
                         "protocolVersion": "2024-11-05",
+                        "instructions": guide["instructions"],
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": "pc98-back-console", "version": "0.1.0"},
                     },
@@ -291,14 +297,16 @@ def start_mcp_server(window, host="127.0.0.1", port=9800):
                 return
 
             if method == "tools/list":
-                self._send_json(200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+                self._send_json(200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": advertised}})
                 return
 
             if method == "tools/call":
                 name = params.get("name", "")
                 args = params.get("arguments") or {}
                 try:
-                    if name in DIRECT_READ_TOOLS:
+                    if name == "pc98_debug_guide":
+                        res = guide
+                    elif name in DIRECT_READ_TOOLS:
                         res = window.mcp_call_tool(name, args)
                     else:
                         res = dispatcher.call(lambda: window.mcp_call_tool(name, args))

@@ -6,6 +6,37 @@ from collections import deque
 
 from PySide6 import QtCore
 
+GUIDE_TOOL = dict(
+    name="pc98_debug_guide",
+    description="Read-only. Check debugger availability and get PC-98 troubleshooting workflows before running the guest.",
+    inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+)
+
+
+def guide(available):
+    if not available:
+        return dict(available=False, instructions=(
+            "Start with pc98_get_state. The loaded core lacks extended debugging. "
+            "Rebuild the core and restart the GUI to enable it. See pc98_debug_guide."))
+    return dict(
+        available=True,
+        instructions="Start with pc98_diagnose before reset or resume. Call pc98_debug_guide for workflows.",
+        workflows={
+            "hang": "Use pc98_find_loop and pc98_io_log. A polling loop may be a normal wait.",
+            "black_screen": "Check pc98_display_diagnose and pc98_screenshot for page, palette and GDC state.",
+            "memory": "Check pc98_last_writer and pc98_memory_origin. For CPU writes enable pc98_history "
+                      "with detail=true before reproduction. Missing history is inconclusive.",
+            "disk": "Correlate pc98_disk_log with pc98_bios_log and pc98_io_log.",
+            "reproduce": "Use copied media. pc98_run_until resumes the guest. Poll op=status or use op=cancel.",
+            "reverse": "Pause for pc98_checkpoint and pc98_restore. pc98_reverse op=back undoes up to "
+                       "eight recorded op=step calls. Host disk writes cannot be undone.",
+            "compare": "Give pc98_compare aligned reference and observed event arrays from two runs.",
+        },
+        limits="History retains 4096 events. Recording affects timing. Restore prior recording and detail settings.",
+        spec="spec/debugger.md",
+    )
+
+
 LIMIT = {"type": "integer", "minimum": 1, "maximum": 4096}
 ADDRESS = {"type": ["integer", "string"]}
 EVENTS = {"type": "array", "items": {"type": "object"}, "maxItems": 4096}
@@ -20,10 +51,10 @@ SPECS = {
     "bios_log": ("Read interrupts and observed returns.", dict(limit=LIMIT)),
     "disk_log": ("Read INT 1Bh, FDC and IDE events.", dict(limit=LIMIT)),
     "last_writer": ("Find latest recorded write covering address.", dict(address=ADDRESS)),
-    "memory_origin": ("Follow recorded MOVS and FDC transfers.", dict(address=ADDRESS)),
+    "memory_origin": ("Trace recorded MOVS and FDC/IDE DMA. Enable history detail before tracing CPU copies.", dict(address=ADDRESS)),
     "find_loop": ("Find a repeated instruction suffix. Uses blocks in lightweight mode.", {}),
     "display_diagnose": ("Inspect CRT pages, GDC and rendered output.", {}),
-    "diagnose": ("Inspect CPU stop, recent events, loop and display.", {}),
+    "diagnose": ("Start here before reset or resume. Read CPU stop, events, loop and display. See pc98_debug_guide.", {}),
     "compare": ("Compare reference events with observed or current history.",
                 dict(reference=EVENTS, observed=EVENTS)),
     "checkpoint": ("Save paused guest in RAM. No host file rollback.", {}),
@@ -373,7 +404,9 @@ class Debugger:
         if name == "compare":
             return compare(args["reference"], rows[-len(args["reference"]):])
         if name in ("last_writer", "memory_origin"):
-            return origin(rows, address(args.get("address")), name == "memory_origin")
+            result = origin(rows, address(args.get("address")), name == "memory_origin")
+            return dict(result, recording=self.recording, detail=self.detail,
+                        status="observed" if result["writer"] else "unknown")
         if name == "find_loop":
             return self.find_loop(rows)
         if name == "diagnose":
