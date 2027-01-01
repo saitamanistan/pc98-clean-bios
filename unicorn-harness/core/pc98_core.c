@@ -1848,11 +1848,12 @@ struct pc98_machine {
      * vector 15h, 120Hz default (BFDBh bits 1:0 select 120/60/30/15). */
     uint8_t mouse_porta, mouse_portb, mouse_portc, mouse_mode;
     uint8_t mouse_timing;
-    int32_t mouse_x, mouse_y;
+    atomic_int mouse_x, mouse_y;
     int32_t mouse_latch_x, mouse_latch_y;
-    uint8_t mouse_buttons;
+    atomic_uchar mouse_buttons;
     int mouse_limit;
     uint64_t mouse_irq_acc;
+    uint64_t mouse_last_ns;
     int mouse_irq_pending;
     int mouse_slave_isr, mouse_master_isr;
 
@@ -3012,16 +3013,37 @@ static uint8_t tgdc_read_data(pc98_machine_t *m)
  * probes exactly these ports, so the values here follow NP21W's
  * io/mouseif.c and the 9801 hardware notes. */
 
+static int32_t mouse_atomic_add_clamped(atomic_int *target, int32_t delta,
+                                        int32_t lo, int32_t hi)
+{
+    int cur = atomic_load_explicit(target, memory_order_relaxed);
+    for (;;) {
+        int32_t next = (int32_t)cur + delta;
+        if (next > hi) next = hi;
+        else if (next < lo) next = lo;
+        if (atomic_compare_exchange_weak_explicit(
+                target, &cur, (int)next,
+                memory_order_acq_rel, memory_order_relaxed))
+            return next;
+    }
+}
+
 static void mouseif_setportc(pc98_machine_t *m, uint8_t value)
 {
     if ((value & 0x80u) && !(m->mouse_portc & 0x80u)) {
-        int32_t x = m->mouse_x, y = m->mouse_y;
-        if (x > 127) x = 127; else if (x < -128) x = -128;
-        if (y > 127) y = 127; else if (y < -128) y = -128;
-        m->mouse_latch_x = x;
-        m->mouse_latch_y = y;
-        m->mouse_x = 0;
-        m->mouse_y = 0;
+        int32_t x = (int32_t)atomic_exchange_explicit(
+            &m->mouse_x, 0, memory_order_acq_rel);
+        int32_t y = (int32_t)atomic_exchange_explicit(
+            &m->mouse_y, 0, memory_order_acq_rel);
+        int32_t lx = x, ly = y;
+        if (lx > 127) lx = 127; else if (lx < -128) lx = -128;
+        if (ly > 127) ly = 127; else if (ly < -128) ly = -128;
+        m->mouse_latch_x = lx;
+        m->mouse_latch_y = ly;
+        if (x != lx)
+            mouse_atomic_add_clamped(&m->mouse_x, x - lx, -8192, 8192);
+        if (y != ly)
+            mouse_atomic_add_clamped(&m->mouse_y, y - ly, -8192, 8192);
         m->mouse_limit = 4;
     }
     m->mouse_portc = value;
@@ -3033,13 +3055,14 @@ static uint8_t mouseif_read_porta(pc98_machine_t *m)
     uint8_t ret;
     if (!(m->mouse_mode & 0x10u))
         return m->mouse_porta;
-    ret = (uint8_t)((m->mouse_buttons & 0xF0u) | 0x40u);
+    ret = (uint8_t)((atomic_load_explicit(&m->mouse_buttons,
+                                          memory_order_acquire) & 0xF0u) | 0x40u);
     if (m->mouse_portc & 0x80u) {
         x = m->mouse_latch_x;
         y = m->mouse_latch_y;
     } else {
-        x = m->mouse_x;
-        y = m->mouse_y;
+        x = (int32_t)atomic_load_explicit(&m->mouse_x, memory_order_acquire);
+        y = (int32_t)atomic_load_explicit(&m->mouse_y, memory_order_acquire);
     }
     if (m->mouse_portc & 0x40u)
         x = y;
@@ -3800,6 +3823,7 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     m->beep_ev_head = 0;
     m->beep_ev_tail = 0;
     m->pit_last_ns = vsync_clock_ns();
+    m->mouse_last_ns = m->pit_last_ns;
     /* Genuine 8255 mouse power-on state (NP21W mouseif_reset): port C
      * high, mode 93h, no latched mickeys, all three buttons released. */
     m->mouse_portb = 0x00;
@@ -3807,7 +3831,9 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     m->mouse_mode = 0x93u;
     m->mouse_latch_x = -1;
     m->mouse_latch_y = -1;
-    m->mouse_buttons = 0xE0u;
+    atomic_store_explicit(&m->mouse_x, 0, memory_order_relaxed);
+    atomic_store_explicit(&m->mouse_y, 0, memory_order_relaxed);
+    atomic_store_explicit(&m->mouse_buttons, 0xE0u, memory_order_relaxed);
     m->cal_mode = 0xFF;
     m->dipsw[0] = 0x3Eu;
     m->dipsw[1] = 0x73u;
@@ -4892,13 +4918,25 @@ static void mouseif_advance(pc98_machine_t *m, uint64_t count)
     uint64_t iv;
     if (m->mouse_portc & 0x10u) {
         m->mouse_irq_acc = 0;
+        if (m->cfg.timer_irq == 2)
+            m->mouse_last_ns = vsync_clock_ns();
         return;
     }
-    iv = (uint64_t)m->cfg.timer_cpu_hz / 120u;
-    if (iv == 0)
-        iv = 1;
-    iv <<= m->mouse_timing;     /* BFDBh: 0=120, 1=60, 2=30, 3=15 Hz */
-    m->mouse_irq_acc += count;
+    if (m->cfg.timer_irq == 2) {
+        uint64_t now = vsync_clock_ns();
+        uint64_t dt = now >= m->mouse_last_ns ? now - m->mouse_last_ns : 0;
+        m->mouse_last_ns = now;
+        iv = (1000000000ULL / 120ULL) << m->mouse_timing; /* BFDBh: 120/60/30/15 Hz */
+        if (dt > iv * 2u)
+            dt = iv * 2u;
+        m->mouse_irq_acc += dt;
+    } else {
+        iv = (uint64_t)m->cfg.timer_cpu_hz / 120u;
+        if (iv == 0)
+            iv = 1;
+        iv <<= m->mouse_timing;     /* BFDBh: 0=120, 1=60, 2=30, 3=15 Hz */
+        m->mouse_irq_acc += count;
+    }
     if (m->mouse_irq_acc >= iv) {
         m->mouse_irq_acc %= iv;
         m->mouse_irq_pending = 1;
@@ -5540,19 +5578,16 @@ void pc98_dmac_get_chan(const pc98_machine_t *m, int idx, uint16_t *base_addr,
 void pc98_mouseif_move(pc98_machine_t *m, int dx, int dy, int buttons)
 {
     uint8_t b = 0xE0u;          /* active low: 1 = released */
-    int32_t x, y;
     if (!m)
         return;
     if (buttons & 1) b &= (uint8_t)~0x80u;   /* left */
     if (buttons & 2) b &= (uint8_t)~0x20u;   /* right */
     if (buttons & 4) b &= (uint8_t)~0x40u;   /* middle */
-    m->mouse_buttons = b;
-    x = m->mouse_x + dx;
-    y = m->mouse_y + dy;
-    if (x > 8192) x = 8192; else if (x < -8192) x = -8192;
-    if (y > 8192) y = 8192; else if (y < -8192) y = -8192;
-    m->mouse_x = x;
-    m->mouse_y = y;
+    atomic_store_explicit(&m->mouse_buttons, b, memory_order_release);
+    if (dx != 0)
+        mouse_atomic_add_clamped(&m->mouse_x, dx, -8192, 8192);
+    if (dy != 0)
+        mouse_atomic_add_clamped(&m->mouse_y, dy, -8192, 8192);
 }
 
 uint8_t pc98_cmt_latch_lo(const pc98_machine_t *m)
@@ -6084,6 +6119,7 @@ int pc98_snapshot_restore(pc98_machine_t *m, const pc98_snapshot_t *s)
     m->pit_latch = s->pit_latch;
     m->pit_elapsed = s->pit_elapsed;
     m->pit_last_ns = vsync_clock_ns();
+    m->mouse_last_ns = m->pit_last_ns;
     m->irq0_in_service = s->irq0_in_service;
     m->irq0_pending = s->irq0_pending;
     m->cal_mode = s->cal_mode;
@@ -6270,6 +6306,7 @@ static void debug_devices(pc98_machine_t *m, debug_slot_t *s, int save)
         uint64_t now = vsync_clock_ns();
         uint64_t dt = now >= s->captured_ns ? now - s->captured_ns : 0;
         m->pit_last_ns = now;
+        m->mouse_last_ns = now;
         m->vsync_frame = now / VSYNC_FRAME_NS;
         if (m->vsync_pulse_end_ns) m->vsync_pulse_end_ns += dt;
         if (m->fdc.ready_ns) m->fdc.ready_ns += dt;
@@ -6505,6 +6542,7 @@ void pc98_reset_cpu(pc98_machine_t *m)
     m->vsync_armed = m->vsync_pending = m->irq2_in_service = 0;
     m->pit_elapsed = 0;
     m->pit_last_ns = vsync_clock_ns();
+    m->mouse_last_ns = m->pit_last_ns;
     opna_reset(m->opna);
     m->opna_irq_level = m->opna_irq_pending = 0;
     m->opna_master_isr = m->opna_slave_isr = 0;

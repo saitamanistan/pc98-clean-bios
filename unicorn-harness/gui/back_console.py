@@ -875,6 +875,11 @@ class Pc98Screen(QtWidgets.QWidget):
         self._last_mouse_pos = None
         self._mouse_rem_x = 0.0
         self._mouse_rem_y = 0.0
+        self.mouse_sensitivity = 1.0
+        self.mouse_y_scale = 1.0
+        self.mouse_captured = False
+        self._mouse_warping = False
+        self.mouse_capture_cb = None
         self.mouse_event_cb = None
 
     @staticmethod
@@ -888,12 +893,46 @@ class Pc98Screen(QtWidgets.QWidget):
             mask |= 4
         return mask
 
+    def _warp_mouse_to_center(self):
+        center = self.rect().center()
+        self._mouse_warping = True
+        try:
+            self._last_mouse_pos = center
+            QtGui.QCursor.setPos(self.mapToGlobal(center))
+        finally:
+            self._mouse_warping = False
+
+    def set_mouse_captured(self, captured):
+        captured = bool(captured)
+        if captured == self.mouse_captured:
+            return
+        self.mouse_captured = captured
+        self._mouse_rem_x = 0.0
+        self._mouse_rem_y = 0.0
+        if captured:
+            self.setCursor(QtCore.Qt.BlankCursor)
+            self.grabMouse()
+            if self.isVisible():
+                self._warp_mouse_to_center()
+        else:
+            self.releaseMouse()
+            self.unsetCursor()
+            self._last_mouse_pos = None
+        if self.mouse_capture_cb is not None:
+            self.mouse_capture_cb(captured)
+
     def _scale_mouse_delta(self, raw_dx, raw_dy):
         rect = self.target_rect()
         if rect.width() <= 0 or rect.height() <= 0:
-            return raw_dx, raw_dy
-        fx = raw_dx * (640.0 / rect.width()) + self._mouse_rem_x
-        fy = raw_dy * (400.0 / rect.height()) + self._mouse_rem_y
+            sx = 1.0
+            sy = 1.0
+        else:
+            sx = 640.0 / rect.width()
+            sy = 400.0 / rect.height()
+        sens = float(self.mouse_sensitivity)
+        y_scale = float(self.mouse_y_scale)
+        fx = raw_dx * sx * sens + self._mouse_rem_x
+        fy = raw_dy * sy * sens * y_scale + self._mouse_rem_y
         dx = int(fx)
         dy = int(fy)
         self._mouse_rem_x = fx - dx
@@ -901,6 +940,8 @@ class Pc98Screen(QtWidgets.QWidget):
         return dx, dy
 
     def mouseMoveEvent(self, event):
+        if self._mouse_warping:
+            return
         pos = event.position().toPoint()
         if self._last_mouse_pos is not None and self.mouse_event_cb is not None:
             raw_dx = pos.x() - self._last_mouse_pos.x()
@@ -908,7 +949,14 @@ class Pc98Screen(QtWidgets.QWidget):
             dx, dy = self._scale_mouse_delta(raw_dx, raw_dy)
             if dx != 0 or dy != 0:
                 self.mouse_event_cb(dx, dy, self._qt_buttons_mask(event.buttons()))
-        self._last_mouse_pos = pos
+        if self.mouse_captured and self.isVisible():
+            center = self.rect().center()
+            if abs(pos.x() - center.x()) > 1 or abs(pos.y() - center.y()) > 1:
+                self._warp_mouse_to_center()
+            else:
+                self._last_mouse_pos = pos
+        else:
+            self._last_mouse_pos = pos
         super().mouseMoveEvent(event)
 
     def mousePressEvent(self, event):
@@ -927,9 +975,10 @@ class Pc98Screen(QtWidgets.QWidget):
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event):
-        self._last_mouse_pos = None
-        self._mouse_rem_x = 0.0
-        self._mouse_rem_y = 0.0
+        if not self.mouse_captured:
+            self._last_mouse_pos = None
+            self._mouse_rem_x = 0.0
+            self._mouse_rem_y = 0.0
         super().leaveEvent(event)
 
     def set_frame(self, frame):
@@ -1734,6 +1783,33 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _on_screen_mouse(self, dx, dy, buttons):
         if getattr(self, "machine", None):
             self.lib.pc98_mouseif_move(self.machine, int(dx), int(dy), int(buttons))
+
+    def _set_mouse_capture(self, captured):
+        self.screen_lbl.set_mouse_captured(captured)
+
+    def _set_mouse_sensitivity(self, value):
+        v = max(0.1, min(4.0, float(value)))
+        self.screen_lbl.mouse_sensitivity = v
+        if hasattr(self, "_settings"):
+            self._settings.setValue("mouse/sensitivity", v)
+        act = getattr(self, "_mouse_sens_actions", {}).get(v)
+        if act is not None:
+            act.setChecked(True)
+
+    def _set_mouse_y_scale(self, value):
+        v = max(0.25, min(4.0, float(value)))
+        self.screen_lbl.mouse_y_scale = v
+        if hasattr(self, "_settings"):
+            self._settings.setValue("mouse/y_scale", v)
+        act = getattr(self, "_mouse_yscale_actions", {}).get(v)
+        if act is not None:
+            act.setChecked(True)
+
+    def changeEvent(self, event):
+        if event.type() == QtCore.QEvent.ActivationChange and not self.isActiveWindow():
+            if getattr(self, "screen_lbl", None) is not None and self.screen_lbl.mouse_captured:
+                self.screen_lbl.set_mouse_captured(False)
+        super().changeEvent(event)
 
     @QtCore.Slot()
     def _pulse_mcp_lamp(self):
@@ -3159,6 +3235,39 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
         m_hw.addSeparator()
         m_hw.addAction("DIP Switches...", self._on_open_dipsw_dialog)
+        m_mouse = m_hw.addMenu("Mouse")
+        self._act_mouse_capture = m_mouse.addAction("Capture Mouse")
+        self._act_mouse_capture.setCheckable(True)
+        self._act_mouse_capture.setShortcut(QtGui.QKeySequence("Ctrl+Alt+M"))
+        self._act_mouse_capture.toggled.connect(self._set_mouse_capture)
+        self.screen_lbl.mouse_capture_cb = lambda cap: (
+            self._act_mouse_capture.blockSignals(True),
+            self._act_mouse_capture.setChecked(cap),
+            self._act_mouse_capture.blockSignals(False),
+        )
+        m_mouse.addSeparator()
+        m_msens = m_mouse.addMenu("Sensitivity")
+        msens_grp = QtGui.QActionGroup(self)
+        msens_grp.setExclusive(True)
+        self._mouse_sens_actions = {}
+        for val in (0.25, 0.5, 0.75, 1.0, 1.5, 2.0):
+            act = m_msens.addAction(f"{val:g}x")
+            act.setCheckable(True)
+            act.setChecked(abs(self.screen_lbl.mouse_sensitivity - val) < 1e-6)
+            act.triggered.connect(lambda checked=False, v=val: self._set_mouse_sensitivity(v))
+            msens_grp.addAction(act)
+            self._mouse_sens_actions[val] = act
+        m_myscale = m_mouse.addMenu("Y-Axis Scale")
+        myscale_grp = QtGui.QActionGroup(self)
+        myscale_grp.setExclusive(True)
+        self._mouse_yscale_actions = {}
+        for val in (1.0, 1.5, 2.0):
+            act = m_myscale.addAction(f"{val:g}x")
+            act.setCheckable(True)
+            act.setChecked(abs(self.screen_lbl.mouse_y_scale - val) < 1e-6)
+            act.triggered.connect(lambda checked=False, v=val: self._set_mouse_y_scale(v))
+            myscale_grp.addAction(act)
+            self._mouse_yscale_actions[val] = act
         m_hw.addSeparator()
         self.m_mcp = m_hw.addMenu("MCP Server")
         self._act_mcp_enable = self.m_mcp.addAction("Enable MCP Server")
@@ -4938,6 +5047,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _save_ui_settings(self):
         s = self._settings
         s.setValue("dock_state", self.saveState())
+        s.setValue("mouse/sensitivity", self.screen_lbl.mouse_sensitivity)
+        s.setValue("mouse/y_scale", self.screen_lbl.mouse_y_scale)
         for dock in self._all_docks():
             s.setValue(f"dock/visible/{dock.objectName()}", not dock.isHidden())
         s.setValue(f"dock/visible/{self.keys_dock.objectName()}", not self.keys_dock.isHidden())
@@ -4992,6 +5103,24 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _restore_ui_settings(self):
         s = self._settings
         dock_state = s.value("dock_state")
+        try:
+            msens = float(s.value("mouse/sensitivity", 1.0))
+        except (TypeError, ValueError):
+            msens = 1.0
+        try:
+            myscale = float(s.value("mouse/y_scale", 1.0))
+        except (TypeError, ValueError):
+            myscale = 1.0
+        self.screen_lbl.mouse_sensitivity = max(0.1, min(4.0, msens))
+        self.screen_lbl.mouse_y_scale = max(0.25, min(4.0, myscale))
+        if hasattr(self, "_mouse_sens_actions"):
+            act = self._mouse_sens_actions.get(self.screen_lbl.mouse_sensitivity)
+            if act is not None:
+                act.setChecked(True)
+        if hasattr(self, "_mouse_yscale_actions"):
+            act = self._mouse_yscale_actions.get(self.screen_lbl.mouse_y_scale)
+            if act is not None:
+                act.setChecked(True)
         if isinstance(dock_state, QtCore.QByteArray) and not dock_state.isEmpty():
             self.restoreState(dock_state)
         else:

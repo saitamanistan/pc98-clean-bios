@@ -38,6 +38,24 @@ class GuiMouseScalingTest(unittest.TestCase):
         s.leaveEvent(QtCore.QEvent(QtCore.QEvent.Leave))
         self.assertEqual(s._scale_mouse_delta(1, 1), (0, 0))
 
+    def test_sensitivity_and_y_scale_apply_with_remainder(self):
+        s = self._make_screen(640, 400, pixel_1to1=True, aspect_4_3=False)
+        s.mouse_sensitivity = 0.5
+        s.mouse_y_scale = 2.0
+        self.assertEqual(s._scale_mouse_delta(1, 1), (0, 1))
+        self.assertEqual(s._scale_mouse_delta(1, 1), (1, 1))
+        self.assertEqual(s._scale_mouse_delta(-1, -1), (0, -1))
+        self.assertEqual(s._scale_mouse_delta(-1, -1), (-1, -1))
+
+    def test_mouse_capture_toggle_updates_state_and_cursor(self):
+        s = self._make_screen(640, 400, pixel_1to1=True, aspect_4_3=False)
+        s.set_mouse_captured(True)
+        self.assertTrue(s.mouse_captured)
+        self.assertEqual(s.cursor().shape(), QtCore.Qt.BlankCursor)
+        s.set_mouse_captured(False)
+        self.assertFalse(s.mouse_captured)
+        self.assertNotEqual(s.cursor().shape(), QtCore.Qt.BlankCursor)
+
 
 if __name__ == "__main__":
     unittest.main()
