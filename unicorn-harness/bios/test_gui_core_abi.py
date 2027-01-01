@@ -2573,6 +2573,126 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(regs.di, 0x0215)
         self.assertEqual(bytes(wiped_w), b"\x00\x00\x00\x00")
 
+    def test_mouse_irq13_wall_clock_pacing_in_realtime_mode(self):
+        import struct
+        import time
+        import back_console as bc
+
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+
+        cfg = bc.Pc98Config()
+        cfg.ext_ram_mb = 1
+        cfg.timer_irq = 2
+        cfg.timer_cpu_hz = 8_000_000
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        try:
+            # Install INT 15h ISR at 0900:0000: inc word ptr [0x0900:0x0100]; EOI slave+master; iret
+            isr_seg = 0x0900
+            isr_off = 0x0000
+            isr = (
+                b"\x50"                  # push ax
+                b"\x2E\xFF\x06\x00\x01"  # inc word ptr cs:[0x0100]
+                b"\xB0\x20\xE6\x08"      # out 0x08, 0x20 (slave EOI)
+                b"\xB0\x20\xE6\x00"      # out 0x00, 0x20 (master EOI)
+                b"\x58"                  # pop ax
+                b"\xCF"                  # iret
+            )
+            self.lib.pc98_mem_write(m, isr_seg * 16 + isr_off, isr, len(isr))
+            vec = struct.pack("<HH", isr_off, isr_seg)
+            self.lib.pc98_mem_write(m, 0x15 * 4, vec, 4)
+            zero2 = b"\x00\x00"
+            self.lib.pc98_mem_write(m, isr_seg * 16 + 0x0100, zero2, 2)
+
+            # Unmask master IR7 and slave IR5, enable bus mouse IRQ13 (120 Hz)
+            self.lib.pc98_port_out(m, 0x02, 0x7F, 1)
+            self.lib.pc98_port_out(m, 0x0A, 0xDF, 1)
+            self.lib.pc98_port_out(m, 0x7FDF, 0x90, 1)
+            self.lib.pc98_port_out(m, 0x7FDF, 0x08, 1)
+
+            # Tight loop: sti; nop; jmp $-1 at 0800:0000
+            loop = b"\xFB\x90\xEB\xFD"
+            self.lib.pc98_mem_write(m, 0x08000, loop, len(loop))
+
+            # 200k instructions takes << 8ms on host; instruction-count pacing
+            # (8M / 120 = 66.7k) would fire ~3 IRQs here, wall-clock fires 0.
+            self.lib.pc98_run(m, 0x0800, 0x0000, 200_000)
+            cnt_buf = (ctypes.c_uint8 * 2)()
+            self.lib.pc98_mem_read(m, isr_seg * 16 + 0x0100, cnt_buf, 2)
+            cnt_fast = struct.unpack("<H", bytes(cnt_buf))[0]
+            self.assertLessEqual(cnt_fast, 1, f"INT 15h burst-fired {cnt_fast} times in fast slice")
+
+            # After >30ms wall time, at least 1 INT 15h must fire.
+            time.sleep(0.030)
+            self.lib.pc98_run_continue(m, 50_000)
+            self.lib.pc98_mem_read(m, isr_seg * 16 + 0x0100, cnt_buf, 2)
+            cnt_after = struct.unpack("<H", bytes(cnt_buf))[0]
+            self.assertGreater(cnt_after, cnt_fast, "INT 15h did not fire after 30ms wall time")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_mouse_concurrent_move_and_latch_preserves_total_delta(self):
+        import threading
+
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+        self.lib.pc98_mouseif_move.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        self.lib.pc98_mouseif_move.restype = None
+
+        self.lib.pc98_port_out(self.m, 0x7FDF, 0x90, 1)
+        self.lib.pc98_port_out(self.m, 0x7FDD, 0x80, 1)
+
+        moves = 2000
+        done = threading.Event()
+        sum_x = 0
+        sum_y = 0
+
+        def read_once():
+            self.lib.pc98_port_out(self.m, 0x7FDD, 0x10, 1)
+            self.lib.pc98_port_out(self.m, 0x7FDD, 0x80, 1)
+            self.lib.pc98_port_out(self.m, 0x7FDD, 0x90, 1)
+            xl = self.lib.pc98_port_in(self.m, 0x7FD9, 1) & 0xF
+            self.lib.pc98_port_out(self.m, 0x7FDD, 0xB0, 1)
+            xh = self.lib.pc98_port_in(self.m, 0x7FD9, 1) & 0xF
+            x = (xh << 4) | xl
+            if x >= 128:
+                x -= 256
+            self.lib.pc98_port_out(self.m, 0x7FDD, 0xD0, 1)
+            yl = self.lib.pc98_port_in(self.m, 0x7FD9, 1) & 0xF
+            self.lib.pc98_port_out(self.m, 0x7FDD, 0xF0, 1)
+            yh = self.lib.pc98_port_in(self.m, 0x7FD9, 1) & 0xF
+            y = (yh << 4) | yl
+            if y >= 128:
+                y -= 256
+            return x, y
+
+        def producer():
+            for _ in range(moves):
+                self.lib.pc98_mouseif_move(self.m, 1, 2, 0)
+            done.set()
+
+        t = threading.Thread(target=producer)
+        t.start()
+        while not done.is_set():
+            dx, dy = read_once()
+            sum_x += dx
+            sum_y += dy
+        t.join()
+        # Drain any remaining accumulated delta.
+        for _ in range(64):
+            dx, dy = read_once()
+            sum_x += dx
+            sum_y += dy
+            if dx == 0 and dy == 0:
+                break
+
+        self.assertEqual(sum_x, moves)
+        self.assertEqual(sum_y, moves * 2)
+
 
 if __name__ == "__main__":
     unittest.main()
