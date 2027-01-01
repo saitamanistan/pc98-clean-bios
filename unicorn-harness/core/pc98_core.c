@@ -2904,9 +2904,7 @@ static void mouseif_out_ctrl(pc98_machine_t *m, uint8_t value)
 static void opna_sync_irq(pc98_machine_t *m)
 {
     int level = opna_irq(m->opna);
-    if (level && (!m->opna_irq_level ||
-                  (!m->opna_slave_isr && !m->opna_master_isr &&
-                   m->pic[1].has_mask && !(m->pic[1].mask & 0x10u))))
+    if (level && !m->opna_irq_level)
         m->opna_irq_pending = 1;
     m->opna_irq_level = level;
 }
@@ -4762,11 +4760,17 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
 static void apply_soft_reset(pc98_machine_t *m)
 {
     uint16_t z = 0, cs = 0xFFFFu, ip = 0x0000u;
-    uint32_t flags = 0x0002u;
+    uint32_t flags = 0x0002u, cr0 = 0, cr3 = 0;
     m->soft_reset_pending = 0;
     m->pm_ss_fixup = 0;
     m->clear_old_excp = 0;
     m->dos_idle_yield = 0;
+    uc_reg_read(m->uc, UC_X86_REG_CR0, &cr0);
+    if (cr0 & 0x80000001u) {
+        cr0 &= ~0x80000001u; /* Clear PG and PE to return to real mode. */
+        uc_reg_write(m->uc, UC_X86_REG_CR0, &cr0);
+        uc_reg_write(m->uc, UC_X86_REG_CR3, &cr3);
+    }
     pc98_set_a20(m, 0);
     pc98_set_window(m, 4);
     if (m->sys_port_c & 0x80u) {
