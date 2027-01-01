@@ -60,7 +60,23 @@ class GuiMcpServerTests(unittest.TestCase):
                 results["init"] = rpc("initialize", {}, 1)
                 results["list"] = rpc("tools/list", {}, 2)
                 results["state"] = rpc("tools/call", {"name": "pc98_get_state", "arguments": {}}, 3)
+                results["opna"] = rpc("tools/call", {"name": "pc98_get_opna_state", "arguments": {}}, 10)
                 results["gdc"] = rpc("tools/call", {"name": "pc98_get_gdc_state", "arguments": {}}, 7)
+                results["settings"] = rpc("tools/call", {"name": "pc98_get_settings", "arguments": {}}, 8)
+                results["set_settings"] = rpc("tools/call", {
+                    "name": "pc98_set_settings",
+                    "arguments": {
+                        "cpu_ips_limit": 1_000_000,
+                        "gdc_clock_override": 2,
+                        "opna_buffer_ms": 40,
+                        "fdd_latency": True,
+                        "fdd_auto_save": False,
+                        "boot_drive": "hdd1",
+                        "dipsw": [0x3E, 0x63, 0x7B],
+                        "machine_model": 1,
+                        "reboot": False,
+                    },
+                }, 9)
                 results["disasm"] = rpc("tools/call", {"name": "pc98_disassemble", "arguments": {"count": 4}}, 4)
                 results["step"] = rpc("tools/call", {"name": "pc98_control", "arguments": {"action": "step_into"}}, 5)
                 results["shot"] = rpc("tools/call", {"name": "pc98_screenshot", "arguments": {"layer": 0}}, 6)
@@ -87,8 +103,30 @@ class GuiMcpServerTests(unittest.TestCase):
         self.assertEqual(results["init"]["result"]["serverInfo"]["name"], "pc98-back-console")
         tool_names = {t["name"] for t in results["list"]["result"]["tools"]}
         self.assertIn("pc98_get_state", tool_names)
+        self.assertIn("pc98_get_opna_state", tool_names)
+        self.assertIn("pc98_get_settings", tool_names)
+        self.assertIn("pc98_set_settings", tool_names)
         self.assertIn("pc98_screenshot", tool_names)
         self.assertIn("pc98_get_gdc_state", tool_names)
+
+        settings_before = json.loads(results["settings"]["result"]["content"][0]["text"])
+        for key in (
+            "cpu_ips_limit", "turbo", "machine_model", "gdc_clock_override",
+            "opna_buffer_ms", "fdd_latency", "fdd_auto_save", "boot_drive",
+            "dipsw", "fdd1", "fdd2", "hdd1", "hdd2",
+        ):
+            self.assertIn(key, settings_before)
+
+        settings_after = json.loads(results["set_settings"]["result"]["content"][0]["text"])
+        self.assertEqual(settings_after["cpu_ips_limit"], 1_000_000)
+        self.assertFalse(settings_after["turbo"])
+        self.assertEqual(settings_after["gdc_clock_override"], 2)
+        self.assertEqual(settings_after["opna_buffer_ms"], 40)
+        self.assertTrue(settings_after["fdd_latency"])
+        self.assertFalse(settings_after["fdd_auto_save"])
+        self.assertEqual(settings_after["boot_drive"], "hdd1")
+        self.assertEqual(settings_after["dipsw"], [0x3E, 0x63, 0x7B])
+        self.assertEqual(settings_after["machine_model"], 1)
 
         gdc = json.loads(results["gdc"]["result"]["content"][0]["text"])
         self.assertEqual(gdc["pitch"], 80)
@@ -100,7 +138,12 @@ class GuiMcpServerTests(unittest.TestCase):
 
         state_json = json.loads(results["state"]["result"]["content"][0]["text"])
         self.assertIn("regs_hex", state_json)
+        self.assertIn("settings", state_json)
         self.assertEqual(state_json["regs_hex"]["cs_ip"], "FFFF:0000")
+
+        opna_json = json.loads(results["opna"]["result"]["content"][0]["text"])
+        for key in ("enabled", "irq12", "timers", "busy", "active", "fm", "ssg", "adpcm", "rhythm", "pcm86"):
+            self.assertIn(key, opna_json)
 
         disasm_txt = results["disasm"]["result"]["content"][0]["text"]
         self.assertIn("FFFF:0000", disasm_txt)

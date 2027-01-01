@@ -180,11 +180,48 @@ TOOLS = [
             "required": ["drive"],
         },
     },
+    {
+        "name": "pc98_get_opna_state",
+        "description": "Read live YM2608 (OPNA) sound state: FM, SSG/Noise, ADPCM, Rhythm, and 86PCM activity.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pc98_get_settings",
+        "description": "Read all emulator hardware/runtime settings (CPU speed, machine model, GDC clock, audio buffer, FDD latency/auto-save, boot drive, DIP switches, mounted media).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "pc98_set_settings",
+        "description": "Update one or more emulator hardware/runtime settings and return the updated settings snapshot.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cpu_ips_limit": {"type": "integer", "description": "CPU instruction limit per second (0=Unlimited, 1000000=V30 8MHz, 2500000=386SX 16MHz, 6000000=386DX 33MHz, 20000000=486DX2 66MHz)"},
+                "turbo": {"type": "boolean", "description": "Shortcut for Unlimited CPU speed when true"},
+                "machine_model": {"type": "integer", "enum": [0, 1, 2], "description": "0=Digital 8-color, 1=Analog 16-color, 2=256-color PEGC"},
+                "gdc_clock_override": {"type": "integer", "enum": [-1, 0, 1, 2, 3], "description": "-1=Auto (Guest), 0..3=Force clock"},
+                "opna_buffer_ms": {"type": "integer", "description": "Sound buffer duration in ms (20..500)"},
+                "fdd_latency": {"type": "boolean", "description": "Enable/disable 2HD FDD latency emulation"},
+                "fdd_auto_save": {"type": "boolean", "description": "Enable/disable automatic FDD write flushing"},
+                "boot_drive": {"type": "string", "description": "'fdd1', 'hdd1', or ''/'auto'"},
+                "dipsw": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "3-byte DIPSW values [SW1, SW2, SW3] (active-low: 0=ON, 1=OFF)",
+                },
+                "reboot": {"type": "boolean", "description": "Cold reset when changing machine_model or dipsw (default true)"},
+            },
+        },
+    },
 ]
 
 
 DIRECT_READ_TOOLS = frozenset({
     "pc98_get_state",
+    "pc98_get_opna_state",
+    "pc98_get_settings",
     "pc98_read_tvram",
     "pc98_read_memory",
     "pc98_disassemble",
