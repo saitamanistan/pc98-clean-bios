@@ -3409,6 +3409,73 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_opna_irq12_has_priority_over_mouse_irq13(self):
+        """On PC-98 slave PIC, OPNA (IR4 / INT 14h) has higher priority than
+        Mouse (IR5 / INT 15h); when both are due simultaneously, OPNA must be
+        delivered first so mouse activity does not preempt FM timer IRQs."""
+        import time
+        import back_console as bc
+
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+
+        cfg = bc.Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 2
+        cfg.timer_cpu_hz = 2_457_600
+        cfg.gdc_vsync = 0
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            self.assertEqual(self.lib.pc98_enable_opna(m), 0)
+            # Order buffer at 0000:0900 (count at 0900, ids at 0901..):
+            # OPNA ISR (INT 14h) records 0x14; Mouse ISR (INT 15h) records 0x15.
+            def make_isr(tag, ack_opna=False):
+                code = bytearray(b"\x50\x53\x52")  # push ax, bx, dx
+                if ack_opna:
+                    code += b"\xBA\x88\x01\xB0\x27\xEE\xBA\x8A\x01\xB0\x3F\xEE"
+                code += (
+                    b"\x2E\x8A\x1E\x00\x09"        # mov bl, cs:[0900h]
+                    b"\x30\xFF"                    # xor bh, bh
+                    b"\x2E\xC6\x87\x01\x09" + bytes([tag]) +  # mov byte cs:[bx+0901h], tag
+                    b"\x2E\xFE\x06\x00\x09"        # inc byte cs:[0900h]
+                    b"\xB0\x20\xE6\x08\xE6\x00"    # EOI slave & master
+                    b"\x5A\x5B\x58\xCF"            # pop dx, bx, ax; iret
+                )
+                return bytes(code)
+
+            opna_isr = make_isr(0x14, ack_opna=True)
+            mouse_isr = make_isr(0x15, ack_opna=False)
+            self.lib.pc98_mem_write(m, 0x0800, opna_isr, len(opna_isr))
+            self.lib.pc98_mem_write(m, 0x0880, mouse_isr, len(mouse_isr))
+            self.lib.pc98_mem_write(m, 0x14 * 4, struct.pack("<HH", 0x0800, 0x0000), 4)
+            self.lib.pc98_mem_write(m, 0x15 * 4, struct.pack("<HH", 0x0880, 0x0000), 4)
+            self.lib.pc98_mem_write(m, 0x0900, b"\x00\x00\x00\x00", 4)
+            # Loop: STI; NOP; JMP $-1
+            self.lib.pc98_mem_write(m, 0x0700, b"\xFB\x90\xEB\xFD", 4)
+
+            # Unmask master IR7 (cascade) and slave IR4 (OPNA) + IR5 (Mouse)
+            self.lib.pc98_port_out(m, 0x02, 0x7F, 1)
+            self.lib.pc98_port_out(m, 0x0A, 0xCF, 1)
+            # Enable Mouse INT (port 0x7FDD bit 4 = 0) and OPNA Timer A (fast)
+            self.lib.pc98_port_out(m, 0x7FDD, 0x00, 1)
+            self.lib.pc98_port_out(m, 0x188, 0x24, 1)
+            self.lib.pc98_port_out(m, 0x18A, 0xFF, 1)
+            self.lib.pc98_port_out(m, 0x188, 0x25, 1)
+            self.lib.pc98_port_out(m, 0x18A, 0x03, 1)
+            self.lib.pc98_port_out(m, 0x188, 0x27, 1)
+            self.lib.pc98_port_out(m, 0x18A, 0x35, 1)
+            time.sleep(0.02)
+
+            # Run 30000 cycles (both OPNA Timer A and 120Hz Mouse are due on first tick)
+            self.lib.pc98_run(m, 0x0000, 0x0700, 30000)
+            out = (ctypes.c_uint8 * 4)()
+            self.lib.pc98_mem_read(m, 0x0900, out, 4)
+            self.assertGreaterEqual(out[0], 1, "Expected at least one slave IRQ")
+            self.assertEqual(out[1], 0x14, f"Expected OPNA (0x14) before Mouse (0x15), got {out[1]:#04x}")
+        finally:
+            self.lib.pc98_destroy(m)
+
 
 if __name__ == "__main__":
     unittest.main()
