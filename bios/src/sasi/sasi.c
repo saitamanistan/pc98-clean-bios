@@ -37,6 +37,28 @@ static int sasi_wait_req(uint8_t __far *out_st)
     return 0;
 }
 
+#ifdef __WATCOMC__
+static void sasi_rep_insb(uint16_t port, uint16_t seg, uint16_t off, uint16_t count);
+#pragma aux sasi_rep_insb = \
+    "push es" \
+    "mov es, bx" \
+    "cld" \
+    "db 0F3h, 06Ch" \
+    "pop es" \
+    parm [dx] [bx] [di] [cx] \
+    modify [di cx];
+
+static void sasi_rep_outsb(uint16_t port, uint16_t seg, uint16_t off, uint16_t count);
+#pragma aux sasi_rep_outsb = \
+    "push ds" \
+    "mov ds, bx" \
+    "cld" \
+    "db 0F3h, 06Eh" \
+    "pop ds" \
+    parm [dx] [bx] [si] [cx] \
+    modify [si cx];
+#endif
+
 static int sasi_exec(const uint8_t __far *cdb, uint8_t cdb_len,
                      uint8_t __far *buf, uint32_t buf_len, int is_write)
 {
@@ -59,19 +81,41 @@ static int sasi_exec(const uint8_t __far *cdb, uint8_t cdb_len,
         return -1;
 
     if ((st & 0x38u) == 0x20u && !is_write) {
+#ifdef __WATCOMC__
+        uint32_t base = ((uint32_t)((uint16_t)((uint32_t)buf >> 16)) << 4) +
+                        (uint16_t)(uint32_t)buf;
+        while (pos < buf_len) {
+            uint32_t lin = base + pos;
+            uint16_t chunk = (uint16_t)((buf_len - pos) > 32768u ? 32768u : (buf_len - pos));
+            sasi_rep_insb(SASI_DATA, (uint16_t)(lin >> 4), (uint16_t)(lin & 0x0Fu), chunk);
+            pos += chunk;
+        }
+#else
         while (pos < buf_len) {
             if (!sasi_wait_req(&st) || (st & 0x38u) != 0x20u)
                 break;
             buf[pos++] = inb(SASI_DATA);
         }
+#endif
         if (!sasi_wait_req(&st))
             return -1;
     } else if ((st & 0x38u) == 0x00u && is_write) {
+#ifdef __WATCOMC__
+        uint32_t base = ((uint32_t)((uint16_t)((uint32_t)buf >> 16)) << 4) +
+                        (uint16_t)(uint32_t)buf;
+        while (pos < buf_len) {
+            uint32_t lin = base + pos;
+            uint16_t chunk = (uint16_t)((buf_len - pos) > 32768u ? 32768u : (buf_len - pos));
+            sasi_rep_outsb(SASI_DATA, (uint16_t)(lin >> 4), (uint16_t)(lin & 0x0Fu), chunk);
+            pos += chunk;
+        }
+#else
         while (pos < buf_len) {
             if (!sasi_wait_req(&st) || (st & 0x38u) != 0x00u)
                 break;
             outb(SASI_DATA, buf[pos++]);
         }
+#endif
         if (!sasi_wait_req(&st))
             return -1;
     }
