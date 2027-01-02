@@ -2912,6 +2912,90 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_slave_pic_mouse_and_opna_do_not_nest_isr(self):
+        """Mouse (slave IR5) and OPNA (slave IR4) must not both enter service
+        simultaneously; otherwise an ISR that reads slave ISR (OCW3=0Bh) after
+        sending slave EOI sees the other bit set and skips master EOI."""
+        import struct
+        import time
+        import back_console as bc
+
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+
+        cfg = bc.Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 1
+        cfg.timer_cpu_hz = 2_457_600
+        cfg.gdc_vsync = 0
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            self.assertEqual(self.lib.pc98_enable_opna(m), 0)
+            isr_seg = 0x0900
+            # Slave IR4 (INT 14h, OPNA): reset Timer A, send slave EOI,
+            # read slave ISR (OCW3=0Bh); skip master EOI if another bit is set.
+            opna_isr = (
+                b"\x50\x52"                            # push ax, dx
+                b"\xBA\x88\x01\xB0\x27\xEE"            # out 188h, 27h
+                b"\xBA\x8A\x01\xB0\x3F\xEE"            # out 18Ah, 3Fh (reset Timer A)
+                b"\xB0\x20\xE6\x08"                    # mov al, 20h; out 08h, al
+                b"\xB0\x0B\xE6\x08"                    # mov al, 0Bh; out 08h, al
+                b"\xE4\x08"                            # in al, 08h
+                b"\x2E\x08\x06\x00\x01"                # or cs:[0100h], al
+                b"\x2E\xFF\x06\x02\x01"                # inc word cs:[0102h]
+                b"\x84\xC0\x75\x04"                    # test al, al; jnz skip
+                b"\xB0\x20\xE6\x00"                    # mov al, 20h; out 00h, al
+                b"\x5A\x58\xCF"                        # pop dx, ax; iret
+            )
+            # Slave IR5 (INT 15h, Mouse): enable IF briefly so OPNA could nest if buggy,
+            # then send slave EOI, check slave ISR, and send master EOI only if 0.
+            mouse_isr = (
+                b"\x50"                                # push ax
+                b"\xFB"                                # sti (allow nesting if core permits)
+                b"\x90\x90\x90\x90"                    # nop x4
+                b"\xFA"                                # cli
+                b"\xB0\x20\xE6\x08"                    # mov al, 20h; out 08h, al
+                b"\xB0\x0B\xE6\x08"                    # mov al, 0Bh; out 08h, al
+                b"\xE4\x08"                            # in al, 08h
+                b"\x2E\x08\x06\x01\x01"                # or cs:[0101h], al
+                b"\x2E\xFF\x06\x04\x01"                # inc word cs:[0104h]
+                b"\x84\xC0\x75\x04"                    # test al, al; jnz skip
+                b"\xB0\x20\xE6\x00"                    # mov al, 20h; out 00h, al
+                b"\x58\xCF"                            # pop ax; iret
+            )
+            self.lib.pc98_mem_write(m, isr_seg * 16 + 0x0000, opna_isr, len(opna_isr))
+            self.lib.pc98_mem_write(m, isr_seg * 16 + 0x0040, mouse_isr, len(mouse_isr))
+            self.lib.pc98_mem_write(m, 0x14 * 4, struct.pack("<HH", 0x0000, isr_seg), 4)
+            self.lib.pc98_mem_write(m, 0x15 * 4, struct.pack("<HH", 0x0040, isr_seg), 4)
+            self.lib.pc98_mem_write(m, isr_seg * 16 + 0x0100, b"\x00" * 6, 6)
+
+            # Unmask cascade (IR7) on master, IR4 (OPNA) & IR5 (Mouse) on slave
+            self.lib.pc98_port_out(m, 0x02, 0x7F, 1)
+            self.lib.pc98_port_out(m, 0x0A, 0xCF, 1)
+            # Enable mouse interrupts
+            self.lib.pc98_port_out(m, 0x7FDF, 0x90, 1)
+            self.lib.pc98_port_out(m, 0x7FDF, 0x08, 1)
+            # Enable OPNA Timer A (fast overflow) with IRQ
+            for reg, val in ((0x24, 0xFF), (0x25, 0x03), (0x27, 0x3F)):
+                self.lib.pc98_port_out(m, 0x188, reg, 1)
+                self.lib.pc98_port_out(m, 0x18A, val, 1)
+
+            time.sleep(0.002)
+            self.lib.pc98_mem_write(m, 0x08000, b"\xFB\x90\xEB\xFD", 4)
+            self.lib.pc98_run(m, 0x0800, 0x0000, 400_000)
+
+            buf = (ctypes.c_uint8 * 6)()
+            self.lib.pc98_mem_read(m, isr_seg * 16 + 0x0100, buf, 6)
+            opna_seen, mouse_seen = buf[0], buf[1]
+            opna_cnt, mouse_cnt = struct.unpack("<HH", bytes(buf[2:6]))
+            self.assertEqual(opna_seen, 0, f"OPNA ISR saw nested slave ISR bits 0x{opna_seen:02X}")
+            self.assertEqual(mouse_seen, 0, f"Mouse ISR saw nested slave ISR bits 0x{mouse_seen:02X}")
+            self.assertGreaterEqual(opna_cnt, 1, "Expected OPNA ISR to fire")
+            self.assertGreaterEqual(mouse_cnt, 1, "Expected Mouse ISR to fire")
+        finally:
+            self.lib.pc98_destroy(m)
+
     def test_hw_irq_uses_remapped_pic_icw2_base(self):
         """Remapping master/slave PIC via ICW2 (e.g. EMM386 0x50/0x58) must
         deliver hardware IRQs to the remapped vectors instead of hardcoded
