@@ -3099,6 +3099,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.on_stop()
         self._tick_div = (self._tick_div + 1) % 10
         self._refresh_midi_view()
+        self._refresh_sb16_view()
         self._update_lamps()
         self._refresh_opna_view()
         self._refresh_heatmap()
@@ -3503,6 +3504,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_view.addAction(self.gdc_dock.toggleViewAction())
         m_view.addAction(self.opna_dock.toggleViewAction())
         m_view.addAction(self.midi_dock.toggleViewAction())
+        m_view.addAction(self.sb16_dock.toggleViewAction())
         m_view.addAction(self.keys_dock.toggleViewAction())
         m_view.addSeparator()
         self._act_side_panel = m_view.addAction("Show Side Panel")
@@ -3945,6 +3947,43 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         midi_layout.addWidget(self.midi_log_view, 1)
         self.midi_dock.setWidget(midi_panel)
         self.midi_dock.visibilityChanged.connect(self._refresh_midi_view)
+
+        self.sb16_dock = QtWidgets.QDockWidget("SB16", self)
+        self.sb16_dock.setObjectName("sb16_dock")
+        self.sb16_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        sb16_panel = QtWidgets.QWidget()
+        sb16_layout = QtWidgets.QVBoxLayout(sb16_panel)
+        sb16_layout.setContentsMargins(6, 6, 6, 6)
+        sb16_layout.setSpacing(6)
+        sb16_top = QtWidgets.QHBoxLayout()
+        self.sb16_enable_chk = QtWidgets.QCheckBox("Enable Sound Blaster 16 (CT2720)")
+        self.sb16_enable_chk.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.sb16_enable_chk.setChecked(self.sb16_enabled)
+        self.sb16_enable_chk.toggled.connect(self._set_sb16_enabled)
+        sb16_top.addWidget(self.sb16_enable_chk)
+        sb16_top.addStretch(1)
+        btn_sb16_midi = QtWidgets.QPushButton("Open MIDI Tab")
+        btn_sb16_midi.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_sb16_midi.clicked.connect(lambda: (self.midi_dock.show(), self.midi_dock.raise_()))
+        sb16_top.addWidget(btn_sb16_midi)
+        sb16_layout.addLayout(sb16_top)
+        self.sb16_status_lbl = QtWidgets.QLabel("SB16: OFF")
+        sb16_layout.addWidget(self.sb16_status_lbl)
+        sb16_ports = QtWidgets.QLabel(
+            "Base I/O: D2h (PC-98 CT2720)\n"
+            "  OPL3 (YMF262): 20D2h-23D2h, 28D2h-29D2h, C8D2h-CBD2h\n"
+            "  CT1745 Mixer : 24D2h (addr) / 25D2h (data)\n"
+            "  DSP v4.13    : 26D2h, 2AD2h, 2CD2h, 2ED2h, 2FD2h (alias 66D2h-6FD2h)\n"
+            "  SB16 MPU-401 : 80D2h (data) / 81D2h (stat/cmd) -> MIDI tab\n"
+            "  Default      : INT1 (Master IR5) / DMA ch0"
+        )
+        sb16_ports.setFont(fixed_font)
+        sb16_ports.setStyleSheet("color: #9aa5b4; font-size: 11px;")
+        sb16_layout.addWidget(sb16_ports)
+        sb16_layout.addStretch(1)
+        self.sb16_dock.setWidget(sb16_panel)
+        self.sb16_dock.visibilityChanged.connect(self._refresh_sb16_view)
+
         self._reset_dock_tabs()
 
         self._refresh_hex_dump()
@@ -4038,8 +4077,13 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._act_sb16_enable.blockSignals(True)
             self._act_sb16_enable.setChecked(self.sb16_enabled)
             self._act_sb16_enable.blockSignals(False)
+        if hasattr(self, "sb16_enable_chk") and self.sb16_enable_chk.isChecked() != self.sb16_enabled:
+            self.sb16_enable_chk.blockSignals(True)
+            self.sb16_enable_chk.setChecked(self.sb16_enabled)
+            self.sb16_enable_chk.blockSignals(False)
         self._apply_sb16_to_machine()
         self._refresh_midi_view()
+        self._refresh_sb16_view()
 
     def _pump_midi_output(self):
         if not (getattr(self, "midi_enabled", False) or getattr(self, "sb16_enabled", False)):
@@ -4087,6 +4131,20 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if getattr(self, "_midi_out", None) is not None:
             self._midi_out.clear_stats()
         self._refresh_midi_view()
+
+    def _refresh_sb16_view(self):
+        if not hasattr(self, "sb16_dock") or not self.sb16_dock.isVisible():
+            return
+        core_on = bool(getattr(self, "sb16_enabled", False))
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_get_sb16_enabled"):
+            core_on = bool(self.lib.pc98_get_sb16_enabled(self.machine))
+        st = self._get_midi_state_dict()
+        self.sb16_status_lbl.setText(
+            f"SB16: {'ON' if self.sb16_enabled else 'OFF'} | "
+            f"Core: {'ON' if core_on else 'OFF'} | "
+            f"MIDI Out: {'OPEN' if st['is_open'] else 'CLOSED'} | "
+            f"TX: {st['bytes_sent']}B | NoteOn: {st['note_on_count']}"
+        )
 
     def _refresh_midi_view(self):
         if not hasattr(self, "midi_dock") or not self.midi_dock.isVisible():
@@ -4184,6 +4242,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.gdc_dock,
             self.opna_dock,
             self.midi_dock,
+            self.sb16_dock,
         )
 
     def _schedule_dock_tab_close_buttons(self):
