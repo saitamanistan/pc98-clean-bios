@@ -5102,14 +5102,17 @@ static void mouseif_try_irq(pc98_machine_t *m)
     uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &eflags);
     if (!(eflags & 0x200u) || is_in_irq_shadow(m))
         return;                 /* pending until the guest re-enables IF */
+    /* Mark pending cleared and ISR active BEFORE invoking the vector so that
+     * if the guest ISR issues EOI synchronously inside the dispatch it is not
+     * overwritten back to 1 on return. */
+    m->mouse_irq_pending = 0;
+    m->mouse_slave_isr = m->mouse_master_isr = 1;
     m->in_hw_irq = 1;
     /* PC-98 slave PIC IR5 (default INT 15h, or remapped ICW2 base + 5). */
     cb_intr(m->uc, pic_irq_vec(m, 1, 5), m);
     m->in_hw_irq = 0;
     if (m->pm_ss_fixup)
         apply_pm_ss_fixup(m);
-    m->mouse_irq_pending = 0;
-    m->mouse_slave_isr = m->mouse_master_isr = 1;
 }
 
 static void mouseif_advance(pc98_machine_t *m, uint64_t count)
