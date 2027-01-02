@@ -189,6 +189,26 @@ class MidiStreamParserTest(unittest.TestCase):
         self.assertIn(0x007F0BB0, sent)  # CC #11 = 127
         self.assertIn(0x00643C90, sent)  # NoteOn ch0 C4 vel=100
 
+    def test_bank_select_lsb_normalized_to_zero_for_gs_synth(self):
+        sent = []
+
+        class _FakeWinmm:
+            def midiOutShortMsg(self, _handle, msg):
+                sent.append(msg.value)
+                return 0
+
+        dev = midi_out.WinMmMidiOutput()
+        dev._handle = object()
+        dev._winmm = _FakeWinmm()
+        # SC-88 Bank Select LSB=1 (SC-55 map) on ch0 -> Microsoft GS Wavetable Synth
+        # mutes channels with LSB!=0, so WinMmMidiOutput normalizes CC#32 to 0.
+        dev.feed(bytes([0xB0, 0x20, 0x01, 0xC0, 0x04]))
+        self.assertEqual(dev.status()["channels"][0]["bank_lsb"], 1)
+        self.assertEqual(sent, [
+            0x000020B0,  # CC #32 forced to 0
+            0x000004C0,  # Program Change 4
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
