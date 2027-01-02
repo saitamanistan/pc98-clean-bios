@@ -80,7 +80,9 @@ struct pc98_sb16 {
     uint32_t sample_rate = 22050u;
     uint32_t block_size = 0x1000u;
     uint32_t dma_remaining = 0;
-    bool dma_active = false;
+    std::atomic<bool> dma_active{false};
+    std::atomic<bool> audio_active{false};
+    bool opl3_touched = false;
     bool dma_paused = false;
     bool dma_autoinit = false;
     bool dma_16bit = false;
@@ -127,7 +129,7 @@ struct pc98_sb16 {
         sample_rate = 22050u;
         block_size = 0x1000u;
         dma_remaining = 0;
-        dma_active = false;
+        dma_active.store(false, std::memory_order_release);
         dma_paused = false;
         dma_autoinit = false;
         dma_16bit = false;
@@ -142,6 +144,8 @@ struct pc98_sb16 {
 
     void reset_all() {
         opl3.reset();
+        opl3_touched = false;
+        audio_active.store(false, std::memory_order_release);
         reset_mixer();
         dsp_reset_state = 0;
         dsp_test_reg = 0;
@@ -154,6 +158,7 @@ struct pc98_sb16 {
         case 0x10u: { /* Direct 8-bit DAC output */
             int16_t s = static_cast<int16_t>((static_cast<int>(dsp_cmd_args[0]) - 128) << 8);
             cur_l = cur_r = s;
+            audio_active.store(true, std::memory_order_release);
             break;
         }
         case 0x14u: { /* 8-bit single-cycle DMA DAC */
@@ -166,7 +171,8 @@ struct pc98_sb16 {
             dma_stereo = false;
             dma_autoinit = false;
             dma_paused = false;
-            dma_active = true;
+            dma_active.store(true, std::memory_order_release);
+            audio_active.store(true, std::memory_order_release);
             break;
         }
         case 0x1Cu:
@@ -177,7 +183,8 @@ struct pc98_sb16 {
             dma_stereo = false;
             dma_autoinit = true;
             dma_paused = false;
-            dma_active = true;
+            dma_active.store(true, std::memory_order_release);
+            audio_active.store(true, std::memory_order_release);
             break;
         }
         case 0x40u: { /* Set Time Constant */
@@ -263,7 +270,8 @@ struct pc98_sb16 {
                     dma_stereo = ((mode & 0x20u) != 0u);
                     dma_autoinit = ((cmd & 0x04u) != 0u);
                     dma_paused = false;
-                    dma_active = true;
+                    dma_active.store(true, std::memory_order_release);
+                    audio_active.store(true, std::memory_order_release);
                 }
             }
             break;
@@ -342,6 +350,8 @@ void sb16_opl_write(pc98_sb16_t *sb, unsigned offset, uint8_t value) {
     if (!sb) return;
     std::lock_guard<std::mutex> guard(sb->lock);
     sb->opl3.synth.write(offset & 3u, value);
+    sb->opl3_touched = true;
+    sb->audio_active.store(true, std::memory_order_release);
 }
 
 uint8_t sb16_mixer_read(pc98_sb16_t *sb) {
@@ -473,9 +483,11 @@ int sb16_dma_channel(const pc98_sb16_t *sb) {
 }
 
 uint32_t sb16_dma_needs_bytes(pc98_sb16_t *sb) {
-    if (!sb) return 0;
+    if (!sb || !sb->dma_active.load(std::memory_order_acquire))
+        return 0;
     std::lock_guard<std::mutex> guard(sb->lock);
-    if (!sb->dma_active || sb->dma_paused || sb->dma_remaining == 0)
+    if (!sb->dma_active.load(std::memory_order_relaxed) ||
+        sb->dma_paused || sb->dma_remaining == 0)
         return 0;
     const size_t free_space = DSP_FIFO_SIZE - sb->pcm_count;
     if (free_space < 256u)
@@ -502,7 +514,7 @@ void sb16_dma_feed(pc98_sb16_t *sb, const uint8_t *data, uint32_t len) {
             sb->dma_remaining = sb->block_size ? sb->block_size : 1u;
         } else {
             sb->dma_remaining = 0;
-            sb->dma_active = false;
+            sb->dma_active.store(false, std::memory_order_release);
         }
     } else {
         sb->dma_remaining -= len;
@@ -511,6 +523,8 @@ void sb16_dma_feed(pc98_sb16_t *sb, const uint8_t *data, uint32_t len) {
 
 void sb16_mix_pcm(pc98_sb16_t *sb, int16_t *pcm, size_t frames) {
     if (!sb || !pcm || frames == 0) return;
+    if (!sb->audio_active.load(std::memory_order_acquire))
+        return;
     std::lock_guard<std::mutex> guard(sb->lock);
     /* CT1745 volumes: 5-bit (bits 7..3) in 0..31 */
     const int32_t master_l = (sb->mixer_regs[0x30] >> 3) & 0x1F;
@@ -523,7 +537,8 @@ void sb16_mix_pcm(pc98_sb16_t *sb, int16_t *pcm, size_t frames) {
     for (size_t i = 0; i < frames; ++i) {
         int32_t opl_l = 0, opl_r = 0;
         int32_t dsp_l = 0, dsp_r = 0;
-        sb->opl3.step_frame(opl_l, opl_r);
+        if (sb->opl3_touched)
+            sb->opl3.step_frame(opl_l, opl_r);
         sb->step_dsp_pcm(dsp_l, dsp_r);
 
         int32_t mix_l = ((opl_l * fm_l) / 31 + (dsp_l * voice_l) / 31) * master_l / 31;
