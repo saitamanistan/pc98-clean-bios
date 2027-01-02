@@ -71,6 +71,23 @@ class RawFdLoaderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._load(bytes(data))
 
+    def test_non_bpb_2hd_hdm_falls_back_by_size(self):
+        bps, spt, heads, cyls = 1024, 8, 2, 77
+        total = cyls * heads * spt
+        img = bytearray(total * bps)
+        for idx in range(total):
+            struct.pack_into("<I", img, idx * bps, idx + 0x1000)
+        # Non-DOS proprietary IPL header (like ARTDINK 2HD) with invalid BPB
+        img[0:20] = b"\xEB\x4E\x90ARTDINK 2HD\x00\x00\x80\x00\x0A\x04"
+        media = self._load(bytes(img))
+        self.assertEqual(media["n"], 3)
+        self.assertEqual(len(media["sectors"]), total)
+        self.assertEqual(media["sectors"][(0, 0, 1)][:14],
+                         b"\xEB\x4E\x90ARTDINK 2HD")
+        self.assertEqual(
+            struct.unpack("<I", media["sectors"][(76, 1, 8)][:4])[0],
+            total - 1 + 0x1000)
+
     def test_too_short_image_is_rejected(self):
         with self.assertRaises(ValueError):
             self._load(b"\x00" * 100)

@@ -216,12 +216,23 @@ def load_d88(path):
     return {"n": 3 if first_n is None else first_n, "sectors": sectors}
 
 
+_RAW_FD_FALLBACK_GEOMETRY = {
+    1261568: (1024, 8, 2, 1232),  # PC-98 2HD (77/2/8/1024)
+    1474560: (512, 18, 2, 2880),  # 2HD 1.44M (80/2/18/512)
+    1228800: (512, 15, 2, 2400),  # 2HC 1.2M  (80/2/15/512)
+    737280: (512, 9, 2, 1440),    # 2DD 720K  (80/2/9/512)
+    655360: (512, 8, 2, 1280),    # 2DD 640K  (80/2/8/512)
+}
+
+
 def load_raw_fd(path):
     """Load a raw floppy image into the FDStub media dict.
 
     The image carries a PC-98 BPB in its first sector (bytes per
     sector at 0Bh, total sectors at 13h, sectors per track at 18h,
     heads at 1Ah); the FAT12/FAT16 content is opaque to the FDC.
+    If the BPB is unusable (e.g. non-DOS proprietary IPL images such
+    as .HDM), fall back to standard PC-98 raw image geometries by size.
     Sectors are laid out CHS with the head changing fastest, as the
     PC-98 2HD format is, and each sector is stored at its
     (cylinder, head, record) key.
@@ -234,9 +245,12 @@ def load_raw_fd(path):
     spt = raw[0x18]
     heads = struct.unpack_from("<H", raw, 0x1A)[0]
     total = struct.unpack_from("<H", raw, 0x13)[0]
-    if bps not in (128, 256, 512, 1024) or not spt or not heads:
-        raise ValueError("%s has an unusable BPB (bps=%d spt=%d heads=%d)"
-                         % (path, bps, spt, heads))
+    if bps not in (128, 256, 512, 1024) or not spt or heads not in (1, 2):
+        fallback = _RAW_FD_FALLBACK_GEOMETRY.get(len(raw))
+        if fallback is None:
+            raise ValueError("%s has an unusable BPB (bps=%d spt=%d heads=%d)"
+                             % (path, bps, spt, heads))
+        bps, spt, heads, total = fallback
     if total == 0 or total * bps > len(raw):
         total = len(raw) // bps
     sectors = {}

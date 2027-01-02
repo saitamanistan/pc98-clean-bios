@@ -934,6 +934,63 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.assertEqual(self.lib.pc98_fdc_get_write_protect(self.m), 1)
             self.assertEqual(self.lib.pc98_swap_media(self.m, 1, None), 0)
 
+    def test_raw_hdm_without_bpb_falls_back_by_size(self):
+        """Standard-sized raw .HDM images (e.g. 2HD 1,261,568B) with a
+        non-DOS/proprietary IPL header must still load via size fallback."""
+        self.lib.pc98_fdc_load_raw.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint16), ctypes.POINTER(ctypes.c_uint8),
+            ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint16),
+        ]
+        self.lib.pc98_fdc_load_raw.restype = ctypes.c_int
+        self.lib.pc98_fdc_get_sector.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8,
+            ctypes.c_char_p, ctypes.c_uint32,
+        ]
+        self.lib.pc98_fdc_get_sector.restype = ctypes.c_int
+
+        bps, spt, heads, cyls = 1024, 8, 2, 77
+        total = cyls * heads * spt
+        img = bytearray(total * bps)
+        for idx in range(total):
+            struct.pack_into("<I", img, idx * bps, idx + 0x2000)
+        # Non-DOS proprietary IPL header (like ARTDINK 2HD) with invalid BPB
+        img[0:20] = b"\xEB\x4E\x90ARTDINK 2HD\x00\x00\x80\x00\x0A\x04"
+
+        out_bps = ctypes.c_uint16()
+        out_spt = ctypes.c_uint8()
+        out_heads = ctypes.c_uint8()
+        out_cyls = ctypes.c_uint16()
+        rc = self.lib.pc98_fdc_load_raw(
+            self.m, bytes(img), len(img),
+            ctypes.byref(out_bps), ctypes.byref(out_spt),
+            ctypes.byref(out_heads), ctypes.byref(out_cyls),
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual((out_bps.value, out_spt.value, out_heads.value, out_cyls.value),
+                         (1024, 8, 2, 77))
+
+        sec = ctypes.create_string_buffer(1024)
+        self.assertEqual(self.lib.pc98_fdc_get_sector(self.m, 0, 0, 1, sec, 1024), 1024)
+        self.assertEqual(sec.raw[:14], b"\xEB\x4E\x90ARTDINK 2HD")
+        self.assertEqual(self.lib.pc98_fdc_get_sector(self.m, 76, 1, 8, sec, 1024), 1024)
+        self.assertEqual(struct.unpack("<I", sec.raw[:4])[0], total - 1 + 0x2000)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hdm_path = os.path.join(tmp, "custom_ipl.HDM")
+            with open(hdm_path, "wb") as f:
+                f.write(img)
+            self.assertEqual(
+                self.lib.pc98_swap_media(self.m, 1, hdm_path.encode("utf-8")), 0)
+            self.assertEqual(self.lib.pc98_swap_media(self.m, 1, None), 0)
+
+        # Unknown size with invalid BPB must still be rejected.
+        bad = bytearray(12345)
+        struct.pack_into("<H", bad, 0x0B, 999)
+        self.assertEqual(
+            self.lib.pc98_fdc_load_raw(self.m, bytes(bad), len(bad), None, None, None, None),
+            -1)
+
     def test_fdd_eject_keeps_drive_attached(self):
         """Ejecting media must not clear the attached-drive map (DISK_EQUIP)."""
         self.lib.pc98_fdc_get_drives_mask.argtypes = [ctypes.c_void_p]
