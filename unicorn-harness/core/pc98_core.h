@@ -447,6 +447,11 @@ void pc98_set_machine_model(pc98_machine_t *m, int model);
 int pc98_get_machine_model(const pc98_machine_t *m);
 void pc98_set_dipsw(pc98_machine_t *m, const uint8_t dipsw[3]);
 void pc98_get_dipsw(const pc98_machine_t *m, uint8_t out[3]);
+
+/* MPU-401 (PC-98 E0D0h/E0D2h) MIDI output ring buffer */
+void pc98_set_midi_enabled(pc98_machine_t *m, int enabled);
+int pc98_get_midi_enabled(const pc98_machine_t *m);
+uint32_t pc98_read_midi_tx(pc98_machine_t *m, uint8_t *out, uint32_t cap);
 void pc98_set_memsw(pc98_machine_t *m, const uint8_t memsw[8]);
 void pc98_get_memsw(const pc98_machine_t *m, uint8_t out[8]);
 int pc98_get_gdc_clock(const pc98_machine_t *m);

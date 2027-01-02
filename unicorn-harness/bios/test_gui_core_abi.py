@@ -2731,6 +2731,42 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_mpu401_midi_toggle_and_tx_buffer(self):
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+        self.lib.pc98_set_midi_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_midi_enabled.restype = None
+        self.lib.pc98_get_midi_enabled.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_get_midi_enabled.restype = ctypes.c_int
+        self.lib.pc98_read_midi_tx.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_uint32]
+        self.lib.pc98_read_midi_tx.restype = ctypes.c_uint32
+
+        # Disabled by default: ports float at 0xFF
+        self.assertEqual(self.lib.pc98_get_midi_enabled(self.m), 0)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D2, 1), 0xFF)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFF)
+
+        # Enable MPU-401: reset (0xFF) and UART mode (0x3F) ACK with 0xFE
+        self.lib.pc98_set_midi_enabled(self.m, 1)
+        self.assertEqual(self.lib.pc98_get_midi_enabled(self.m), 1)
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0xFF, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D2, 1) & 0xC0, 0x00)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D2, 1) & 0xC0, 0x80)
+
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0x3F, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+
+        # Data writes go into the MIDI TX ring buffer
+        for b in (0x90, 0x3C, 0x7F):
+            self.lib.pc98_port_out(self.m, 0xE0D0, b, 1)
+        buf = (ctypes.c_uint8 * 16)()
+        n = self.lib.pc98_read_midi_tx(self.m, buf, 16)
+        self.assertEqual(n, 3)
+        self.assertEqual(bytes(buf[:n]), bytes([0x90, 0x3C, 0x7F]))
+
     def test_hw_irq_uses_remapped_pic_icw2_base(self):
         """Remapping master/slave PIC via ICW2 (e.g. EMM386 0x50/0x58) must
         deliver hardware IRQs to the remapped vectors instead of hardcoded

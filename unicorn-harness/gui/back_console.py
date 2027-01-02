@@ -37,6 +37,7 @@ except (ImportError, OSError):
 import capstone
 import unicorn  # noqa: F401
 import tvram_text
+import midi_out
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if getattr(sys, "frozen", False):
@@ -641,6 +642,13 @@ def load_core():
         lib.pc98_set_dipsw.restype = None
         lib.pc98_get_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
         lib.pc98_get_dipsw.restype = None
+    if hasattr(lib, "pc98_set_midi_enabled"):
+        lib.pc98_set_midi_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_midi_enabled.restype = None
+        lib.pc98_get_midi_enabled.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_midi_enabled.restype = ctypes.c_int
+        lib.pc98_read_midi_tx.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_uint32]
+        lib.pc98_read_midi_tx.restype = ctypes.c_uint32
     if hasattr(lib, "pc98_set_memsw"):
         lib.pc98_set_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
         lib.pc98_set_memsw.restype = None
@@ -1383,10 +1391,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.machine_model = 2
         self.cfg.machine_model = self.machine_model
         self.dipsw = _parse_dipsw(self._settings.value("hardware/dipsw", ""))
+        self.midi_enabled = str(self._settings.value("sound/midi_enabled", "false")).lower() in ("1", "true", "yes", "on")
+        self._midi_out = midi_out.WinMmMidiOutput()
+        self._midi_rx_buf = (ctypes.c_uint8 * 512)()
         self.memsw = _parse_memsw(self._settings.value("hardware/memsw", ""))
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.lib.set_machine(self.machine)
         self._apply_dipsw_to_machine()
+        self._apply_midi_to_machine()
         self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
         self._apply_memsw_to_machine()
@@ -2422,6 +2434,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self._watchpoints = new_wps
             self.lib.set_machine(self.machine)
             self._apply_dipsw_to_machine()
+            self._apply_midi_to_machine()
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
             self._heat_levels = [0.0] * 256
@@ -2468,6 +2481,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.running = False
         self.timer.stop()
         self._shutdown_opna_audio()
+        if getattr(self, "_midi_out", None) is not None:
+            self._midi_out.close()
         self.frame_worker.stop()
         self.frame_worker.join(timeout=2.0)
         if self.mcp_srv:
@@ -2955,6 +2970,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.frame_worker.stop_pending = False
             self.on_stop()
         self._tick_div = (self._tick_div + 1) % 10
+        self._pump_midi_output()
         self._update_lamps()
         self._refresh_opna_view()
         self._refresh_heatmap()
@@ -3160,6 +3176,94 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         ]:
             debug.addAction(label, lambda checked=False, t=tool, a=params: self._debug_action(t, **a))
 
+        m_screen = mb.addMenu("&Screen")
+        m_screen.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
+        m_screen.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
+        m_screen.addAction("GVRAM Only", lambda: self.layer_tabs.setCurrentIndex(2))
+        m_screen.addSeparator()
+        act_1to1 = m_screen.addAction("1:1 Pixel Scale (640x400)")
+        act_1to1.setCheckable(True)
+        act_1to1.setChecked(self.pixel_1to1)
+        act_1to1.toggled.connect(self.btn_1to1.setChecked)
+        self.btn_1to1.toggled.connect(act_1to1.setChecked)
+        self._act_aspect_4_3 = m_screen.addAction("4:3 CRT Aspect Ratio")
+        self._act_aspect_4_3.setCheckable(True)
+        self._act_aspect_4_3.setChecked(self.aspect_4_3)
+        self._act_aspect_4_3.toggled.connect(self._on_toggle_aspect_4_3)
+        m_filter = m_screen.addMenu("Display Filter")
+        filter_grp = QtGui.QActionGroup(self)
+        self._display_filter_actions = {}
+        for label, mode in (
+            ("Auto (Smooth on 4:3)", "auto"),
+            ("Sharp (Nearest)", "sharp"),
+            ("Smooth (Bilinear)", "smooth"),
+            ("Soft Focus (Light)", "soft_light"),
+            ("Soft Focus (Medium)", "soft"),
+            ("CRT Bloom (Glow)", "bloom"),
+        ):
+            act_f = m_filter.addAction(label)
+            act_f.setCheckable(True)
+            act_f.setChecked(mode == self.display_filter)
+            act_f.triggered.connect(
+                lambda checked=False, m=mode: self._set_display_filter(m))
+            filter_grp.addAction(act_f)
+            self._display_filter_actions[mode] = act_f
+        self._act_scanlines = m_screen.addAction("200-Line Scanlines")
+        self._act_scanlines.setCheckable(True)
+        self._act_scanlines.setChecked(self.scanlines_200)
+        self._act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
+        self._act_crt_scanlines = m_screen.addAction("CRT Scanlines (Overlay)")
+        self._act_crt_scanlines.setCheckable(True)
+        self._act_crt_scanlines.setChecked(self.crt_scanlines)
+        self._act_crt_scanlines.toggled.connect(self._on_toggle_crt_scanlines)
+        m_screen.addSeparator()
+        m_gdc_clock = m_screen.addMenu("GDC Clock")
+        self._gdc_clock_menu = m_gdc_clock
+        gdc_clock_grp = QtGui.QActionGroup(self)
+        self._gdc_clock_actions = {}
+        for label, v in (
+            ("Auto (Guest)", -1),
+            ("Force 0", 0),
+            ("Force 1", 1),
+            ("Force 2", 2),
+            ("Force 3", 3),
+        ):
+            act_clk = m_gdc_clock.addAction(label)
+            act_clk.setCheckable(True)
+            act_clk.setChecked(v == self.gdc_clock_override)
+            act_clk.triggered.connect(
+                lambda checked=False, val=v: self._set_gdc_clock_override(val))
+            gdc_clock_grp.addAction(act_clk)
+            self._gdc_clock_actions[v] = act_clk
+        self._refresh_gdc_clock_title()
+
+        m_sound = mb.addMenu("&Sound")
+        self._act_sound_mute = m_sound.addAction("Mute")
+        self._act_sound_mute.setCheckable(True)
+        self._act_sound_mute.setChecked(self.opna_mute.isChecked())
+        self._act_sound_mute.toggled.connect(self.opna_mute.setChecked)
+        self.opna_mute.toggled.connect(self._act_sound_mute.setChecked)
+        self._act_midi_enable = m_sound.addAction("MIDI (MPU-401)")
+        self._act_midi_enable.setCheckable(True)
+        self._act_midi_enable.setChecked(self.midi_enabled)
+        self._act_midi_enable.toggled.connect(self._set_midi_enabled)
+        m_buf = m_sound.addMenu("Sound Buffer")
+        buf_grp = QtGui.QActionGroup(self)
+        self._opna_buffer_actions = {}
+        for label, ms in (
+            ("20 ms", 20),
+            ("40 ms", 40),
+            ("80 ms (Default)", 80),
+            ("120 ms", 120),
+            ("200 ms", 200),
+        ):
+            act_buf = m_buf.addAction(label)
+            act_buf.setCheckable(True)
+            act_buf.setChecked(ms == self.opna_buffer_ms)
+            act_buf.triggered.connect(lambda checked=False, v=ms: self._set_opna_buffer_ms(v))
+            buf_grp.addAction(act_buf)
+            self._opna_buffer_actions[ms] = act_buf
+
         m_hw = mb.addMenu("&Hardware")
         m_model = m_hw.addMenu("Machine Model")
         self._machine_model_menu = m_model
@@ -3199,43 +3303,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             act_cpu.triggered.connect(lambda checked=False, v=ips: self._set_cpu_ips_limit(v))
             cpu_grp.addAction(act_cpu)
             self._cpu_speed_actions[ips] = act_cpu
-
-        m_buf = m_hw.addMenu("Sound Buffer")
-        buf_grp = QtGui.QActionGroup(self)
-        self._opna_buffer_actions = {}
-        for label, ms in (
-            ("20 ms", 20),
-            ("40 ms", 40),
-            ("80 ms (Default)", 80),
-            ("120 ms", 120),
-            ("200 ms", 200),
-        ):
-            act_buf = m_buf.addAction(label)
-            act_buf.setCheckable(True)
-            act_buf.setChecked(ms == self.opna_buffer_ms)
-            act_buf.triggered.connect(lambda checked=False, v=ms: self._set_opna_buffer_ms(v))
-            buf_grp.addAction(act_buf)
-            self._opna_buffer_actions[ms] = act_buf
-
-        m_gdc_clock = m_hw.addMenu("GDC Clock")
-        self._gdc_clock_menu = m_gdc_clock
-        gdc_clock_grp = QtGui.QActionGroup(self)
-        self._gdc_clock_actions = {}
-        for label, v in (
-            ("Auto (Guest)", -1),
-            ("Force 0", 0),
-            ("Force 1", 1),
-            ("Force 2", 2),
-            ("Force 3", 3),
-        ):
-            act_clk = m_gdc_clock.addAction(label)
-            act_clk.setCheckable(True)
-            act_clk.setChecked(v == self.gdc_clock_override)
-            act_clk.triggered.connect(
-                lambda checked=False, val=v: self._set_gdc_clock_override(val))
-            gdc_clock_grp.addAction(act_clk)
-            self._gdc_clock_actions[v] = act_clk
-        self._refresh_gdc_clock_title()
 
         m_hw.addSeparator()
         m_hw.addAction("DIP Switches...", self._on_open_dipsw_dialog)
@@ -3284,45 +3351,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_mcp_menu()
 
         m_view = mb.addMenu("&View")
-        m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
-        m_view.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
-        m_view.addAction("GVRAM Only", lambda: self.layer_tabs.setCurrentIndex(2))
-        m_view.addSeparator()
-        act_1to1 = m_view.addAction("1:1 Pixel Scale (640x400)")
-        act_1to1.setCheckable(True)
-        act_1to1.setChecked(self.pixel_1to1)
-        act_1to1.toggled.connect(self.btn_1to1.setChecked)
-        self.btn_1to1.toggled.connect(act_1to1.setChecked)
-        self._act_scanlines = m_view.addAction("200-Line Scanlines")
-        self._act_scanlines.setCheckable(True)
-        self._act_scanlines.setChecked(self.scanlines_200)
-        self._act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
-        self._act_aspect_4_3 = m_view.addAction("4:3 CRT Aspect Ratio")
-        self._act_aspect_4_3.setCheckable(True)
-        self._act_aspect_4_3.setChecked(self.aspect_4_3)
-        self._act_aspect_4_3.toggled.connect(self._on_toggle_aspect_4_3)
-        m_filter = m_view.addMenu("Display Filter")
-        filter_grp = QtGui.QActionGroup(self)
-        self._display_filter_actions = {}
-        for label, mode in (
-            ("Auto (Smooth on 4:3)", "auto"),
-            ("Sharp (Nearest)", "sharp"),
-            ("Smooth (Bilinear)", "smooth"),
-            ("Soft Focus (Light)", "soft_light"),
-            ("Soft Focus (Medium)", "soft"),
-            ("CRT Bloom (Glow)", "bloom"),
-        ):
-            act_f = m_filter.addAction(label)
-            act_f.setCheckable(True)
-            act_f.setChecked(mode == self.display_filter)
-            act_f.triggered.connect(
-                lambda checked=False, m=mode: self._set_display_filter(m))
-            filter_grp.addAction(act_f)
-            self._display_filter_actions[mode] = act_f
-        self._act_crt_scanlines = m_view.addAction("CRT Scanlines (Overlay)")
-        self._act_crt_scanlines.setCheckable(True)
-        self._act_crt_scanlines.setChecked(self.crt_scanlines)
-        self._act_crt_scanlines.toggled.connect(self._on_toggle_crt_scanlines)
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())
@@ -3749,6 +3777,36 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_dipsw"):
             arr = (ctypes.c_uint8 * 3)(*self.dipsw)
             self.lib.pc98_set_dipsw(self.machine, arr)
+
+    def _apply_midi_to_machine(self):
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_midi_enabled"):
+            self.lib.pc98_set_midi_enabled(self.machine, 1 if self.midi_enabled else 0)
+        midi_dev = getattr(self, "_midi_out", None)
+        if midi_dev is not None:
+            if self.midi_enabled:
+                midi_dev.open()
+            else:
+                midi_dev.close()
+
+    def _pump_midi_output(self):
+        if not getattr(self, "midi_enabled", False):
+            return
+        if not getattr(self, "machine", None) or not hasattr(self.lib, "pc98_read_midi_tx"):
+            return
+        midi_dev = getattr(self, "_midi_out", None)
+        if midi_dev is None or not midi_dev.is_open:
+            return
+        buf = self._midi_rx_buf
+        while True:
+            n = self.lib.pc98_read_midi_tx(self.machine, buf, len(buf))
+            if n == 0:
+                break
+            midi_dev.feed(bytes(buf[:n]))
+
+    def _set_midi_enabled(self, enabled):
+        self.midi_enabled = bool(enabled)
+        self._settings.setValue("sound/midi_enabled", self.midi_enabled)
+        self._apply_midi_to_machine()
 
     def _read_memsw_from_machine(self, machine=None):
         target = machine if machine is not None else getattr(self, "machine", None)
@@ -5179,6 +5237,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._cancel_paste()
         self.timer.stop()
         self._shutdown_opna_audio()
+        if getattr(self, "_midi_out", None) is not None:
+            self._midi_out.close()
         self.frame_worker.stop()
         self.frame_worker.join(timeout=2.0)
         if self.mcp_srv:
