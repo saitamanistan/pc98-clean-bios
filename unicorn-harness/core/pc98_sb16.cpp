@@ -341,7 +341,8 @@ void sb16_reset(pc98_sb16_t *sb) {
 uint8_t sb16_opl_read(pc98_sb16_t *sb, unsigned offset) {
     if (!sb) return 0xFFu;
     std::lock_guard<std::mutex> guard(sb->lock);
-    if ((offset & 3u) == 0u)
+    unsigned o = offset & 3u;
+    if (o == 0u || o == 2u)
         return sb->opl3.synth.read_status();
     return 0xFFu;
 }
