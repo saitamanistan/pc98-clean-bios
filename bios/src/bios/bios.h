@@ -211,6 +211,7 @@ extern void int19_entry(void);   /* INT 19h RS-232C */
 extern void int1f_entry(void);   /* INT 1Fh hook + AH=90h block move */
 extern void kbd_isr_entry(void); /* INT 09h, the keyboard IRQ */
 extern void iret_stub(void);     /* bare IRET for unserved vectors */
+extern void slave_eoi_stub(void); /* slave PIC EOI + IRET for INT 10h-17h */
 extern void int08_entry(void);   /* INT 08h, the interval-timer IRQ */
 extern void int0a_entry(void);   /* INT 0Ah, CRT VSYNC IRQ */
 
