@@ -3308,6 +3308,16 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.lib.pc98_port_out(self.m, 0x24D2, 0x30, 1)
         self.assertEqual(self.lib.pc98_port_in(self.m, 0x25D2, 1), 0xD8)
 
+        # NP21W SB16 port parity: OPL3 0x22D2 / 0xC8D2..0xCBD2 status != 0xFF,
+        # and DSP alias 0x66D2 / 0x6AD2 / 0x6CD2 / 0x6ED2.
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0x22D2, 1), 0xFF)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xC8D2, 1), 0xFF)
+        self.assertNotEqual(self.lib.pc98_port_in(self.m, 0xCAD2, 1), 0xFF)
+        self.lib.pc98_port_out(self.m, 0x66D2, 1, 1)
+        self.lib.pc98_port_out(self.m, 0x66D2, 0, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x6ED2, 1) & 0x80, 0x80)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x6AD2, 1), 0xAA)
+
     def test_sb16_mpu401_ports_80d2_81d2_route_to_midi_tx(self):
         self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
         self.lib.pc98_port_in.restype = ctypes.c_uint32

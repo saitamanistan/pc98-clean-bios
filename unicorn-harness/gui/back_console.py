@@ -4124,9 +4124,14 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         core_enabled = bool(self.midi_enabled)
         if getattr(self, "machine", None) and hasattr(self.lib, "pc98_get_midi_enabled"):
             core_enabled = bool(self.lib.pc98_get_midi_enabled(self.machine))
+        sb16_core_enabled = bool(getattr(self, "sb16_enabled", False))
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_get_sb16_enabled"):
+            sb16_core_enabled = bool(self.lib.pc98_get_sb16_enabled(self.machine))
         return {
             "enabled": bool(self.midi_enabled),
             "core_enabled": core_enabled,
+            "sb16_enabled": bool(getattr(self, "sb16_enabled", False)),
+            "sb16_core_enabled": sb16_core_enabled,
             **dev_st,
         }
 

@@ -3408,7 +3408,10 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
         }
         return 0xFEu;
     }
-    if ((port & 0x00FFu) == 0xD2u && (port >= 0x20D2u && port <= 0x2FD2u)) {
+    if ((port & 0x00FFu) == 0xD2u &&
+        ((port >= 0x20D2u && port <= 0x2FD2u) ||
+         (port >= 0x66D2u && port <= 0x6FD2u) ||
+         (port >= 0xC8D2u && port <= 0xCBD2u))) {
         if (!m->sb16 || !atomic_load_explicit(&m->sb16_enabled, memory_order_acquire))
             return 0xFFu;
         switch (port) {
@@ -3416,15 +3419,19 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
             return sb16_opl_read(m->sb16, (port - 0x20D2u) >> 8);
         case 0x28D2u: case 0x29D2u:
             return sb16_opl_read(m->sb16, (port - 0x28D2u) >> 8);
+        case 0xC8D2u: case 0xC9D2u: case 0xCAD2u: case 0xCBD2u:
+            return sb16_opl_read(m->sb16, (port - 0xC8D2u) >> 8);
         case 0x25D2u:
             return sb16_mixer_read(m->sb16);
-        case 0x2AD2u:
+        case 0x26D2u: case 0x2DD2u: case 0x66D2u: case 0x6DD2u:
+            return 0xFFu;
+        case 0x2AD2u: case 0x6AD2u:
             return sb16_dsp_read_data(m->sb16);
-        case 0x2CD2u:
+        case 0x2CD2u: case 0x6CD2u:
             return sb16_dsp_read_write_status(m->sb16);
-        case 0x2ED2u:
+        case 0x2ED2u: case 0x6ED2u:
             return sb16_dsp_read_status(m->sb16);
-        case 0x2FD2u:
+        case 0x2FD2u: case 0x6FD2u:
             return sb16_dsp_ack16(m->sb16);
         default:
             return 0xFFu;
@@ -3729,7 +3736,10 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                     m->mpu_wtsd_active = 0;
             }
         }
-    } else if ((port & 0x00FFu) == 0xD2u && port >= 0x20D2u && port <= 0x2FD2u &&
+    } else if ((port & 0x00FFu) == 0xD2u &&
+               ((port >= 0x20D2u && port <= 0x2FD2u) ||
+                (port >= 0x66D2u && port <= 0x6FD2u) ||
+                (port >= 0xC8D2u && port <= 0xCBD2u)) &&
                m->sb16 && atomic_load_explicit(&m->sb16_enabled, memory_order_acquire)) {
         switch (port) {
         case 0x20D2u: case 0x21D2u: case 0x22D2u: case 0x23D2u:
@@ -3738,16 +3748,19 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         case 0x28D2u: case 0x29D2u:
             sb16_opl_write(m->sb16, (port - 0x28D2u) >> 8, b);
             break;
+        case 0xC8D2u: case 0xC9D2u: case 0xCAD2u: case 0xCBD2u:
+            sb16_opl_write(m->sb16, (port - 0xC8D2u) >> 8, b);
+            break;
         case 0x24D2u:
             sb16_mixer_write_addr(m->sb16, b);
             break;
         case 0x25D2u:
             sb16_mixer_write_data(m->sb16, b);
             break;
-        case 0x26D2u:
+        case 0x26D2u: case 0x66D2u:
             sb16_dsp_write_reset(m->sb16, b);
             break;
-        case 0x2CD2u:
+        case 0x2CD2u: case 0x6CD2u:
             sb16_dsp_write_cmd(m->sb16, b);
             break;
         default:
