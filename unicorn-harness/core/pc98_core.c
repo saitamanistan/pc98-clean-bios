@@ -51,6 +51,7 @@ typedef struct {
     uint32_t tb_inv_min;
     uint32_t tb_inv_max;
     int tb_inv_pending;
+    uint32_t tb_inv_count;
 } dmac_t;
 
 static void dmac_queue_tb_inv(dmac_t *d, uint32_t lo, uint32_t hi)
@@ -81,6 +82,7 @@ static void dmac_reset(dmac_t *d)
     d->tb_inv_min = 0xFFFFFFFFu;
     d->tb_inv_max = 0;
     d->tb_inv_pending = 0;
+    d->tb_inv_count = 0;
     for (i = 0; i < 4; i++)
         d->chan[i].now_count = 0;
 }
@@ -2864,7 +2866,7 @@ static void cb_rep_block(uc_engine *uc, uint64_t address, uint32_t size,
             cur_di = (uint16_t)(df ? cur_di - 1u : cur_di + 1u);
         }
     }
-    if (wrote_any)
+    if (wrote_any && !(min_p >= 0xA0000u && max_p < 0xF0000u))
         dmac_queue_tb_inv(&m->dmac, min_p, max_p + 1u);
     {
         uint16_t new_cx = (uint16_t)(cx - k);
@@ -5563,6 +5565,24 @@ static int is_in_irq_shadow(pc98_machine_t *m)
     return (v & mask) != 0;
 }
 
+static void pc98_remove_tb_cache(pc98_machine_t *m, uint64_t lo, uint64_t hi)
+{
+    if (!m || !m->uc || lo >= hi)
+        return;
+    uc_ctl_remove_cache(m->uc, lo, hi);
+    m->dmac.tb_inv_count++;
+#ifdef uc_ctl_flush_tb
+    /* Unicorn 2.1.4 on Windows does not reclaim QEMU TCG's code_gen_buffer on
+     * uc_ctl_remove_cache(); after enough invalidations it hits the guard page
+     * with 0xc0000005 in tcg_out_opc. Periodically flush TBs outside
+     * uc_emu_start() to reset code_gen_ptr cleanly. */
+    if (m->dmac.tb_inv_count >= 1024u) {
+        m->dmac.tb_inv_count = 0;
+        uc_ctl_flush_tb(m->uc);
+    }
+#endif
+}
+
 static void apply_pm_ss_fixup(pc98_machine_t *m)
 {
     uint32_t cr0 = 0, cr3 = 0, eip = 0, cs_base = 0, saved_eax = 0;
@@ -5583,11 +5603,11 @@ static void apply_pm_ss_fixup(pc98_machine_t *m)
     uc_reg_read(m->uc, UC_X86_REG_EAX, &saved_eax);
     m->diag_fixups++;
     x86_mem_rw_lin(m->uc, cr0, cr3, cs_base + eip, fix_code, 3, 1);
-    uc_ctl_remove_cache(m->uc, (uint64_t)cs_base + eip, (uint64_t)cs_base + eip + 4u);
+    pc98_remove_tb_cache(m, (uint64_t)cs_base + eip, (uint64_t)cs_base + eip + 4u);
     uc_reg_write(m->uc, UC_X86_REG_AX, &ss0);
     uc_emu_start(m->uc, ((uint64_t)cs << 4) + eip, (uint64_t)cs_base + eip + 3u, 0, 2);
     x86_mem_rw_lin(m->uc, cr0, cr3, cs_base + eip, saved_code, 3, 1);
-    uc_ctl_remove_cache(m->uc, (uint64_t)cs_base + eip, (uint64_t)cs_base + eip + 4u);
+    pc98_remove_tb_cache(m, (uint64_t)cs_base + eip, (uint64_t)cs_base + eip + 4u);
     uc_reg_write(m->uc, UC_X86_REG_EAX, &saved_eax);
     uc_reg_write(m->uc, UC_X86_REG_EIP, &eip);
     m->was_stopped = 0;
@@ -5608,7 +5628,7 @@ static void flush_pending_tb_inv(pc98_machine_t *m)
         m->dmac.tb_inv_min = 0xFFFFFFFFu;
         m->dmac.tb_inv_max = 0;
         if (lo < hi)
-            uc_ctl_remove_cache(m->uc, lo, hi);
+            pc98_remove_tb_cache(m, lo, hi);
         m->rep_fixup = 1;
     }
 }
