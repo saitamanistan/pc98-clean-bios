@@ -46,8 +46,60 @@ if getattr(sys, "frozen", False):
     ROOT = sys._MEIPASS
 else:
     ROOT = os.path.dirname(os.path.dirname(HERE))
-# Qt on macOS resolves the generic monospace family to the proportional UI font.
-_FIXED_STYLE = "font-family: Menlo;" if sys.platform == "darwin" else "font-family: monospace;"
+_BUNDLED_FONT_FAMILY = "Terminus (TTF)"
+_BUNDLED_FONTS_LOADED = False
+
+
+def _load_bundled_fonts():
+    """Register bundled SIL OFL fonts (Terminus TTF) with Qt once per process."""
+    global _BUNDLED_FONTS_LOADED
+    if _BUNDLED_FONTS_LOADED:
+        return _BUNDLED_FONT_FAMILY
+    base_dir = getattr(sys, "_MEIPASS", HERE)
+    font_dirs = [
+        os.path.join(base_dir, "fonts"),
+        os.path.join(base_dir, "unicorn-harness", "gui", "fonts"),
+    ]
+    loaded_family = None
+    for font_dir in font_dirs:
+        if not os.path.isdir(font_dir):
+            continue
+        for fname in sorted(os.listdir(font_dir)):
+            if not fname.lower().endswith(".ttf"):
+                continue
+            fid = QtGui.QFontDatabase.addApplicationFont(
+                os.path.join(font_dir, fname))
+            if fid >= 0:
+                families = QtGui.QFontDatabase.applicationFontFamilies(fid)
+                if families and loaded_family is None:
+                    loaded_family = families[0]
+        if loaded_family:
+            break
+    if loaded_family:
+        _BUNDLED_FONTS_LOADED = True
+        return loaded_family
+    return None
+
+
+def _make_fixed_font(pixel_size=12, bold=False):
+    family = _load_bundled_fonts()
+    if family:
+        font = QtGui.QFont(family)
+    else:
+        font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
+    font.setPixelSize(pixel_size)
+    font.setFixedPitch(True)
+    font.setBold(bold)
+    return font
+
+
+# Qt on macOS resolves the generic monospace family to the proportional UI font,
+# and Windows falls back to an unevenly spaced font unless a bundled font is listed.
+_FIXED_STYLE = (
+    'font-family: "Terminus (TTF)", Menlo, monospace;'
+    if sys.platform == "darwin"
+    else 'font-family: "Terminus (TTF)", monospace;'
+)
 
 _CORE_LIB_NAME = ("libunicorn_pc98.dll" if sys.platform == "win32"
                   else "libunicorn_pc98.so")
@@ -1410,6 +1462,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
 
     def __init__(self, args):
         super().__init__()
+        _load_bundled_fonts()
         self.args = args
         self.lib = _LockedCore(load_core())
         self.cfg = Pc98Config()
@@ -3446,6 +3499,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         hl.addLayout(hrow)
         self.hex_view = QtWidgets.QPlainTextEdit()
         self.hex_view.setReadOnly(True)
+        self.hex_view.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
+        self.hex_view.setFont(_make_fixed_font(12))
+        self.hex_view.setStyleSheet(_FIXED_STYLE + " font-size: 12px;")
         self.hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
         self.hex_view.setMouseTracking(True)
         self.hex_view.viewport().setMouseTracking(True)
@@ -3611,6 +3667,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.heatmap_hex_view = QtWidgets.QPlainTextEdit()
         self.heatmap_hex_view.setReadOnly(True)
         self.heatmap_hex_view.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
+        self.heatmap_hex_view.setFont(_make_fixed_font(11))
         self.heatmap_hex_view.setFocusPolicy(QtCore.Qt.NoFocus)
         self.heatmap_hex_view.setMouseTracking(True)
         self.heatmap_hex_view.viewport().setMouseTracking(True)
@@ -6119,6 +6176,7 @@ def main():
 
     app = QtWidgets.QApplication(sys.argv)
     app.setDesktopFileName("pc98-gui")
+    _load_bundled_fonts()
     base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     icon_candidates = [
         os.path.join(base_dir, "assets", "app_icon.png"),

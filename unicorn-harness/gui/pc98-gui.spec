@@ -44,6 +44,10 @@ if os.path.isdir(_ASSETS_DIR):
     DATAS.append((_ASSETS_DIR, "assets"))
 _ICON_ICO = os.path.join(_ASSETS_DIR, "app_icon.ico")
 
+_FONTS_DIR = os.path.join(GUI_DIR, "fonts")
+if os.path.isdir(_FONTS_DIR):
+    DATAS.append((_FONTS_DIR, "fonts"))
+
 # The unicorn package loads unicorn.dll out of its own lib/
 # directory at import time, and PyInstaller dependency analysis
 # cannot resolve it from libunicorn_pc98.dll either, so bundle
