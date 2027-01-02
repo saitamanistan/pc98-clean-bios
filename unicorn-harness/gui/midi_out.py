@@ -32,11 +32,16 @@ class MidiStreamParser:
         self.note_on_count = 0
         self.sysex_count = 0
         self.recent_events = []
+        self.first_events = []
         self.recent_sysex = []
+        self.cc_counts = {}
+        self._t0 = None
         self.active_notes = [set() for _ in range(16)]
         self.programs = [0] * 16
         self.volumes = [100] * 16
         self.expressions = [127] * 16
+        self.bank_msb = [0] * 16
+        self.bank_lsb = [0] * 16
 
     def reset(self):
         self._running_status = 0
@@ -48,6 +53,8 @@ class MidiStreamParser:
             s.clear()
         for i in range(16):
             self.expressions[i] = 127
+            self.bank_msb[i] = 0
+            self.bank_lsb[i] = 0
 
     def clear_stats(self):
         self.bytes_seen = 0
@@ -55,9 +62,17 @@ class MidiStreamParser:
         self.note_on_count = 0
         self.sysex_count = 0
         self.recent_events.clear()
+        self.first_events.clear()
         self.recent_sysex.clear()
+        self.cc_counts.clear()
+        self._t0 = None
 
     def _record_event(self, text):
+        if self._t0 is None:
+            self._t0 = time.monotonic()
+        if len(self.first_events) < 200:
+            dt_ms = int((time.monotonic() - self._t0) * 1000)
+            self.first_events.append(f"+{dt_ms}ms {text}")
         self.recent_events.append(text)
         if len(self.recent_events) > 64:
             del self.recent_events[:-64]
@@ -154,7 +169,12 @@ class MidiStreamParser:
                     self._record_event(f"Prog ch={ch} prog={d1}")
                 elif hi == 0xB0:
                     cc = d1 & 0x7F
-                    if cc == 7:
+                    self.cc_counts[cc] = self.cc_counts.get(cc, 0) + 1
+                    if cc == 0:
+                        self.bank_msb[ch] = d2 & 0x7F
+                    elif cc == 32:
+                        self.bank_lsb[ch] = d2 & 0x7F
+                    elif cc == 7:
                         self.volumes[ch] = d2 & 0x7F
                     elif cc == 11:
                         self.expressions[ch] = d2 & 0x7F
@@ -254,6 +274,12 @@ class WinMmMidiOutput:
     def _send_short(self, status, d1, d2):
         if not self._handle or not self._winmm:
             return
+        # Roland SC-88 games (e.g. Brandish VT) send CC #32 (Bank Select LSB)
+        # = 1..3 to choose the SC-55/SC-88 sound map. Microsoft GS Wavetable
+        # Synth only has LSB=0 and silences channels with LSB!=0, so normalize
+        # CC #32 to 0 on Windows software MIDI output.
+        if (status & 0xF0) == 0xB0 and (d1 & 0x7F) == 32:
+            d2 = 0
         msg = (status & 0xFF) | ((d1 & 0xFF) << 8) | ((d2 & 0xFF) << 16)
         self._last_short_rc = int(self._winmm.midiOutShortMsg(self._handle, ctypes.c_uint32(msg)))
         # MIDI 1.0 channel mode messages (CC #124..#127: Omni Off/On, Mono/Poly)
@@ -310,6 +336,8 @@ class WinMmMidiOutput:
             if not self.open():
                 return False
         self._send_master_volume()
+        self._send_short(0xB0, 0, 0)
+        self._send_short(0xB0, 32, 0)
         self._send_short(0xB0, 7, 100)
         self._send_short(0xB0, 11, 127)
         self._send_short(0xC0, 0, 0)
@@ -331,12 +359,16 @@ class WinMmMidiOutput:
             "sysex_count": self._parser.sysex_count,
             "last_short_rc": self._last_short_rc,
             "last_sysex_rc": self._last_sysex_rc,
+            "cc_counts": {str(k): v for k, v in sorted(self._parser.cc_counts.items())},
             "recent_sysex": list(self._parser.recent_sysex[-16:]),
+            "first_events": list(self._parser.first_events),
             "recent_events": list(self._parser.recent_events[-32:]),
             "channels": [
                 {
                     "ch": ch,
                     "program": self._parser.programs[ch],
+                    "bank_msb": self._parser.bank_msb[ch],
+                    "bank_lsb": self._parser.bank_lsb[ch],
                     "volume": self._parser.volumes[ch],
                     "expression": self._parser.expressions[ch],
                     "notes": sorted(self._parser.active_notes[ch]),
