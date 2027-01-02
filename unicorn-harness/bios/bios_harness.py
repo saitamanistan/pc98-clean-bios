@@ -2482,12 +2482,22 @@ def case_post_ivt_fill(banks):
     m = Machine(banks, media=None)
     run_post(m)
     served = {0x08, 0x09, 0x0A, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F}
+    slave_irqs = set(range(0x10, 0x18))
     stub = ivt(m, 0x1D)
+    slave_stub = ivt(m, 0x10)
     problems = []
+    if slave_stub[0] != 0xF800:
+        problems.append("IVT[10h] = %04x:%04x, want segment f800" % slave_stub)
     for vec in range(0x20):
         entry = ivt(m, vec)
         if entry == (0, 0):
             problems.append("IVT[%02xh] left at 0000:0000" % vec)
+        elif vec in slave_irqs and vec not in served:
+            if entry != slave_stub:
+                problems.append(
+                    "IVT[%02xh] = %04x:%04x, want the slave EOI stub "
+                    "%04x:%04x" % (vec, entry[0], entry[1],
+                                   slave_stub[0], slave_stub[1]))
         elif vec not in served and entry != stub:
             problems.append(
                 "IVT[%02xh] = %04x:%04x, want the IRET stub "
@@ -2496,7 +2506,7 @@ def case_post_ivt_fill(banks):
     if problems:
         return "fail", "; ".join(problems)
     return "pass", "all 32 BIOS-range vectors populated; " \
-        "unserved ones point at the IRET stub"
+        "slave IRQs point at slave EOI stub and other unserved ones at IRET stub"
 
 def _last_csrform_dc(m):
     """DC bit (bit 7 of parameter byte 0) of the most recent
