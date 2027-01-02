@@ -3559,8 +3559,11 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         } else if (m->mpu_data_expect > 0) {
             if (m->mpu_cmd_pending == 0xE0)
                 m->mpu_tempo = b ? b : 1u;
-            else if (m->mpu_cmd_pending == 0xE7)
-                m->mpu_cth_rate = b;
+            else if (m->mpu_cmd_pending == 0xE7) {
+                /* Roland MPU-401 0xE7 stores (val >> 2) ticks per CTH message. */
+                uint8_t r = (uint8_t)(b >> 2);
+                m->mpu_cth_rate = r ? r : 1u;
+            }
             m->mpu_data_expect--;
             if (m->mpu_data_expect == 0)
                 m->mpu_cmd_pending = 0;

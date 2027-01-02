@@ -2886,7 +2886,7 @@ class GuiCoreAbiTests(unittest.TestCase):
             # Unmask only IR6 on master PIC (mask = 0xBF)
             self.lib.pc98_port_out(m, 0x02, 0xBF, 1)
 
-            # Reset, timebase 48, tempo 120, CTH interval 4, enable CTH
+            # Reset, timebase 48, tempo 120, CTH interval 4 (>>2 = 1 -> 96 Hz), enable CTH
             self.lib.pc98_port_out(m, 0xE0D2, 0xFF, 1)
             self.assertEqual(self.lib.pc98_port_in(m, 0xE0D0, 1), 0xFE)
             self.lib.pc98_port_out(m, 0xE0D2, 0xC2, 1)
@@ -2900,12 +2900,14 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.lib.pc98_port_out(m, 0xE0D2, 0x95, 1)
             self.assertEqual(self.lib.pc98_port_in(m, 0xE0D0, 1), 0xFE)
 
-            # Run enough cycles for at least one 24 Hz tick (~4167 cycles at 100kHz)
+            # At 100kHz, 0xE7 0x04 (>>2 = 1 -> 96 Hz, ~1041 cyc/tick) fires 7
+            # ticks across 20000 cycles in slice chunks, whereas buggy 24 Hz
+            # (cth_rate = 4, ~4167 cyc/tick) fires at most 4.
             self.lib.pc98_run(m, 0x0000, 0x0700, 20000)
 
             out = (ctypes.c_uint8 * 2)()
             self.lib.pc98_mem_read(m, 0x0900, out, 2)
-            self.assertGreaterEqual(out[1], 1, "Expected IR6 clock-to-host interrupt")
+            self.assertGreaterEqual(out[1], 5, f"Expected >=5 IR6 ticks at 96 Hz, got {out[1]}")
             self.assertEqual(out[0], 0xFD, "Expected 0xFD clock-to-host byte on 0xE0D0")
         finally:
             self.lib.pc98_destroy(m)
