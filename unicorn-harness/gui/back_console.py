@@ -2971,6 +2971,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.on_stop()
         self._tick_div = (self._tick_div + 1) % 10
         self._pump_midi_output()
+        self._refresh_midi_view()
         self._update_lamps()
         self._refresh_opna_view()
         self._refresh_heatmap()
@@ -3359,6 +3360,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         m_view.addAction(self.heatmap_dock.toggleViewAction())
         m_view.addAction(self.gdc_dock.toggleViewAction())
         m_view.addAction(self.opna_dock.toggleViewAction())
+        m_view.addAction(self.midi_dock.toggleViewAction())
         m_view.addAction(self.keys_dock.toggleViewAction())
         m_view.addSeparator()
         self._act_side_panel = m_view.addAction("Show Side Panel")
@@ -3725,6 +3727,38 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         scroll.setWidget(opna_panel)
         self.opna_dock.setWidget(scroll)
         self.opna_dock.visibilityChanged.connect(self._refresh_opna_view)
+
+        self.midi_dock = QtWidgets.QDockWidget("MIDI", self)
+        self.midi_dock.setObjectName("midi_dock")
+        self.midi_dock.setAllowedAreas(QtCore.Qt.AllDockWidgetAreas)
+        midi_panel = QtWidgets.QWidget()
+        midi_layout = QtWidgets.QVBoxLayout(midi_panel)
+        midi_layout.setContentsMargins(6, 6, 6, 6)
+        midi_layout.setSpacing(6)
+        midi_top = QtWidgets.QHBoxLayout()
+        self.midi_enable_chk = QtWidgets.QCheckBox("Enable MIDI (MPU-401)")
+        self.midi_enable_chk.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.midi_enable_chk.setChecked(self.midi_enabled)
+        self.midi_enable_chk.toggled.connect(self._set_midi_enabled)
+        midi_top.addWidget(self.midi_enable_chk)
+        midi_top.addStretch(1)
+        btn_midi_test = QtWidgets.QPushButton("Test Note")
+        btn_midi_test.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_midi_test.clicked.connect(lambda: self._midi_out.test_note() if getattr(self, "_midi_out", None) else None)
+        midi_top.addWidget(btn_midi_test)
+        btn_midi_clear = QtWidgets.QPushButton("Clear")
+        btn_midi_clear.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_midi_clear.clicked.connect(self._clear_midi_view)
+        midi_top.addWidget(btn_midi_clear)
+        midi_layout.addLayout(midi_top)
+        self.midi_status_lbl = QtWidgets.QLabel("Status: OFF")
+        midi_layout.addWidget(self.midi_status_lbl)
+        self.midi_log_view = QtWidgets.QPlainTextEdit()
+        self.midi_log_view.setReadOnly(True)
+        self.midi_log_view.setMaximumBlockCount(128)
+        midi_layout.addWidget(self.midi_log_view, 1)
+        self.midi_dock.setWidget(midi_panel)
+        self.midi_dock.visibilityChanged.connect(self._refresh_midi_view)
         self._reset_dock_tabs()
 
         self._refresh_hex_dump()
@@ -3806,7 +3840,53 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _set_midi_enabled(self, enabled):
         self.midi_enabled = bool(enabled)
         self._settings.setValue("sound/midi_enabled", self.midi_enabled)
+        if hasattr(self, "_act_midi_enable") and self._act_midi_enable.isChecked() != self.midi_enabled:
+            self._act_midi_enable.blockSignals(True)
+            self._act_midi_enable.setChecked(self.midi_enabled)
+            self._act_midi_enable.blockSignals(False)
+        if hasattr(self, "midi_enable_chk") and self.midi_enable_chk.isChecked() != self.midi_enabled:
+            self.midi_enable_chk.blockSignals(True)
+            self.midi_enable_chk.setChecked(self.midi_enabled)
+            self.midi_enable_chk.blockSignals(False)
         self._apply_midi_to_machine()
+        self._refresh_midi_view()
+
+    def _clear_midi_view(self):
+        if getattr(self, "_midi_out", None) is not None:
+            self._midi_out.clear_stats()
+        self._refresh_midi_view()
+
+    def _refresh_midi_view(self):
+        if not hasattr(self, "midi_dock") or not self.midi_dock.isVisible():
+            return
+        st = self._get_midi_state_dict()
+        self.midi_status_lbl.setText(
+            f"MPU-401: {'ON' if st['enabled'] else 'OFF'} | "
+            f"Output: {'OPEN' if st['is_open'] else 'CLOSED'} ({st['platform']}) | "
+            f"TX: {st['bytes_sent']}B | Short: {st['short_count']} | "
+            f"NoteOn: {st['note_on_count']} | SysEx: {st['sysex_count']}"
+        )
+        self.midi_log_view.setPlainText("\n".join(st["recent_events"]))
+
+    def _get_midi_state_dict(self):
+        dev_st = self._midi_out.status() if getattr(self, "_midi_out", None) is not None else {
+            "platform": sys.platform,
+            "is_open": False,
+            "device_id": 0xFFFFFFFF,
+            "bytes_sent": 0,
+            "short_count": 0,
+            "note_on_count": 0,
+            "sysex_count": 0,
+            "recent_events": [],
+        }
+        core_enabled = bool(self.midi_enabled)
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_get_midi_enabled"):
+            core_enabled = bool(self.lib.pc98_get_midi_enabled(self.machine))
+        return {
+            "enabled": bool(self.midi_enabled),
+            "core_enabled": core_enabled,
+            **dev_st,
+        }
 
     def _read_memsw_from_machine(self, machine=None):
         target = machine if machine is not None else getattr(self, "machine", None)
@@ -3856,6 +3936,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.disk_dock,
             self.gdc_dock,
             self.opna_dock,
+            self.midi_dock,
         )
 
     def _schedule_dock_tab_close_buttons(self):
@@ -5360,6 +5441,9 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self._debugger = pc98_debug.Debugger(
                     self, PC98_IO_PORT_NAMES, Pc98Regs, Pc98StopInfo)
             return self._debugger.call(name[5:], args)
+
+        if name == "pc98_get_midi_state":
+            return self._get_midi_state_dict()
 
         if name == "pc98_get_opna_state":
             return self._get_mcp_opna_state()
