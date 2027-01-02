@@ -62,6 +62,11 @@ struct pc98_sb16 {
     uint8_t mixer_addr = 0;
     std::array<uint8_t, 256> mixer_regs{};
 
+    /* Shadowed OPL3 channel state for GUI display (18 2-op channels) */
+    uint8_t opl_addr[2]{};
+    uint8_t opl_key[18]{};
+    uint16_t opl_fnum[18]{};
+
     /* DSP v4.13 state */
     uint8_t dsp_reset_state = 0;
     uint8_t dsp_test_reg = 0;
@@ -145,6 +150,9 @@ struct pc98_sb16 {
     void reset_all() {
         opl3.reset();
         opl3_touched = false;
+        std::memset(opl_addr, 0, sizeof(opl_addr));
+        std::memset(opl_key, 0, sizeof(opl_key));
+        std::memset(opl_fnum, 0, sizeof(opl_fnum));
         audio_active.store(false, std::memory_order_release);
         reset_mixer();
         dsp_reset_state = 0;
@@ -350,9 +358,25 @@ uint8_t sb16_opl_read(pc98_sb16_t *sb, unsigned offset) {
 void sb16_opl_write(pc98_sb16_t *sb, unsigned offset, uint8_t value) {
     if (!sb) return;
     std::lock_guard<std::mutex> guard(sb->lock);
-    sb->opl3.synth.write(offset & 3u, value);
+    unsigned o = offset & 3u;
+    sb->opl3.synth.write(o, value);
     sb->opl3_touched = true;
     sb->audio_active.store(true, std::memory_order_release);
+    unsigned bank = (o >> 1) & 1u;
+    if ((o & 1u) == 0u) {
+        sb->opl_addr[bank] = value;
+    } else {
+        uint8_t reg = sb->opl_addr[bank];
+        if (reg >= 0xA0u && reg <= 0xA8u) {
+            unsigned ch = bank * 9u + (reg - 0xA0u);
+            sb->opl_fnum[ch] = static_cast<uint16_t>((sb->opl_fnum[ch] & 0xFF00u) | value);
+        } else if (reg >= 0xB0u && reg <= 0xB8u) {
+            unsigned ch = bank * 9u + (reg - 0xB0u);
+            sb->opl_key[ch] = (value & 0x20u) ? 1u : 0u;
+            sb->opl_fnum[ch] = static_cast<uint16_t>((sb->opl_fnum[ch] & 0x00FFu) |
+                                                     (static_cast<uint16_t>(value & 0x1Fu) << 8));
+        }
+    }
 }
 
 uint8_t sb16_mixer_read(pc98_sb16_t *sb) {
@@ -546,5 +570,40 @@ void sb16_mix_pcm(pc98_sb16_t *sb, int16_t *pcm, size_t frames) {
         int32_t mix_r = ((opl_r * fm_r) / 31 + (dsp_r * voice_r) / 31) * master_r / 31;
         pcm[2 * i] = clip16(static_cast<int32_t>(pcm[2 * i]) + mix_l);
         pcm[2 * i + 1] = clip16(static_cast<int32_t>(pcm[2 * i + 1]) + mix_r);
+    }
+}
+
+void sb16_debug(const pc98_sb16_t *sb, uint8_t out[72]) {
+    std::memset(out, 0, 72);
+    if (!sb)
+        return;
+    out[0] = 1u;
+    uint8_t flags = 0;
+    if (sb->dma_active.load(std::memory_order_relaxed)) flags |= 0x01u;
+    if (sb->dma_16bit) flags |= 0x02u;
+    if (sb->dma_stereo) flags |= 0x04u;
+    if (sb->dma_autoinit) flags |= 0x08u;
+    if (sb->dsp_speaker) flags |= 0x10u;
+    if (sb->irq8.load(std::memory_order_relaxed)) flags |= 0x20u;
+    if (sb->irq16.load(std::memory_order_relaxed)) flags |= 0x40u;
+    if (sb->opl3_touched) flags |= 0x80u;
+    out[1] = flags;
+    out[2] = static_cast<uint8_t>(sb->sample_rate & 0xFFu);
+    out[3] = static_cast<uint8_t>((sb->sample_rate >> 8) & 0xFFu);
+    out[4] = sb->mixer_regs[0x30];
+    out[5] = sb->mixer_regs[0x31];
+    out[6] = sb->mixer_regs[0x32];
+    out[7] = sb->mixer_regs[0x33];
+    out[8] = sb->mixer_regs[0x34];
+    out[9] = sb->mixer_regs[0x35];
+    out[10] = sb->mixer_regs[0x80];
+    out[11] = sb->mixer_regs[0x81];
+    int32_t peak = std::max(std::abs(static_cast<int32_t>(sb->cur_l)),
+                            std::abs(static_cast<int32_t>(sb->cur_r)));
+    out[12] = static_cast<uint8_t>(std::min<int32_t>(255, peak >> 7));
+    for (unsigned ch = 0; ch < 18u; ++ch) {
+        out[16u + ch * 3u] = sb->opl_key[ch];
+        out[17u + ch * 3u] = static_cast<uint8_t>(sb->opl_fnum[ch] & 0xFFu);
+        out[18u + ch * 3u] = static_cast<uint8_t>((sb->opl_fnum[ch] >> 8) & 0x1Fu);
     }
 }

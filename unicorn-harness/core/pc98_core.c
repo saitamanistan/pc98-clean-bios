@@ -7750,6 +7750,18 @@ int pc98_get_sb16_enabled(const pc98_machine_t *m)
     return m ? atomic_load_explicit(&m->sb16_enabled, memory_order_acquire) : 0;
 }
 
+void pc98_get_sb16_debug(const pc98_machine_t *m, uint8_t out[72])
+{
+    if (!out)
+        return;
+    if (!m || !m->sb16) {
+        memset(out, 0, 72);
+        return;
+    }
+    sb16_debug(m->sb16, out);
+    out[0] = (uint8_t)(atomic_load_explicit(&m->sb16_enabled, memory_order_acquire) ? 1 : 0);
+}
+
 static int normalize_mouse_irq_rate(int hz)
 {
     if (hz == 15 || hz == 30 || hz == 60 || hz == 120)

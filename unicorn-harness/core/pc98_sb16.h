@@ -52,6 +52,9 @@ void sb16_dma_feed(pc98_sb16_t *sb, const uint8_t *data, uint32_t len);
 /* Mix OPL3 + DSP PCM into interleaved 48 kHz signed 16-bit stereo buffer */
 void sb16_mix_pcm(pc98_sb16_t *sb, int16_t *pcm, size_t frames);
 
+/* Export 72-byte SB16 debug snapshot (DSP/Mixer/OPL3 18ch) for GUI */
+void sb16_debug(const pc98_sb16_t *sb, uint8_t out[72]);
+
 #ifdef __cplusplus
 }
 #endif

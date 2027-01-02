@@ -328,6 +328,7 @@ class _LockedCore:
         "pc98_read_midi_tx",
         "pc98_get_midi_enabled",
         "pc98_get_sb16_enabled",
+        "pc98_get_sb16_debug",
         "pc98_set_mouse_irq_rate",
         "pc98_get_mouse_irq_rate",
         "pc98_mouseif_move",
@@ -713,6 +714,9 @@ def load_core():
         lib.pc98_set_sb16_enabled.restype = None
         lib.pc98_get_sb16_enabled.argtypes = [ctypes.c_void_p]
         lib.pc98_get_sb16_enabled.restype = ctypes.c_int
+    if hasattr(lib, "pc98_get_sb16_debug"):
+        lib.pc98_get_sb16_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+        lib.pc98_get_sb16_debug.restype = None
     if hasattr(lib, "pc98_set_mouse_irq_rate"):
         lib.pc98_set_mouse_irq_rate.argtypes = [ctypes.c_void_p, ctypes.c_int]
         lib.pc98_set_mouse_irq_rate.restype = None
@@ -3969,18 +3973,62 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         sb16_layout.addLayout(sb16_top)
         self.sb16_status_lbl = QtWidgets.QLabel("SB16: OFF")
         sb16_layout.addWidget(self.sb16_status_lbl)
-        sb16_ports = QtWidgets.QLabel(
-            "Base I/O: D2h (PC-98 CT2720)\n"
-            "  OPL3 (YMF262): 20D2h-23D2h, 28D2h-29D2h, C8D2h-CBD2h\n"
-            "  CT1745 Mixer : 24D2h (addr) / 25D2h (data)\n"
-            "  DSP v4.13    : 26D2h, 2AD2h, 2CD2h, 2ED2h, 2FD2h (alias 66D2h-6FD2h)\n"
-            "  SB16 MPU-401 : 80D2h (data) / 81D2h (stat/cmd) -> MIDI tab\n"
-            "  Default      : INT1 (Master IR5) / DMA ch0"
-        )
-        sb16_ports.setFont(fixed_font)
-        sb16_ports.setStyleSheet("color: #9aa5b4; font-size: 11px;")
-        sb16_layout.addWidget(sb16_ports)
-        sb16_layout.addStretch(1)
+
+        self.sb16_mix_bars = {}
+        mix_grid = QtWidgets.QGridLayout()
+        mix_grid.setContentsMargins(0, 0, 0, 0)
+        mix_grid.setHorizontalSpacing(6)
+        mix_grid.setVerticalSpacing(2)
+        for row_i, (key, label) in enumerate((
+            ("master", "Master"),
+            ("voice", "Voice"),
+            ("fm", "OPL3 FM"),
+            ("pcm", "DSP PCM"),
+        )):
+            lbl = QtWidgets.QLabel(label)
+            lbl.setFont(fixed_font)
+            lbl.setFixedWidth(56)
+            bar = QtWidgets.QProgressBar()
+            bar.setRange(0, 100)
+            bar.setValue(0)
+            bar.setTextVisible(True)
+            bar.setFixedHeight(14)
+            mix_grid.addWidget(lbl, row_i, 0)
+            mix_grid.addWidget(bar, row_i, 1)
+            self.sb16_mix_bars[key] = bar
+        sb16_layout.addLayout(mix_grid)
+
+        sb16_scroll = QtWidgets.QScrollArea()
+        sb16_scroll.setFocusPolicy(QtCore.Qt.NoFocus)
+        sb16_scroll.setWidgetResizable(True)
+        sb16_ch_host = QtWidgets.QWidget()
+        sb16_ch_layout = QtWidgets.QVBoxLayout(sb16_ch_host)
+        sb16_ch_layout.setContentsMargins(2, 2, 2, 2)
+        sb16_ch_layout.setSpacing(3)
+        self._sb16_opl_rows = []
+        for ch in range(18):
+            bank = ch // 9
+            idx = ch % 9
+            row_w = QtWidgets.QHBoxLayout()
+            row_w.setSpacing(4)
+            lbl = QtWidgets.QLabel(f"B{bank}·{idx + 1}")
+            lbl.setFont(fixed_font)
+            lbl.setFixedWidth(36)
+            info = QtWidgets.QLabel("--")
+            info.setFont(fixed_font)
+            info.setFixedWidth(48)
+            info.setStyleSheet("color: #9aa5b4;")
+            kb = FmKeyboard()
+            kb.setFixedHeight(20)
+            row_w.addWidget(lbl)
+            row_w.addWidget(info)
+            row_w.addWidget(kb, 1)
+            sb16_ch_layout.addLayout(row_w)
+            self._sb16_opl_rows.append((lbl, info, kb))
+        sb16_ch_layout.addStretch(1)
+        sb16_scroll.setWidget(sb16_ch_host)
+        sb16_layout.addWidget(sb16_scroll, 1)
+
         self.sb16_dock.setWidget(sb16_panel)
         self.sb16_dock.visibilityChanged.connect(self._refresh_sb16_view)
 
@@ -4135,16 +4183,46 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _refresh_sb16_view(self):
         if not hasattr(self, "sb16_dock") or not self.sb16_dock.isVisible():
             return
-        core_on = bool(getattr(self, "sb16_enabled", False))
-        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_get_sb16_enabled"):
-            core_on = bool(self.lib.pc98_get_sb16_enabled(self.machine))
+        dbg = (ctypes.c_uint8 * 72)()
+        has_dbg = bool(getattr(self, "machine", None) and hasattr(self.lib, "pc98_get_sb16_debug"))
+        if has_dbg:
+            self.lib.pc98_get_sb16_debug(self.machine, dbg)
+        core_on = bool(dbg[0]) if has_dbg else bool(getattr(self, "sb16_enabled", False))
+        flags = int(dbg[1])
+        sr = int(dbg[2]) | (int(dbg[3]) << 8)
+        irq_sel = int(dbg[10]) & 0x0F
+        dma_sel = int(dbg[11]) & 0x0F
+        irq_name = {0x01: "INT0", 0x02: "INT1", 0x04: "INT41", 0x08: "INT5"}.get(irq_sel, f"{irq_sel:#x}")
+        dma_name = "ch3" if (dma_sel & 0x08) else "ch0"
+        dsp_bits = "16b" if (flags & 0x02) else "8b"
+        dsp_ch = "ST" if (flags & 0x04) else "MO"
+        dsp_run = "PLAY" if (flags & 0x01) else "IDLE"
         st = self._get_midi_state_dict()
         self.sb16_status_lbl.setText(
-            f"SB16: {'ON' if self.sb16_enabled else 'OFF'} | "
-            f"Core: {'ON' if core_on else 'OFF'} | "
-            f"MIDI Out: {'OPEN' if st['is_open'] else 'CLOSED'} | "
-            f"TX: {st['bytes_sent']}B | NoteOn: {st['note_on_count']}"
+            f"SB16: {'ON' if core_on else 'OFF'} | {irq_name}/{dma_name} | "
+            f"DSP {dsp_run} {dsp_bits} {dsp_ch} {sr}Hz | "
+            f"MIDI: {st['note_on_count']} notes"
         )
+        if hasattr(self, "sb16_mix_bars"):
+            def _mix_pct(lo, hi):
+                return int(round((((lo >> 3) & 0x1F) + ((hi >> 3) & 0x1F)) * 100 / 62))
+            self.sb16_mix_bars["master"].setValue(_mix_pct(dbg[4], dbg[5]))
+            self.sb16_mix_bars["voice"].setValue(_mix_pct(dbg[6], dbg[7]))
+            self.sb16_mix_bars["fm"].setValue(_mix_pct(dbg[8], dbg[9]))
+            self.sb16_mix_bars["pcm"].setValue(int(round(int(dbg[12]) * 100 / 255)))
+        for ch, (_lbl, info, kb) in enumerate(getattr(self, "_sb16_opl_rows", ())):
+            base = 16 + ch * 3
+            key_on = bool(dbg[base])
+            fnum = int(dbg[base + 1]) | ((int(dbg[base + 2]) & 0x03) << 8)
+            block = (int(dbg[base + 2]) >> 2) & 0x07
+            if key_on and fnum > 0:
+                freq = fnum * 49716.0 / float(1 << (20 - block))
+                note = max(0, min(127, int(round(69.0 + 12.0 * math.log2(freq / 440.0)))))
+                info.setText(f"{int(round(freq))}Hz")
+                kb.set_note(note)
+            else:
+                info.setText("--")
+                kb.set_note(None)
 
     def _refresh_midi_view(self):
         if not hasattr(self, "midi_dock") or not self.midi_dock.isVisible():
