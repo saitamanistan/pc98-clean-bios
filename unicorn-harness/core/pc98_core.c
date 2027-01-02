@@ -43,7 +43,33 @@ typedef struct {
     uint8_t command;
     uint8_t mask;
     uint8_t flip_flop;
+    /* Deferred TB cache invalidation range: calling uc_ctl_remove_cache()
+     * from inside an active uc_emu_start() I/O or code hook can corrupt
+     * Unicorn/QEMU TCG's code_gen_buffer (0xc0000005 in tcg_out_* on Win64).
+     * Queue the dirty physical range here and flush it right after
+     * uc_emu_start() returns. */
+    uint32_t tb_inv_min;
+    uint32_t tb_inv_max;
+    int tb_inv_pending;
 } dmac_t;
+
+static void dmac_queue_tb_inv(dmac_t *d, uint32_t lo, uint32_t hi)
+{
+    if (!d || lo >= hi)
+        return;
+    if (!d->tb_inv_pending) {
+        d->tb_inv_min = lo;
+        d->tb_inv_max = hi;
+        d->tb_inv_pending = 1;
+    } else {
+        if (lo < d->tb_inv_min)
+            d->tb_inv_min = lo;
+        if (hi > d->tb_inv_max)
+            d->tb_inv_max = hi;
+    }
+}
+
+static void machine_queue_tb_inv(pc98_machine_t *m, uint32_t lo, uint32_t hi);
 
 static void dmac_reset(dmac_t *d)
 {
@@ -52,6 +78,9 @@ static void dmac_reset(dmac_t *d)
     d->command = 0;
     d->mask = 0xFF;
     d->flip_flop = 0;
+    d->tb_inv_min = 0xFFFFFFFFu;
+    d->tb_inv_max = 0;
+    d->tb_inv_pending = 0;
     for (i = 0; i < 4; i++)
         d->chan[i].now_count = 0;
 }
@@ -205,8 +234,10 @@ static int dmac_phase(dmac_t *d, uc_engine *uc, int chan, uint32_t nbytes,
         if (ch->now_count >= total)
             expired = 1;
     }
-    if (min_p < max_p)
-        uc_ctl_remove_cache(uc, (uint64_t)min_p, (uint64_t)max_p);
+    if (min_p < max_p) {
+        dmac_queue_tb_inv(d, min_p, max_p);
+        uc_emu_stop(uc);
+    }
     if (expired) {
         d->status |= (uint8_t)(1u << chan);
     }
@@ -1175,8 +1206,7 @@ static void ide_exec_dma(ide_t *ide, uc_engine *uc, int is_write, pc98_machine_t
                 uc_mem_read(uc, buf_phys, sec + off, take);
             else {
                 uc_mem_write(uc, buf_phys, sec + off, take);
-                uc_ctl_remove_cache(uc, (uint64_t)buf_phys,
-                                    (uint64_t)buf_phys + take);
+                machine_queue_tb_inv(m, buf_phys, buf_phys + take);
             }
             debug_record(m, DBG_IDE, buf_phys, d->command |
                          ((ide->device & 0x10u) << 4) | (off << 16), take, lba);
@@ -1193,6 +1223,8 @@ static void ide_exec_dma(ide_t *ide, uc_engine *uc, int is_write, pc98_machine_t
     }
     d->status = 0x40;
     ide->bmdma_status |= 0x04u;
+    if (!is_write)
+        uc_emu_stop(uc);
 }
 
 static void ide_write_reg(ide_t *ide, uc_engine *uc, uint32_t port, uint8_t value,
@@ -2833,7 +2865,7 @@ static void cb_rep_block(uc_engine *uc, uint64_t address, uint32_t size,
         }
     }
     if (wrote_any)
-        uc_ctl_remove_cache(uc, min_p, max_p + 1u);
+        dmac_queue_tb_inv(&m->dmac, min_p, max_p + 1u);
     {
         uint16_t new_cx = (uint16_t)(cx - k);
         uint16_t new_ip = (k == cx) ? (uint16_t)(ip + 2u) : ip;
@@ -5561,9 +5593,30 @@ static void apply_pm_ss_fixup(pc98_machine_t *m)
     m->was_stopped = 0;
 }
 
+static void machine_queue_tb_inv(pc98_machine_t *m, uint32_t lo, uint32_t hi)
+{
+    if (m)
+        dmac_queue_tb_inv(&m->dmac, lo, hi);
+}
+
+static void flush_pending_tb_inv(pc98_machine_t *m)
+{
+    if (m && m->dmac.tb_inv_pending && m->uc) {
+        uint64_t lo = m->dmac.tb_inv_min;
+        uint64_t hi = m->dmac.tb_inv_max;
+        m->dmac.tb_inv_pending = 0;
+        m->dmac.tb_inv_min = 0xFFFFFFFFu;
+        m->dmac.tb_inv_max = 0;
+        if (lo < hi)
+            uc_ctl_remove_cache(m->uc, lo, hi);
+        m->rep_fixup = 1;
+    }
+}
+
 static int debug_execute(pc98_machine_t *m, uint64_t count)
 {
     uc_err err = uc_emu_start(m->uc, pc98_current_pc(m), 0, 0, count);
+    flush_pending_tb_inv(m);
     if (err == UC_ERR_OK)
         return 0;
     if (!m->was_stopped) {
