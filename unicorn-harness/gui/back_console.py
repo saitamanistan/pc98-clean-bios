@@ -641,6 +641,13 @@ def load_core():
         lib.pc98_set_dipsw.restype = None
         lib.pc98_get_dipsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
         lib.pc98_get_dipsw.restype = None
+    if hasattr(lib, "pc98_set_midi_enabled"):
+        lib.pc98_set_midi_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_midi_enabled.restype = None
+        lib.pc98_get_midi_enabled.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_midi_enabled.restype = ctypes.c_int
+        lib.pc98_read_midi_tx.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_uint32]
+        lib.pc98_read_midi_tx.restype = ctypes.c_uint32
     if hasattr(lib, "pc98_set_memsw"):
         lib.pc98_set_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
         lib.pc98_set_memsw.restype = None
@@ -1379,10 +1386,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.machine_model = 2
         self.cfg.machine_model = self.machine_model
         self.dipsw = _parse_dipsw(self._settings.value("hardware/dipsw", ""))
+        self.midi_enabled = str(self._settings.value("sound/midi_enabled", "false")).lower() in ("1", "true", "yes", "on")
         self.memsw = _parse_memsw(self._settings.value("hardware/memsw", ""))
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.lib.set_machine(self.machine)
         self._apply_dipsw_to_machine()
+        self._apply_midi_to_machine()
         self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
         self._apply_memsw_to_machine()
@@ -2418,6 +2427,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 self._watchpoints = new_wps
             self.lib.set_machine(self.machine)
             self._apply_dipsw_to_machine()
+            self._apply_midi_to_machine()
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
             self._heat_levels = [0.0] * 256
@@ -3223,6 +3233,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._act_sound_mute.setChecked(self.opna_mute.isChecked())
         self._act_sound_mute.toggled.connect(self.opna_mute.setChecked)
         self.opna_mute.toggled.connect(self._act_sound_mute.setChecked)
+        self._act_midi_enable = m_sound.addAction("MIDI (MPU-401)")
+        self._act_midi_enable.setCheckable(True)
+        self._act_midi_enable.setChecked(self.midi_enabled)
+        self._act_midi_enable.toggled.connect(self._set_midi_enabled)
         m_buf = m_sound.addMenu("Sound Buffer")
         buf_grp = QtGui.QActionGroup(self)
         self._opna_buffer_actions = {}
@@ -3753,6 +3767,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_dipsw"):
             arr = (ctypes.c_uint8 * 3)(*self.dipsw)
             self.lib.pc98_set_dipsw(self.machine, arr)
+
+    def _apply_midi_to_machine(self):
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_midi_enabled"):
+            self.lib.pc98_set_midi_enabled(self.machine, 1 if self.midi_enabled else 0)
+
+    def _set_midi_enabled(self, enabled):
+        self.midi_enabled = bool(enabled)
+        self._settings.setValue("sound/midi_enabled", self.midi_enabled)
+        self._apply_midi_to_machine()
 
     def _read_memsw_from_machine(self, machine=None):
         target = machine if machine is not None else getattr(self, "machine", None)

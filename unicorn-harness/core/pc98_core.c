@@ -1860,6 +1860,13 @@ struct pc98_machine {
     /* Body / software DIP switches (active-low: 0=ON, 1=OFF).
      * NP21W defaults: SW1=3Eh, SW2=73h, SW3=7Bh. */
     uint8_t dipsw[3];
+    /* MPU-401 MIDI interface (PC-98 ports E0D0h data / E0D2h stat+cmd) */
+    int mpu_enabled;
+    int mpu_uart;
+    uint8_t mpu_rx_q[64];
+    uint32_t mpu_rx_head, mpu_rx_tail, mpu_rx_len;
+    uint8_t mpu_tx_q[4096];
+    uint32_t mpu_tx_head, mpu_tx_tail, mpu_tx_len;
     uint8_t swdip_ctrl;
 
     /* Calendar */
@@ -3273,6 +3280,22 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (port == 0x851E) return m->dipsw[1];
     if (port == 0x861E) return m->dipsw[2];
     if (port == 0x8F1F) return m->swdip_ctrl;
+    if (port == 0xE0D2) {
+        if (!m->mpu_enabled) return 0xFFu;
+        /* bit 7: DSR (0=data available to read, 1=empty)
+         * bit 6: DRR (0=ready to accept write, 1=busy) */
+        return m->mpu_rx_len > 0 ? 0x3Fu : 0xBFu;
+    }
+    if (port == 0xE0D0) {
+        if (!m->mpu_enabled) return 0xFFu;
+        if (m->mpu_rx_len > 0) {
+            uint8_t v = m->mpu_rx_q[m->mpu_rx_tail];
+            m->mpu_rx_tail = (m->mpu_rx_tail + 1u) & 63u;
+            m->mpu_rx_len--;
+            return v;
+        }
+        return 0xFEu;
+    }
     if (port == 0xF6) return 0x5Eu | (m->a20_open ? 0u : 1u);
     if (port == 0xF2) return 0x2Eu | (m->a20_open ? 0u : 1u);
     if (m->gfx) {
@@ -3455,6 +3478,25 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         m->dipsw[1] = b;
     } else if (port == 0x861E && m->swdip_ctrl == 0x80u) {
         m->dipsw[2] = b;
+    } else if (port == 0xE0D2 && m->mpu_enabled) {
+        if (b == 0xFFu) {
+            /* Reset: exit UART mode, return ACK (0xFE) */
+            m->mpu_uart = 0;
+            m->mpu_rx_head = m->mpu_rx_tail = m->mpu_rx_len = 0;
+        } else if (b == 0x3Fu) {
+            m->mpu_uart = 1;
+        }
+        if (m->mpu_rx_len < 64u) {
+            m->mpu_rx_q[m->mpu_rx_head] = 0xFEu;
+            m->mpu_rx_head = (m->mpu_rx_head + 1u) & 63u;
+            m->mpu_rx_len++;
+        }
+    } else if (port == 0xE0D0 && m->mpu_enabled) {
+        if (m->mpu_tx_len < 4096u) {
+            m->mpu_tx_q[m->mpu_tx_head] = b;
+            m->mpu_tx_head = (m->mpu_tx_head + 1u) & 4095u;
+            m->mpu_tx_len++;
+        }
     }
 
     if (port == 0x35) {
@@ -7135,6 +7177,36 @@ void pc98_get_dipsw(const pc98_machine_t *m, uint8_t out[3])
     out[0] = m->dipsw[0];
     out[1] = m->dipsw[1];
     out[2] = m->dipsw[2];
+}
+
+void pc98_set_midi_enabled(pc98_machine_t *m, int enabled)
+{
+    if (!m)
+        return;
+    m->mpu_enabled = enabled ? 1 : 0;
+    if (!m->mpu_enabled) {
+        m->mpu_uart = 0;
+        m->mpu_rx_head = m->mpu_rx_tail = m->mpu_rx_len = 0;
+        m->mpu_tx_head = m->mpu_tx_tail = m->mpu_tx_len = 0;
+    }
+}
+
+int pc98_get_midi_enabled(const pc98_machine_t *m)
+{
+    return m ? m->mpu_enabled : 0;
+}
+
+uint32_t pc98_read_midi_tx(pc98_machine_t *m, uint8_t *out, uint32_t cap)
+{
+    uint32_t n = 0;
+    if (!m || !out || cap == 0)
+        return 0;
+    while (n < cap && m->mpu_tx_len > 0) {
+        out[n++] = m->mpu_tx_q[m->mpu_tx_tail];
+        m->mpu_tx_tail = (m->mpu_tx_tail + 1u) & 4095u;
+        m->mpu_tx_len--;
+    }
+    return n;
 }
 
 void pc98_set_memsw(pc98_machine_t *m, const uint8_t memsw[8])
