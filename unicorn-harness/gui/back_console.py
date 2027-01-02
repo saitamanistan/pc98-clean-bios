@@ -1211,6 +1211,41 @@ class FmKeyboard(QtWidgets.QWidget):
                 painter.drawRect(QtCore.QRectF(x, 0, width * 0.62, 14))
 
 
+class MidiKeyboard(QtWidgets.QWidget):
+    """Polyphonic chromatic keyboard for one MIDI channel."""
+    def __init__(self):
+        super().__init__()
+        self.notes = frozenset()
+        self.setFixedHeight(18)
+
+    def set_notes(self, notes):
+        nxt = frozenset(notes)
+        if nxt != self.notes:
+            self.notes = nxt
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        white = (0, 2, 4, 5, 7, 9, 11)
+        black = ((1, 1), (3, 2), (6, 4), (8, 5), (10, 6))
+        first_octave = -1
+        last_octave = 8
+        width = self.width() / (7 * (last_octave - first_octave + 1))
+        outline = QtGui.QColor("#505761")
+        active = QtGui.QColor("#6fbdf5")
+        painter.setPen(outline)
+        for column_group, octave in enumerate(range(first_octave, last_octave + 1)):
+            base = 12 * (octave + 1)  # MIDI C0 is 12.
+            for column, semitone in enumerate(white):
+                x = (column_group * 7 + column) * width
+                painter.setBrush(active if (base + semitone) in self.notes else QtGui.QColor("#edf1f6"))
+                painter.drawRect(QtCore.QRectF(x, 0, width, 17))
+            for semitone, boundary in black:
+                x = (column_group * 7 + boundary - 0.31) * width
+                painter.setBrush(active if (base + semitone) in self.notes else QtGui.QColor("#202633"))
+                painter.drawRect(QtCore.QRectF(x, 0, width * 0.62, 11))
+
+
 _DEFAULT_DIPSW = (0x3E, 0x73, 0x7B)
 _DEFAULT_MEMSW = (0x48, 0x05, 0x04, 0x00, 0x01, 0x00, 0x00, 0x6E)
 
@@ -1498,6 +1533,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._on_tick)
         self.timer.start(50)
+        self._midi_pump_timer = QtCore.QTimer(self)
+        self._midi_pump_timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self._midi_pump_timer.timeout.connect(self._pump_midi_output)
+        self._midi_pump_timer.start(5)
         self.frame_available.connect(self._refresh_screen, QtCore.Qt.QueuedConnection)
         self._paste_groups = collections.deque()
         self._paste_done = 0
@@ -2970,7 +3009,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.frame_worker.stop_pending = False
             self.on_stop()
         self._tick_div = (self._tick_div + 1) % 10
-        self._pump_midi_output()
         self._refresh_midi_view()
         self._update_lamps()
         self._refresh_opna_view()
@@ -3753,9 +3791,33 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         midi_layout.addLayout(midi_top)
         self.midi_status_lbl = QtWidgets.QLabel("Status: OFF")
         midi_layout.addWidget(self.midi_status_lbl)
+        midi_scroll = QtWidgets.QScrollArea()
+        midi_scroll.setWidgetResizable(True)
+        midi_keys_host = QtWidgets.QWidget()
+        midi_keys_grid = QtWidgets.QGridLayout(midi_keys_host)
+        midi_keys_grid.setContentsMargins(2, 2, 2, 2)
+        midi_keys_grid.setHorizontalSpacing(4)
+        midi_keys_grid.setVerticalSpacing(2)
+        self._midi_ch_rows = []
+        for ch in range(16):
+            ch_lbl = QtWidgets.QLabel(f"DR" if ch == 9 else f"C{ch + 1:02d}")
+            ch_lbl.setFixedWidth(28)
+            ch_lbl.setStyleSheet("font-family: Consolas, monospace; font-size: 11px;")
+            prog_lbl = QtWidgets.QLabel("P--")
+            prog_lbl.setFixedWidth(30)
+            prog_lbl.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #9aa5b1;")
+            kb = MidiKeyboard()
+            midi_keys_grid.addWidget(ch_lbl, ch, 0)
+            midi_keys_grid.addWidget(prog_lbl, ch, 1)
+            midi_keys_grid.addWidget(kb, ch, 2)
+            self._midi_ch_rows.append((ch_lbl, prog_lbl, kb))
+        midi_keys_grid.setColumnStretch(2, 1)
+        midi_scroll.setWidget(midi_keys_host)
+        midi_layout.addWidget(midi_scroll, 2)
         self.midi_log_view = QtWidgets.QPlainTextEdit()
         self.midi_log_view.setReadOnly(True)
         self.midi_log_view.setMaximumBlockCount(128)
+        self.midi_log_view.setMaximumHeight(96)
         midi_layout.addWidget(self.midi_log_view, 1)
         self.midi_dock.setWidget(midi_panel)
         self.midi_dock.visibilityChanged.connect(self._refresh_midi_view)
@@ -3866,6 +3928,15 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             f"TX: {st['bytes_sent']}B | Short: {st['short_count']} | "
             f"NoteOn: {st['note_on_count']} | SysEx: {st['sysex_count']}"
         )
+        channels = st.get("channels") or []
+        for ch, (_ch_lbl, prog_lbl, kb) in enumerate(getattr(self, "_midi_ch_rows", ())):
+            if ch < len(channels):
+                info = channels[ch]
+                prog_lbl.setText(f"P{info['program']:02d}" if ch != 9 else f"D{info['program']:02d}")
+                kb.set_notes(info["notes"])
+            else:
+                prog_lbl.setText("P--")
+                kb.set_notes(())
         self.midi_log_view.setPlainText("\n".join(st["recent_events"]))
 
     def _get_midi_state_dict(self):
@@ -3878,6 +3949,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             "note_on_count": 0,
             "sysex_count": 0,
             "recent_events": [],
+            "channels": [],
         }
         core_enabled = bool(self.midi_enabled)
         if getattr(self, "machine", None) and hasattr(self.lib, "pc98_get_midi_enabled"):
