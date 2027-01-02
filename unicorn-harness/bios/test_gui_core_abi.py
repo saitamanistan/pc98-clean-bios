@@ -2767,6 +2767,151 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(n, 3)
         self.assertEqual(bytes(buf[:n]), bytes([0x90, 0x3C, 0x7F]))
 
+    def test_mpu401_intelligent_mode_commands_and_wtsd(self):
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+        self.lib.pc98_set_midi_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_midi_enabled.restype = None
+        self.lib.pc98_read_midi_tx.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_uint32]
+        self.lib.pc98_read_midi_tx.restype = ctypes.c_uint32
+
+        self.lib.pc98_set_midi_enabled(self.m, 1)
+
+        # Reset enters intelligent mode and ACKs with 0xFE
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0xFF, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+
+        # 0xD0 (Want to Send Data) forwards a complete MIDI message to TX
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0xD0, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+        for b in (0xB0, 0x7C, 0x00):
+            self.lib.pc98_port_out(self.m, 0xE0D0, b, 1)
+
+        # 0xC2 (Timebase 48), 0xE0 (Set Tempo) + param, 0x94 (CTH off),
+        # 0xE7 (Set CTH interval) + param, 0x95 (CTH on).
+        # Parameter bytes (0x78, 0x04) must NOT leak into MIDI TX.
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0xC2, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0xE0, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+        self.lib.pc98_port_out(self.m, 0xE0D0, 0x78, 1)
+
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0x94, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0xE7, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+        self.lib.pc98_port_out(self.m, 0xE0D0, 0x04, 1)
+
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0x95, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+
+        # Only the WTSD MIDI message should be in the TX buffer
+        buf = (ctypes.c_uint8 * 32)()
+        n = self.lib.pc98_read_midi_tx(self.m, buf, 32)
+        self.assertEqual(bytes(buf[:n]), bytes([0xB0, 0x7C, 0x00]))
+
+        # Stray data writes outside WTSD/UART/command-param must not leak into TX
+        self.lib.pc98_port_out(self.m, 0xE0D0, 0x90, 1)
+        n = self.lib.pc98_read_midi_tx(self.m, buf, 32)
+        self.assertEqual(n, 0)
+
+        # Program Change (2-byte message) via 0xD1 WTSD
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0xD1, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+        self.lib.pc98_port_out(self.m, 0xE0D0, 0xC1, 1)
+        self.lib.pc98_port_out(self.m, 0xE0D0, 0x28, 1)
+        self.lib.pc98_port_out(self.m, 0xE0D0, 0x55, 1)  # outside WTSD -> ignored
+        n = self.lib.pc98_read_midi_tx(self.m, buf, 32)
+        self.assertEqual(bytes(buf[:n]), bytes([0xC1, 0x28]))
+
+        # SysEx via 0xDF WTSD
+        self.lib.pc98_port_out(self.m, 0xE0D2, 0xDF, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0xE0D0, 1), 0xFE)
+        sysex = bytes([0xF0, 0x41, 0x10, 0x42, 0x12, 0xF7])
+        for b in sysex:
+            self.lib.pc98_port_out(self.m, 0xE0D0, b, 1)
+        self.lib.pc98_port_out(self.m, 0xE0D0, 0x77, 1)  # after F7 -> ignored
+        n = self.lib.pc98_read_midi_tx(self.m, buf, 32)
+        self.assertEqual(bytes(buf[:n]), sysex)
+
+    def test_mpu401_clock_to_host_and_ir6_delivery(self):
+        import struct
+        import back_console as bc
+
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+        self.lib.pc98_set_midi_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_midi_enabled.restype = None
+
+        cfg = bc.Pc98Config()
+        cfg.ext_ram_mb = 1
+        cfg.timer_irq = 1
+        cfg.timer_cpu_hz = 100000
+        cfg.gdc_vsync = 0
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            self.lib.pc98_set_midi_enabled(m, 1)
+
+            # Hook IVT vector 0x0E (default PC-98 master IR6 / INT 2)
+            # Handler at 0000:0800: IN AL, E0D0h; MOV CS:[0900h], AL; INC byte CS:[0901h];
+            # MOV AL, 20h; OUT 00h, AL; IRET
+            code = bytes([
+                0x50,                    # push ax
+                0x52,                    # push dx
+                0xBA, 0xD0, 0xE0,        # mov dx, 0xE0D0
+                0xEC,                    # in al, dx
+                0x2E, 0xA2, 0x00, 0x09,  # mov cs:[0x0900], al
+                0x2E, 0xFE, 0x06, 0x01, 0x09,  # inc byte cs:[0x0901]
+                0xB0, 0x20,              # mov al, 0x20
+                0xE6, 0x00,              # out 0x00, al
+                0x5A,                    # pop dx
+                0x58,                    # pop ax
+                0xCF,                    # iret
+            ])
+            # Loop at 0000:0700: STI; NOP; JMP $
+            loop = bytes([0xFB, 0x90, 0xEB, 0xFD])
+            self.lib.pc98_mem_write(m, 0x0800, code, len(code))
+            self.lib.pc98_mem_write(m, 0x0700, loop, len(loop))
+            self.lib.pc98_mem_write(m, 0x0900, bytes([0, 0]), 2)
+            ivt = struct.pack("<HH", 0x0800, 0x0000)
+            self.lib.pc98_mem_write(m, 4 * 0x0E, ivt, 4)
+
+            # Unmask only IR6 on master PIC (mask = 0xBF)
+            self.lib.pc98_port_out(m, 0x02, 0xBF, 1)
+
+            # Reset, timebase 48, tempo 120, CTH interval 4 (>>2 = 1 -> 96 Hz), enable CTH
+            self.lib.pc98_port_out(m, 0xE0D2, 0xFF, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0xE0D0, 1), 0xFE)
+            self.lib.pc98_port_out(m, 0xE0D2, 0xC2, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0xE0D0, 1), 0xFE)
+            self.lib.pc98_port_out(m, 0xE0D2, 0xE0, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0xE0D0, 1), 0xFE)
+            self.lib.pc98_port_out(m, 0xE0D0, 0x78, 1)
+            self.lib.pc98_port_out(m, 0xE0D2, 0xE7, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0xE0D0, 1), 0xFE)
+            self.lib.pc98_port_out(m, 0xE0D0, 0x04, 1)
+            self.lib.pc98_port_out(m, 0xE0D2, 0x95, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0xE0D0, 1), 0xFE)
+
+            # At 100kHz, 0xE7 0x04 (>>2 = 1 -> 96 Hz, ~1041 cyc/tick) fires 7
+            # ticks across 20000 cycles in slice chunks, whereas buggy 24 Hz
+            # (cth_rate = 4, ~4167 cyc/tick) fires at most 4.
+            self.lib.pc98_run(m, 0x0000, 0x0700, 20000)
+
+            out = (ctypes.c_uint8 * 2)()
+            self.lib.pc98_mem_read(m, 0x0900, out, 2)
+            self.assertGreaterEqual(out[1], 5, f"Expected >=5 IR6 ticks at 96 Hz, got {out[1]}")
+            self.assertEqual(out[0], 0xFD, "Expected 0xFD clock-to-host byte on 0xE0D0")
+        finally:
+            self.lib.pc98_destroy(m)
+
     def test_hw_irq_uses_remapped_pic_icw2_base(self):
         """Remapping master/slave PIC via ICW2 (e.g. EMM386 0x50/0x58) must
         deliver hardware IRQs to the remapped vectors instead of hardcoded
