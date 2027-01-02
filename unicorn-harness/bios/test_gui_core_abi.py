@@ -3416,6 +3416,18 @@ class GuiCoreAbiTests(unittest.TestCase):
             self.assertEqual(cnt[0], 1, "Expected SB16 DSP 0xF2 to trigger INT 0Dh (IR5)")
             self.lib.pc98_port_out(m, 0x24D2, 0x82, 1)
             self.assertEqual(self.lib.pc98_port_in(m, 0x25D2, 1) & 0x01, 0x00)
+
+            # Verify pc98_get_sb16_debug() reports enabled, mixer, and OPL3 ch0 key-on
+            self.lib.pc98_get_sb16_debug.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
+            self.lib.pc98_get_sb16_debug.restype = None
+            dbg = (ctypes.c_uint8 * 72)()
+            self.lib.pc98_get_sb16_debug(m, dbg)
+            self.assertEqual(dbg[0], 1)                 # enabled
+            self.assertEqual(dbg[16], 1)                # OPL3 bank0 ch0 key_on
+            self.assertEqual(dbg[17], 0x98)             # fnum lo
+            self.assertEqual(dbg[18] & 0x1F, 0x11)      # block 4 + fnum hi 1
+            self.assertEqual(dbg[10] & 0x0F, 0x02)      # IRQ select default INT1/IR5
+            self.assertEqual(dbg[11] & 0x0F, 0x01)      # DMA select default ch0
         finally:
             self.lib.pc98_destroy(m)
 
