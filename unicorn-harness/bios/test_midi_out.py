@@ -97,6 +97,42 @@ class MidiStreamParserTest(unittest.TestCase):
         p.reset()
         self.assertEqual(sorted(p.active_notes[1]), [])
 
+    def test_master_volume_sysex_and_reset_all_channels(self):
+        sent_short = []
+        sent_sysex = []
+        reset_called = []
+
+        class _FakeWinmm:
+            def midiOutShortMsg(self, _handle, msg):
+                sent_short.append(msg.value)
+
+            def midiOutReset(self, _handle):
+                reset_called.append(True)
+
+        dev = midi_out.WinMmMidiOutput()
+        dev._handle = object()
+        dev._winmm = _FakeWinmm()
+        dev._send_sysex = lambda raw: sent_sysex.append(raw)
+
+        # Master volume 50% -> GM Universal Real-Time Master Volume SysEx
+        dev.set_master_volume(50)
+        self.assertEqual(dev.master_volume, 50)
+        self.assertEqual(dev.status()["master_volume"], 50)
+        self.assertEqual(len(sent_sysex), 1)
+        self.assertEqual(sent_sysex[0][:5], bytes([0xF0, 0x7F, 0x7F, 0x04, 0x01]))
+        self.assertEqual(sent_sysex[0][-1], 0xF7)
+        val14 = sent_sysex[0][5] | (sent_sysex[0][6] << 7)
+        self.assertAlmostEqual(val14, 8192, delta=2)
+
+        # Reset sends CC #123 and CC #120 on all 16 channels and calls midiOutReset
+        dev.feed(bytes([0x90, 0x3C, 0x7F]))
+        self.assertEqual(sorted(dev._parser.active_notes[0]), [60])
+        sent_short.clear()
+        dev.reset()
+        self.assertEqual(sorted(dev._parser.active_notes[0]), [])
+        self.assertEqual(len(sent_short), 32)
+        self.assertEqual(reset_called, [True])
+
 
 if __name__ == "__main__":
     unittest.main()

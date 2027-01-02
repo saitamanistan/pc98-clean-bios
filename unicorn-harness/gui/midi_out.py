@@ -174,6 +174,7 @@ class WinMmMidiOutput:
 
     def __init__(self, device_id=0xFFFFFFFF):
         self.device_id = device_id  # MIDI_MAPPER (-1)
+        self.master_volume = 100
         self._handle = None
         self._winmm = None
         self._parser = MidiStreamParser(
@@ -204,6 +205,8 @@ class WinMmMidiOutput:
                 return False
             self._winmm = winmm
             self._handle = handle
+            if self.master_volume != 100:
+                self._send_master_volume()
             return True
         except Exception:
             self._winmm = None
@@ -244,6 +247,19 @@ class WinMmMidiOutput:
         if data and self._handle is not None:
             self._parser.feed(data)
 
+    def _send_master_volume(self):
+        val14 = int(round(self.master_volume * 16383 / 100))
+        val14 = max(0, min(16383, val14))
+        lo = val14 & 0x7F
+        hi = (val14 >> 7) & 0x7F
+        # GM Universal Real-Time Device Control: Master Volume
+        self._send_sysex(bytes([0xF0, 0x7F, 0x7F, 0x04, 0x01, lo, hi, 0xF7]))
+
+    def set_master_volume(self, percent):
+        self.master_volume = max(0, min(100, int(percent)))
+        if self._handle and self._winmm:
+            self._send_master_volume()
+
     def test_note(self, note=60, velocity=100):
         if not self.is_open:
             if not self.open():
@@ -260,6 +276,7 @@ class WinMmMidiOutput:
             "platform": sys.platform,
             "is_open": self.is_open,
             "device_id": self.device_id,
+            "master_volume": self.master_volume,
             "bytes_sent": self._parser.bytes_seen,
             "short_count": self._parser.short_count,
             "note_on_count": self._parser.note_on_count,
@@ -279,6 +296,11 @@ class WinMmMidiOutput:
     def reset(self):
         self._parser.reset()
         if self._handle and self._winmm:
+            for ch in range(16):
+                self._winmm.midiOutShortMsg(
+                    self._handle, ctypes.c_uint32((0xB0 | ch) | (123 << 8)))
+                self._winmm.midiOutShortMsg(
+                    self._handle, ctypes.c_uint32((0xB0 | ch) | (120 << 8)))
             self._winmm.midiOutReset(self._handle)
 
     def close(self):
