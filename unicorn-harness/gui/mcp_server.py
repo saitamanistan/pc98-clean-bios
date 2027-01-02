@@ -225,6 +225,11 @@ TOOLS = [
 
 
 TOOLS.append(dict(
+    name="pc98_get_midi_state",
+    description="Read MPU-401 MIDI enable state, winmm.dll open status, TX byte/message counters, and recent MIDI events.",
+    inputSchema={"type": "object", "properties": {}},
+))
+TOOLS.append(dict(
     name="pc98_bios_compare",
     description="Run fixed genuine vs clean BIOS calls on local disposable Unicorn sessions. "
                 "Requires the source tree, local ROMs and built differential rig. Does not resume the GUI.",
@@ -238,6 +243,7 @@ TOOLS.extend(pc98_debug.TOOLS)
 DIRECT_READ_TOOLS = frozenset({
     "pc98_get_state",
     "pc98_get_opna_state",
+    "pc98_get_midi_state",
     "pc98_get_settings",
     "pc98_read_tvram",
     "pc98_read_memory",

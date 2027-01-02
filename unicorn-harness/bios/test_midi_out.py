@@ -21,6 +21,14 @@ class MidiStreamParserTest(unittest.TestCase):
             (0x90, 0x3C, 0x64),
             (0x90, 0x40, 0x5A),
         ])
+        self.assertEqual(p.bytes_seen, 7)
+        self.assertEqual(p.short_count, 3)
+        self.assertEqual(p.note_on_count, 2)
+        self.assertEqual(len(p.recent_events), 3)
+        self.assertIn("NoteOn ch=0 key=60 vel=100", p.recent_events)
+        p.clear_stats()
+        self.assertEqual(p.bytes_seen, 0)
+        self.assertEqual(p.recent_events, [])
 
     def test_sysex_and_realtime_interleaved(self):
         shorts = []

@@ -26,6 +26,11 @@ class MidiStreamParser:
         self._expected = 0
         self._in_sysex = False
         self._sysex = bytearray()
+        self.bytes_seen = 0
+        self.short_count = 0
+        self.note_on_count = 0
+        self.sysex_count = 0
+        self.recent_events = []
 
     def reset(self):
         self._running_status = 0
@@ -34,11 +39,26 @@ class MidiStreamParser:
         self._in_sysex = False
         self._sysex.clear()
 
+    def clear_stats(self):
+        self.bytes_seen = 0
+        self.short_count = 0
+        self.note_on_count = 0
+        self.sysex_count = 0
+        self.recent_events.clear()
+
+    def _record_event(self, text):
+        self.recent_events.append(text)
+        if len(self.recent_events) > 64:
+            del self.recent_events[:-64]
+
     def feed(self, data):
         for b in data:
             b &= 0xFF
+            self.bytes_seen += 1
             if b >= 0xF8:
                 # Real-time message: emit immediately without disturbing state
+                self.short_count += 1
+                self._record_event(f"RT {b:02X}")
                 if self.on_short is not None:
                     self.on_short(b, 0, 0)
                 continue
@@ -46,8 +66,11 @@ class MidiStreamParser:
             if self._in_sysex:
                 self._sysex.append(b)
                 if b == 0xF7:
+                    raw = bytes(self._sysex)
+                    self.sysex_count += 1
+                    self._record_event(f"SysEx ({len(raw)}B): {raw[:8].hex().upper()}")
                     if self.on_sysex is not None:
-                        self.on_sysex(bytes(self._sysex))
+                        self.on_sysex(raw)
                     self._sysex.clear()
                     self._in_sysex = False
                 elif b & 0x80:
@@ -101,6 +124,18 @@ class MidiStreamParser:
                 d2 = self._msg[2] if len(self._msg) > 2 else 0
                 self._msg.clear()
                 self._expected = 0
+                self.short_count += 1
+                if (st & 0xF0) == 0x90 and d2 > 0:
+                    self.note_on_count += 1
+                    self._record_event(f"NoteOn ch={st & 0x0F} key={d1} vel={d2}")
+                elif (st & 0xF0) == 0x80 or ((st & 0xF0) == 0x90 and d2 == 0):
+                    self._record_event(f"NoteOff ch={st & 0x0F} key={d1}")
+                elif (st & 0xF0) == 0xC0:
+                    self._record_event(f"Prog ch={st & 0x0F} prog={d1}")
+                elif (st & 0xF0) == 0xB0:
+                    self._record_event(f"CC ch={st & 0x0F} cc={d1} val={d2}")
+                else:
+                    self._record_event(f"{st:02X} {d1:02X} {d2:02X}")
                 if self.on_short is not None:
                     self.on_short(st, d1, d2)
 
@@ -184,6 +219,29 @@ class WinMmMidiOutput:
     def feed(self, data):
         if data and self._handle is not None:
             self._parser.feed(data)
+
+    def test_note(self, note=60, velocity=100):
+        if not self.is_open:
+            if not self.open():
+                return False
+        self._send_short(0xC0, 0, 0)
+        self._send_short(0x90, note & 0x7F, velocity & 0x7F)
+        return True
+
+    def clear_stats(self):
+        self._parser.clear_stats()
+
+    def status(self):
+        return {
+            "platform": sys.platform,
+            "is_open": self.is_open,
+            "device_id": self.device_id,
+            "bytes_sent": self._parser.bytes_seen,
+            "short_count": self._parser.short_count,
+            "note_on_count": self._parser.note_on_count,
+            "sysex_count": self._parser.sysex_count,
+            "recent_events": list(self._parser.recent_events[-32:]),
+        }
 
     def reset(self):
         self._parser.reset()
