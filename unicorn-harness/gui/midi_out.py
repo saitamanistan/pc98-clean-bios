@@ -31,6 +31,9 @@ class MidiStreamParser:
         self.note_on_count = 0
         self.sysex_count = 0
         self.recent_events = []
+        self.active_notes = [set() for _ in range(16)]
+        self.programs = [0] * 16
+        self.volumes = [100] * 16
 
     def reset(self):
         self._running_status = 0
@@ -38,6 +41,8 @@ class MidiStreamParser:
         self._expected = 0
         self._in_sysex = False
         self._sysex.clear()
+        for s in self.active_notes:
+            s.clear()
 
     def clear_stats(self):
         self.bytes_seen = 0
@@ -125,15 +130,25 @@ class MidiStreamParser:
                 self._msg.clear()
                 self._expected = 0
                 self.short_count += 1
-                if (st & 0xF0) == 0x90 and d2 > 0:
+                ch = st & 0x0F
+                hi = st & 0xF0
+                if hi == 0x90 and d2 > 0:
                     self.note_on_count += 1
-                    self._record_event(f"NoteOn ch={st & 0x0F} key={d1} vel={d2}")
-                elif (st & 0xF0) == 0x80 or ((st & 0xF0) == 0x90 and d2 == 0):
-                    self._record_event(f"NoteOff ch={st & 0x0F} key={d1}")
-                elif (st & 0xF0) == 0xC0:
-                    self._record_event(f"Prog ch={st & 0x0F} prog={d1}")
-                elif (st & 0xF0) == 0xB0:
-                    self._record_event(f"CC ch={st & 0x0F} cc={d1} val={d2}")
+                    self.active_notes[ch].add(d1 & 0x7F)
+                    self._record_event(f"NoteOn ch={ch} key={d1} vel={d2}")
+                elif hi == 0x80 or (hi == 0x90 and d2 == 0):
+                    self.active_notes[ch].discard(d1 & 0x7F)
+                    self._record_event(f"NoteOff ch={ch} key={d1}")
+                elif hi == 0xC0:
+                    self.programs[ch] = d1 & 0x7F
+                    self._record_event(f"Prog ch={ch} prog={d1}")
+                elif hi == 0xB0:
+                    cc = d1 & 0x7F
+                    if cc == 7:
+                        self.volumes[ch] = d2 & 0x7F
+                    elif cc in (120, 123, 124, 125, 126, 127):
+                        self.active_notes[ch].clear()
+                    self._record_event(f"CC ch={ch} cc={d1} val={d2}")
                 else:
                     self._record_event(f"{st:02X} {d1:02X} {d2:02X}")
                 if self.on_short is not None:
@@ -200,6 +215,15 @@ class WinMmMidiOutput:
             return
         msg = (status & 0xFF) | ((d1 & 0xFF) << 8) | ((d2 & 0xFF) << 16)
         self._winmm.midiOutShortMsg(self._handle, ctypes.c_uint32(msg))
+        # MIDI 1.0 channel mode messages (CC #124..#127: Omni Off/On, Mono/Poly)
+        # implicitly trigger All Notes Off on hardware synths (e.g. SC-55/SC-88),
+        # but Microsoft GS Wavetable Synth may leave sustained notes hanging.
+        if (status & 0xF0) == 0xB0 and (d1 & 0x7F) in (124, 125, 126, 127):
+            ch = status & 0x0F
+            self._winmm.midiOutShortMsg(
+                self._handle, ctypes.c_uint32((0xB0 | ch) | (123 << 8)))
+            self._winmm.midiOutShortMsg(
+                self._handle, ctypes.c_uint32((0xB0 | ch) | (120 << 8)))
 
     def _send_sysex(self, raw):
         if not self._handle or not self._winmm or not raw:
@@ -241,6 +265,15 @@ class WinMmMidiOutput:
             "note_on_count": self._parser.note_on_count,
             "sysex_count": self._parser.sysex_count,
             "recent_events": list(self._parser.recent_events[-32:]),
+            "channels": [
+                {
+                    "ch": ch,
+                    "program": self._parser.programs[ch],
+                    "volume": self._parser.volumes[ch],
+                    "notes": sorted(self._parser.active_notes[ch]),
+                }
+                for ch in range(16)
+            ],
         }
 
     def reset(self):

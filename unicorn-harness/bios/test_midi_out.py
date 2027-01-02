@@ -51,6 +51,52 @@ class MidiStreamParserTest(unittest.TestCase):
             dev.reset()
             dev.close()
 
+    def test_channel_mode_cc_sends_all_notes_and_sound_off(self):
+        sent = []
+
+        class _FakeWinmm:
+            def midiOutShortMsg(self, _handle, msg):
+                sent.append(msg.value)
+
+        dev = midi_out.WinMmMidiOutput()
+        dev._handle = object()
+        dev._winmm = _FakeWinmm()
+        # CC #124 (Omni Mode Off) on channel 2
+        dev.feed(bytes([0xB2, 0x7C, 0x00]))
+        self.assertEqual(sent, [
+            0x00007CB2,  # Omni Mode Off (original)
+            0x00007BB2,  # All Notes Off (CC #123)
+            0x000078B2,  # All Sound Off (CC #120)
+        ])
+
+    def test_channel_notes_program_and_volume_tracking(self):
+        p = midi_out.MidiStreamParser()
+        # Ch0: Prog 5, Vol 90, chord C3 (48) + E3 (52) + G3 (55)
+        p.feed(bytes([
+            0xC0, 0x05,
+            0xB0, 0x07, 0x5A,
+            0x90, 0x30, 0x64,
+            0x90, 0x34, 0x64,
+            0x90, 0x37, 0x64,
+        ]))
+        self.assertEqual(p.programs[0], 5)
+        self.assertEqual(p.volumes[0], 90)
+        self.assertEqual(sorted(p.active_notes[0]), [48, 52, 55])
+
+        # Note On with vel=0 turns off E3; 0x80 turns off C3
+        p.feed(bytes([0x90, 0x34, 0x00, 0x80, 0x30, 0x40]))
+        self.assertEqual(sorted(p.active_notes[0]), [55])
+
+        # CC #124 (Omni Mode Off) clears active notes on that channel
+        p.feed(bytes([0xB0, 0x7C, 0x00]))
+        self.assertEqual(sorted(p.active_notes[0]), [])
+
+        # reset() clears active notes on all channels
+        p.feed(bytes([0x91, 0x3C, 0x7F]))
+        self.assertEqual(sorted(p.active_notes[1]), [60])
+        p.reset()
+        self.assertEqual(sorted(p.active_notes[1]), [])
+
 
 if __name__ == "__main__":
     unittest.main()
