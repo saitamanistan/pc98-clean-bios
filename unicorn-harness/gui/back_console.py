@@ -275,6 +275,7 @@ class _LockedCore:
         "pc98_read_opna_pcm",
         "pc98_read_midi_tx",
         "pc98_get_midi_enabled",
+        "pc98_mouseif_move",
         "pc98_worker_set_running",
         "pc98_worker_take_stop",
         "pc98_emu_lock",

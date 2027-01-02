@@ -4,6 +4,7 @@
 
 import ctypes
 import sys
+import time
 
 
 def _channel_msg_len(status):
@@ -31,9 +32,11 @@ class MidiStreamParser:
         self.note_on_count = 0
         self.sysex_count = 0
         self.recent_events = []
+        self.recent_sysex = []
         self.active_notes = [set() for _ in range(16)]
         self.programs = [0] * 16
         self.volumes = [100] * 16
+        self.expressions = [127] * 16
 
     def reset(self):
         self._running_status = 0
@@ -43,6 +46,8 @@ class MidiStreamParser:
         self._sysex.clear()
         for s in self.active_notes:
             s.clear()
+        for i in range(16):
+            self.expressions[i] = 127
 
     def clear_stats(self):
         self.bytes_seen = 0
@@ -50,6 +55,7 @@ class MidiStreamParser:
         self.note_on_count = 0
         self.sysex_count = 0
         self.recent_events.clear()
+        self.recent_sysex.clear()
 
     def _record_event(self, text):
         self.recent_events.append(text)
@@ -73,6 +79,10 @@ class MidiStreamParser:
                 if b == 0xF7:
                     raw = bytes(self._sysex)
                     self.sysex_count += 1
+                    hex_full = raw.hex(" ").upper()
+                    self.recent_sysex.append(hex_full)
+                    if len(self.recent_sysex) > 16:
+                        del self.recent_sysex[:-16]
                     self._record_event(f"SysEx ({len(raw)}B): {raw[:8].hex().upper()}")
                     if self.on_sysex is not None:
                         self.on_sysex(raw)
@@ -146,6 +156,8 @@ class MidiStreamParser:
                     cc = d1 & 0x7F
                     if cc == 7:
                         self.volumes[ch] = d2 & 0x7F
+                    elif cc == 11:
+                        self.expressions[ch] = d2 & 0x7F
                     elif cc in (120, 123, 124, 125, 126, 127):
                         self.active_notes[ch].clear()
                     self._record_event(f"CC ch={ch} cc={d1} val={d2}")
@@ -156,6 +168,7 @@ class MidiStreamParser:
 
 
 class _MIDIHDR(ctypes.Structure):
+    _pack_ = 1
     _fields_ = [
         ("lpData", ctypes.c_char_p),
         ("dwBufferLength", ctypes.c_uint32),
@@ -177,6 +190,8 @@ class WinMmMidiOutput:
         self.master_volume = 100
         self._handle = None
         self._winmm = None
+        self._last_short_rc = 0
+        self._last_sysex_rc = 0
         self._parser = MidiStreamParser(
             on_short=self._send_short,
             on_sysex=self._send_sysex,
@@ -240,7 +255,7 @@ class WinMmMidiOutput:
         if not self._handle or not self._winmm:
             return
         msg = (status & 0xFF) | ((d1 & 0xFF) << 8) | ((d2 & 0xFF) << 16)
-        self._winmm.midiOutShortMsg(self._handle, ctypes.c_uint32(msg))
+        self._last_short_rc = int(self._winmm.midiOutShortMsg(self._handle, ctypes.c_uint32(msg)))
         # MIDI 1.0 channel mode messages (CC #124..#127: Omni Off/On, Mono/Poly)
         # implicitly trigger All Notes Off on hardware synths (e.g. SC-55/SC-88),
         # but Microsoft GS Wavetable Synth may leave sustained notes hanging.
@@ -259,12 +274,19 @@ class WinMmMidiOutput:
         hdr.lpData = ctypes.cast(buf, ctypes.c_char_p)
         hdr.dwBufferLength = len(raw)
         hdr.dwBytesRecorded = len(raw)
-        if self._winmm.midiOutPrepareHeader(
-                self._handle, ctypes.byref(hdr), ctypes.sizeof(hdr)) == 0:
-            self._winmm.midiOutLongMsg(
-                self._handle, ctypes.byref(hdr), ctypes.sizeof(hdr))
+        rc_p = int(self._winmm.midiOutPrepareHeader(
+            self._handle, ctypes.byref(hdr), ctypes.sizeof(hdr)))
+        if rc_p == 0:
+            rc_l = int(self._winmm.midiOutLongMsg(
+                self._handle, ctypes.byref(hdr), ctypes.sizeof(hdr)))
+            deadline = time.monotonic() + 0.05
+            while not (hdr.dwFlags & 0x00000001) and time.monotonic() < deadline:
+                time.sleep(0.001)
             self._winmm.midiOutUnprepareHeader(
                 self._handle, ctypes.byref(hdr), ctypes.sizeof(hdr))
+            self._last_sysex_rc = rc_l
+        else:
+            self._last_sysex_rc = rc_p
 
     def feed(self, data):
         if data and self._handle is not None:
@@ -287,6 +309,9 @@ class WinMmMidiOutput:
         if not self.is_open:
             if not self.open():
                 return False
+        self._send_master_volume()
+        self._send_short(0xB0, 7, 100)
+        self._send_short(0xB0, 11, 127)
         self._send_short(0xC0, 0, 0)
         self._send_short(0x90, note & 0x7F, velocity & 0x7F)
         return True
@@ -304,12 +329,16 @@ class WinMmMidiOutput:
             "short_count": self._parser.short_count,
             "note_on_count": self._parser.note_on_count,
             "sysex_count": self._parser.sysex_count,
+            "last_short_rc": self._last_short_rc,
+            "last_sysex_rc": self._last_sysex_rc,
+            "recent_sysex": list(self._parser.recent_sysex[-16:]),
             "recent_events": list(self._parser.recent_events[-32:]),
             "channels": [
                 {
                     "ch": ch,
                     "program": self._parser.programs[ch],
                     "volume": self._parser.volumes[ch],
+                    "expression": self._parser.expressions[ch],
                     "notes": sorted(self._parser.active_notes[ch]),
                 }
                 for ch in range(16)
@@ -324,7 +353,10 @@ class WinMmMidiOutput:
                     self._handle, ctypes.c_uint32((0xB0 | ch) | (123 << 8)))
                 self._winmm.midiOutShortMsg(
                     self._handle, ctypes.c_uint32((0xB0 | ch) | (120 << 8)))
+                self._winmm.midiOutShortMsg(
+                    self._handle, ctypes.c_uint32((0xB0 | ch) | (121 << 8)))
             self._winmm.midiOutReset(self._handle)
+            self._send_master_volume()
 
     def close(self):
         self._parser.reset()
