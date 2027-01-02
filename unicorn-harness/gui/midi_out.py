@@ -1,0 +1,202 @@
+# Copyright (C) 2026 @saitamanistan
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Lightweight MIDI stream parser and Windows winmm.dll output backend."""
+
+import ctypes
+import sys
+
+
+def _channel_msg_len(status):
+    hi = status & 0xF0
+    if hi in (0xC0, 0xD0):
+        return 2
+    if hi in (0x80, 0x90, 0xA0, 0xB0, 0xE0):
+        return 3
+    return 0
+
+
+class MidiStreamParser:
+    """Parse raw MIDI bytes (including running status and SysEx)."""
+
+    def __init__(self, on_short=None, on_sysex=None):
+        self.on_short = on_short
+        self.on_sysex = on_sysex
+        self._running_status = 0
+        self._msg = bytearray()
+        self._expected = 0
+        self._in_sysex = False
+        self._sysex = bytearray()
+
+    def reset(self):
+        self._running_status = 0
+        self._msg.clear()
+        self._expected = 0
+        self._in_sysex = False
+        self._sysex.clear()
+
+    def feed(self, data):
+        for b in data:
+            b &= 0xFF
+            if b >= 0xF8:
+                # Real-time message: emit immediately without disturbing state
+                if self.on_short is not None:
+                    self.on_short(b, 0, 0)
+                continue
+
+            if self._in_sysex:
+                self._sysex.append(b)
+                if b == 0xF7:
+                    if self.on_sysex is not None:
+                        self.on_sysex(bytes(self._sysex))
+                    self._sysex.clear()
+                    self._in_sysex = False
+                elif b & 0x80:
+                    # Aborted SysEx by another status byte
+                    self._sysex.clear()
+                    self._in_sysex = False
+                else:
+                    continue
+                if b == 0xF7:
+                    continue
+
+            if b == 0xF0:
+                self._in_sysex = True
+                self._sysex = bytearray([0xF0])
+                self._msg.clear()
+                self._expected = 0
+                self._running_status = 0
+                continue
+
+            if b & 0x80:
+                if b >= 0xF0:
+                    self._running_status = 0
+                    self._msg.clear()
+                    if b == 0xF1 or b == 0xF3:
+                        self._expected = 2
+                        self._msg.append(b)
+                    elif b == 0xF2:
+                        self._expected = 3
+                        self._msg.append(b)
+                    else:
+                        self._expected = 0
+                        if self.on_short is not None:
+                            self.on_short(b, 0, 0)
+                else:
+                    self._running_status = b
+                    self._expected = _channel_msg_len(b)
+                    self._msg = bytearray([b])
+                continue
+
+            # Data byte (0x00..0x7F)
+            if self._expected == 0:
+                if self._running_status:
+                    self._expected = _channel_msg_len(self._running_status)
+                    self._msg = bytearray([self._running_status])
+                else:
+                    continue
+            self._msg.append(b)
+            if len(self._msg) >= self._expected:
+                st = self._msg[0]
+                d1 = self._msg[1] if len(self._msg) > 1 else 0
+                d2 = self._msg[2] if len(self._msg) > 2 else 0
+                self._msg.clear()
+                self._expected = 0
+                if self.on_short is not None:
+                    self.on_short(st, d1, d2)
+
+
+class _MIDIHDR(ctypes.Structure):
+    _fields_ = [
+        ("lpData", ctypes.c_char_p),
+        ("dwBufferLength", ctypes.c_uint32),
+        ("dwBytesRecorded", ctypes.c_uint32),
+        ("dwUser", ctypes.c_size_t),
+        ("dwFlags", ctypes.c_uint32),
+        ("lpNext", ctypes.c_void_p),
+        ("reserved", ctypes.c_size_t),
+        ("dwOffset", ctypes.c_uint32),
+        ("dwReserved", ctypes.c_size_t * 8),
+    ]
+
+
+class WinMmMidiOutput:
+    """Windows winmm.dll MIDI output backend (safe no-op on non-Windows)."""
+
+    def __init__(self, device_id=0xFFFFFFFF):
+        self.device_id = device_id  # MIDI_MAPPER (-1)
+        self._handle = None
+        self._winmm = None
+        self._parser = MidiStreamParser(
+            on_short=self._send_short,
+            on_sysex=self._send_sysex,
+        )
+
+    @property
+    def is_open(self):
+        return self._handle is not None
+
+    def open(self):
+        if sys.platform != "win32":
+            return False
+        if self._handle is not None:
+            return True
+        try:
+            winmm = ctypes.windll.winmm
+            handle = ctypes.c_void_p()
+            rc = winmm.midiOutOpen(
+                ctypes.byref(handle),
+                ctypes.c_uint(self.device_id & 0xFFFFFFFF),
+                ctypes.c_size_t(0),
+                ctypes.c_size_t(0),
+                ctypes.c_uint(0),
+            )
+            if rc != 0:
+                return False
+            self._winmm = winmm
+            self._handle = handle
+            return True
+        except Exception:
+            self._winmm = None
+            self._handle = None
+            return False
+
+    def _send_short(self, status, d1, d2):
+        if not self._handle or not self._winmm:
+            return
+        msg = (status & 0xFF) | ((d1 & 0xFF) << 8) | ((d2 & 0xFF) << 16)
+        self._winmm.midiOutShortMsg(self._handle, ctypes.c_uint32(msg))
+
+    def _send_sysex(self, raw):
+        if not self._handle or not self._winmm or not raw:
+            return
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        hdr = _MIDIHDR()
+        hdr.lpData = ctypes.cast(buf, ctypes.c_char_p)
+        hdr.dwBufferLength = len(raw)
+        hdr.dwBytesRecorded = len(raw)
+        if self._winmm.midiOutPrepareHeader(
+                self._handle, ctypes.byref(hdr), ctypes.sizeof(hdr)) == 0:
+            self._winmm.midiOutLongMsg(
+                self._handle, ctypes.byref(hdr), ctypes.sizeof(hdr))
+            self._winmm.midiOutUnprepareHeader(
+                self._handle, ctypes.byref(hdr), ctypes.sizeof(hdr))
+
+    def feed(self, data):
+        if data and self._handle is not None:
+            self._parser.feed(data)
+
+    def reset(self):
+        self._parser.reset()
+        if self._handle and self._winmm:
+            self._winmm.midiOutReset(self._handle)
+
+    def close(self):
+        self._parser.reset()
+        if self._handle and self._winmm:
+            try:
+                self._winmm.midiOutReset(self._handle)
+                self._winmm.midiOutClose(self._handle)
+            except Exception:
+                pass
+        self._handle = None
+        self._winmm = None

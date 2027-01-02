@@ -37,6 +37,7 @@ except (ImportError, OSError):
 import capstone
 import unicorn  # noqa: F401
 import tvram_text
+import midi_out
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if getattr(sys, "frozen", False):
@@ -1387,6 +1388,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.machine_model = self.machine_model
         self.dipsw = _parse_dipsw(self._settings.value("hardware/dipsw", ""))
         self.midi_enabled = str(self._settings.value("sound/midi_enabled", "false")).lower() in ("1", "true", "yes", "on")
+        self._midi_out = midi_out.WinMmMidiOutput()
+        self._midi_rx_buf = (ctypes.c_uint8 * 512)()
         self.memsw = _parse_memsw(self._settings.value("hardware/memsw", ""))
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
         self.lib.set_machine(self.machine)
@@ -2474,6 +2477,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.running = False
         self.timer.stop()
         self._shutdown_opna_audio()
+        if getattr(self, "_midi_out", None) is not None:
+            self._midi_out.close()
         self.frame_worker.stop()
         self.frame_worker.join(timeout=2.0)
         if self.mcp_srv:
@@ -2961,6 +2966,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.frame_worker.stop_pending = False
             self.on_stop()
         self._tick_div = (self._tick_div + 1) % 10
+        self._pump_midi_output()
         self._update_lamps()
         self._refresh_opna_view()
         self._refresh_heatmap()
@@ -3771,6 +3777,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
     def _apply_midi_to_machine(self):
         if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_midi_enabled"):
             self.lib.pc98_set_midi_enabled(self.machine, 1 if self.midi_enabled else 0)
+        midi_dev = getattr(self, "_midi_out", None)
+        if midi_dev is not None:
+            if self.midi_enabled:
+                midi_dev.open()
+            else:
+                midi_dev.close()
+
+    def _pump_midi_output(self):
+        if not getattr(self, "midi_enabled", False):
+            return
+        if not getattr(self, "machine", None) or not hasattr(self.lib, "pc98_read_midi_tx"):
+            return
+        midi_dev = getattr(self, "_midi_out", None)
+        if midi_dev is None or not midi_dev.is_open:
+            return
+        buf = self._midi_rx_buf
+        while True:
+            n = self.lib.pc98_read_midi_tx(self.machine, buf, len(buf))
+            if n == 0:
+                break
+            midi_dev.feed(bytes(buf[:n]))
 
     def _set_midi_enabled(self, enabled):
         self.midi_enabled = bool(enabled)
@@ -5206,6 +5233,8 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._cancel_paste()
         self.timer.stop()
         self._shutdown_opna_audio()
+        if getattr(self, "_midi_out", None) is not None:
+            self._midi_out.close()
         self.frame_worker.stop()
         self.frame_worker.join(timeout=2.0)
         if self.mcp_srv:
