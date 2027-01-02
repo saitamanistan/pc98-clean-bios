@@ -1427,7 +1427,12 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.machine_model = self.machine_model
         self.dipsw = _parse_dipsw(self._settings.value("hardware/dipsw", ""))
         self.midi_enabled = str(self._settings.value("sound/midi_enabled", "false")).lower() in ("1", "true", "yes", "on")
+        try:
+            self.midi_volume = max(0, min(100, int(self._settings.value("sound/midi_volume", 100))))
+        except Exception:
+            self.midi_volume = 100
         self._midi_out = midi_out.WinMmMidiOutput()
+        self._midi_out.set_master_volume(self.midi_volume)
         self._midi_rx_buf = (ctypes.c_uint8 * 512)()
         self.memsw = _parse_memsw(self._settings.value("hardware/memsw", ""))
         self.machine = self.lib.pc98_create_standalone(ctypes.byref(self.cfg))
@@ -3784,11 +3789,27 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         btn_midi_test.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_midi_test.clicked.connect(lambda: self._midi_out.test_note() if getattr(self, "_midi_out", None) else None)
         midi_top.addWidget(btn_midi_test)
+        btn_midi_reset = QtWidgets.QPushButton("Reset")
+        btn_midi_reset.setFocusPolicy(QtCore.Qt.NoFocus)
+        btn_midi_reset.setToolTip("Send All Notes Off / All Sound Off and reset MIDI output")
+        btn_midi_reset.clicked.connect(self._reset_midi_output)
+        midi_top.addWidget(btn_midi_reset)
         btn_midi_clear = QtWidgets.QPushButton("Clear")
         btn_midi_clear.setFocusPolicy(QtCore.Qt.NoFocus)
         btn_midi_clear.clicked.connect(self._clear_midi_view)
         midi_top.addWidget(btn_midi_clear)
         midi_layout.addLayout(midi_top)
+        midi_vol_row = QtWidgets.QHBoxLayout()
+        self.midi_vol_lbl = QtWidgets.QLabel(f"Vol: {self.midi_volume:3d}%")
+        self.midi_vol_lbl.setFixedWidth(56)
+        midi_vol_row.addWidget(self.midi_vol_lbl)
+        self.midi_vol_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.midi_vol_slider.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.midi_vol_slider.setRange(0, 100)
+        self.midi_vol_slider.setValue(self.midi_volume)
+        self.midi_vol_slider.valueChanged.connect(self._set_midi_volume)
+        midi_vol_row.addWidget(self.midi_vol_slider, 1)
+        midi_layout.addLayout(midi_vol_row)
         self.midi_status_lbl = QtWidgets.QLabel("Status: OFF")
         midi_layout.addWidget(self.midi_status_lbl)
         midi_scroll = QtWidgets.QScrollArea()
@@ -3912,6 +3933,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.midi_enable_chk.blockSignals(False)
         self._apply_midi_to_machine()
         self._refresh_midi_view()
+
+    def _reset_midi_output(self):
+        if getattr(self, "_midi_out", None) is not None:
+            self._midi_out.reset()
+        self._refresh_midi_view()
+
+    def _set_midi_volume(self, percent):
+        self.midi_volume = max(0, min(100, int(percent)))
+        self._settings.setValue("sound/midi_volume", self.midi_volume)
+        if hasattr(self, "midi_vol_lbl"):
+            self.midi_vol_lbl.setText(f"Vol: {self.midi_volume:3d}%")
+        if getattr(self, "_midi_out", None) is not None:
+            self._midi_out.set_master_volume(self.midi_volume)
 
     def _clear_midi_view(self):
         if getattr(self, "_midi_out", None) is not None:
