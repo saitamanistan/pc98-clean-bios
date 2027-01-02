@@ -318,8 +318,10 @@ neither does the ROM.
   present at 4 s.
   The project's default display uses the dedicated 400-line CRT.
   Publish that selection in CRT_MODE bit 7 during POST so software
-  can select its 400-line graphics path. The text width and row count
-  remain independently configurable.
+  can select its 400-line graphics path. `INT 18h AH=0Ah` preserves
+  CRT_MODE bit 7 so DOS/applications calling `AH=0Ah` (e.g. `AL=00h`)
+  do not accidentally clear the 400-line display indicator. The text
+  width and row count remain independently configurable.
 - POST's own visible phase: when POST halts, its display
   shows a CPU-mode line ("CPU MODE High") followed by a
   memory line ("MEMORY 640KB OK") before the halt reason —

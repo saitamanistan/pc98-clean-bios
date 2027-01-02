@@ -204,7 +204,8 @@ void disp_mode_set(uint8_t al, uint16_t seg)
     uint8_t lines20 = (al & MODE_20LINES) ? 1 : 0;
     int i;
 
-    wa_wr8(WA_CRT_MODE, al);
+    wa_wr8(WA_CRT_MODE,
+           (uint8_t)((wa_rd8(WA_CRT_MODE) & 0x80u) | (al & 0x7Fu)));
     wa_wr8(WA_CRT_LINES,
            IMG_PTR(seg, &cell_table[1][lines20], const uint8_t)[0]);
 

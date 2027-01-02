@@ -2665,29 +2665,34 @@ def case_kbd_read(banks):
 
 
 def case_disp_mode(banks):
-    """AH=0Ah stores AL at [053Ch]; AH=0Bh returns the stored
-    byte in AL (the data-book contract the display module is
-    built against; see src/test-rom-display/)."""
+    """AH=0Ah updates CRT_MODE [053Ch] bits 6:0 from AL while preserving
+    bit 7 (the POST 400-line CRT indicator); AH=0Bh returns the stored
+    byte in AL verbatim."""
     err = need_banks(banks)
     if err:
         return "fail", err
     m = Machine(banks, media=None)
     run_post(m)
     seg, off = ivt(m, 0x18)
+    bit7 = m.byte(0x053C) & 0x80
+    if bit7 != 0x80:
+        return "fail", "POST did not publish CRT_MODE bit 7 (got %02x)" % m.byte(0x053C)
     m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0A01})
-    if m.byte(0x053C) != 0x01:
-        return "fail", "AH=0Ah AL=01h did not store 01h at [053Ch]"
+    want = bit7 | 0x01
+    if m.byte(0x053C) != want:
+        return "fail", "AH=0Ah AL=01h stored %02x at [053Ch], want %02x" % (m.byte(0x053C), want)
     m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0B00})
-    if m.uc.reg_read(UC_X86_REG_AX) & 0xFF != 0x01:
-        return "fail", "AH=0Bh returned AL=%02x, want the stored 01h" \
-            % (m.uc.reg_read(UC_X86_REG_AX) & 0xFF)
+    if m.uc.reg_read(UC_X86_REG_AX) & 0xFF != want:
+        return "fail", "AH=0Bh returned AL=%02x, want the stored %02x" \
+            % (m.uc.reg_read(UC_X86_REG_AX) & 0xFF, want)
     m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0A00})
-    if m.byte(0x053C) != 0x00:
-        return "fail", "AH=0Ah AL=00h did not store 00h at [053Ch]"
+    want = bit7
+    if m.byte(0x053C) != want:
+        return "fail", "AH=0Ah AL=00h stored %02x at [053Ch], want %02x" % (m.byte(0x053C), want)
     m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0B00})
-    if m.uc.reg_read(UC_X86_REG_AX) & 0xFF != 0x00:
-        return "fail", "AH=0Bh returned AL=%02x, want the stored 00h" \
-            % (m.uc.reg_read(UC_X86_REG_AX) & 0xFF)
+    if m.uc.reg_read(UC_X86_REG_AX) & 0xFF != want:
+        return "fail", "AH=0Bh returned AL=%02x, want the stored %02x" \
+            % (m.uc.reg_read(UC_X86_REG_AX) & 0xFF, want)
     for val in (0x00, 0x04, 0x40, 0x80, 0x84, 0x87, 0xFF):
         m.uc.mem_write(0x053C, bytes([val]))
         m.invoke(seg, off, regs={UC_X86_REG_AX: 0x0B5A})
@@ -2696,7 +2701,7 @@ def case_disp_mode(banks):
         if got_ax != want_ax:
             return "fail", "AH=0Bh with [053Ch]=%02x returned AX=%04x, want %04x" \
                 % (val, got_ax, want_ax)
-    return "pass", "mode byte round-trips through [053Ch] and AH=0Bh returns it verbatim"
+    return "pass", "AH=0Ah preserves [053Ch] bit 7 and AH=0Bh returns [053Ch] verbatim"
 
 
 def case_disp_atrsel(banks):
