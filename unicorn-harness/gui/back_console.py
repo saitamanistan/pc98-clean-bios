@@ -273,6 +273,8 @@ class _LockedCore:
     _NO_EMU_LOCK = frozenset({
         "pc98_render_frame_rgb24",
         "pc98_read_opna_pcm",
+        "pc98_read_midi_tx",
+        "pc98_get_midi_enabled",
         "pc98_worker_set_running",
         "pc98_worker_take_stop",
         "pc98_emu_lock",
@@ -292,7 +294,8 @@ class _LockedCore:
         value = getattr(self._lib, name)
         if not callable(value):
             return value
-        if name in ("pc98_render_frame_rgb24", "pc98_read_opna_pcm"):
+        if name in ("pc98_render_frame_rgb24", "pc98_read_opna_pcm",
+                    "pc98_read_midi_tx", "pc98_get_midi_enabled"):
             return value
 
         def call(*args):

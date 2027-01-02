@@ -1861,7 +1861,7 @@ struct pc98_machine {
      * NP21W defaults: SW1=3Eh, SW2=73h, SW3=7Bh. */
     uint8_t dipsw[3];
     /* MPU-401 MIDI interface (PC-98 ports E0D0h data / E0D2h stat+cmd) */
-    int mpu_enabled;
+    atomic_int mpu_enabled;
     int mpu_uart;
     int mpu_cmd_pending;
     int mpu_data_expect;
@@ -1880,7 +1880,7 @@ struct pc98_machine {
     uint8_t mpu_rx_q[64];
     uint32_t mpu_rx_head, mpu_rx_tail, mpu_rx_len;
     uint8_t mpu_tx_q[4096];
-    uint32_t mpu_tx_head, mpu_tx_tail, mpu_tx_len;
+    atomic_uint mpu_tx_head, mpu_tx_tail;
     uint8_t swdip_ctrl;
 
     /* Calendar */
@@ -3551,10 +3551,12 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         }
     } else if (port == 0xE0D0 && m->mpu_enabled) {
         if (m->mpu_uart) {
-            if (m->mpu_tx_len < 4096u) {
-                m->mpu_tx_q[m->mpu_tx_head] = b;
-                m->mpu_tx_head = (m->mpu_tx_head + 1u) & 4095u;
-                m->mpu_tx_len++;
+            uint32_t head = atomic_load_explicit(&m->mpu_tx_head, memory_order_relaxed);
+            uint32_t tail = atomic_load_explicit(&m->mpu_tx_tail, memory_order_acquire);
+            uint32_t next = (head + 1u) & 4095u;
+            if (next != tail) {
+                m->mpu_tx_q[head] = b;
+                atomic_store_explicit(&m->mpu_tx_head, next, memory_order_release);
             }
         } else if (m->mpu_data_expect > 0) {
             if (m->mpu_cmd_pending == 0xE0)
@@ -3568,10 +3570,12 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
             if (m->mpu_data_expect == 0)
                 m->mpu_cmd_pending = 0;
         } else if (m->mpu_wtsd_active) {
-            if (m->mpu_tx_len < 4096u) {
-                m->mpu_tx_q[m->mpu_tx_head] = b;
-                m->mpu_tx_head = (m->mpu_tx_head + 1u) & 4095u;
-                m->mpu_tx_len++;
+            uint32_t head = atomic_load_explicit(&m->mpu_tx_head, memory_order_relaxed);
+            uint32_t tail = atomic_load_explicit(&m->mpu_tx_tail, memory_order_acquire);
+            uint32_t next = (head + 1u) & 4095u;
+            if (next != tail) {
+                m->mpu_tx_q[head] = b;
+                atomic_store_explicit(&m->mpu_tx_head, next, memory_order_release);
             }
             if (m->mpu_wtsd_sysex) {
                 if (b == 0xF7u) {
@@ -7403,8 +7407,8 @@ void pc98_set_midi_enabled(pc98_machine_t *m, int enabled)
 {
     if (!m)
         return;
-    m->mpu_enabled = enabled ? 1 : 0;
-    if (!m->mpu_enabled) {
+    atomic_store_explicit(&m->mpu_enabled, enabled ? 1 : 0, memory_order_release);
+    if (!enabled) {
         m->mpu_uart = 0;
         m->mpu_cmd_pending = 0;
         m->mpu_data_expect = 0;
@@ -7415,25 +7419,30 @@ void pc98_set_midi_enabled(pc98_machine_t *m, int enabled)
         m->mpu_irq_pending = 0;
         m->mpu_irq_in_service = 0;
         m->mpu_rx_head = m->mpu_rx_tail = m->mpu_rx_len = 0;
-        m->mpu_tx_head = m->mpu_tx_tail = m->mpu_tx_len = 0;
+        atomic_store_explicit(&m->mpu_tx_head, 0u, memory_order_release);
+        atomic_store_explicit(&m->mpu_tx_tail, 0u, memory_order_release);
     }
 }
 
 int pc98_get_midi_enabled(const pc98_machine_t *m)
 {
-    return m ? m->mpu_enabled : 0;
+    return m ? atomic_load_explicit(&m->mpu_enabled, memory_order_acquire) : 0;
 }
 
 uint32_t pc98_read_midi_tx(pc98_machine_t *m, uint8_t *out, uint32_t cap)
 {
     uint32_t n = 0;
+    uint32_t head, tail;
     if (!m || !out || cap == 0)
         return 0;
-    while (n < cap && m->mpu_tx_len > 0) {
-        out[n++] = m->mpu_tx_q[m->mpu_tx_tail];
-        m->mpu_tx_tail = (m->mpu_tx_tail + 1u) & 4095u;
-        m->mpu_tx_len--;
+    head = atomic_load_explicit(&m->mpu_tx_head, memory_order_acquire);
+    tail = atomic_load_explicit(&m->mpu_tx_tail, memory_order_relaxed);
+    while (n < cap && tail != head) {
+        out[n++] = m->mpu_tx_q[tail];
+        tail = (tail + 1u) & 4095u;
     }
+    if (n > 0)
+        atomic_store_explicit(&m->mpu_tx_tail, tail, memory_order_release);
     return n;
 }
 
