@@ -4097,6 +4097,36 @@ void pc98_fdc_clear_media_drive(pc98_machine_t *m, int drive_id)
         fd_media_clear(&m->fdc.media[drive_id - 1]);
 }
 
+static int raw_fd_fallback_geometry(uint32_t len, uint16_t *bps,
+                                    uint16_t *spt, uint16_t *heads,
+                                    uint32_t *total_sectors)
+{
+    static const struct {
+        uint32_t size;
+        uint16_t bps;
+        uint16_t spt;
+        uint16_t heads;
+        uint32_t total;
+    } presets[] = {
+        { 1261568u, 1024u,  8u, 2u, 1232u }, /* PC-98 2HD (77/2/8/1024) */
+        { 1474560u,  512u, 18u, 2u, 2880u }, /* 2HD 1.44M (80/2/18/512) */
+        { 1228800u,  512u, 15u, 2u, 2400u }, /* 2HC 1.2M  (80/2/15/512) */
+        {  737280u,  512u,  9u, 2u, 1440u }, /* 2DD 720K  (80/2/9/512)  */
+        {  655360u,  512u,  8u, 2u, 1280u }, /* 2DD 640K  (80/2/8/512)  */
+    };
+    size_t i;
+    for (i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
+        if (len == presets[i].size) {
+            *bps = presets[i].bps;
+            *spt = presets[i].spt;
+            *heads = presets[i].heads;
+            *total_sectors = presets[i].total;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 static int fdc_load_raw_media(fd_media_t *media, const uint8_t *data,
                               uint32_t len, uint16_t *out_bps,
                               uint8_t *out_spt, uint8_t *out_heads,
@@ -4112,9 +4142,13 @@ static int fdc_load_raw_media(fd_media_t *media, const uint8_t *data,
     spt = (uint16_t)(data[0x18] | (data[0x19] << 8));
     heads = (uint16_t)(data[0x1A] | (data[0x1B] << 8));
     if ((bps != 128 && bps != 256 && bps != 512 && bps != 1024) ||
-        spt == 0 || (heads != 1 && heads != 2))
-        return -1;
-    total_sectors = bpb_total ? bpb_total : (len / bps);
+        spt == 0 || (heads != 1 && heads != 2)) {
+        if (raw_fd_fallback_geometry(len, &bps, &spt, &heads,
+                                     &total_sectors) != 0)
+            return -1;
+    } else {
+        total_sectors = bpb_total ? bpb_total : (len / bps);
+    }
     if (total_sectors == 0 || (uint64_t)total_sectors * bps > len)
         return -1;
     n_code = sector_n_from_len(bps);
