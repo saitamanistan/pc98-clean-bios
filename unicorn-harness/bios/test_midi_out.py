@@ -57,6 +57,7 @@ class MidiStreamParserTest(unittest.TestCase):
         class _FakeWinmm:
             def midiOutShortMsg(self, _handle, msg):
                 sent.append(msg.value)
+                return 0
 
         dev = midi_out.WinMmMidiOutput()
         dev._handle = object()
@@ -105,9 +106,11 @@ class MidiStreamParserTest(unittest.TestCase):
         class _FakeWinmm:
             def midiOutShortMsg(self, _handle, msg):
                 sent_short.append(msg.value)
+                return 0
 
             def midiOutReset(self, _handle):
                 reset_called.append(True)
+                return 0
 
         dev = midi_out.WinMmMidiOutput()
         dev._handle = object()
@@ -124,14 +127,67 @@ class MidiStreamParserTest(unittest.TestCase):
         val14 = sent_sysex[0][5] | (sent_sysex[0][6] << 7)
         self.assertAlmostEqual(val14, 8192, delta=2)
 
-        # Reset sends CC #123 and CC #120 on all 16 channels and calls midiOutReset
+        # Reset sends CC #123, CC #120, CC #121 on all 16 channels and calls midiOutReset
         dev.feed(bytes([0x90, 0x3C, 0x7F]))
         self.assertEqual(sorted(dev._parser.active_notes[0]), [60])
         sent_short.clear()
         dev.reset()
         self.assertEqual(sorted(dev._parser.active_notes[0]), [])
-        self.assertEqual(len(sent_short), 32)
+        self.assertEqual(len(sent_short), 48)
         self.assertEqual(reset_called, [True])
+
+    def test_midihdr_uses_1byte_packing_matching_win64_mmeapi(self):
+        import ctypes
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            self.assertEqual(ctypes.sizeof(midi_out._MIDIHDR), 112)
+            self.assertEqual(midi_out._MIDIHDR.lpNext.offset, 28)
+
+    def test_expression_cc11_tracked_and_exposed_in_status(self):
+        dev = midi_out.WinMmMidiOutput()
+        dev._handle = object()
+        dev._winmm = type("_W", (), {
+            "midiOutShortMsg": lambda self, h, m: 0,
+            "midiOutReset": lambda self, h: 0,
+        })()
+        dev._send_sysex = lambda raw: None
+        self.assertEqual(dev.status()["channels"][0]["expression"], 127)
+        dev.feed(bytes([0xB0, 0x0B, 0x20]))
+        self.assertEqual(dev.status()["channels"][0]["expression"], 32)
+        dev.reset()
+        self.assertEqual(dev.status()["channels"][0]["expression"], 127)
+
+    def test_mouseif_move_bypasses_emu_lock(self):
+        import back_console
+        self.assertIn("pc98_mouseif_move", back_console._LockedCore._NO_EMU_LOCK)
+
+    def test_recent_sysex_full_hex_and_test_note_unmutes_ch0(self):
+        sent = []
+
+        class _FakeWinmm:
+            def midiOutShortMsg(self, _handle, msg):
+                sent.append(msg.value)
+                return 0
+                return 0
+
+            def midiOutReset(self, _handle):
+                return 0
+
+        dev = midi_out.WinMmMidiOutput()
+        dev._handle = object()
+        dev._winmm = _FakeWinmm()
+        dev._send_sysex = lambda raw: None
+        dev._parser.on_sysex = lambda raw: None
+        gs_reset = bytes([0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7])
+        dev.feed(gs_reset)
+        self.assertIn("F0 41 10 42 12 40 00 7F 00 41 F7", dev.status()["recent_sysex"])
+
+        # Mute ch0 expression, then call test_note() -> must restore CC#7 & CC#11
+        dev.feed(bytes([0xB0, 0x0B, 0x00]))
+        sent.clear()
+        self.assertTrue(dev.test_note())
+        self.assertIn(0x006407B0, sent)  # CC #7 = 100
+        self.assertIn(0x007F0BB0, sent)  # CC #11 = 127
+        self.assertIn(0x00643C90, sent)  # NoteOn ch0 C4 vel=100
 
 
 if __name__ == "__main__":

@@ -5576,7 +5576,7 @@ static void pc98_remove_tb_cache(pc98_machine_t *m, uint64_t lo, uint64_t hi)
      * uc_ctl_remove_cache(); after enough invalidations it hits the guard page
      * with 0xc0000005 in tcg_out_opc. Periodically flush TBs outside
      * uc_emu_start() to reset code_gen_ptr cleanly. */
-    if (m->dmac.tb_inv_count >= 1024u) {
+    if (m->dmac.tb_inv_count >= 4096u) {
         m->dmac.tb_inv_count = 0;
         uc_ctl_flush_tb(m->uc);
     }
