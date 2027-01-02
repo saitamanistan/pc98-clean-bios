@@ -24,8 +24,8 @@ CLI := pc98-cli
 all: $(LIB) $(CLI)
 
 YMFM := third_party/ymfm
-YMFM_OBJS := $(addprefix $(YMFM)/,ymfm_opn.o ymfm_adpcm.o ymfm_ssg.o)
-CORE_OBJS := pc98_core.o pc98_gfx.o pc98_opna.o $(YMFM_OBJS)
+YMFM_OBJS := $(addprefix $(YMFM)/,ymfm_opn.o ymfm_opl.o ymfm_pcm.o ymfm_adpcm.o ymfm_ssg.o)
+CORE_OBJS := pc98_core.o pc98_gfx.o pc98_opna.o pc98_sb16.o $(YMFM_OBJS)
 CXXFLAGS ?= -O2 -Wall -Wextra
 
 # Keep ELF load segments aligned to the Windows allocation granularity on WSL.
@@ -33,10 +33,13 @@ $(LIB): $(CORE_OBJS) Makefile
 	$(CXX) -shared -pthread $(CORE_LINK) -o $@.tmp $(CORE_OBJS) -lm
 	mv -f $@.tmp $@
 
-pc98_core.o pc98_gfx.o: %.o: %.c pc98_core.h pc98_gfx.h pc98_opna.h
+pc98_core.o pc98_gfx.o: %.o: %.c pc98_core.h pc98_gfx.h pc98_opna.h pc98_sb16.h
 	$(CC) $(CFLAGS) -I$(UC_INC) -c -o $@ $<
 
 pc98_opna.o: pc98_opna.cpp pc98_opna.h $(wildcard $(YMFM)/*.h)
+	$(CXX) $(CXXFLAGS) -std=c++17 -fPIC -pthread -isystem $(YMFM) -c -o $@ $<
+
+pc98_sb16.o: pc98_sb16.cpp pc98_sb16.h $(wildcard $(YMFM)/*.h)
 	$(CXX) $(CXXFLAGS) -std=c++17 -fPIC -pthread -isystem $(YMFM) -c -o $@ $<
 
 $(YMFM_OBJS): %.o: %.cpp $(wildcard $(YMFM)/*.h) $(YMFM)/ymfm_fm.ipp

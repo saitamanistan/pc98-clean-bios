@@ -327,6 +327,7 @@ class _LockedCore:
         "pc98_read_opna_pcm",
         "pc98_read_midi_tx",
         "pc98_get_midi_enabled",
+        "pc98_get_sb16_enabled",
         "pc98_mouseif_move",
         "pc98_worker_set_running",
         "pc98_worker_take_stop",
@@ -705,6 +706,11 @@ def load_core():
         lib.pc98_get_midi_enabled.restype = ctypes.c_int
         lib.pc98_read_midi_tx.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_uint32]
         lib.pc98_read_midi_tx.restype = ctypes.c_uint32
+    if hasattr(lib, "pc98_set_sb16_enabled"):
+        lib.pc98_set_sb16_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_sb16_enabled.restype = None
+        lib.pc98_get_sb16_enabled.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_sb16_enabled.restype = ctypes.c_int
     if hasattr(lib, "pc98_set_memsw"):
         lib.pc98_set_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
         lib.pc98_set_memsw.restype = None
@@ -1484,6 +1490,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.cfg.machine_model = self.machine_model
         self.dipsw = _parse_dipsw(self._settings.value("hardware/dipsw", ""))
         self.midi_enabled = str(self._settings.value("sound/midi_enabled", "false")).lower() in ("1", "true", "yes", "on")
+        self.sb16_enabled = str(self._settings.value("sound/sb16_enabled", "false")).lower() in ("1", "true", "yes", "on")
         try:
             self.midi_volume = max(0, min(100, int(self._settings.value("sound/midi_volume", 100))))
         except Exception:
@@ -1496,6 +1503,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.lib.set_machine(self.machine)
         self._apply_dipsw_to_machine()
         self._apply_midi_to_machine()
+        self._apply_sb16_to_machine()
         self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
         self._apply_memsw_to_machine()
@@ -3348,6 +3356,10 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._act_midi_enable.setCheckable(True)
         self._act_midi_enable.setChecked(self.midi_enabled)
         self._act_midi_enable.toggled.connect(self._set_midi_enabled)
+        self._act_sb16_enable = m_sound.addAction("Sound Blaster 16 (CT2720)")
+        self._act_sb16_enable.setCheckable(True)
+        self._act_sb16_enable.setChecked(self.sb16_enabled)
+        self._act_sb16_enable.toggled.connect(self._set_sb16_enabled)
         m_buf = m_sound.addMenu("Sound Buffer")
         buf_grp = QtGui.QActionGroup(self)
         self._opna_buffer_actions = {}
@@ -3961,13 +3973,33 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.lib.pc98_set_midi_enabled(self.machine, 1 if self.midi_enabled else 0)
         midi_dev = getattr(self, "_midi_out", None)
         if midi_dev is not None:
-            if self.midi_enabled:
+            if self.midi_enabled or getattr(self, "sb16_enabled", False):
                 midi_dev.open()
             else:
                 midi_dev.close()
 
+    def _apply_sb16_to_machine(self):
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_sb16_enabled"):
+            self.lib.pc98_set_sb16_enabled(self.machine, 1 if self.sb16_enabled else 0)
+        midi_dev = getattr(self, "_midi_out", None)
+        if midi_dev is not None:
+            if self.midi_enabled or self.sb16_enabled:
+                midi_dev.open()
+            else:
+                midi_dev.close()
+
+    def _set_sb16_enabled(self, enabled):
+        self.sb16_enabled = bool(enabled)
+        self._settings.setValue("sound/sb16_enabled", self.sb16_enabled)
+        if hasattr(self, "_act_sb16_enable") and self._act_sb16_enable.isChecked() != self.sb16_enabled:
+            self._act_sb16_enable.blockSignals(True)
+            self._act_sb16_enable.setChecked(self.sb16_enabled)
+            self._act_sb16_enable.blockSignals(False)
+        self._apply_sb16_to_machine()
+        self._refresh_midi_view()
+
     def _pump_midi_output(self):
-        if not getattr(self, "midi_enabled", False):
+        if not (getattr(self, "midi_enabled", False) or getattr(self, "sb16_enabled", False)):
             return
         if not getattr(self, "machine", None) or not hasattr(self.lib, "pc98_read_midi_tx"):
             return

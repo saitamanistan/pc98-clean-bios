@@ -3259,6 +3259,156 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(regs.ax & 0x0001, 0, f"PE still set: {regs.ax:#06x}")
         self.assertTrue(regs.ax & 0x0010, f"ET cleared on soft reset: {regs.ax:#06x}")
 
+    def test_sb16_dsp_reset_version_mixer_and_default_disabled(self):
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+        self.lib.pc98_set_sb16_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_sb16_enabled.restype = None
+        self.lib.pc98_get_sb16_enabled.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_get_sb16_enabled.restype = ctypes.c_int
+
+        # Disabled by default: ports float at 0xFF
+        self.assertEqual(self.lib.pc98_get_sb16_enabled(self.m), 0)
+        for port in (0x2AD2, 0x2ED2, 0x25D2, 0x80D2, 0x81D2):
+            self.assertEqual(self.lib.pc98_port_in(self.m, port, 1), 0xFF)
+
+        # Enable SB16 (CT2720, default base 0xD2)
+        self.lib.pc98_set_sb16_enabled(self.m, 1)
+        self.assertEqual(self.lib.pc98_get_sb16_enabled(self.m), 1)
+
+        # DSP Reset (0x26D2: write 1 then 0 -> 0xAA on 0x2AD2)
+        self.lib.pc98_port_out(self.m, 0x26D2, 1, 1)
+        self.lib.pc98_port_out(self.m, 0x26D2, 0, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x2ED2, 1) & 0x80, 0x80)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x2AD2, 1), 0xAA)
+
+        # DSP Version (0xE1 -> 4.13)
+        self.lib.pc98_port_out(self.m, 0x2CD2, 0xE1, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x2AD2, 1), 0x04)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x2AD2, 1), 0x0D)
+
+        # DSP Identification (0xE0, x -> ~x) and Test register (0xE4 / 0xE8)
+        self.lib.pc98_port_out(self.m, 0x2CD2, 0xE0, 1)
+        self.lib.pc98_port_out(self.m, 0x2CD2, 0x5A, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x2AD2, 1), 0xA5)
+        self.lib.pc98_port_out(self.m, 0x2CD2, 0xE4, 1)
+        self.lib.pc98_port_out(self.m, 0x2CD2, 0x37, 1)
+        self.lib.pc98_port_out(self.m, 0x2CD2, 0xE8, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x2AD2, 1), 0x37)
+
+        # CT1745 Mixer (0x24D2 / 0x25D2): default IRQ=INT1 (0x02), DMA=ch0 (0x01)
+        self.lib.pc98_port_out(self.m, 0x24D2, 0x80, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x25D2, 1) & 0x0F, 0x02)
+        self.lib.pc98_port_out(self.m, 0x24D2, 0x81, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x25D2, 1) & 0x0F, 0x01)
+        self.lib.pc98_port_out(self.m, 0x24D2, 0x30, 1)
+        self.lib.pc98_port_out(self.m, 0x25D2, 0xD8, 1)
+        self.lib.pc98_port_out(self.m, 0x24D2, 0x30, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x25D2, 1), 0xD8)
+
+    def test_sb16_mpu401_ports_80d2_81d2_route_to_midi_tx(self):
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+        self.lib.pc98_set_sb16_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_sb16_enabled.restype = None
+        self.lib.pc98_read_midi_tx.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_uint32]
+        self.lib.pc98_read_midi_tx.restype = ctypes.c_uint32
+
+        self.lib.pc98_set_sb16_enabled(self.m, 1)
+        # Reset (0xFF) and UART mode (0x3F) on SB16 MPU-401 (0x81D2/0x80D2)
+        self.lib.pc98_port_out(self.m, 0x81D2, 0xFF, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x81D2, 1) & 0xC0, 0x00)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x80D2, 1), 0xFE)
+        self.lib.pc98_port_out(self.m, 0x81D2, 0x3F, 1)
+        self.assertEqual(self.lib.pc98_port_in(self.m, 0x80D2, 1), 0xFE)
+
+        for b in (0xC0, 0x05, 0x90, 0x3C, 0x64):
+            self.lib.pc98_port_out(self.m, 0x80D2, b, 1)
+        buf = (ctypes.c_uint8 * 16)()
+        n = self.lib.pc98_read_midi_tx(self.m, buf, 16)
+        self.assertEqual(bytes(buf[:n]), bytes([0xC0, 0x05, 0x90, 0x3C, 0x64]))
+
+    def test_sb16_opl3_audio_and_dsp_f2_irq5_delivery(self):
+        import time
+        import back_console as bc
+
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+        self.lib.pc98_set_sb16_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_sb16_enabled.restype = None
+        self.lib.pc98_read_opna_pcm.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]
+        self.lib.pc98_read_opna_pcm.restype = ctypes.c_size_t
+
+        cfg = bc.Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 1
+        cfg.timer_cpu_hz = 100000
+        cfg.gdc_vsync = 0
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            self.assertEqual(self.lib.pc98_enable_opna(m), 0)
+            self.lib.pc98_set_sb16_enabled(m, 1)
+
+            # Program OPL3 channel 0 sine tone via 0x20D2/0x21D2
+            def opl_w(reg, val):
+                self.lib.pc98_port_out(m, 0x20D2, reg, 1)
+                self.lib.pc98_port_out(m, 0x21D2, val, 1)
+
+            opl_w(0x20, 0x01)  # mod mult=1
+            opl_w(0x40, 0x3F)  # mod quiet
+            opl_w(0x60, 0xF0)  # mod AR=15
+            opl_w(0x80, 0x77)
+            opl_w(0x23, 0x01)  # car mult=1
+            opl_w(0x43, 0x00)  # car max volume
+            opl_w(0x63, 0xF0)  # car AR=15
+            opl_w(0x83, 0x0F)  # car sustain
+            opl_w(0xA0, 0x98)  # fnum lo
+            opl_w(0xB0, 0x31)  # key on + block 4
+
+            time.sleep(0.03)
+            pcm = (ctypes.c_int16 * 2048)()
+            got = self.lib.pc98_read_opna_pcm(m, pcm, 1024)
+            self.assertGreater(got, 0)
+            peak = max(abs(pcm[i]) for i in range(got * 2))
+            self.assertGreater(peak, 100, f"Expected audible OPL3 output, peak={peak}")
+
+            # Hook IVT vector 0x0D (PC-98 master IR5 / INT 1, default SB16 IRQ)
+            # Handler at 0000:0800: IN AL, 2ED2h (ack8); INC byte CS:[0900h]; OUT 00h, 20h; IRET
+            isr = bytes([
+                0x50, 0x52,              # push ax; push dx
+                0xBA, 0xD2, 0x2E,        # mov dx, 0x2ED2
+                0xEC,                    # in al, dx
+                0x2E, 0xFE, 0x06, 0x00, 0x09,  # inc byte cs:[0x0900]
+                0xB0, 0x20, 0xE6, 0x00,  # mov al, 0x20; out 0x00, al
+                0x5A, 0x58, 0xCF,        # pop dx; pop ax; iret
+            ])
+            self.lib.pc98_mem_write(m, 0x0800, isr, len(isr))
+            self.lib.pc98_mem_write(m, 0x0D * 4, struct.pack("<HH", 0x0800, 0x0000), 4)
+            self.lib.pc98_mem_write(m, 0x0900, b"\x00", 1)
+            # Loop at 0000:0700: STI; NOP; JMP $-1
+            self.lib.pc98_mem_write(m, 0x0700, b"\xFB\x90\xEB\xFD", 4)
+            # Unmask master IR5 (bit 5 = 0)
+            self.lib.pc98_port_out(m, 0x02, 0xDF, 1)
+            # DSP 0xF2: trigger 8-bit IRQ
+            self.lib.pc98_port_out(m, 0x2CD2, 0xF2, 1)
+            self.lib.pc98_port_out(m, 0x24D2, 0x82, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x25D2, 1) & 0x01, 0x01)
+            self.lib.pc98_run(m, 0x0000, 0x0700, 2000)
+            cnt = (ctypes.c_uint8 * 1)()
+            self.lib.pc98_mem_read(m, 0x0900, cnt, 1)
+            self.assertEqual(cnt[0], 1, "Expected SB16 DSP 0xF2 to trigger INT 0Dh (IR5)")
+            self.lib.pc98_port_out(m, 0x24D2, 0x82, 1)
+            self.assertEqual(self.lib.pc98_port_in(m, 0x25D2, 1) & 0x01, 0x00)
+        finally:
+            self.lib.pc98_destroy(m)
+
 
 if __name__ == "__main__":
     unittest.main()

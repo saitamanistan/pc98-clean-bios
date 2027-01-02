@@ -6,6 +6,7 @@
 #include "pc98_core.h"
 #include "pc98_gfx.h"
 #include "pc98_opna.h"
+#include "pc98_sb16.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -1915,6 +1916,12 @@ struct pc98_machine {
     uint32_t mpu_rx_head, mpu_rx_tail, mpu_rx_len;
     uint8_t mpu_tx_q[4096];
     atomic_uint mpu_tx_head, mpu_tx_tail;
+    /* Sound Blaster 16 (PC-98 CT2720: 20D2h..2FD2h + SB16 MPU-401 80D2h/81D2h) */
+    pc98_sb16_t *sb16;
+    atomic_int sb16_enabled;
+    int sb16_irq_in_service;
+    int sb16_irq_is_slave;
+    uint8_t sb16_irq_ir;
     uint8_t swdip_ctrl;
 
     /* Calendar */
@@ -3331,14 +3338,20 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
     if (port == 0x851E) return m->dipsw[1];
     if (port == 0x861E) return m->dipsw[2];
     if (port == 0x8F1F) return m->swdip_ctrl;
-    if (port == 0xE0D2) {
-        if (!m->mpu_enabled) return 0xFFu;
+    if (port == 0xE0D2 || port == 0x81D2) {
+        int active = (port == 0xE0D2)
+            ? atomic_load_explicit(&m->mpu_enabled, memory_order_acquire)
+            : atomic_load_explicit(&m->sb16_enabled, memory_order_acquire);
+        if (!active) return 0xFFu;
         /* bit 7: DSR (0=data available to read, 1=empty)
          * bit 6: DRR (0=ready to accept write, 1=busy) */
         return m->mpu_rx_len > 0 ? 0x3Fu : 0xBFu;
     }
-    if (port == 0xE0D0) {
-        if (!m->mpu_enabled) return 0xFFu;
+    if (port == 0xE0D0 || port == 0x80D2) {
+        int active = (port == 0xE0D0)
+            ? atomic_load_explicit(&m->mpu_enabled, memory_order_acquire)
+            : atomic_load_explicit(&m->sb16_enabled, memory_order_acquire);
+        if (!active) return 0xFFu;
         if (m->mpu_rx_len > 0) {
             uint8_t v = m->mpu_rx_q[m->mpu_rx_tail];
             m->mpu_rx_tail = (m->mpu_rx_tail + 1u) & 63u;
@@ -3346,6 +3359,28 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
             return v;
         }
         return 0xFEu;
+    }
+    if ((port & 0x00FFu) == 0xD2u && (port >= 0x20D2u && port <= 0x2FD2u)) {
+        if (!m->sb16 || !atomic_load_explicit(&m->sb16_enabled, memory_order_acquire))
+            return 0xFFu;
+        switch (port) {
+        case 0x20D2u: case 0x21D2u: case 0x22D2u: case 0x23D2u:
+            return sb16_opl_read(m->sb16, (port - 0x20D2u) >> 8);
+        case 0x28D2u: case 0x29D2u:
+            return sb16_opl_read(m->sb16, (port - 0x28D2u) >> 8);
+        case 0x25D2u:
+            return sb16_mixer_read(m->sb16);
+        case 0x2AD2u:
+            return sb16_dsp_read_data(m->sb16);
+        case 0x2CD2u:
+            return sb16_dsp_read_write_status(m->sb16);
+        case 0x2ED2u:
+            return sb16_dsp_read_status(m->sb16);
+        case 0x2FD2u:
+            return sb16_dsp_ack16(m->sb16);
+        default:
+            return 0xFFu;
+        }
     }
     if (port == 0xF6) return 0x5Eu | (m->a20_open ? 0u : 1u);
     if (port == 0xF2) return 0x2Eu | (m->a20_open ? 0u : 1u);
@@ -3479,6 +3514,9 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 m->irq2_in_service = 0;
             else if ((b & 0x40u) ? (b & 7u) == 6 : m->mpu_irq_in_service)
                 m->mpu_irq_in_service = 0;
+            else if (m->sb16_irq_in_service && !m->sb16_irq_is_slave &&
+                     (!(b & 0x40u) || (b & 7u) == m->sb16_irq_ir))
+                m->sb16_irq_in_service = 0;
             else if (!(b & 0x40u) || (b & 7u) == 7) {
                 m->fdc_master_isr = 0;
                 m->opna_master_isr = 0;
@@ -3491,6 +3529,9 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 m->opna_slave_isr = 0;
             else if ((b & 0x40u) ? (b & 7u) == 5 : m->mouse_slave_isr)
                 m->mouse_slave_isr = 0;
+            else if (m->sb16_irq_in_service && m->sb16_irq_is_slave &&
+                     (!(b & 0x40u) || (b & 7u) == m->sb16_irq_ir))
+                m->sb16_irq_in_service = 0;
         } else if ((b & 0x18u) == 0x08u) {
             if (b & 0x02u)
                 m->pic_read_isr[idx] = (b & 0x01u) ? 1u : 0u;
@@ -3531,7 +3572,8 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         m->dipsw[1] = b;
     } else if (port == 0x861E && m->swdip_ctrl == 0x80u) {
         m->dipsw[2] = b;
-    } else if (port == 0xE0D2 && m->mpu_enabled) {
+    } else if ((port == 0xE0D2 && atomic_load_explicit(&m->mpu_enabled, memory_order_acquire)) ||
+               (port == 0x81D2 && atomic_load_explicit(&m->sb16_enabled, memory_order_acquire))) {
         if (b == 0xFFu) {
             /* Reset: enter intelligent mode, clear queues/state, ACK (0xFE) */
             m->mpu_uart = 0;
@@ -3584,7 +3626,8 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
             m->mpu_rx_head = (m->mpu_rx_head + 1u) & 63u;
             m->mpu_rx_len++;
         }
-    } else if (port == 0xE0D0 && m->mpu_enabled) {
+    } else if ((port == 0xE0D0 && atomic_load_explicit(&m->mpu_enabled, memory_order_acquire)) ||
+               (port == 0x80D2 && atomic_load_explicit(&m->sb16_enabled, memory_order_acquire))) {
         if (m->mpu_uart) {
             uint32_t head = atomic_load_explicit(&m->mpu_tx_head, memory_order_relaxed);
             uint32_t tail = atomic_load_explicit(&m->mpu_tx_tail, memory_order_acquire);
@@ -3637,6 +3680,30 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 if (m->mpu_wtsd_pos >= m->mpu_wtsd_len)
                     m->mpu_wtsd_active = 0;
             }
+        }
+    } else if ((port & 0x00FFu) == 0xD2u && port >= 0x20D2u && port <= 0x2FD2u &&
+               m->sb16 && atomic_load_explicit(&m->sb16_enabled, memory_order_acquire)) {
+        switch (port) {
+        case 0x20D2u: case 0x21D2u: case 0x22D2u: case 0x23D2u:
+            sb16_opl_write(m->sb16, (port - 0x20D2u) >> 8, b);
+            break;
+        case 0x28D2u: case 0x29D2u:
+            sb16_opl_write(m->sb16, (port - 0x28D2u) >> 8, b);
+            break;
+        case 0x24D2u:
+            sb16_mixer_write_addr(m->sb16, b);
+            break;
+        case 0x25D2u:
+            sb16_mixer_write_data(m->sb16, b);
+            break;
+        case 0x26D2u:
+            sb16_dsp_write_reset(m->sb16, b);
+            break;
+        case 0x2CD2u:
+            sb16_dsp_write_cmd(m->sb16, b);
+            break;
+        default:
+            break;
         }
     }
 
@@ -4138,6 +4205,7 @@ void pc98_destroy(pc98_machine_t *m)
     free(m->gfx_snap);
     free(m->tvram_snap);
     opna_destroy(m->opna);
+    sb16_destroy(m->sb16);
     if (m->excp_ctx) {
         uc_context_free(m->excp_ctx);
         m->excp_ctx = NULL;
@@ -5284,7 +5352,9 @@ static void mpu_try_irq(pc98_machine_t *m)
 static void mpu_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t numer, denom, iv;
-    if (!m->mpu_enabled || m->mpu_uart || !m->mpu_cth_enabled ||
+    if ((!atomic_load_explicit(&m->mpu_enabled, memory_order_acquire) &&
+         !atomic_load_explicit(&m->sb16_enabled, memory_order_acquire)) ||
+        m->mpu_uart || !m->mpu_cth_enabled ||
         m->mpu_cth_rate == 0) {
         m->mpu_cth_acc = 0;
         if (m->cfg.timer_irq == 2)
@@ -5322,6 +5392,61 @@ static void mpu_advance(pc98_machine_t *m, uint64_t count)
     mpu_try_irq(m);
 }
 
+static void sb16_advance_machine(pc98_machine_t *m)
+{
+    uint32_t want;
+    uint8_t irq_sel;
+    int is_slave = 0;
+    uint8_t ir = 5;
+
+    if (!m->sb16 || !atomic_load_explicit(&m->sb16_enabled, memory_order_acquire))
+        return;
+
+    want = sb16_dma_needs_bytes(m->sb16);
+    if (want > 0 && m->uc) {
+        uint8_t tmp[512];
+        int chan = sb16_dma_channel(m->sb16);
+        if (want > sizeof(tmp))
+            want = sizeof(tmp);
+        if (dmac_phase(&m->dmac, m->uc, chan, want, NULL, tmp) == 0)
+            sb16_dma_feed(m->sb16, tmp, want);
+    }
+
+    if (!sb16_irq_pending(m->sb16) || m->sb16_irq_in_service ||
+        m->irq0_in_service || m->irq2_in_service)
+        return;
+
+    irq_sel = sb16_irq_select(m->sb16);
+    if (irq_sel & 0x01u) {
+        is_slave = 0; ir = 3; /* PC-98 INT0 (Master IR3) */
+    } else if (irq_sel & 0x02u) {
+        is_slave = 0; ir = 5; /* PC-98 INT1 (Master IR5, default) */
+    } else if (irq_sel & 0x04u) {
+        is_slave = 1; ir = 2; /* PC-98 INT41 (Slave IR2 / IRQ10) */
+    } else if (irq_sel & 0x08u) {
+        is_slave = 1; ir = 4; /* PC-98 INT5 (Slave IR4 / IRQ12) */
+    } else {
+        return;
+    }
+
+    if (!m->pic[0].has_mask)
+        return;
+    if (is_slave) {
+        if (slave_pic_in_service(m) || !m->pic[1].has_mask ||
+            (m->pic[0].mask & 0x80u) || (m->pic[1].mask & (1u << ir)))
+            return;
+    } else {
+        if (m->pic[0].mask & (1u << ir))
+            return;
+    }
+    if (!wait_for_if(m))
+        return;
+    m->sb16_irq_in_service = 1;
+    m->sb16_irq_is_slave = is_slave;
+    m->sb16_irq_ir = ir;
+    deliver_hw_irq(m, pic_irq_vec(m, is_slave ? 1 : 0, ir));
+}
+
 static void timer_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
@@ -5334,6 +5459,8 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
         fdc_try_irq(m);
     if (!m->was_stopped)
         mpu_advance(m, count);
+    if (!m->was_stopped)
+        sb16_advance_machine(m);
     if (!m->was_stopped && m->cfg.timer_irq && !m->timer_suspend) {
         if (m->cfg.timer_irq == 2) {
             uint64_t now = vsync_clock_ns();
@@ -7425,6 +7552,8 @@ size_t pc98_read_opna_pcm(pc98_machine_t *m, int16_t *pcm, size_t frames)
     pthread_mutex_lock(&m->beep_lock);
     beep_mix_pcm(m, pcm, got);
     pthread_mutex_unlock(&m->beep_lock);
+    if (m->sb16 && atomic_load_explicit(&m->sb16_enabled, memory_order_acquire))
+        sb16_mix_pcm(m->sb16, pcm, got);
     return got;
 }
 
@@ -7528,6 +7657,28 @@ uint32_t pc98_read_midi_tx(pc98_machine_t *m, uint8_t *out, uint32_t cap)
     if (n > 0)
         atomic_store_explicit(&m->mpu_tx_tail, tail, memory_order_release);
     return n;
+}
+
+void pc98_set_sb16_enabled(pc98_machine_t *m, int enabled)
+{
+    if (!m)
+        return;
+    if (enabled && !m->sb16) {
+        m->sb16 = sb16_create();
+        if (!m->sb16)
+            return;
+    }
+    atomic_store_explicit(&m->sb16_enabled, enabled ? 1 : 0, memory_order_release);
+    if (!enabled) {
+        m->sb16_irq_in_service = 0;
+        if (m->sb16)
+            sb16_reset(m->sb16);
+    }
+}
+
+int pc98_get_sb16_enabled(const pc98_machine_t *m)
+{
+    return m ? atomic_load_explicit(&m->sb16_enabled, memory_order_acquire) : 0;
 }
 
 void pc98_set_memsw(pc98_machine_t *m, const uint8_t memsw[8])
