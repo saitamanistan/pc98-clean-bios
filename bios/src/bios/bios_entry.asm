@@ -115,6 +115,23 @@ iret_stub_ proc near
     iret
 iret_stub_ endp
 
+public slave_eoi_stub_
+slave_eoi_stub_ proc near
+    push ax
+    mov al, 20h
+    out 08h, al
+    mov al, 0Bh
+    out 08h, al
+    in al, 08h
+    test al, al
+    jnz slave_eoi_done
+    mov al, 20h
+    out 00h, al
+slave_eoi_done:
+    pop ax
+    iret
+slave_eoi_stub_ endp
+
 public ide_far_core_
 ide_far_core_ proc near
     push ds

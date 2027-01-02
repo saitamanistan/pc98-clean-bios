@@ -58,6 +58,21 @@ __asm__(
     ".globl iret_stub\n"
     "iret_stub:\n"
     "  iret\n"
+    ".globl slave_eoi_stub\n"
+    "slave_eoi_stub:\n"
+    "  push %ax\n"
+    "  mov $0x20, %al\n"
+    "  out %al, $0x08\n"
+    "  mov $0x0B, %al\n"
+    "  out %al, $0x08\n"
+    "  in $0x08, %al\n"
+    "  test %al, %al\n"
+    "  jnz 1f\n"
+    "  mov $0x20, %al\n"
+    "  out %al, $0x00\n"
+    "1:\n"
+    "  pop %ax\n"
+    "  iret\n"
 );
 #endif
 
@@ -520,8 +535,12 @@ void post_main(uint16_t seg)
         uint8_t vec;
         for (vec = 0x00; vec < 0x20; vec++) {
             if (wa_rd16((uint16_t)(vec * 4)) == 0 &&
-                wa_rd16((uint16_t)(vec * 4 + 2)) == 0)
-                ivt_set(vec, 0xF800, (uint16_t)&iret_stub);
+                wa_rd16((uint16_t)(vec * 4 + 2)) == 0) {
+                uint16_t off = (vec >= 0x10 && vec <= 0x17)
+                    ? (uint16_t)&slave_eoi_stub
+                    : (uint16_t)&iret_stub;
+                ivt_set(vec, 0xF800, off);
+            }
         }
     }
 

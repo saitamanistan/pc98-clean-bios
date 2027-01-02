@@ -2996,6 +2996,48 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_bios_default_int13_sends_slave_and_master_eoi(self):
+        """POST's default slave PIC vectors (INT 10h-17h, including FDC INT 13h)
+        must issue slave+master EOI so chaining to the BIOS vector does not leave
+        slave_isr latched and block OPNA/mouse interrupts."""
+        import pathlib
+        import struct
+        import back_console as bc
+
+        self.lib.pc98_port_in.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_in.restype = ctypes.c_uint32
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+
+        cfg = bc.Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 0
+        cfg.gdc_vsync = 0
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            banks_dir = pathlib.Path(__file__).resolve().parents[2] / "dist" / "banks"
+            for i in range(8):
+                d = (banks_dir / f"pc98bank{i}.bin").read_bytes()
+                self.lib.pc98_load_bank(m, i, d, len(d))
+            # Run POST far enough to populate IVT 00h..1Fh
+            self.lib.pc98_run(m, 0xFFFF, 0x0000, 2_000_000)
+
+            ivt = (ctypes.c_uint8 * 4)()
+            self.lib.pc98_mem_read(m, 4 * 0x13, ivt, 4)
+            off13, seg13 = struct.unpack("<HH", bytes(ivt))
+            self.assertEqual(seg13, 0xF800)
+
+            # Check the stub code at F800:off13 issues OUT 08h, 20h (B0 20 E6 08)
+            stub = (ctypes.c_uint8 * 24)()
+            self.lib.pc98_mem_read(m, (seg13 << 4) + off13, stub, 24)
+            self.assertIn(b"\xb0\x20\xe6\x08", bytes(stub),
+                          f"INT 13h default stub at {seg13:04X}:{off13:04X} lacks slave EOI")
+            self.assertIn(b"\xb0\x20\xe6\x00", bytes(stub),
+                          f"INT 13h default stub at {seg13:04X}:{off13:04X} lacks master EOI")
+        finally:
+            self.lib.pc98_destroy(m)
+
     def test_hw_irq_uses_remapped_pic_icw2_base(self):
         """Remapping master/slave PIC via ICW2 (e.g. EMM386 0x50/0x58) must
         deliver hardware IRQs to the remapped vectors instead of hardcoded
