@@ -583,6 +583,7 @@ void post_main(uint16_t seg)
      * set's mode-register-1 update, ATRSEL cleared after
      * the ITF phase left it set (display.c, AH=0Ah). */
     /* The default 24 kHz timing drives the dedicated 400-line CRT. */
+    wa_wr8(WA_CRT_MODE, 0x80);
     disp_mode_set(0x80, seg);
     /* Preserve ITF output (rows 0..7); clear rows 8..24. */
     {
