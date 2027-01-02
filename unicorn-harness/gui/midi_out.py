@@ -193,6 +193,29 @@ class WinMmMidiOutput:
             return True
         try:
             winmm = ctypes.windll.winmm
+            winmm.midiOutOpen.argtypes = [
+                ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint,
+                ctypes.c_size_t, ctypes.c_size_t, ctypes.c_uint,
+            ]
+            winmm.midiOutOpen.restype = ctypes.c_uint
+            winmm.midiOutShortMsg.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            winmm.midiOutShortMsg.restype = ctypes.c_uint
+            winmm.midiOutPrepareHeader.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(_MIDIHDR), ctypes.c_uint,
+            ]
+            winmm.midiOutPrepareHeader.restype = ctypes.c_uint
+            winmm.midiOutLongMsg.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(_MIDIHDR), ctypes.c_uint,
+            ]
+            winmm.midiOutLongMsg.restype = ctypes.c_uint
+            winmm.midiOutUnprepareHeader.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(_MIDIHDR), ctypes.c_uint,
+            ]
+            winmm.midiOutUnprepareHeader.restype = ctypes.c_uint
+            winmm.midiOutReset.argtypes = [ctypes.c_void_p]
+            winmm.midiOutReset.restype = ctypes.c_uint
+            winmm.midiOutClose.argtypes = [ctypes.c_void_p]
+            winmm.midiOutClose.restype = ctypes.c_uint
             handle = ctypes.c_void_p()
             rc = winmm.midiOutOpen(
                 ctypes.byref(handle),
