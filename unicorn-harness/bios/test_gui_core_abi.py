@@ -2633,6 +2633,107 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_mouse_irq13_does_not_reenter_before_eoi(self):
+        import struct
+        import back_console as bc
+
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+
+        cfg = bc.Pc98Config()
+        cfg.ext_ram_mb = 1
+        cfg.timer_irq = 1
+        cfg.timer_cpu_hz = 2_457_600
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        try:
+            # INT 15h ISR that re-enables IF without sending EOI:
+            # inc word ptr cs:[0x0100]; sti; iret
+            isr_seg = 0x0900
+            isr_off = 0x0000
+            isr = (
+                b"\x2E\xFF\x06\x00\x01"  # inc word ptr cs:[0x0100]
+                b"\xFB"                  # sti
+                b"\xCF"                  # iret
+            )
+            self.lib.pc98_mem_write(m, isr_seg * 16 + isr_off, isr, len(isr))
+            self.lib.pc98_mem_write(m, 0x15 * 4, struct.pack("<HH", isr_off, isr_seg), 4)
+            self.lib.pc98_mem_write(m, isr_seg * 16 + 0x0100, b"\x00\x00", 2)
+
+            self.lib.pc98_port_out(m, 0x02, 0x7F, 1)    # unmask master IR7
+            self.lib.pc98_port_out(m, 0x0A, 0xDF, 1)    # unmask slave IR5
+            self.lib.pc98_port_out(m, 0x7FDF, 0x90, 1)  # port C = 0 (IRQ13 enabled)
+            self.lib.pc98_port_out(m, 0x7FDF, 0x08, 1)
+
+            self.lib.pc98_mem_write(m, 0x08000, b"\xFB\x90\xEB\xFD", 4)
+            self.lib.pc98_run(m, 0x0800, 0x0000, 500_000)
+
+            cnt_buf = (ctypes.c_uint8 * 2)()
+            self.lib.pc98_mem_read(m, isr_seg * 16 + 0x0100, cnt_buf, 2)
+            cnt = struct.unpack("<H", bytes(cnt_buf))[0]
+            self.assertEqual(cnt, 1, f"INT 15h re-entered before EOI (count={cnt})")
+        finally:
+            self.lib.pc98_destroy(m)
+
+    def test_hw_irq_uses_remapped_pic_icw2_base(self):
+        """Remapping master/slave PIC via ICW2 (e.g. EMM386 0x50/0x58) must
+        deliver hardware IRQs to the remapped vectors instead of hardcoded
+        0x08..0x0A / 0x13..0x15."""
+        import struct
+        import back_console as bc
+
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+
+        cfg = bc.Pc98Config()
+        cfg.ext_ram_mb = 1
+        cfg.timer_irq = 1
+        cfg.timer_cpu_hz = 2_457_600
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        try:
+            isr_seg = 0x0900
+            # Remapped slave IR5 (vector 0x58 + 5 = 0x5D) increments [0900:0100]
+            isr_ok = (
+                b"\x50"
+                b"\x2E\xFF\x06\x00\x01"
+                b"\xB0\x20\xE6\x08"
+                b"\xB0\x20\xE6\x00"
+                b"\x58\xCF"
+            )
+            # Legacy vector 0x15 increments [0900:0102] (must NOT be hit)
+            isr_old = (
+                b"\x50"
+                b"\x2E\xFF\x06\x02\x01"
+                b"\xB0\x20\xE6\x08"
+                b"\xB0\x20\xE6\x00"
+                b"\x58\xCF"
+            )
+            self.lib.pc98_mem_write(m, isr_seg * 16 + 0x0000, isr_ok, len(isr_ok))
+            self.lib.pc98_mem_write(m, isr_seg * 16 + 0x0040, isr_old, len(isr_old))
+            self.lib.pc98_mem_write(m, 0x5D * 4, struct.pack("<HH", 0x0000, isr_seg), 4)
+            self.lib.pc98_mem_write(m, 0x15 * 4, struct.pack("<HH", 0x0040, isr_seg), 4)
+            self.lib.pc98_mem_write(m, isr_seg * 16 + 0x0100, b"\x00\x00\x00\x00", 4)
+
+            # Reprogram Master PIC ICW1..ICW4 (base=0x50) and Slave PIC (base=0x58)
+            for port, val in (
+                (0x00, 0x11), (0x02, 0x50), (0x02, 0x80), (0x02, 0x1D), (0x02, 0x7F),
+                (0x08, 0x11), (0x0A, 0x58), (0x0A, 0x07), (0x0A, 0x09), (0x0A, 0xDF),
+            ):
+                self.lib.pc98_port_out(m, port, val, 1)
+
+            self.lib.pc98_port_out(m, 0x7FDF, 0x90, 1)
+            self.lib.pc98_port_out(m, 0x7FDF, 0x08, 1)
+
+            self.lib.pc98_mem_write(m, 0x08000, b"\xFB\x90\xEB\xFD", 4)
+            self.lib.pc98_run(m, 0x0800, 0x0000, 300_000)
+
+            buf = (ctypes.c_uint8 * 4)()
+            self.lib.pc98_mem_read(m, isr_seg * 16 + 0x0100, buf, 4)
+            hit_new, hit_old = struct.unpack("<HH", bytes(buf))
+            self.assertGreater(hit_new, 0, "remapped vector 0x5D was not invoked")
+            self.assertEqual(hit_old, 0, f"legacy vector 0x15 was wrongly invoked ({hit_old} times)")
+        finally:
+            self.lib.pc98_destroy(m)
+
     def test_mouse_concurrent_move_and_latch_preserves_total_delta(self):
         import threading
 

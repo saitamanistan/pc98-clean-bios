@@ -4786,6 +4786,14 @@ static void apply_pm_ss_fixup(pc98_machine_t *m);
 static void clear_unicorn_old_exception(pc98_machine_t *m);
 static int is_in_irq_shadow(pc98_machine_t *m);
 
+static uint32_t pic_irq_vec(const pc98_machine_t *m, int pic_idx, uint32_t ir)
+{
+    uint32_t base = m->pic[pic_idx].has_base
+        ? (uint32_t)(m->pic[pic_idx].base & 0xF8u)
+        : (pic_idx == 0 ? 0x08u : 0x10u);
+    return (base + (ir & 7u)) & 0xFFu;
+}
+
 static void deliver_hw_irq(pc98_machine_t *m, uint32_t vec)
 {
     m->in_hw_irq = 1;
@@ -4862,15 +4870,16 @@ static void try_irq0(pc98_machine_t *m)
         return;
     {
         uint32_t cr0 = 0;
+        uint32_t vec = pic_irq_vec(m, 0, 0);
         uc_reg_read(m->uc, UC_X86_REG_CR0, &cr0);
         if (!(cr0 & 1u)) {
-            uc_mem_read(m->uc, 4u * 0x08u, ivt, 4);
+            uc_mem_read(m->uc, 4u * vec, ivt, 4);
             if (ivt[0] == 0 && ivt[1] == 0)
                 return;
         }
+        m->diag_irq0++;
+        deliver_hw_irq(m, vec);
     }
-    m->diag_irq0++;
-    deliver_hw_irq(m, 0x08u);
     m->irq0_in_service = 1;
     m->irq0_pending = 0;
     m->timer_ticks++;
@@ -4883,13 +4892,16 @@ static void try_irq1(pc98_machine_t *m)
     if (!wait_for_if(m))
         return;
     m->diag_irq1++;
-    deliver_hw_irq(m, 0x09u);
+    deliver_hw_irq(m, pic_irq_vec(m, 0, 1));
 }
 
 static void mouseif_try_irq(pc98_machine_t *m)
 {
     uint32_t eflags = 0;
     if (!m->mouse_irq_pending)
+        return;
+    if (m->mouse_slave_isr || m->mouse_master_isr ||
+        m->irq0_in_service || m->irq2_in_service)
         return;
     if (m->mouse_portc & 0x10u) {
         /* Interrupts disabled: drop the event, as the counter keeps
@@ -4904,8 +4916,8 @@ static void mouseif_try_irq(pc98_machine_t *m)
     if (!(eflags & 0x200u) || is_in_irq_shadow(m))
         return;                 /* pending until the guest re-enables IF */
     m->in_hw_irq = 1;
-    /* PC-98 slave PIC base 10h, mouse on IR5: IRQ13 lands on INT 15h. */
-    cb_intr(m->uc, 0x15u, m);
+    /* PC-98 slave PIC IR5 (default INT 15h, or remapped ICW2 base + 5). */
+    cb_intr(m->uc, pic_irq_vec(m, 1, 5), m);
     m->in_hw_irq = 0;
     if (m->pm_ss_fixup)
         apply_pm_ss_fixup(m);
@@ -4973,7 +4985,7 @@ static void vsync_advance(pc98_machine_t *m)
         return;
     m->vsync_pending = 0;
     m->irq2_in_service = 1;
-    deliver_hw_irq(m, 0x0Au);
+    deliver_hw_irq(m, pic_irq_vec(m, 0, 2));
 }
 
 static void opna_advance_machine(pc98_machine_t *m)
@@ -4991,7 +5003,7 @@ static void opna_advance_machine(pc98_machine_t *m)
         return;
     m->opna_irq_pending = 0;
     m->opna_slave_isr = m->opna_master_isr = 1;
-    deliver_hw_irq(m, 0x14u);
+    deliver_hw_irq(m, pic_irq_vec(m, 1, 4));
 }
 
 static void fdc_try_irq(pc98_machine_t *m)
@@ -5011,8 +5023,8 @@ static void fdc_try_irq(pc98_machine_t *m)
         return;
     m->fdc.irq_pending = 0;
     m->fdc_slave_isr = m->fdc_master_isr = 1;
-    /* PC-98 slave PIC base 10h, 1MB FDD on IR3: IRQ11 lands on INT 13h. */
-    deliver_hw_irq(m, 0x13u);
+    /* PC-98 slave PIC IR3 (default INT 13h, or remapped ICW2 base + 3). */
+    deliver_hw_irq(m, pic_irq_vec(m, 1, 3));
 }
 
 static void timer_advance(pc98_machine_t *m, uint64_t count)

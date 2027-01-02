@@ -3429,7 +3429,14 @@ def case_mouse_irq(banks):
     del m.port_log[:]
     if not hasattr(m, "mouse_move"):
         return "fail", "C core is required for the bus-mouse ports"
-    stub = bytes([0x50, 0x2E, 0xFF, 0x06, 0xF0, 0x04, 0x58, 0xCF])
+    stub = bytes([
+        0x50,                   # push ax
+        0x2E, 0xFF, 0x06, 0xF0, 0x04,  # inc word cs:[04F0h]
+        0xB0, 0x20, 0xE6, 0x08, # out 08h, 20h (slave EOI)
+        0xB0, 0x20, 0xE6, 0x00, # out 00h, 20h (master EOI)
+        0x58,                   # pop ax
+        0xCF,                   # iret
+    ])
     m.uc.mem_write(0x4000, stub)
     m.uc.mem_write(0x4000 + 0x20, bytes([0xFB, 0xEB, 0xFE]))   # sti; jmp $
     m.uc.mem_write(0x15 * 4, bytes([0x00, 0x00, 0x00, 0x04]))
@@ -3437,12 +3444,16 @@ def case_mouse_irq(banks):
     m.uc.reg_write(UC_X86_REG_SS, 0x0500)
     m.uc.reg_write(UC_X86_REG_SP, 0xFFF0)
     m.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
+    m.port_out(0x02, 0x7F)        # master OCW1: only IR7 cascade open
     m.port_out(0x0A, 0xDF)        # slave OCW1: IR5 open
     m.port_out(0x7FDF, 0x93)      # port C = 0: IRQ gate enabled
     m.run(0x0400, 0x0020, budget=2_000_000)
     seen = m.word(0x44F0)
     if seen == 0:
         return "fail", "no INT 15h while the gate was enabled"
+    # Budget cutoff may leave the stub mid-ISR before its EOI writes.
+    m.port_out(0x08, 0x20)
+    m.port_out(0x00, 0x20)
     m.port_out(0x7FDD, 0x10)      # gate off
     m.uc.mem_write(0x44F0, bytes([0, 0]))
     m.uc.reg_write(UC_X86_REG_EFLAGS, 0x202)
