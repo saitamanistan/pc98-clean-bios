@@ -61,6 +61,14 @@ class GuiMouseScalingTest(unittest.TestCase):
         self.assertFalse(s.mouse_captured)
         self.assertNotEqual(s.cursor().shape(), QtCore.Qt.BlankCursor)
 
+    def test_mouse_irq_rate_normalization(self):
+        self.assertEqual(back_console._normalize_mouse_irq_rate(120), 120)
+        self.assertEqual(back_console._normalize_mouse_irq_rate(60), 60)
+        self.assertEqual(back_console._normalize_mouse_irq_rate(30), 30)
+        self.assertEqual(back_console._normalize_mouse_irq_rate(15), 15)
+        self.assertEqual(back_console._normalize_mouse_irq_rate(0), 120)
+        self.assertEqual(back_console._normalize_mouse_irq_rate(999), 120)
+
 
 if __name__ == "__main__":
     unittest.main()

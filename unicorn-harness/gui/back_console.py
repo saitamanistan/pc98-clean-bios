@@ -328,6 +328,8 @@ class _LockedCore:
         "pc98_read_midi_tx",
         "pc98_get_midi_enabled",
         "pc98_get_sb16_enabled",
+        "pc98_set_mouse_irq_rate",
+        "pc98_get_mouse_irq_rate",
         "pc98_mouseif_move",
         "pc98_worker_set_running",
         "pc98_worker_take_stop",
@@ -711,6 +713,11 @@ def load_core():
         lib.pc98_set_sb16_enabled.restype = None
         lib.pc98_get_sb16_enabled.argtypes = [ctypes.c_void_p]
         lib.pc98_get_sb16_enabled.restype = ctypes.c_int
+    if hasattr(lib, "pc98_set_mouse_irq_rate"):
+        lib.pc98_set_mouse_irq_rate.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.pc98_set_mouse_irq_rate.restype = None
+        lib.pc98_get_mouse_irq_rate.argtypes = [ctypes.c_void_p]
+        lib.pc98_get_mouse_irq_rate.restype = ctypes.c_int
     if hasattr(lib, "pc98_set_memsw"):
         lib.pc98_set_memsw.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
         lib.pc98_set_memsw.restype = None
@@ -1361,6 +1368,14 @@ _DIPSW_LABELS = (
 )
 
 
+def _normalize_mouse_irq_rate(hz):
+    try:
+        v = int(hz)
+    except Exception:
+        return 120
+    return v if v in (15, 30, 60, 120) else 120
+
+
 def _parse_dipsw(raw):
     if isinstance(raw, (list, tuple)) and len(raw) == 3:
         try:
@@ -1491,6 +1506,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self.dipsw = _parse_dipsw(self._settings.value("hardware/dipsw", ""))
         self.midi_enabled = str(self._settings.value("sound/midi_enabled", "false")).lower() in ("1", "true", "yes", "on")
         self.sb16_enabled = str(self._settings.value("sound/sb16_enabled", "false")).lower() in ("1", "true", "yes", "on")
+        self.mouse_irq_rate = _normalize_mouse_irq_rate(self._settings.value("mouse/irq_rate", 120))
         try:
             self.midi_volume = max(0, min(100, int(self._settings.value("sound/midi_volume", 100))))
         except Exception:
@@ -1504,6 +1520,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._apply_dipsw_to_machine()
         self._apply_midi_to_machine()
         self._apply_sb16_to_machine()
+        self._apply_mouse_irq_rate_to_machine()
         self._archive_session = archive_mount.ArchiveSession()
         self._load_initial_roms_and_media()
         self._apply_memsw_to_machine()
@@ -2545,6 +2562,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self._apply_dipsw_to_machine()
             self._apply_midi_to_machine()
             self._apply_sb16_to_machine()
+            self._apply_mouse_irq_rate_to_machine()
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
             self._heat_levels = [0.0] * 256
@@ -3453,6 +3471,17 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             act.triggered.connect(lambda checked=False, v=val: self._set_mouse_y_scale(v))
             myscale_grp.addAction(act)
             self._mouse_yscale_actions[val] = act
+        m_mrate = m_mouse.addMenu("IRQ Rate")
+        mrate_grp = QtGui.QActionGroup(self)
+        mrate_grp.setExclusive(True)
+        self._mouse_irq_rate_actions = {}
+        for label, hz in (("120 Hz (Default)", 120), ("60 Hz", 60), ("30 Hz", 30), ("15 Hz", 15)):
+            act = m_mrate.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(self.mouse_irq_rate == hz)
+            act.triggered.connect(lambda checked=False, r=hz: self._set_mouse_irq_rate(r))
+            mrate_grp.addAction(act)
+            self._mouse_irq_rate_actions[hz] = act
         m_hw.addSeparator()
         self.m_mcp = m_hw.addMenu("MCP Server")
         self._act_mcp_enable = self.m_mcp.addAction("Enable MCP Server")
@@ -3978,6 +4007,19 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
                 midi_dev.open()
             else:
                 midi_dev.close()
+
+    def _apply_mouse_irq_rate_to_machine(self):
+        if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_mouse_irq_rate"):
+            self.lib.pc98_set_mouse_irq_rate(self.machine, int(self.mouse_irq_rate))
+
+    def _set_mouse_irq_rate(self, hz):
+        self.mouse_irq_rate = _normalize_mouse_irq_rate(hz)
+        if hasattr(self, "_settings"):
+            self._settings.setValue("mouse/irq_rate", self.mouse_irq_rate)
+        act = getattr(self, "_mouse_irq_rate_actions", {}).get(self.mouse_irq_rate)
+        if act is not None and not act.isChecked():
+            act.setChecked(True)
+        self._apply_mouse_irq_rate_to_machine()
 
     def _apply_sb16_to_machine(self):
         if getattr(self, "machine", None) and hasattr(self.lib, "pc98_set_sb16_enabled"):

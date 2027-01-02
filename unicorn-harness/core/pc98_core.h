@@ -456,6 +456,9 @@ uint32_t pc98_read_midi_tx(pc98_machine_t *m, uint8_t *out, uint32_t cap);
 /* Sound Blaster 16 (PC-98 CT2720: 20D2h..2FD2h + SB16 MPU-401 80D2h/81D2h) */
 void pc98_set_sb16_enabled(pc98_machine_t *m, int enabled);
 int pc98_get_sb16_enabled(const pc98_machine_t *m);
+/* Bus mouse IRQ rate cap (120, 60, 30, or 15 Hz; 0 = 120 Hz default) */
+void pc98_set_mouse_irq_rate(pc98_machine_t *m, int hz);
+int pc98_get_mouse_irq_rate(const pc98_machine_t *m);
 void pc98_set_memsw(pc98_machine_t *m, const uint8_t memsw[8]);
 void pc98_get_memsw(const pc98_machine_t *m, uint8_t out[8]);
 int pc98_get_gdc_clock(const pc98_machine_t *m);

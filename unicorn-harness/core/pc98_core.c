@@ -1890,6 +1890,11 @@ struct pc98_machine {
     uint64_t mouse_irq_acc;
     uint64_t mouse_last_ns;
     int mouse_irq_pending;
+    atomic_int mouse_irq_rate_cap;
+    int32_t mouse_sync_rx;
+    int32_t mouse_sync_ry;
+    int32_t mouse_sub_x;
+    int32_t mouse_sub_y;
     int mouse_slave_isr, mouse_master_isr;
 
     /* Body / software DIP switches (active-low: 0=ON, 1=OFF).
@@ -3091,22 +3096,65 @@ static int32_t mouse_atomic_add_clamped(atomic_int *target, int32_t delta,
     }
 }
 
+static int32_t mouse_take_half_step(int32_t *rem)
+{
+    int32_t r = *rem;
+    int32_t step;
+    if (r == 0)
+        return 0;
+    if (r > 0)
+        step = (r + 1) / 2;
+    else
+        step = (r - 1) / 2;
+    *rem -= step;
+    return step;
+}
+
+static void mouseif_sync(pc98_machine_t *m)
+{
+    /* NP21W mouseif_sync()-style VSYNC sampling: carry any unconsumed
+     * remainder from the previous frame and sample host deltas once per
+     * VSYNC (56.4 Hz) so cursor updates are paced smoothly. */
+    m->mouse_sub_x += m->mouse_sync_rx;
+    m->mouse_sub_y += m->mouse_sync_ry;
+    m->mouse_sync_rx = (int32_t)atomic_exchange_explicit(
+        &m->mouse_x, 0, memory_order_acq_rel);
+    m->mouse_sync_ry = (int32_t)atomic_exchange_explicit(
+        &m->mouse_y, 0, memory_order_acq_rel);
+}
+
 static void mouseif_setportc(pc98_machine_t *m, uint8_t value)
 {
     if ((value & 0x80u) && !(m->mouse_portc & 0x80u)) {
-        int32_t x = (int32_t)atomic_exchange_explicit(
-            &m->mouse_x, 0, memory_order_acq_rel);
-        int32_t y = (int32_t)atomic_exchange_explicit(
-            &m->mouse_y, 0, memory_order_acq_rel);
-        int32_t lx = x, ly = y;
+        int32_t x, y, lx, ly;
+        if (m->cfg.gdc_vsync) {
+            m->mouse_sub_x += mouse_take_half_step(&m->mouse_sync_rx);
+            m->mouse_sub_y += mouse_take_half_step(&m->mouse_sync_ry);
+            x = m->mouse_sub_x;
+            y = m->mouse_sub_y;
+            m->mouse_sub_x = 0;
+            m->mouse_sub_y = 0;
+        } else {
+            x = (int32_t)atomic_exchange_explicit(
+                &m->mouse_x, 0, memory_order_acq_rel);
+            y = (int32_t)atomic_exchange_explicit(
+                &m->mouse_y, 0, memory_order_acq_rel);
+        }
+        lx = x;
+        ly = y;
         if (lx > 127) lx = 127; else if (lx < -128) lx = -128;
         if (ly > 127) ly = 127; else if (ly < -128) ly = -128;
         m->mouse_latch_x = lx;
         m->mouse_latch_y = ly;
-        if (x != lx)
-            mouse_atomic_add_clamped(&m->mouse_x, x - lx, -8192, 8192);
-        if (y != ly)
-            mouse_atomic_add_clamped(&m->mouse_y, y - ly, -8192, 8192);
+        if (m->cfg.gdc_vsync) {
+            m->mouse_sub_x += x - lx;
+            m->mouse_sub_y += y - ly;
+        } else {
+            if (x != lx)
+                mouse_atomic_add_clamped(&m->mouse_x, x - lx, -8192, 8192);
+            if (y != ly)
+                mouse_atomic_add_clamped(&m->mouse_y, y - ly, -8192, 8192);
+        }
         m->mouse_limit = 4;
     }
     m->mouse_portc = value;
@@ -5235,25 +5283,31 @@ static void mouseif_try_irq(pc98_machine_t *m)
 static void mouseif_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
+    int hz, cap;
     if (m->mouse_portc & 0x10u) {
         m->mouse_irq_acc = 0;
         if (m->cfg.timer_irq == 2)
             m->mouse_last_ns = vsync_clock_ns();
         return;
     }
+    hz = 120 >> (m->mouse_timing & 3u); /* BFDBh: 0=120, 1=60, 2=30, 3=15 Hz */
+    if (hz <= 0)
+        hz = 15;
+    cap = atomic_load_explicit(&m->mouse_irq_rate_cap, memory_order_acquire);
+    if (cap > 0 && cap < hz)
+        hz = cap;
     if (m->cfg.timer_irq == 2) {
         uint64_t now = vsync_clock_ns();
         uint64_t dt = now >= m->mouse_last_ns ? now - m->mouse_last_ns : 0;
         m->mouse_last_ns = now;
-        iv = (1000000000ULL / 120ULL) << m->mouse_timing; /* BFDBh: 120/60/30/15 Hz */
+        iv = 1000000000ULL / (uint64_t)hz;
         if (dt > iv * 2u)
             dt = iv * 2u;
         m->mouse_irq_acc += dt;
     } else {
-        iv = (uint64_t)m->cfg.timer_cpu_hz / 120u;
+        iv = (uint64_t)m->cfg.timer_cpu_hz / (uint64_t)hz;
         if (iv == 0)
             iv = 1;
-        iv <<= m->mouse_timing;     /* BFDBh: 0=120, 1=60, 2=30, 3=15 Hz */
         m->mouse_irq_acc += count;
     }
     if (m->mouse_irq_acc >= iv) {
@@ -5275,6 +5329,7 @@ static void vsync_advance(pc98_machine_t *m)
         m->vsync_frame = frame;
         m->vsync_pulse_end_ns = now_ns + VSYNC_PULSE_NS;
         m->vsync_pulse_seen = 0;
+        mouseif_sync(m);
         if (m->vsync_armed) {
             m->vsync_armed = 0;
             m->vsync_pending = 1;
@@ -7680,6 +7735,30 @@ void pc98_set_sb16_enabled(pc98_machine_t *m, int enabled)
 int pc98_get_sb16_enabled(const pc98_machine_t *m)
 {
     return m ? atomic_load_explicit(&m->sb16_enabled, memory_order_acquire) : 0;
+}
+
+static int normalize_mouse_irq_rate(int hz)
+{
+    if (hz == 15 || hz == 30 || hz == 60 || hz == 120)
+        return hz;
+    return 120;
+}
+
+void pc98_set_mouse_irq_rate(pc98_machine_t *m, int hz)
+{
+    if (!m)
+        return;
+    atomic_store_explicit(&m->mouse_irq_rate_cap, normalize_mouse_irq_rate(hz),
+                          memory_order_release);
+}
+
+int pc98_get_mouse_irq_rate(const pc98_machine_t *m)
+{
+    int cap;
+    if (!m)
+        return 120;
+    cap = atomic_load_explicit(&m->mouse_irq_rate_cap, memory_order_acquire);
+    return cap > 0 ? cap : 120;
 }
 
 void pc98_set_memsw(pc98_machine_t *m, const uint8_t memsw[8])

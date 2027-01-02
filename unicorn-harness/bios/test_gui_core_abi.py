@@ -3476,6 +3476,52 @@ class GuiCoreAbiTests(unittest.TestCase):
         finally:
             self.lib.pc98_destroy(m)
 
+    def test_mouse_irq_rate_cap_limits_int15_delivery(self):
+        import back_console as bc
+
+        self.lib.pc98_set_mouse_irq_rate.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.pc98_set_mouse_irq_rate.restype = None
+        self.lib.pc98_get_mouse_irq_rate.argtypes = [ctypes.c_void_p]
+        self.lib.pc98_get_mouse_irq_rate.restype = ctypes.c_int
+        self.lib.pc98_port_out.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
+        self.lib.pc98_port_out.restype = None
+
+        cfg = bc.Pc98Config()
+        self.lib.pc98_config_default(ctypes.byref(cfg))
+        cfg.timer_irq = 1
+        cfg.timer_cpu_hz = 120_000
+        cfg.gdc_vsync = 0
+        m = self.lib.pc98_create_standalone(ctypes.byref(cfg))
+        self.assertTrue(m)
+        try:
+            self.assertEqual(self.lib.pc98_get_mouse_irq_rate(m), 120)
+            self.lib.pc98_set_mouse_irq_rate(m, 30)
+            self.assertEqual(self.lib.pc98_get_mouse_irq_rate(m), 30)
+
+            isr = (
+                b"\x50"                        # push ax
+                b"\x2E\xFE\x06\x00\x09"        # inc byte cs:[0900h]
+                b"\xB0\x20\xE6\x08\xE6\x00"    # EOI slave & master
+                b"\x58\xCF"                    # pop ax; iret
+            )
+            self.lib.pc98_mem_write(m, 0x0800, isr, len(isr))
+            self.lib.pc98_mem_write(m, 0x15 * 4, struct.pack("<HH", 0x0800, 0x0000), 4)
+            self.lib.pc98_mem_write(m, 0x0900, b"\x00", 1)
+            self.lib.pc98_mem_write(m, 0x0700, b"\xFB\x90\xEB\xFD", 4)
+            self.lib.pc98_port_out(m, 0x02, 0x7F, 1)
+            self.lib.pc98_port_out(m, 0x0A, 0xDF, 1)
+            self.lib.pc98_port_out(m, 0x7FDD, 0x00, 1)
+
+            # At 120 kHz, 20000 cycles = ~166 ms -> 120 Hz would fire ~20 times,
+            # while 30 Hz cap must fire ~5 times (<= 7).
+            self.lib.pc98_run(m, 0x0000, 0x0700, 20000)
+            out = (ctypes.c_uint8 * 1)()
+            self.lib.pc98_mem_read(m, 0x0900, out, 1)
+            self.assertGreaterEqual(out[0], 3, f"Expected >=3 IRQs at 30 Hz cap, got {out[0]}")
+            self.assertLessEqual(out[0], 7, f"Expected <=7 IRQs at 30 Hz cap, got {out[0]}")
+        finally:
+            self.lib.pc98_destroy(m)
+
 
 if __name__ == "__main__":
     unittest.main()
