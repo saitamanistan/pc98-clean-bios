@@ -28,9 +28,14 @@ class GuiMouseScalingTest(unittest.TestCase):
         self.assertEqual(s._scale_mouse_delta(-1, -1), (0, 0))
         self.assertEqual(s._scale_mouse_delta(-1, -1), (-1, -1))
 
-    def test_aspect_4_3_scales_vertical_delta_to_400_lines(self):
+    def test_aspect_4_3_keeps_uniform_scale_when_uncaptured(self):
         s = self._make_screen(640, 480, pixel_1to1=True, aspect_4_3=True)
-        self.assertEqual(s._scale_mouse_delta(0, 6), (0, 5))
+        self.assertEqual(s._scale_mouse_delta(6, 6), (6, 6))
+
+    def test_captured_mouse_ignores_window_scale_and_aspect(self):
+        s = self._make_screen(1280, 960, pixel_1to1=False, aspect_4_3=True)
+        s.mouse_captured = True
+        self.assertEqual(s._scale_mouse_delta(3, 5), (3, 5))
 
     def test_leave_event_clears_pending_remainder(self):
         s = self._make_screen(1280, 800, pixel_1to1=False, aspect_4_3=False)

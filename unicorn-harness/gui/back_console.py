@@ -922,13 +922,17 @@ class Pc98Screen(QtWidgets.QWidget):
             self.mouse_capture_cb(captured)
 
     def _scale_mouse_delta(self, raw_dx, raw_dy):
-        rect = self.target_rect()
-        if rect.width() <= 0 or rect.height() <= 0:
+        if self.mouse_captured:
             sx = 1.0
             sy = 1.0
         else:
-            sx = 640.0 / rect.width()
-            sy = 400.0 / rect.height()
+            rect = self.target_rect()
+            if rect.width() <= 0 or rect.height() <= 0:
+                sx = 1.0
+                sy = 1.0
+            else:
+                sx = 640.0 / rect.width()
+                sy = sx
         sens = float(self.mouse_sensitivity)
         y_scale = float(self.mouse_y_scale)
         fx = raw_dx * sx * sens + self._mouse_rem_x
