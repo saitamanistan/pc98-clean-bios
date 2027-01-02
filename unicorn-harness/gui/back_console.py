@@ -2544,6 +2544,7 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             self.lib.set_machine(self.machine)
             self._apply_dipsw_to_machine()
             self._apply_midi_to_machine()
+            self._apply_sb16_to_machine()
             self.lib.pc98_serial_dump_enable(self.machine, 1)
             self.prev_counters = Pc98AccessCounters()
             self._heat_levels = [0.0] * 256
