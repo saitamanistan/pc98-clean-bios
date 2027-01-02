@@ -1863,6 +1863,20 @@ struct pc98_machine {
     /* MPU-401 MIDI interface (PC-98 ports E0D0h data / E0D2h stat+cmd) */
     int mpu_enabled;
     int mpu_uart;
+    int mpu_cmd_pending;
+    int mpu_data_expect;
+    int mpu_wtsd_active;
+    int mpu_wtsd_len;
+    int mpu_wtsd_pos;
+    int mpu_wtsd_sysex;
+    uint8_t mpu_timebase;
+    uint8_t mpu_tempo;
+    uint8_t mpu_cth_rate;
+    int mpu_cth_enabled;
+    uint64_t mpu_cth_acc;
+    uint64_t mpu_last_ns;
+    int mpu_irq_pending;
+    int mpu_irq_in_service;
     uint8_t mpu_rx_q[64];
     uint32_t mpu_rx_head, mpu_rx_tail, mpu_rx_len;
     uint8_t mpu_tx_q[4096];
@@ -3245,6 +3259,7 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
                                    m->mouse_master_isr || slave_isr != 0) ? 0x80u : 0u;
                 return (uint8_t)((m->irq0_in_service ? 0x01u : 0u) |
                                  (m->irq2_in_service ? 0x04u : 0u) |
+                                 (m->mpu_irq_in_service ? 0x40u : 0u) |
                                  cas_isr);
             } else {
                 uint8_t slave_mask = m->pic[1].has_mask ? m->pic[1].mask : 0xFFu;
@@ -3252,6 +3267,7 @@ uint32_t pc98_port_in(pc98_machine_t *m, uint32_t port, int size)
                 return (uint8_t)((m->irq0_pending ? 0x01u : 0u) |
                                  (m->kbd_len > 0 ? 0x02u : 0u) |
                                  (m->vsync_pending ? 0x04u : 0u) |
+                                 (m->mpu_irq_pending ? 0x40u : 0u) |
                                  cas_irr);
             }
         }
@@ -3426,6 +3442,8 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
                 m->irq0_in_service = 0;
             else if ((b & 0x40u) ? (b & 7u) == 2 : m->irq2_in_service)
                 m->irq2_in_service = 0;
+            else if ((b & 0x40u) ? (b & 7u) == 6 : m->mpu_irq_in_service)
+                m->mpu_irq_in_service = 0;
             else if (!(b & 0x40u) || (b & 7u) == 7) {
                 m->fdc_master_isr = 0;
                 m->opna_master_isr = 0;
@@ -3480,11 +3498,51 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
         m->dipsw[2] = b;
     } else if (port == 0xE0D2 && m->mpu_enabled) {
         if (b == 0xFFu) {
-            /* Reset: exit UART mode, return ACK (0xFE) */
+            /* Reset: enter intelligent mode, clear queues/state, ACK (0xFE) */
             m->mpu_uart = 0;
+            m->mpu_cmd_pending = 0;
+            m->mpu_data_expect = 0;
+            m->mpu_wtsd_active = 0;
+            m->mpu_wtsd_len = 0;
+            m->mpu_wtsd_pos = 0;
+            m->mpu_wtsd_sysex = 0;
+            m->mpu_timebase = 120u;
+            m->mpu_tempo = 100u;
+            m->mpu_cth_rate = 1u;
+            m->mpu_cth_enabled = 0;
+            m->mpu_cth_acc = 0;
+            m->mpu_irq_pending = 0;
             m->mpu_rx_head = m->mpu_rx_tail = m->mpu_rx_len = 0;
         } else if (b == 0x3Fu) {
             m->mpu_uart = 1;
+            m->mpu_cmd_pending = 0;
+            m->mpu_data_expect = 0;
+            m->mpu_wtsd_active = 0;
+            m->mpu_wtsd_sysex = 0;
+            m->mpu_cth_enabled = 0;
+            m->mpu_irq_pending = 0;
+        } else if (b >= 0xC2u && b <= 0xC8u) {
+            m->mpu_timebase = (uint8_t)(48u + (b - 0xC2u) * 24u);
+        } else if (b >= 0xD0u && b <= 0xDFu) {
+            /* Want to Send Data */
+            m->mpu_wtsd_active = 1;
+            m->mpu_wtsd_len = 0;
+            m->mpu_wtsd_pos = 0;
+            m->mpu_wtsd_sysex = 0;
+        } else if (b == 0x94u) {
+            /* Clock to Host OFF */
+            m->mpu_cth_enabled = 0;
+            m->mpu_cth_acc = 0;
+            m->mpu_irq_pending = 0;
+        } else if (b == 0x95u) {
+            /* Clock to Host ON */
+            m->mpu_cth_enabled = 1;
+            m->mpu_cth_acc = 0;
+            m->mpu_last_ns = vsync_clock_ns();
+        } else if (b == 0xE0u || b == 0xE7u) {
+            /* 1-byte parameter commands: Set Tempo / Set CTH Interval */
+            m->mpu_cmd_pending = (int)b;
+            m->mpu_data_expect = 1;
         }
         if (m->mpu_rx_len < 64u) {
             m->mpu_rx_q[m->mpu_rx_head] = 0xFEu;
@@ -3492,10 +3550,51 @@ void pc98_port_out(pc98_machine_t *m, uint32_t port, uint32_t val, int size)
             m->mpu_rx_len++;
         }
     } else if (port == 0xE0D0 && m->mpu_enabled) {
-        if (m->mpu_tx_len < 4096u) {
-            m->mpu_tx_q[m->mpu_tx_head] = b;
-            m->mpu_tx_head = (m->mpu_tx_head + 1u) & 4095u;
-            m->mpu_tx_len++;
+        if (m->mpu_uart) {
+            if (m->mpu_tx_len < 4096u) {
+                m->mpu_tx_q[m->mpu_tx_head] = b;
+                m->mpu_tx_head = (m->mpu_tx_head + 1u) & 4095u;
+                m->mpu_tx_len++;
+            }
+        } else if (m->mpu_data_expect > 0) {
+            if (m->mpu_cmd_pending == 0xE0)
+                m->mpu_tempo = b ? b : 1u;
+            else if (m->mpu_cmd_pending == 0xE7)
+                m->mpu_cth_rate = b;
+            m->mpu_data_expect--;
+            if (m->mpu_data_expect == 0)
+                m->mpu_cmd_pending = 0;
+        } else if (m->mpu_wtsd_active) {
+            if (m->mpu_tx_len < 4096u) {
+                m->mpu_tx_q[m->mpu_tx_head] = b;
+                m->mpu_tx_head = (m->mpu_tx_head + 1u) & 4095u;
+                m->mpu_tx_len++;
+            }
+            if (m->mpu_wtsd_sysex) {
+                if (b == 0xF7u) {
+                    m->mpu_wtsd_sysex = 0;
+                    m->mpu_wtsd_active = 0;
+                }
+            } else if (b == 0xF0u) {
+                m->mpu_wtsd_sysex = 1;
+            } else if (b >= 0xF8u) {
+                /* System real-time message: keep WTSD state intact */
+            } else if (b >= 0x80u) {
+                uint8_t hi = (uint8_t)(b & 0xF0u);
+                m->mpu_wtsd_pos = 1;
+                if (hi == 0xC0u || hi == 0xD0u || b == 0xF1u || b == 0xF3u)
+                    m->mpu_wtsd_len = 2;
+                else if (b == 0xF6u || b == 0xF7u)
+                    m->mpu_wtsd_len = 1;
+                else
+                    m->mpu_wtsd_len = 3;
+                if (m->mpu_wtsd_pos >= m->mpu_wtsd_len)
+                    m->mpu_wtsd_active = 0;
+            } else if (m->mpu_wtsd_len > 0) {
+                m->mpu_wtsd_pos++;
+                if (m->mpu_wtsd_pos >= m->mpu_wtsd_len)
+                    m->mpu_wtsd_active = 0;
+            }
         }
     }
 
@@ -3866,6 +3965,10 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     m->beep_ev_tail = 0;
     m->pit_last_ns = vsync_clock_ns();
     m->mouse_last_ns = m->pit_last_ns;
+    m->mpu_last_ns = m->pit_last_ns;
+    m->mpu_timebase = 120u;
+    m->mpu_tempo = 100u;
+    m->mpu_cth_rate = 1u;
     /* Genuine 8255 mouse power-on state (NP21W mouseif_reset): port C
      * high, mode 93h, no latched mickeys, all three buttons released. */
     m->mouse_portb = 0x00;
@@ -5103,6 +5206,62 @@ static void fdc_try_irq(pc98_machine_t *m)
     deliver_hw_irq(m, pic_irq_vec(m, 1, 3));
 }
 
+static void mpu_try_irq(pc98_machine_t *m)
+{
+    if (!m->mpu_irq_pending || m->mpu_irq_in_service ||
+        m->irq0_in_service || m->irq2_in_service)
+        return;
+    if (!m->pic[0].has_mask || (m->pic[0].mask & 0x40u))
+        return;                 /* master IR6 (INT 2) is masked */
+    if (!wait_for_if(m))
+        return;
+    m->mpu_irq_pending = 0;
+    m->mpu_irq_in_service = 1;
+    /* PC-98 MPU-PC98 default: master PIC IR6 (INT 2, vector 0Eh). */
+    deliver_hw_irq(m, pic_irq_vec(m, 0, 6));
+}
+
+static void mpu_advance(pc98_machine_t *m, uint64_t count)
+{
+    uint64_t numer, denom, iv;
+    if (!m->mpu_enabled || m->mpu_uart || !m->mpu_cth_enabled ||
+        m->mpu_cth_rate == 0) {
+        m->mpu_cth_acc = 0;
+        if (m->cfg.timer_irq == 2)
+            m->mpu_last_ns = vsync_clock_ns();
+        return;
+    }
+    numer = (uint64_t)(m->mpu_tempo ? m->mpu_tempo : 100u) *
+            (uint64_t)(m->mpu_timebase ? m->mpu_timebase : 120u);
+    denom = 60ULL * (uint64_t)m->mpu_cth_rate;
+    if (m->cfg.timer_irq == 2) {
+        uint64_t now = vsync_clock_ns();
+        uint64_t dt = now >= m->mpu_last_ns ? now - m->mpu_last_ns : 0;
+        m->mpu_last_ns = now;
+        iv = (1000000000ULL * denom) / numer;
+        if (iv == 0)
+            iv = 1;
+        if (dt > iv * 2u)
+            dt = iv * 2u;
+        m->mpu_cth_acc += dt;
+    } else {
+        iv = ((uint64_t)m->cfg.timer_cpu_hz * denom) / numer;
+        if (iv == 0)
+            iv = 1;
+        m->mpu_cth_acc += count;
+    }
+    if (m->mpu_cth_acc >= iv) {
+        m->mpu_cth_acc %= iv;
+        if (!m->mpu_irq_pending && m->mpu_rx_len < 64u) {
+            m->mpu_rx_q[m->mpu_rx_head] = 0xFDu;
+            m->mpu_rx_head = (m->mpu_rx_head + 1u) & 63u;
+            m->mpu_rx_len++;
+            m->mpu_irq_pending = 1;
+        }
+    }
+    mpu_try_irq(m);
+}
+
 static void timer_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
@@ -5113,6 +5272,8 @@ static void timer_advance(pc98_machine_t *m, uint64_t count)
         opna_advance_machine(m);
     if (!m->was_stopped)
         fdc_try_irq(m);
+    if (!m->was_stopped)
+        mpu_advance(m, count);
     if (!m->was_stopped && m->cfg.timer_irq && !m->timer_suspend) {
         if (m->cfg.timer_irq == 2) {
             uint64_t now = vsync_clock_ns();
@@ -6208,6 +6369,10 @@ int pc98_snapshot_restore(pc98_machine_t *m, const pc98_snapshot_t *s)
     m->pit_elapsed = s->pit_elapsed;
     m->pit_last_ns = vsync_clock_ns();
     m->mouse_last_ns = m->pit_last_ns;
+    m->mpu_last_ns = m->pit_last_ns;
+    m->mpu_timebase = 120u;
+    m->mpu_tempo = 100u;
+    m->mpu_cth_rate = 1u;
     m->irq0_in_service = s->irq0_in_service;
     m->irq0_pending = s->irq0_pending;
     m->cal_mode = s->cal_mode;
@@ -6631,11 +6796,21 @@ void pc98_reset_cpu(pc98_machine_t *m)
     m->pit_elapsed = 0;
     m->pit_last_ns = vsync_clock_ns();
     m->mouse_last_ns = m->pit_last_ns;
+    m->mpu_last_ns = m->pit_last_ns;
+    m->mpu_timebase = 120u;
+    m->mpu_tempo = 100u;
+    m->mpu_cth_rate = 1u;
     opna_reset(m->opna);
     m->opna_irq_level = m->opna_irq_pending = 0;
     m->opna_master_isr = m->opna_slave_isr = 0;
     m->fdc_master_isr = m->fdc_slave_isr = 0;
     m->mouse_slave_isr = m->mouse_master_isr = 0;
+    m->mpu_irq_pending = m->mpu_irq_in_service = 0;
+    m->mpu_cmd_pending = m->mpu_data_expect = 0;
+    m->mpu_wtsd_active = m->mpu_wtsd_sysex = 0;
+    m->mpu_cth_enabled = 0;
+    m->mpu_cth_acc = 0;
+    m->mpu_last_ns = m->pit_last_ns;
     m->pic_read_isr[0] = m->pic_read_isr[1] = 0;
     if (m->gfx)
         gfx_reset(m->gfx);
@@ -7220,6 +7395,14 @@ void pc98_set_midi_enabled(pc98_machine_t *m, int enabled)
     m->mpu_enabled = enabled ? 1 : 0;
     if (!m->mpu_enabled) {
         m->mpu_uart = 0;
+        m->mpu_cmd_pending = 0;
+        m->mpu_data_expect = 0;
+        m->mpu_wtsd_active = 0;
+        m->mpu_wtsd_sysex = 0;
+        m->mpu_cth_enabled = 0;
+        m->mpu_cth_acc = 0;
+        m->mpu_irq_pending = 0;
+        m->mpu_irq_in_service = 0;
         m->mpu_rx_head = m->mpu_rx_tail = m->mpu_rx_len = 0;
         m->mpu_tx_head = m->mpu_tx_tail = m->mpu_tx_len = 0;
     }
