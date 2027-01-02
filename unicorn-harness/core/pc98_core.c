@@ -5077,13 +5077,18 @@ static void try_irq1(pc98_machine_t *m)
     deliver_hw_irq(m, pic_irq_vec(m, 0, 1));
 }
 
+static int slave_pic_in_service(const pc98_machine_t *m)
+{
+    return m->fdc_slave_isr || m->opna_slave_isr || m->mouse_slave_isr ||
+           m->fdc_master_isr || m->opna_master_isr || m->mouse_master_isr;
+}
+
 static void mouseif_try_irq(pc98_machine_t *m)
 {
     uint32_t eflags = 0;
     if (!m->mouse_irq_pending)
         return;
-    if (m->mouse_slave_isr || m->mouse_master_isr ||
-        m->irq0_in_service || m->irq2_in_service)
+    if (slave_pic_in_service(m) || m->irq0_in_service || m->irq2_in_service)
         return;
     if (m->mouse_portc & 0x10u) {
         /* Interrupts disabled: drop the event, as the counter keeps
@@ -5176,7 +5181,7 @@ static void opna_advance_machine(pc98_machine_t *m)
         return;
     opna_advance(m->opna);
     opna_sync_irq(m);
-    if (!m->opna_irq_pending || m->opna_slave_isr || m->opna_master_isr ||
+    if (!m->opna_irq_pending || slave_pic_in_service(m) ||
         m->irq0_in_service || m->irq2_in_service || !m->pic[0].has_mask ||
         !m->pic[1].has_mask || (m->pic[0].mask & 0x80u) ||
         (m->pic[1].mask & 0x10u))
@@ -5190,7 +5195,7 @@ static void opna_advance_machine(pc98_machine_t *m)
 
 static void fdc_try_irq(pc98_machine_t *m)
 {
-    if (!m->fdc.irq_pending || m->fdc_slave_isr || m->fdc_master_isr ||
+    if (!m->fdc.irq_pending || slave_pic_in_service(m) ||
         m->irq0_in_service || m->irq2_in_service)
         return;
     if (m->fdc.latency_enabled && m->fdc.ready_ns > 0) {
