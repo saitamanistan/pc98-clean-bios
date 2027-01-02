@@ -83,15 +83,19 @@ class GuiOpnaTest(unittest.TestCase):
             view_menu = next(
                 a.menu() for a in win.menuBar().actions() if a.text().replace("&", "") == "View"
             )
-            action_texts = [a.text() for a in view_menu.actions() if not a.isSeparator()]
-            self.assertIn("GDC / Palette", action_texts)
-            self.assertIn("FM / OPNA", action_texts)
+            view_texts = [a.text() for a in view_menu.actions() if not a.isSeparator()]
+            self.assertIn("GDC / Palette", view_texts)
+            self.assertIn("FM / OPNA", view_texts)
+            screen_menu = next(
+                a.menu() for a in win.menuBar().actions() if a.text().replace("&", "") == "Screen"
+            )
+            action_texts = [a.text() for a in screen_menu.actions() if not a.isSeparator()]
             self.assertIn("200-Line Scanlines", action_texts)
-            scan_act = next(a for a in view_menu.actions() if a.text() == "200-Line Scanlines")
+            scan_act = next(a for a in screen_menu.actions() if a.text() == "200-Line Scanlines")
             self.assertFalse(win.scanlines_200)
             self.assertFalse(scan_act.isChecked())
             self.assertIn("4:3 CRT Aspect Ratio", action_texts)
-            aspect_act = next(a for a in view_menu.actions() if a.text() == "4:3 CRT Aspect Ratio")
+            aspect_act = next(a for a in screen_menu.actions() if a.text() == "4:3 CRT Aspect Ratio")
             self.assertFalse(win.aspect_4_3)
             self.assertFalse(aspect_act.isChecked())
             win.screen_lbl.resize(800, 600)
@@ -308,11 +312,11 @@ class GuiOpnaTest(unittest.TestCase):
             win1.timer.stop()
             try:
                 self.assertEqual(win1.opna_buffer_ms, 80)
-                hw_menu = next(
-                    a.menu() for a in win1.menuBar().actions() if a.text().replace("&", "") == "Hardware"
+                sound_menu = next(
+                    a.menu() for a in win1.menuBar().actions() if a.text().replace("&", "") == "Sound"
                 )
                 buf_menu = next(
-                    a.menu() for a in hw_menu.actions() if a.menu() and a.text() == "Sound Buffer"
+                    a.menu() for a in sound_menu.actions() if a.menu() and a.text() == "Sound Buffer"
                 )
                 actions = {a.text(): a for a in buf_menu.actions() if not a.isSeparator()}
                 self.assertIn("20 ms", actions)
@@ -338,11 +342,11 @@ class GuiOpnaTest(unittest.TestCase):
             win2.timer.stop()
             try:
                 self.assertEqual(win2.opna_buffer_ms, 40)
-                hw_menu = next(
-                    a.menu() for a in win2.menuBar().actions() if a.text().replace("&", "") == "Hardware"
+                sound_menu = next(
+                    a.menu() for a in win2.menuBar().actions() if a.text().replace("&", "") == "Sound"
                 )
                 buf_menu = next(
-                    a.menu() for a in hw_menu.actions() if a.menu() and a.text() == "Sound Buffer"
+                    a.menu() for a in sound_menu.actions() if a.menu() and a.text() == "Sound Buffer"
                 )
                 actions = {a.text(): a for a in buf_menu.actions() if not a.isSeparator()}
                 self.assertTrue(actions["40 ms"].isChecked())

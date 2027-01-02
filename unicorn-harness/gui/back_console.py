@@ -3156,6 +3156,90 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         ]:
             debug.addAction(label, lambda checked=False, t=tool, a=params: self._debug_action(t, **a))
 
+        m_screen = mb.addMenu("&Screen")
+        m_screen.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
+        m_screen.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
+        m_screen.addAction("GVRAM Only", lambda: self.layer_tabs.setCurrentIndex(2))
+        m_screen.addSeparator()
+        act_1to1 = m_screen.addAction("1:1 Pixel Scale (640x400)")
+        act_1to1.setCheckable(True)
+        act_1to1.setChecked(self.pixel_1to1)
+        act_1to1.toggled.connect(self.btn_1to1.setChecked)
+        self.btn_1to1.toggled.connect(act_1to1.setChecked)
+        self._act_aspect_4_3 = m_screen.addAction("4:3 CRT Aspect Ratio")
+        self._act_aspect_4_3.setCheckable(True)
+        self._act_aspect_4_3.setChecked(self.aspect_4_3)
+        self._act_aspect_4_3.toggled.connect(self._on_toggle_aspect_4_3)
+        m_filter = m_screen.addMenu("Display Filter")
+        filter_grp = QtGui.QActionGroup(self)
+        self._display_filter_actions = {}
+        for label, mode in (
+            ("Auto (Smooth on 4:3)", "auto"),
+            ("Sharp (Nearest)", "sharp"),
+            ("Smooth (Bilinear)", "smooth"),
+            ("Soft Focus (Light)", "soft_light"),
+            ("Soft Focus (Medium)", "soft"),
+            ("CRT Bloom (Glow)", "bloom"),
+        ):
+            act_f = m_filter.addAction(label)
+            act_f.setCheckable(True)
+            act_f.setChecked(mode == self.display_filter)
+            act_f.triggered.connect(
+                lambda checked=False, m=mode: self._set_display_filter(m))
+            filter_grp.addAction(act_f)
+            self._display_filter_actions[mode] = act_f
+        self._act_scanlines = m_screen.addAction("200-Line Scanlines")
+        self._act_scanlines.setCheckable(True)
+        self._act_scanlines.setChecked(self.scanlines_200)
+        self._act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
+        self._act_crt_scanlines = m_screen.addAction("CRT Scanlines (Overlay)")
+        self._act_crt_scanlines.setCheckable(True)
+        self._act_crt_scanlines.setChecked(self.crt_scanlines)
+        self._act_crt_scanlines.toggled.connect(self._on_toggle_crt_scanlines)
+        m_screen.addSeparator()
+        m_gdc_clock = m_screen.addMenu("GDC Clock")
+        self._gdc_clock_menu = m_gdc_clock
+        gdc_clock_grp = QtGui.QActionGroup(self)
+        self._gdc_clock_actions = {}
+        for label, v in (
+            ("Auto (Guest)", -1),
+            ("Force 0", 0),
+            ("Force 1", 1),
+            ("Force 2", 2),
+            ("Force 3", 3),
+        ):
+            act_clk = m_gdc_clock.addAction(label)
+            act_clk.setCheckable(True)
+            act_clk.setChecked(v == self.gdc_clock_override)
+            act_clk.triggered.connect(
+                lambda checked=False, val=v: self._set_gdc_clock_override(val))
+            gdc_clock_grp.addAction(act_clk)
+            self._gdc_clock_actions[v] = act_clk
+        self._refresh_gdc_clock_title()
+
+        m_sound = mb.addMenu("&Sound")
+        self._act_sound_mute = m_sound.addAction("Mute")
+        self._act_sound_mute.setCheckable(True)
+        self._act_sound_mute.setChecked(self.opna_mute.isChecked())
+        self._act_sound_mute.toggled.connect(self.opna_mute.setChecked)
+        self.opna_mute.toggled.connect(self._act_sound_mute.setChecked)
+        m_buf = m_sound.addMenu("Sound Buffer")
+        buf_grp = QtGui.QActionGroup(self)
+        self._opna_buffer_actions = {}
+        for label, ms in (
+            ("20 ms", 20),
+            ("40 ms", 40),
+            ("80 ms (Default)", 80),
+            ("120 ms", 120),
+            ("200 ms", 200),
+        ):
+            act_buf = m_buf.addAction(label)
+            act_buf.setCheckable(True)
+            act_buf.setChecked(ms == self.opna_buffer_ms)
+            act_buf.triggered.connect(lambda checked=False, v=ms: self._set_opna_buffer_ms(v))
+            buf_grp.addAction(act_buf)
+            self._opna_buffer_actions[ms] = act_buf
+
         m_hw = mb.addMenu("&Hardware")
         m_model = m_hw.addMenu("Machine Model")
         self._machine_model_menu = m_model
@@ -3195,43 +3279,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
             act_cpu.triggered.connect(lambda checked=False, v=ips: self._set_cpu_ips_limit(v))
             cpu_grp.addAction(act_cpu)
             self._cpu_speed_actions[ips] = act_cpu
-
-        m_buf = m_hw.addMenu("Sound Buffer")
-        buf_grp = QtGui.QActionGroup(self)
-        self._opna_buffer_actions = {}
-        for label, ms in (
-            ("20 ms", 20),
-            ("40 ms", 40),
-            ("80 ms (Default)", 80),
-            ("120 ms", 120),
-            ("200 ms", 200),
-        ):
-            act_buf = m_buf.addAction(label)
-            act_buf.setCheckable(True)
-            act_buf.setChecked(ms == self.opna_buffer_ms)
-            act_buf.triggered.connect(lambda checked=False, v=ms: self._set_opna_buffer_ms(v))
-            buf_grp.addAction(act_buf)
-            self._opna_buffer_actions[ms] = act_buf
-
-        m_gdc_clock = m_hw.addMenu("GDC Clock")
-        self._gdc_clock_menu = m_gdc_clock
-        gdc_clock_grp = QtGui.QActionGroup(self)
-        self._gdc_clock_actions = {}
-        for label, v in (
-            ("Auto (Guest)", -1),
-            ("Force 0", 0),
-            ("Force 1", 1),
-            ("Force 2", 2),
-            ("Force 3", 3),
-        ):
-            act_clk = m_gdc_clock.addAction(label)
-            act_clk.setCheckable(True)
-            act_clk.setChecked(v == self.gdc_clock_override)
-            act_clk.triggered.connect(
-                lambda checked=False, val=v: self._set_gdc_clock_override(val))
-            gdc_clock_grp.addAction(act_clk)
-            self._gdc_clock_actions[v] = act_clk
-        self._refresh_gdc_clock_title()
 
         m_hw.addSeparator()
         m_hw.addAction("DIP Switches...", self._on_open_dipsw_dialog)
@@ -3280,45 +3327,6 @@ class BackConsoleWindow(QtWidgets.QMainWindow):
         self._refresh_mcp_menu()
 
         m_view = mb.addMenu("&View")
-        m_view.addAction("Composite (Std)", lambda: self.layer_tabs.setCurrentIndex(0))
-        m_view.addAction("TVRAM Only", lambda: self.layer_tabs.setCurrentIndex(1))
-        m_view.addAction("GVRAM Only", lambda: self.layer_tabs.setCurrentIndex(2))
-        m_view.addSeparator()
-        act_1to1 = m_view.addAction("1:1 Pixel Scale (640x400)")
-        act_1to1.setCheckable(True)
-        act_1to1.setChecked(self.pixel_1to1)
-        act_1to1.toggled.connect(self.btn_1to1.setChecked)
-        self.btn_1to1.toggled.connect(act_1to1.setChecked)
-        self._act_scanlines = m_view.addAction("200-Line Scanlines")
-        self._act_scanlines.setCheckable(True)
-        self._act_scanlines.setChecked(self.scanlines_200)
-        self._act_scanlines.toggled.connect(lambda checked: setattr(self, "scanlines_200", bool(checked)))
-        self._act_aspect_4_3 = m_view.addAction("4:3 CRT Aspect Ratio")
-        self._act_aspect_4_3.setCheckable(True)
-        self._act_aspect_4_3.setChecked(self.aspect_4_3)
-        self._act_aspect_4_3.toggled.connect(self._on_toggle_aspect_4_3)
-        m_filter = m_view.addMenu("Display Filter")
-        filter_grp = QtGui.QActionGroup(self)
-        self._display_filter_actions = {}
-        for label, mode in (
-            ("Auto (Smooth on 4:3)", "auto"),
-            ("Sharp (Nearest)", "sharp"),
-            ("Smooth (Bilinear)", "smooth"),
-            ("Soft Focus (Light)", "soft_light"),
-            ("Soft Focus (Medium)", "soft"),
-            ("CRT Bloom (Glow)", "bloom"),
-        ):
-            act_f = m_filter.addAction(label)
-            act_f.setCheckable(True)
-            act_f.setChecked(mode == self.display_filter)
-            act_f.triggered.connect(
-                lambda checked=False, m=mode: self._set_display_filter(m))
-            filter_grp.addAction(act_f)
-            self._display_filter_actions[mode] = act_f
-        self._act_crt_scanlines = m_view.addAction("CRT Scanlines (Overlay)")
-        self._act_crt_scanlines.setCheckable(True)
-        self._act_crt_scanlines.setChecked(self.crt_scanlines)
-        self._act_crt_scanlines.toggled.connect(self._on_toggle_crt_scanlines)
         m_view.addAction(self.debugger_dock.toggleViewAction())
         m_view.addAction(self.hex_dock.toggleViewAction())
         m_view.addAction(self.file_dock.toggleViewAction())
