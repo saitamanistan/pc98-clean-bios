@@ -5571,14 +5571,14 @@ static void pc98_remove_tb_cache(pc98_machine_t *m, uint64_t lo, uint64_t hi)
         return;
     uc_ctl_remove_cache(m->uc, lo, hi);
     m->dmac.tb_inv_count++;
-#ifdef UC_CTL_TB_FLUSH
+#ifdef uc_ctl_flush_tb
     /* Unicorn 2.1.4 on Windows does not reclaim QEMU TCG's code_gen_buffer on
-     * uc_ctl_remove_cache(); after ~24k invalidations it hits the guard page
+     * uc_ctl_remove_cache(); after enough invalidations it hits the guard page
      * with 0xc0000005 in tcg_out_opc. Periodically flush TBs outside
      * uc_emu_start() to reset code_gen_ptr cleanly. */
-    if (m->dmac.tb_inv_count >= 4096u) {
+    if (m->dmac.tb_inv_count >= 1024u) {
         m->dmac.tb_inv_count = 0;
-        uc_ctl(m->uc, UC_CTL_WRITE(UC_CTL_TB_FLUSH, 0));
+        uc_ctl_flush_tb(m->uc);
     }
 #endif
 }
