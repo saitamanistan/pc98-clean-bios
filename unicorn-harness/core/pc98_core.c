@@ -5450,17 +5450,18 @@ static void sb16_advance_machine(pc98_machine_t *m)
 static void timer_advance(pc98_machine_t *m, uint64_t count)
 {
     uint64_t iv;
-    mouseif_advance(m, count);
     if (!m->was_stopped)
         vsync_advance(m);
     if (!m->was_stopped)
-        opna_advance_machine(m);
-    if (!m->was_stopped)
         fdc_try_irq(m);
+    if (!m->was_stopped)
+        opna_advance_machine(m);
     if (!m->was_stopped)
         mpu_advance(m, count);
     if (!m->was_stopped)
         sb16_advance_machine(m);
+    if (!m->was_stopped)
+        mouseif_advance(m, count);
     if (!m->was_stopped && m->cfg.timer_irq && !m->timer_suspend) {
         if (m->cfg.timer_irq == 2) {
             uint64_t now = vsync_clock_ns();
