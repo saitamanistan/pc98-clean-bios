@@ -2682,7 +2682,8 @@ static void cb_intr(uc_engine *uc, uint32_t intno, void *user_data)
     }
 
     if (m && !m->in_hw_irq &&
-        (intno == 0u || (intno >= 10u && intno <= 14u))) {
+        (intno == 0u || intno == 7u || (intno >= 10u && intno <= 14u) ||
+         intno == 16u)) {
         /* Unicorn's UC_HOOK_INTR skips QEMU's do_interrupt_all(), leaving
          * env->old_exception set so a subsequent contributory exception or
          * #PF is mis-escalated to #DF (0x08). Clear it right after exit. */
@@ -4073,6 +4074,16 @@ static pc98_machine_t *init_machine(uc_engine *uc, int owns_uc,
     uc_hook_add(uc, &m->h_rep_block, UC_HOOK_BLOCK,
                 (void *)cb_rep_block, m, 1, 0);
     uc_context_alloc(uc, &m->excp_ctx);
+
+    {
+        /* Advertise an 80387/486+ x87 FPU via CR0.ET (bit 4). */
+        uint32_t cr0 = 0;
+        uc_reg_read(uc, UC_X86_REG_CR0, &cr0);
+        if (!(cr0 & 0x10u)) {
+            cr0 |= 0x10u;
+            uc_reg_write(uc, UC_X86_REG_CR0, &cr0);
+        }
+    }
 
     pthread_mutex_init(&m->emu_lock, NULL);
     pthread_mutex_init(&m->render_lock, NULL);

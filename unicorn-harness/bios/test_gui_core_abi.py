@@ -3158,6 +3158,107 @@ class GuiCoreAbiTests(unittest.TestCase):
         self.assertEqual(sum_x, moves)
         self.assertEqual(sum_y, moves * 2)
 
+    def test_fpu_fninit_cw_sw_and_arithmetic(self):
+        # Verify CR0.ET is advertised, FNINIT sets CW=0x037F / SW=0x0000,
+        # and x87 arithmetic sqrt((1+1)*(1+1)) == 2.
+        code_base = 0x1000
+        code = (
+            b"\x0F\x01\xE0"          # smsw ax -> AX has CR0[15:0]
+            b"\xA3\x00\x20"          # mov [0x2000], ax
+            b"\xDB\xE3"              # fninit
+            b"\xDD\x3E\x02\x20"      # fnstsw [0x2002]
+            b"\xD9\x3E\x04\x20"      # fnstcw [0x2004]
+            b"\xD9\xE8"              # fld1
+            b"\xD9\xE8"              # fld1
+            b"\xDE\xC1"              # faddp st(1), st(0)  -> 2
+            b"\xD9\xC0"              # fld st(0)           -> 2, 2
+            b"\xDE\xC9"              # fmulp st(1), st(0)  -> 4
+            b"\xD9\xFA"              # fsqrt               -> 2
+            b"\xDF\x1E\x06\x20"      # fistp word [0x2006]
+            b"\xF4"                  # hlt
+        )
+        self.lib.pc98_mem_write(self.m, code_base, code, len(code))
+        stop = (ctypes.c_uint32 * 1)(code_base + len(code) - 1)
+        self.lib.pc98_set_stop_addrs(self.m, stop, 1)
+        try:
+            self.lib.pc98_run(self.m, 0x0000, code_base, 200)
+        finally:
+            self.lib.pc98_set_stop_addrs(self.m, None, 0)
+        buf = (ctypes.c_uint8 * 8)()
+        self.lib.pc98_mem_read(self.m, 0x2000, buf, 8)
+        cr0_lo, sw, cw, result = struct.unpack("<HHHH", bytes(buf))
+        self.assertTrue(cr0_lo & 0x0010, f"CR0.ET not set: {cr0_lo:#06x}")
+        self.assertEqual(sw, 0x0000, f"FNSTSW={sw:#06x}")
+        self.assertEqual(cw, 0x037F, f"FNSTCW={cw:#06x}")
+        self.assertEqual(result, 2, f"x87 result={result}")
+
+    def test_fpu_cr0_em_ts_mp_raise_nm(self):
+        # Install INT 07h (#NM) handler at 0x0000:0x1800 that increments [0x2010] and stops.
+        ivt7 = struct.pack("<HH", 0x1800, 0x0000)
+        self.lib.pc98_mem_write(self.m, 7 * 4, ivt7, 4)
+        nm_handler = b"\xFE\x06\x10\x20\xF4"  # inc byte [0x2010]; hlt
+        self.lib.pc98_mem_write(self.m, 0x1800, nm_handler, len(nm_handler))
+
+        for name, cr0_bits, insn in [
+            ("EM_fld1", 0x0014, b"\xD9\xE8"),      # ET|EM + FLD1
+            ("TS_fld1", 0x0018, b"\xD9\xE8"),      # ET|TS + FLD1
+            ("MP_TS_wait", 0x001A, b"\x9B"),       # ET|MP|TS + WAIT
+        ]:
+            with self.subTest(case=name):
+                zero = b"\x00"
+                self.lib.pc98_mem_write(self.m, 0x2010, zero, 1)
+                code = (
+                    b"\xB8" + struct.pack("<H", cr0_bits)  # mov ax, cr0_bits
+                    + b"\x0F\x01\xF0"                      # lmsw ax
+                    + insn
+                    + b"\xF4"                              # hlt
+                )
+                self.lib.pc98_mem_write(self.m, 0x1000, code, len(code))
+                stop = (ctypes.c_uint32 * 2)(0x1804, 0x1000 + len(code) - 1)
+                self.lib.pc98_set_stop_addrs(self.m, stop, 2)
+                try:
+                    self.lib.pc98_run(self.m, 0x0000, 0x1000, 1000)
+                finally:
+                    self.lib.pc98_set_stop_addrs(self.m, None, 0)
+                cnt = (ctypes.c_uint8 * 1)()
+                self.lib.pc98_mem_read(self.m, 0x2010, cnt, 1)
+                self.assertEqual(cnt[0], 1, f"{name}: #NM handler not called")
+
+    def test_fpu_soft_reset_preserves_et(self):
+        # Verify out 0xF0 clears CR0.PE while preserving CR0.ET (0x10).
+        gdt = (
+            struct.pack("<HHHH", 0, 0, 0, 0)
+            + struct.pack("<HHHH", 0xFFFF, 0x0000, 0x9A00, 0x0000)
+            + struct.pack("<HHHH", 0xFFFF, 0x0000, 0x9200, 0x0000)
+        )
+        gdtr = struct.pack("<HI", len(gdt) - 1, 0x0500)
+        self.lib.pc98_mem_write(self.m, 0x0500, gdt, len(gdt))
+        self.lib.pc98_mem_write(self.m, 0x0520, gdtr, len(gdtr))
+        code = bytes([
+            0xFA,                         # cli
+            0x0F, 0x01, 0x16, 0x20, 0x05, # lgdt [0x0520]
+            0x0F, 0x01, 0xE0,             # smsw ax
+            0x0D, 0x11, 0x00,             # or ax, 0x11 (ET | PE)
+            0x0F, 0x01, 0xF0,             # lmsw ax
+            0xE6, 0xF0,                   # out 0xF0, al (soft reset)
+            0xF4,                         # hlt
+        ])
+        self.lib.pc98_mem_write(self.m, 0x1000, code, len(code))
+        self.lib.pc98_run(self.m, 0x0000, 0x1000, 20)
+        # Run smsw ax at FFFF:0000 to read back CR0 after soft reset.
+        probe = b"\x0F\x01\xE0\xF4"  # smsw ax; hlt
+        self.lib.pc98_mem_write(self.m, 0xFFFF0, probe, len(probe))
+        stop = (ctypes.c_uint32 * 1)(0xFFFF3)
+        self.lib.pc98_set_stop_addrs(self.m, stop, 1)
+        try:
+            self.lib.pc98_run(self.m, 0xFFFF, 0x0000, 20)
+        finally:
+            self.lib.pc98_set_stop_addrs(self.m, None, 0)
+        regs = Pc98Regs()
+        self.lib.pc98_get_regs(self.m, ctypes.byref(regs))
+        self.assertEqual(regs.ax & 0x0001, 0, f"PE still set: {regs.ax:#06x}")
+        self.assertTrue(regs.ax & 0x0010, f"ET cleared on soft reset: {regs.ax:#06x}")
+
 
 if __name__ == "__main__":
     unittest.main()
